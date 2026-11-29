@@ -319,15 +319,30 @@ function indexKeys(rule: MergeSource, index: (typeof CANDIDATE_INDEXES)[number])
   return keys;
 }
 
-/** True when Actual checks the merged rule on every transaction it checked the original on. */
-function checkedOnAtLeast(original: MergeSource, merged: MergeSource): boolean {
-  const mergedKeys = CANDIDATE_INDEXES.map((index) => indexKeys(merged, index));
-  if (mergedKeys.some((keys) => keys === "*")) return true;
-  return CANDIDATE_INDEXES.every((index, i) => {
-    const originalKeys = indexKeys(original, index);
-    const covering = mergedKeys[i];
-    return originalKeys !== "*" && covering !== "*" && [...originalKeys].every((key) => covering.has(key));
+/** True when Actual checks the rule on every transaction (filed under "*" on either index). */
+function checkedOnEverything(rule: MergeSource): boolean {
+  return CANDIDATE_INDEXES.some((index) => indexKeys(rule, index) === "*");
+}
+
+function sameIndexKeys(a: MergeSource, b: MergeSource): boolean {
+  return CANDIDATE_INDEXES.every((index) => {
+    const keysA = indexKeys(a, index);
+    const keysB = indexKeys(b, index);
+    if (keysA === "*" || keysB === "*") return keysA === keysB;
+    return keysA.size === keysB.size && [...keysA].every((key) => keysB.has(key));
   });
+}
+
+/**
+ * True when Actual checks the merged rule on exactly the transactions it checked each original on.
+ * The merged rule can match through any original's conditions, so it must be checked wherever each
+ * original was and nowhere else: either all of them are checked on everything, or they are filed
+ * under the same keys.
+ */
+function checkedOnSameTransactions(originals: MergeSource[], merged: MergeSource): boolean {
+  const active = originals.filter((rule) => rule.conditions.length > 0);
+  if (checkedOnEverything(merged) && active.every(checkedOnEverything)) return true;
+  return active.every((rule) => sameIndexKeys(rule, merged));
 }
 
 /** Two `set` actions on the same field with different values cannot both take effect. */
@@ -358,9 +373,9 @@ export function planRuleMerge(sources: MergeSource[], others: MergeSource[] = []
   const rules = structuredClone(sources);
   const plan = proposeMerge(rules);
   const mergedRule: MergeSource = { ...plan };
-  if (plan.conditions.length > 0 && rules.some((rule) => rule.conditions.length > 0 && !checkedOnAtLeast(rule, mergedRule))) {
+  if (plan.conditions.length > 0 && !checkedOnSameTransactions(rules, mergedRule)) {
     plan.warnings.push(
-      "Actual only checks a rule on transactions that fit its first payee and imported payee conditions. The merged rule is checked on fewer transactions than the originals were, so it can miss ones they caught after an earlier rule changed the payee."
+      "Actual only checks a rule on transactions that fit its first payee and imported payee conditions. The merged rule is checked on different transactions than the originals were, so after an earlier rule changes the payee it can catch transactions they missed, or miss ones they caught."
     );
   }
   const reordered = rulesRunInNewOrder(rules, plan, others);

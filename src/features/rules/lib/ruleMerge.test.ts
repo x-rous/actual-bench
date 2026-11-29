@@ -273,6 +273,20 @@ describe("planRuleMerge", () => {
     expect(plan.warnings).toHaveLength(1);
   });
 
+  it("warns when the merged rule is checked on transactions none of the originals were", () => {
+    const importedPayee = (value: string): ConditionOrAction => ({
+      field: "imported_payee",
+      op: "is",
+      value,
+      type: "string",
+    });
+    const plan = planRuleMerge([
+      rule({ conditionsOp: "or", conditions: [importedPayee("Cloud"), payee("apple")] }),
+      rule({ conditionsOp: "or", conditions: [importedPayee("Market"), payee("amazon")] }),
+    ]);
+    expect(plan.warnings).toHaveLength(1);
+  });
+
   it("warns when joined actions include a template that may read another rule's changes", () => {
     const plan = planRuleMerge([
       rule({ id: "a", conditions: [account("card")], actions: [setCategory("g2-category")] }),
