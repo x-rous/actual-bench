@@ -64,10 +64,38 @@ describe("planRuleMerge", () => {
     expect(plan.conditions).toEqual([account("card")]);
   });
 
-  it("has no conditions when one rule has none", () => {
+  it("keeps the working rule's conditions when another rule has none, since Actual never runs that one", () => {
     const plan = planRuleMerge([rule({ conditions: [] }), rule({ conditions: [payee("apple")] })]);
     expect(plan.warnings).toEqual([]);
-    expect(plan.conditions).toEqual([]);
+    expect(plan.conditions).toEqual([payee("apple")]);
+  });
+
+  it("treats the same actions in a different order as different actions", () => {
+    const setNotes: ConditionOrAction = { field: "notes", op: "set", value: "base" };
+    const appendBang: ConditionOrAction = { field: "notes", op: "append-notes", value: "!" };
+    const plan = planRuleMerge([
+      rule({ conditions: [payee("apple")], actions: [setNotes, appendBang] }),
+      rule({ conditions: [payee("amazon")], actions: [appendBang, setNotes] }),
+    ]);
+    expect(plan.warnings).toHaveLength(1);
+  });
+
+  it("warns when overlapping rules share an action that changes the result when applied twice", () => {
+    const append: ConditionOrAction = { field: "notes", op: "append-notes", value: " #tech" };
+    const plan = planRuleMerge([
+      rule({ conditions: [account("card")], actions: [append] }),
+      rule({ conditions: [payee("apple")], actions: [append] }),
+    ]);
+    expect(plan.warnings).toHaveLength(1);
+  });
+
+  it("allows that action when no transaction can match two of the rules", () => {
+    const append: ConditionOrAction = { field: "notes", op: "append-notes", value: " #tech" };
+    const plan = planRuleMerge([
+      rule({ conditions: [payee("apple")], actions: [append] }),
+      rule({ conditions: [payee("amazon")], actions: [append] }),
+    ]);
+    expect(plan.warnings).toEqual([]);
   });
 
   it("warns when ALL rules with the same action differ in a way one rule can't express", () => {
@@ -87,6 +115,33 @@ describe("planRuleMerge", () => {
     expect(plan.warnings).toEqual([]);
     expect(plan.conditions).toEqual([payee("apple")]);
     expect(plan.actions).toHaveLength(2);
+  });
+
+  it("orders combined actions the way Actual ran the rules: by id", () => {
+    const append: ConditionOrAction = { field: "notes", op: "append-notes", value: " #apple" };
+    const plan = planRuleMerge([
+      rule({ id: "b", conditions: [payee("apple")], actions: [append] }),
+      rule({ id: "a", conditions: [payee("apple")], actions: [setCategory("tech")] }),
+    ]);
+    expect(plan.actions).toEqual([setCategory("tech"), append]);
+  });
+
+  it("warns when one rule's action changes a field the shared conditions check", () => {
+    const seed = notes("seed");
+    const plan = planRuleMerge([
+      rule({ id: "a", conditions: [seed], actions: [{ field: "notes", op: "set", value: "done" }] }),
+      rule({ id: "b", conditions: [seed], actions: [setCategory("tech")] }),
+    ]);
+    expect(plan.warnings).toHaveLength(1);
+  });
+
+  it("warns when rules with the same conditions both add the same note", () => {
+    const append: ConditionOrAction = { field: "notes", op: "append-notes", value: " #apple" };
+    const plan = planRuleMerge([
+      rule({ conditions: [payee("apple")], actions: [append] }),
+      rule({ conditions: [payee("apple")], actions: [append, setCategory("tech")] }),
+    ]);
+    expect(plan.warnings).toHaveLength(1);
   });
 
   it("warns when rules with the same conditions set a field to different values", () => {
