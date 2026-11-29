@@ -461,6 +461,13 @@ const bench = [
 					<p class="fine">
 						Docker Compose, reverse proxies and hosted options are in the <a href={docs('getting-started/installation/')}>installation guide</a>.
 					</p>
+					<p class="fine desktop">
+						No Docker? Get the desktop app for
+						<a href="https://github.com/x-rous/actual-bench/releases/latest/download/Actual-Bench-win-x64.exe">Windows</a>,
+						<a href="https://github.com/x-rous/actual-bench/releases/latest/download/Actual-Bench-mac-arm64.dmg">Mac with Apple silicon</a> or
+						<a href="https://github.com/x-rous/actual-bench/releases/latest/download/Actual-Bench-mac-x64.dmg">Mac with Intel</a>,
+						then set a password and connect your budget. See the <a href={docs('administration/desktop-app/')}>desktop app guide</a>.
+					</p>
 				</div>
 			</section>
 
@@ -1210,6 +1217,10 @@ const bench = [
 
 	.install .fine {
 		margin-top: 2rem;
+	}
+
+	.install .fine.desktop {
+		margin-top: 0.75rem;
 	}
 
 	/* Closing */

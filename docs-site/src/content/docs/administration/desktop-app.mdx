@@ -18,36 +18,33 @@ connects to it on the same computer.
   - the **Actual desktop app's own server**, on the same computer (see [below](#use-it-with-the-actual-desktop-app)), or
   - any Actual server you already use, at home or online.
 
-## Install
+## Download
 
-### Windows: Microsoft Store (recommended)
+Download the latest version for your computer:
 
-Get Actual Bench from the
-[Microsoft Store](https://apps.microsoft.com/detail/9PGMWV3VLQ09). The Store installs it without
-any security warning and keeps it up to date for you.
-
-### Windows and macOS: installer
-
-Download the installer for your computer from the
-[latest release](https://github.com/x-rous/actual-bench/releases/latest):
-
-| Computer | File |
+| Computer | Download |
 |---|---|
-| Windows | `Actual-Bench-<version>-win-x64.exe` |
-| Mac with Apple silicon (M1 or later) | `Actual-Bench-<version>-mac-arm64.dmg` |
-| Mac with an Intel processor | `Actual-Bench-<version>-mac-x64.dmg` |
+| Windows 10 or 11 (64-bit) | [Actual-Bench-win-x64.exe](https://github.com/x-rous/actual-bench/releases/latest/download/Actual-Bench-win-x64.exe) |
+| Mac with Apple silicon (M1 or later) | [Actual-Bench-mac-arm64.dmg](https://github.com/x-rous/actual-bench/releases/latest/download/Actual-Bench-mac-arm64.dmg) |
+| Mac with an Intel processor | [Actual-Bench-mac-x64.dmg](https://github.com/x-rous/actual-bench/releases/latest/download/Actual-Bench-mac-x64.dmg) |
 
 Not sure which Mac you have? Open the Apple menu → **About This Mac**. "Chip: Apple M…" means Apple
 silicon; "Processor: Intel" means Intel.
 
-#### Windows installer
+Each version and its release notes are on the
+[releases page](https://github.com/x-rous/actual-bench/releases). Every release also has a
+`SHA256SUMS.txt` with the checksum of each file, if you want to check your download.
+
+## Install
+
+### Windows
 
 1. Open the downloaded `.exe`.
 2. Windows may show **"Windows protected your PC"**, because the installer isn't signed yet.
    Choose **More info**, then **Run anyway**.
 3. Follow the installer. It adds Actual Bench to the Start menu and the desktop.
 
-#### macOS
+### macOS
 
 1. Open the downloaded `.dmg` and drag **Actual Bench** into **Applications**.
 2. Open Actual Bench from Applications. Because the app isn't notarized by Apple yet, macOS stops it
@@ -104,8 +101,7 @@ key for automations) in its app folder. Your budgets stay in Actual.
 
 | Computer | Folder |
 |---|---|
-| Windows (installer) | `%APPDATA%\Actual Bench\data` |
-| Windows (Microsoft Store) | `%LOCALAPPDATA%\Packages\Manaf.ActualBench_svtwfgcd1hjve\LocalCache\Roaming\Actual Bench\data` |
+| Windows | `%APPDATA%\Actual Bench\data` |
 | macOS | `~/Library/Application Support/Actual Bench/data` |
 
 **Help → Open Data Folder** opens it. To back it up, use Actual Bench's
@@ -113,17 +109,7 @@ key for automations) in its app folder. Your budgets stay in Actual.
 while the app is closed. Keep the `secrets` folder with it: it holds the key that opens saved
 automation credentials.
 
-Uninstalling the **installer** version leaves this folder in place, so reinstalling picks up where
-you left off. Uninstalling the **Microsoft Store** version deletes its folder, because Windows removes
-a Store app's data with the app. Before you uninstall it:
-
-1. Quit Actual Bench.
-2. Copy the whole `data` folder, including its `secrets` folder, somewhere outside the app folder.
-3. After you reinstall, open and quit Actual Bench once, then put the copy back in place of the new
-   `data` folder.
-
-A **Bench data** backup alone isn't enough here. It holds Bench's database but not the vault key
-in `secrets`, so restoring it brings back your settings without your saved automation credentials.
+Uninstalling Actual Bench leaves this folder in place, so reinstalling picks up where you left off.
 
 ## Troubleshooting
 
@@ -139,5 +125,6 @@ in `secrets`, so restoring it brings back your settings without your saved autom
 
 ## Updates
 
-The Microsoft Store version updates itself. The installer versions don't yet: Actual Bench tells you when a new version is out; download it from the [releases page](https://github.com/x-rous/actual-bench/releases) and install it over the
-old one. Your data is kept.
+Actual Bench doesn't update itself yet. It tells you when a new version is out: download it from the
+links [above](#download) and install it over the old one. On a Mac, drag the new app into
+**Applications** and choose **Replace**. Your data is kept.
