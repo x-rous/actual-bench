@@ -1,7 +1,7 @@
 {
   "name": "actual-bench-desktop",
   "productName": "Actual Bench",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Actual Bench as a desktop app: runs the Bench server on this computer and opens it in its own window",
   "author": "Manaf Abu Rous",
   "license": "MIT",
