@@ -747,3 +747,61 @@ export function statesToSaveInput(sim: SimulationState, tracking: TrackingState,
     },
   };
 }
+
+// ── Offset accounts ─────────────────────────────────────────────────────────
+// Terms & Schedule and Link to Actual add, change and remove offsets through these, always by stable key, never by
+// position. An Actual account mapping lives in TrackingState and is left alone here: the save sends only the mappings
+// of offsets that still exist, so a removed offset's entry is inert, and switching the section back on restores it.
+
+/** The opening simulated balance of an offset: the balance assumption that starts with it. */
+export function offsetOpeningBalance(sim: SimulationState, offset: SimOffset): SimAssumption | undefined {
+  return sim.assumptions.find((a) => a.kind === "offset-balance" && a.offsetAccountId === offset.placeholderAccountId && a.effectiveFrom <= offset.effectiveFrom);
+}
+
+/** Add an offset with the defaults (zero balance from the loan start, 100% of the total balance) and its opening balance. */
+export function addOffset(sim: SimulationState, patch: Partial<Pick<SimOffset, "useActualBalance">> = {}): { sim: SimulationState; offset: SimOffset } {
+  const key = simKey("offset");
+  const offset: SimOffset = { key, placeholderAccountId: key, effectiveFrom: sim.startDate, effectiveTo: null, percentageBps: 10_000, basis: "total", capMinor: null, fundScheduledRepayments: false, fundScheduledRepaymentsFrom: null, useActualBalance: false, ...patch };
+  const opening: SimAssumption = { key: simKey("offset-balance"), kind: "offset-balance", effectiveFrom: sim.startDate, recurrence: null, amountMinor: 0, feeTreatment: null, offsetAccountId: key, note: null };
+  return { sim: { ...sim, offsets: [...sim.offsets, offset], assumptions: [...sim.assumptions, opening] }, offset };
+}
+
+export function updateOffset(sim: SimulationState, key: string, patch: Partial<SimOffset>): SimulationState {
+  return { ...sim, offsets: sim.offsets.map((o) => (o.key === key ? { ...o, ...patch } : o)) };
+}
+
+/** The events a removal would also delete: everything on the offset except its opening balance. */
+export function offsetEvents(sim: SimulationState, offset: SimOffset): SimAssumption[] {
+  const opening = offsetOpeningBalance(sim, offset);
+  return sim.assumptions.filter((a) => isOffsetAssumptionKind(a.kind) && a.offsetAccountId === offset.placeholderAccountId && a.key !== opening?.key);
+}
+
+/** Remove one offset with every assumption on it (its funding setting goes with it); other offsets and events stay. */
+export function removeOffset(sim: SimulationState, key: string): SimulationState {
+  const offset = sim.offsets.find((o) => o.key === key);
+  if (!offset) return sim;
+  return {
+    ...sim,
+    offsets: sim.offsets.filter((o) => o.key !== key),
+    assumptions: sim.assumptions.filter((a) => !(isOffsetAssumptionKind(a.kind) && a.offsetAccountId === offset.placeholderAccountId)),
+  };
+}
+
+/**
+ * How each offset is named, by placeholder id: its linked Actual account's name, otherwise "Offset account" (one
+ * offset) or "Offset account 2" (its place in the list).
+ */
+export function offsetNames(sim: SimulationState, accountNames: Readonly<Record<string, string>> = {}): Map<string, string> {
+  return new Map(sim.offsets.map((o, i) => [o.placeholderAccountId, accountNames[o.placeholderAccountId] ?? (sim.offsets.length > 1 ? `Offset account ${i + 1}` : "Offset account")]));
+}
+
+/** The linked Actual account's name for each offset that has one, by placeholder id. */
+export function linkedOffsetAccountNames(sim: SimulationState, tracking: Pick<TrackingState, "offsetAccountMap">, accounts: readonly { id: string; name: string }[]): Record<string, string> {
+  const byId = new Map(accounts.map((a) => [a.id, a.name]));
+  const names: Record<string, string> = {};
+  for (const o of sim.offsets) {
+    const name = byId.get(tracking.offsetAccountMap[o.placeholderAccountId] ?? "");
+    if (name) names[o.placeholderAccountId] = name;
+  }
+  return names;
+}

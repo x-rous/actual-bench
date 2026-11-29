@@ -254,3 +254,15 @@ function groupTypedAmount(value: string): string {
   if (!match) return value;
   return `${match[1].replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${match[2] ?? ""}`;
 }
+
+/** A labelled value that is shown, not edited, laid out like the other fields. */
+export function ReadOnlyField({ label, value, hint, className }: { label: string; value: ReactNode; hint?: string; className?: string }) {
+  const id = useId();
+  return (
+    <div className={`flex flex-col gap-1 ${className ?? ""}`}>
+      <span id={`${id}-label`} className={FIELD_LABEL}>{label}</span>
+      <span role="status" aria-labelledby={`${id}-label`} aria-describedby={hint ? `${id}-hint` : undefined} className="flex h-8 items-center text-[13px] font-medium tabular-nums">{value}</span>
+      {hint ? <span id={`${id}-hint`} className="text-[11px] text-muted-foreground">{hint}</span> : null}
+    </div>
+  );
+}

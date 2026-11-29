@@ -23,6 +23,13 @@ import {
   preserveActualExtraPayments,
   SIMULATOR_DEFAULT_PROFILE,
   type SimulationState,
+  addOffset,
+  linkedOffsetAccountNames,
+  offsetEvents,
+  offsetNames,
+  offsetOpeningBalance,
+  removeOffset,
+  updateOffset,
 } from "./simulatorModel";
 import { DAILY_MONTHLY_CHARGE, offsetOf, project, sim } from "./simulatorTestKit";
 
@@ -415,5 +422,89 @@ describe("headline, deltas and chart series", () => {
     expect(funded).toBeGreaterThan(0);
     const points = chartSeries(projection, { ...input, offsets: input.offsets.map((item) => ({ ...item, fundScheduledRepayments: false })) }, { view: "month" }).points;
     expect(points.find((point) => point.period === payment?.date.slice(0, 7))?.offsetBalance).toBe(5_000_000 - funded);
+  });
+});
+
+describe("several offset accounts", () => {
+  const daily = () => sim({ profile: { ...sim().profile, ...DAILY_MONTHLY_CHARGE } });
+  /** Two offsets: 100,000 in the first; 50,000 at 80% with a cap in the second, which also has a monthly deposit. */
+  const twoOffsets = () => {
+    const first = addOffset(daily());
+    const second = addOffset(first.sim);
+    let s = updateOffset(second.sim, second.offset.key, { percentageBps: 8_000, capMinor: 3_000_000, effectiveTo: "2030-01-01" });
+    s = { ...s, assumptions: s.assumptions.map((a) => a.offsetAccountId === first.offset.placeholderAccountId ? { ...a, amountMinor: 10_000_000 } : a.offsetAccountId === second.offset.placeholderAccountId ? { ...a, amountMinor: 5_000_000 } : a) };
+    s = { ...s, assumptions: [...s.assumptions, { key: "deposit", kind: "offset-deposit", effectiveFrom: "2024-02-01", recurrence: { frequency: "monthly", until: "2025-01-01" }, amountMinor: 50_000, feeTreatment: null, offsetAccountId: second.offset.placeholderAccountId, note: null }] };
+    return { s, first: first.offset, second: second.offset };
+  };
+
+  it("adds offsets with the defaults, each with its own opening balance, and names them by account or position", () => {
+    const { s, first, second } = twoOffsets();
+    expect(first.key).not.toBe(second.key);
+    expect(updateOffset(addOffset(daily()).sim, "x", {}).offsets[0]).toMatchObject({ effectiveFrom: daily().startDate, percentageBps: 10_000, basis: "total", capMinor: null, effectiveTo: null, fundScheduledRepayments: false, useActualBalance: false });
+    expect(offsetOpeningBalance(s, second)?.amountMinor).toBe(5_000_000);
+    expect(offsetEvents(s, second).map((a) => a.key)).toEqual(["deposit"]);
+    expect(offsetEvents(s, first)).toEqual([]);
+    expect([...offsetNames(s).values()]).toEqual(["Offset account 1", "Offset account 2"]);
+    const linked = linkedOffsetAccountNames(s, { offsetAccountMap: { [second.placeholderAccountId]: "acc-offset" } }, directory().accounts);
+    expect([...offsetNames(s, linked).values()]).toEqual(["Offset account 1", "Offset"]);
+    expect([...offsetNames(removeOffset(s, second.key)).values()]).toEqual(["Offset account"]);
+  });
+
+  it("removes only the chosen offset with its events and funding, leaving no orphans in the save", () => {
+    const { s, first, second } = twoOffsets();
+    const funded = updateOffset(s, second.key, { fundScheduledRepayments: true });
+    const removed = removeOffset(funded, second.key);
+    expect(removed.offsets.map((o) => o.key)).toEqual([first.key]);
+    expect(removed.offsets.some((o) => o.fundScheduledRepayments)).toBe(false);
+    expect(removed.assumptions.filter((a) => a.offsetAccountId === second.placeholderAccountId)).toEqual([]);
+    expect(offsetOpeningBalance(removed, first)?.amountMinor).toBe(10_000_000);
+    // The removed offset's mapping is left in tracking, and the save ignores it.
+    const map = { [first.placeholderAccountId]: "acc-offset", [second.placeholderAccountId]: "acc-checking" };
+    const tracking = { ...newTracking(removed), name: "Home loan", offsetAccountMap: map };
+    const built = statesToSaveInput(removed, tracking, "budget-1", "bench-daily");
+    if (!built.ok) throw new Error(JSON.stringify(built.issues));
+    expect(built.input.offsets.map((o) => o.actualAccountId)).toEqual(["acc-offset"]);
+    expect(built.input.assumptions.flatMap((a) => (a.offsetAccountId ? [a.offsetAccountId] : []))).toEqual(["acc-offset"]);
+  });
+
+  it("asks for an Actual account for every offset, even for a draft", () => {
+    const { s, first, second } = twoOffsets();
+    const draft = statesToSaveInput(s, { ...newTracking(s), name: "Home loan", status: "draft", offsetAccountMap: { [first.placeholderAccountId]: "acc-offset" } }, "budget-1", "bench-daily");
+    expect(draft.ok ? [] : draft.issues.map((i) => i.field)).toEqual([`offset:${second.key}`]);
+  });
+
+  it("saves and reloads every offset with its own terms, account and events, and projects identically", () => {
+    const db = tempDebtDb();
+    const { s, first, second } = twoOffsets();
+    const tracking = { ...newTracking(s), name: "Home loan", liabilityAccountId: "acc-mortgage", offsetAccountMap: { [first.placeholderAccountId]: "acc-offset", [second.placeholderAccountId]: "acc-checking" } };
+    const built = statesToSaveInput(s, tracking, "budget-1", "bench-daily");
+    if (!built.ok) throw new Error(JSON.stringify(built.issues));
+    expect(validateDebtSave(db, built.input, directory()).ok).toBe(true);
+    const saved = createDebtConfiguration(db, built.input, directory());
+    const states = detailToStates(getDebtDetail(db, saved.debt.id)!)!;
+    // Reloaded in the stored order (start date, then account), so each is found by its account.
+    const byAccount = (id: string) => states.simulation.offsets.find((o) => states.tracking.offsetAccountMap[o.placeholderAccountId] === id)!;
+    expect(states.simulation.offsets).toHaveLength(2);
+    expect(byAccount("acc-checking")).toMatchObject({ percentageBps: 8_000, capMinor: 3_000_000, effectiveTo: "2030-01-01" });
+    expect(offsetEvents(states.simulation, byAccount("acc-checking")).map((a) => a.kind)).toEqual(["offset-deposit"]);
+    expect(offsetOpeningBalance(states.simulation, byAccount("acc-checking"))?.amountMinor).toBe(5_000_000);
+    expect(offsetOpeningBalance(states.simulation, byAccount("acc-offset"))?.amountMinor).toBe(10_000_000);
+    expect(offsetEvents(states.simulation, byAccount("acc-offset"))).toEqual([]);
+    const a = project(s);
+    const b = project(states.simulation);
+    expect(a.ok && b.ok && headline(b.events)).toEqual(a.ok && headline(a.events));
+    // Saving again keeps every offset's stored id.
+    const again = statesToSaveInput(states.simulation, states.tracking, "budget-1", "bench-daily");
+    expect(again.ok && again.input.offsets.map((o) => o.id)).toEqual(getDebtDetail(db, saved.debt.id)!.offsets.map((o) => o.id));
+  });
+
+  it("refuses the same Actual account in two overlapping offsets on the server", () => {
+    const db = tempDebtDb();
+    const { s, first, second } = twoOffsets();
+    const tracking = { ...newTracking(s), name: "Home loan", offsetAccountMap: { [first.placeholderAccountId]: "acc-offset", [second.placeholderAccountId]: "acc-offset" } };
+    const built = statesToSaveInput(s, tracking, "budget-1", "bench-daily");
+    if (!built.ok) throw new Error(JSON.stringify(built.issues));
+    const result = validateDebtSave(db, built.input, directory());
+    expect(result.ok ? [] : result.issues.map((i) => i.field)).toContain("offsets.1.effectiveFrom");
   });
 });

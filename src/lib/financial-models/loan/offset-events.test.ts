@@ -458,3 +458,82 @@ describe("offset-funded scheduled repayments (loan-daily@8)", () => {
     expect(balances.get("offset-1")).toEqual({ balanceMinor: 7_000, clearedBalanceMinor: 0 });
   });
 });
+
+describe("several offset accounts on one loan", () => {
+  const link = (accountId: string, patch: Partial<LoanModelSnapshot["offsets"][number]> = {}): LoanModelSnapshot["offsets"][number] =>
+    ({ id: accountId, accountId, effectiveFrom: OPEN, effectiveTo: null, percentageBps: 10_000, basis: "total", capMinor: null, ...patch });
+  const balances = (entries: Record<string, number>) => new Map(Object.entries(entries).map(([id, minor]) => [id, { balanceMinor: minor, clearedBalanceMinor: minor }]));
+  const scheduled = (m: LoanModelSnapshot, to = "2024-04-01"): SimulationRequest => ({ model: m, anchor: { date: OPEN, principalMinor: m.terms.openingPrincipalMinor, accruedInterestMinor: 0, source: "test" }, events: [], to });
+  const interest = (m: LoanModelSnapshot) => {
+    const result = simulateDaily(scheduled(m));
+    if (!result.ok) throw new Error(result.blocked[0].message);
+    return result.events.filter((event) => event.type === "repayment").map((event) => event.interestMinor);
+  };
+
+  it("adds two 100% offsets of 100,000 and 50,000 to leave 350,000 of a 500,000 debt bearing interest", () => {
+    const eligible = eligibleOffset([link("a"), link("b")], balances({ a: 10_000_000, b: 5_000_000 }), OPEN, 2);
+    expect(toMinor(eligible, 2, "down")).toBe(15_000_000);
+    expect(toMinor(interestBase("daily-simple", fromMinor(50_000_000, 2), eligible, fromMinor(0, 2)), 2, "down")).toBe(35_000_000);
+  });
+
+  it("charges the same interest for several 100% offsets as for one offset holding their combined balance", () => {
+    const split = model([
+      { kind: "offset-balance", date: OPEN, accountId: "a", balanceMinor: 20_000 },
+      { kind: "offset-balance", date: OPEN, accountId: "b", balanceMinor: 15_000 },
+      { kind: "offset-balance", date: OPEN, accountId: "c", balanceMinor: 5_000 },
+    ], [link("a"), link("b"), link("c")]);
+    const combined = model([{ kind: "offset-balance", date: OPEN, accountId: "a", balanceMinor: 40_000 }], [link("a")]);
+    expect(interest(split)).toEqual(interest(combined));
+  });
+
+  it("applies each account's own share, cap and dates, and never lets a negative balance reduce the offset", () => {
+    const links = [
+      link("half", { percentageBps: 5_000 }),
+      link("capped", { capMinor: 3_000 }),
+      link("overdrawn"),
+      link("later", { effectiveFrom: "2024-02-01" }),
+      link("ended", { effectiveTo: "2024-01-15" }),
+    ];
+    const held = balances({ half: 10_000, capped: 9_000, overdrawn: -4_000, later: 2_000, ended: 1_000 });
+    // 5,000 + 3,000 + 0 (negative) + 0 (not started) + 1,000 (still in force)
+    expect(toMinor(eligibleOffset(links, held, "2024-01-10", 2), 2, "down")).toBe(9_000);
+    // 5,000 + 3,000 + 0 + 2,000 (started) + 0 (ended)
+    expect(toMinor(eligibleOffset(links, held, "2024-02-01", 2), 2, "down")).toBe(10_000);
+  });
+
+  it("leaves no negative interest-bearing balance when the offsets together exceed the debt", () => {
+    const eligible = eligibleOffset([link("a"), link("b")], balances({ a: 80_000, b: 70_000 }), OPEN, 2);
+    expect(toMinor(interestBase("daily-simple", fromMinor(100_000, 2), eligible, fromMinor(0, 2)), 2, "down")).toBe(0);
+  });
+
+  it("keeps each account's deposits and withdrawals on that account, and a transfer between two offsets changes nothing", () => {
+    const opening: FutureAssumption[] = [
+      { kind: "offset-balance", date: OPEN, accountId: "a", balanceMinor: 20_000 },
+      { kind: "offset-balance", date: OPEN, accountId: "b", balanceMinor: 10_000 },
+    ];
+    const transfer: FutureAssumption[] = [
+      { kind: "offset-withdrawal", date: "2024-01-15", accountId: "a", amountMinor: 5_000 },
+      { kind: "offset-deposit", date: "2024-01-15", accountId: "b", amountMinor: 5_000 },
+    ];
+    const moved = model([...opening, ...transfer], [link("a"), link("b")]);
+    const result = simulateDaily(scheduled(moved, "2024-01-15"));
+    if (!result.ok) throw new Error(result.blocked[0].message);
+    expect(result.offsetStates.filter((point) => point.date === "2024-01-15")).toEqual([
+      expect.objectContaining({ accountId: "a", balanceMinor: 15_000, totalBalanceMinor: 30_000 }),
+      expect.objectContaining({ accountId: "b", balanceMinor: 15_000, totalBalanceMinor: 30_000 }),
+    ]);
+    expect(interest(moved)).toEqual(interest(model(opening, [link("a"), link("b")])));
+  });
+
+  it("keeps a recurring deposit on its own account", () => {
+    const m = model([
+      { kind: "offset-balance", date: OPEN, accountId: "a", balanceMinor: 0 },
+      { kind: "offset-balance", date: OPEN, accountId: "b", balanceMinor: 0 },
+      { kind: "offset-deposit", date: "2024-01-05", accountId: "b", amountMinor: 1_000, recurrence: { frequency: "monthly", until: "2024-03-05" } },
+    ], [link("a"), link("b")]);
+    const result = simulateDaily(scheduled(m, "2024-03-31"));
+    if (!result.ok) throw new Error(result.blocked[0].message);
+    expect(result.offsetStates.findLast((point) => point.accountId === "b")).toMatchObject({ balanceMinor: 3_000, totalBalanceMinor: 3_000 });
+    expect(result.offsetStates.findLast((point) => point.accountId === "a")?.balanceMinor ?? 0).toBe(0);
+  });
+});
