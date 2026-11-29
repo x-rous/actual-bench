@@ -3,15 +3,15 @@
 import { useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog, type ConfirmState } from "@/components/ui/confirm-dialog";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { bpsToFraction, formatAmount, fractionToBps } from "../../lib/money";
-import { addOffset, firstEligibleFundingRepaymentDate, isOffsetAssumptionKind, offsetNames, offsetOpeningBalance, simKey, updateOffset, type SimComponent, type SimOffset, type SimulationState } from "../../lib/simulatorModel";
+import { addOffset, firstEligibleFundingRepaymentDate, isOffsetAssumptionKind, offsetNames, offsetOpeningBalance, setOffsetOpeningBalance, simKey, updateOffset, type SimComponent, type SimOffset, type SimulationState } from "../../lib/simulatorModel";
 import type { OffsetTracking } from "../../lib/useOffsetHistory";
 import { OFFSET_BASIS_OPTIONS, REPAYMENT_FREQUENCY_OPTIONS, REVOLVING_MODEL_OPTIONS } from "../../lib/vocabulary";
 import { DateField, FeatureSwitch, IntegerField, MoneyField, PercentField, ReadOnlyField, SelectField } from "../fields";
-import { requestOffsetRemoval } from "./offsetRemoval";
+import { offsetRemovalPrompt, requestOffsetRemoval, type PendingOffsetRemoval } from "./offsetRemoval";
 import { ConfigurationSection } from "./ConfigurationSection";
 import { InterestOnlyControl } from "./InterestOnlyControl";
 
@@ -45,7 +45,8 @@ export function FeatureControls({ sim, change, propose, accounts, history }: Pro
       : sim.profile.repaymentDerivation,
   );
   const [openOffset, setOpenOffset] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const [pendingRemoval, setPendingRemoval] = useState<PendingOffsetRemoval | null>(null);
+  const confirm = pendingRemoval ? offsetRemovalPrompt(sim, pendingRemoval, change) : null;
   const names = offsetNames(sim, accounts?.names);
   const nameOf = (o: SimOffset) => names.get(o.placeholderAccountId) ?? "Offset account";
   const multiple = sim.offsets.length > 1;
@@ -70,7 +71,7 @@ export function FeatureControls({ sim, change, propose, accounts, history }: Pro
     setOpenOffset(added.offset.key);
     setOffsetAdvancedOpen(false);
   };
-  const remove = (o: SimOffset) => setConfirm(requestOffsetRemoval(sim, o.key, nameOf(o), change));
+  const remove = (o: SimOffset) => setPendingRemoval(requestOffsetRemoval(sim, { key: o.key, name: nameOf(o) }, change));
 
   const setFundingSource = (key: string | null) => propose({
     ...sim,
@@ -277,7 +278,7 @@ export function FeatureControls({ sim, change, propose, accounts, history }: Pro
           </div>
         ) : null}
       </ConfigurationSection>
-      <ConfirmDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)} state={confirm} />
+      <ConfirmDialog open={confirm !== null} onOpenChange={(open) => !open && setPendingRemoval(null)} state={confirm} />
 
       <ConfigurationSection
         title="Fees and other costs"
@@ -333,10 +334,7 @@ function OffsetFields({ sim, offset, change, actualMinor, history, advancedOpen,
     const next = updateOffset(sim, offset.key, { effectiveFrom: date });
     change({ ...next, assumptions: next.assumptions.map((a) => (opening && a.key === opening.key ? { ...a, effectiveFrom: date } : a)) });
   };
-  const setStartingBalance = (minor: number | null) => {
-    if (!opening) return;
-    change({ ...sim, assumptions: sim.assumptions.map((a) => (a.key === opening.key ? { ...a, amountMinor: minor ?? 0 } : a)) });
-  };
+  const setStartingBalance = (minor: number | null) => change(setOffsetOpeningBalance(sim, offset, minor ?? 0));
   return (
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-2 gap-2">

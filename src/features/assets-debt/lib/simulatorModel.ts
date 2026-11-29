@@ -766,6 +766,13 @@ export function addOffset(sim: SimulationState, patch: Partial<Pick<SimOffset, "
   return { sim: { ...sim, offsets: [...sim.offsets, offset], assumptions: [...sim.assumptions, opening] }, offset };
 }
 
+/** Set an offset's opening simulated balance, adding the opening assumption when a saved offset has none. */
+export function setOffsetOpeningBalance(sim: SimulationState, offset: SimOffset, amountMinor: number): SimulationState {
+  const opening = offsetOpeningBalance(sim, offset);
+  if (opening) return { ...sim, assumptions: sim.assumptions.map((a) => (a.key === opening.key ? { ...a, amountMinor } : a)) };
+  return { ...sim, assumptions: [...sim.assumptions, { key: simKey("offset-balance"), kind: "offset-balance", effectiveFrom: offset.effectiveFrom, recurrence: null, amountMinor, feeTreatment: null, offsetAccountId: offset.placeholderAccountId, note: null }] };
+}
+
 export function updateOffset(sim: SimulationState, key: string, patch: Partial<SimOffset>): SimulationState {
   return { ...sim, offsets: sim.offsets.map((o) => (o.key === key ? { ...o, ...patch } : o)) };
 }

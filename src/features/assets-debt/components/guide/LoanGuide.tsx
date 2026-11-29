@@ -115,7 +115,7 @@ export function LoanGuide({ section, onSection, onClose, docsUrl }: { section: L
           {section === "start" && <>
             <Para>A loan in Bench can be two things. Until it is saved it is a <b>loan calculator</b>: change the amount, rate or term and see the repayment, the interest and the payoff date at once. Once it is saved and linked to its account in Actual, it is <b>tracked</b>: Bench lines each installment up with the payment you made, and splits it into principal and interest when you say so.</Para>
             <div className="grid max-w-[64.5rem] gap-3 sm:grid-cols-2">
-              <Card tone="calc" icon={Calculator} title="A calculator, while it is not saved">Every figure updates as you type: repayment, total interest, payoff date, the chart and the full schedule. Try extra payments, rate changes or a shorter term. Nothing is stored and nothing reads or writes Actual. See {link("calculator", "Terms & Schedule")}.</Card>
+              <Card tone="calc" icon={Calculator} title="A calculator, while it is not saved">Every figure updates as you type: repayment, total interest, payoff date, the chart and the full schedule. Try extra payments, rate changes or a shorter term. Nothing is stored and nothing writes to Actual; an offset tracked from Actual still reads its balance history. See {link("calculator", "Terms & Schedule")}.</Card>
               <Card tone="loan" icon={Link2} title="Tracked, once it is saved and linked">The loan reads its off-budget account in Actual. Repayments shows each installment and whether it is recorded; one Apply turns a whole payment into a principal and interest split. See {link("link", "Link to Actual")}.</Card>
             </div>
             <Heading>Your first tracked loan</Heading>

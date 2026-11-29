@@ -29,6 +29,7 @@ import {
   offsetNames,
   offsetOpeningBalance,
   removeOffset,
+  setOffsetOpeningBalance,
   updateOffset,
 } from "./simulatorModel";
 import { DAILY_MONTHLY_CHARGE, offsetOf, project, sim } from "./simulatorTestKit";
@@ -467,6 +468,16 @@ describe("several offset accounts", () => {
     expect(built.input.assumptions.flatMap((a) => (a.offsetAccountId ? [a.offsetAccountId] : []))).toEqual(["acc-offset"]);
   });
 
+  it("gives a saved offset with no opening balance one when its starting balance is set", () => {
+    const { s, second } = twoOffsets();
+    const bare = { ...s, assumptions: s.assumptions.filter((a) => !(a.kind === "offset-balance" && a.offsetAccountId === second.placeholderAccountId)) };
+    expect(offsetOpeningBalance(bare, second)).toBeUndefined();
+    const set = setOffsetOpeningBalance(bare, second, 7_500);
+    expect(offsetOpeningBalance(set, second)).toMatchObject({ amountMinor: 7_500, effectiveFrom: second.effectiveFrom });
+    expect(offsetOpeningBalance(setOffsetOpeningBalance(set, second, 9_000), second)?.amountMinor).toBe(9_000);
+    expect(set.assumptions.filter((a) => a.kind === "offset-balance" && a.offsetAccountId === second.placeholderAccountId)).toHaveLength(1);
+  });
+
   it("asks for an Actual account for every offset, even for a draft", () => {
     const { s, first, second } = twoOffsets();
     const draft = statesToSaveInput(s, { ...newTracking(s), name: "Home loan", status: "draft", offsetAccountMap: { [first.placeholderAccountId]: "acc-offset" } }, "budget-1", "bench-daily");
@@ -492,7 +503,8 @@ describe("several offset accounts", () => {
     expect(offsetEvents(states.simulation, byAccount("acc-offset"))).toEqual([]);
     const a = project(s);
     const b = project(states.simulation);
-    expect(a.ok && b.ok && headline(b.events)).toEqual(a.ok && headline(a.events));
+    if (!a.ok || !b.ok) throw new Error("Both projections must succeed");
+    expect(headline(b.events)).toEqual(headline(a.events));
     // Saving again keeps every offset's stored id.
     const again = statesToSaveInput(states.simulation, states.tracking, "budget-1", "bench-daily");
     expect(again.ok && again.input.offsets.map((o) => o.id)).toEqual(getDebtDetail(db, saved.debt.id)!.offsets.map((o) => o.id));

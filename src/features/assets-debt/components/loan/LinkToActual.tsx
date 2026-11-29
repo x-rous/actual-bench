@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog, type ConfirmState } from "@/components/ui/confirm-dialog";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PILL_GROUP_CLASS, PillGroup, pillClass } from "@/components/ui/pill-group";
 import { Switch } from "@/components/ui/switch";
 import { getTransport } from "@/lib/actual";
@@ -18,7 +18,7 @@ import { useTransactionReference } from "@/components/transactions/useTransactio
 import { cn } from "@/lib/utils";
 import { formatAmount } from "../../lib/money";
 import { addOffset, offsetEvents, offsetOpeningBalance, reconcileTrackingComponents, simulationToModel, switchToDayByDay, updateOffset, type SaveIssue, type SimOffset, type SimulationState, type TrackingComponent, type TrackingState } from "../../lib/simulatorModel";
-import { requestOffsetRemoval } from "../simulator/offsetRemoval";
+import { offsetRemovalPrompt, requestOffsetRemoval, type PendingOffsetRemoval } from "../simulator/offsetRemoval";
 import { AddOffsetAccountsDialog } from "./AddOffsetAccountsDialog";
 import { DEBT_TYPE_OPTIONS } from "../../lib/vocabulary";
 import { AccountField, CategoryField, DateField, IntegerField, MoneyField, SelectField, TextField } from "../fields";
@@ -144,7 +144,9 @@ export function LinkToActual({ sim, setSimulation, tracking, setTracking, direct
   const noOffBudget = directory && !directory.accounts.some((a) => a.offBudget && !a.closed);
   const ref = useTransactionReference();
   const [adding, setAdding] = useState(false);
-  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const [pendingRemoval, setPendingRemoval] = useState<PendingOffsetRemoval | null>(null);
+  // Rebuilt from the simulation on screen, so a saved loan reloaded meanwhile is never overwritten by an older one.
+  const confirm = pendingRemoval && setSimulation ? offsetRemovalPrompt(sim, pendingRemoval, setSimulation) : null;
   const map = tracking.offsetAccountMap;
   const linkedTo = (o: SimOffset) => map[o.placeholderAccountId] || null;
   const used = new Set(sim.offsets.flatMap((o) => (linkedTo(o) ? [linkedTo(o)!] : [])));
@@ -215,7 +217,7 @@ export function LinkToActual({ sim, setSimulation, tracking, setTracking, direct
                       <Switch aria-label={`Track ${name.toLowerCase()} balance from Actual`} checked={o.useActualBalance} disabled={!setSimulation || (!accountId && !o.useActualBalance)}
                         onCheckedChange={(checked) => setSimulation?.(updateOffset(sim, o.key, { useActualBalance: checked }))} />
                     </label>
-                    {setSimulation ? <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${accountName ?? name.toLowerCase()}`} onClick={() => setConfirm(requestOffsetRemoval(sim, o.key, accountName ?? name, setSimulation))}><Trash2 aria-hidden /></Button> : <span />}
+                    {setSimulation ? <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${accountName ?? name.toLowerCase()}`} onClick={() => setPendingRemoval(requestOffsetRemoval(sim, { key: o.key, name: accountName ?? name }, setSimulation))}><Trash2 aria-hidden /></Button> : <span />}
                     {serverIssues.length ? <p className="text-[11px] font-medium text-destructive md:col-span-3">{serverIssues.join("; ")}</p> : null}
                   </div>
                 );
@@ -343,7 +345,7 @@ export function LinkToActual({ sim, setSimulation, tracking, setTracking, direct
         </ul>
       </aside>
       <AddOffsetAccountsDialog open={adding} onOpenChange={setAdding} directory={directory} used={used} digits={digits} needsDaily={!daily} onAdd={addAccounts} />
-      <ConfirmDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)} state={confirm} />
+      <ConfirmDialog open={confirm !== null} onOpenChange={(open) => !open && setPendingRemoval(null)} state={confirm} />
     </div>
   );
 }

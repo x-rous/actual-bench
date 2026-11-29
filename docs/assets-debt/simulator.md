@@ -1,7 +1,9 @@
 # Assets & Debt: the loan simulator
 
 Developer notes for the loan pages (`src/features/assets-debt/`). A loan is simulated first and
-tracked in Actual second. Simulating never saves anything and never reads or writes Actual.
+tracked in Actual second. Simulating never saves anything and never writes to Actual. A fully
+simulated loan never reads Actual either; an offset tracked from Actual reads that account's balance
+history (read-only), even before the loan is saved.
 
 ## Two states
 
