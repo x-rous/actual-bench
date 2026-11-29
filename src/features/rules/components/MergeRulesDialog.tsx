@@ -57,6 +57,8 @@ export function MergeRulesDialog({
   const [conditions, setConditions] = useState<EditorPart[]>([]);
   const [actions, setActions] = useState<EditorPart[]>([]);
   const [deleteOriginals, setDeleteOriginals] = useState(defaultDeleteOriginals);
+  // Whether "Delete originals" holds a choice the user made, rather than the default it opened with.
+  const [deleteChosen, setDeleteChosen] = useState(false);
   const [mergeWarnings, setMergeWarnings] = useState<string[]>([]);
   // The proposed rule as it was planned, so edits made in the dialog can be told apart from it.
   const [plannedDraft, setPlannedDraft] = useState<string | null>(null);
@@ -76,6 +78,10 @@ export function MergeRulesDialog({
       serializeRuleDraft({ stage, conditionsOp, conditions, actions }) !== plannedDraft,
     [plannedDraft, stage, conditionsOp, conditions, actions]
   );
+  // The default only vouches for the proposed rule. Once it is edited, deleting the originals needs
+  // the user's own tick.
+  if (draftEdited && deleteOriginals && !deleteChosen) setDeleteOriginals(false);
+
   const hasBlockingErrors = useMemo(
     () =>
       validation.formErrors.length > 0 ||
@@ -119,6 +125,11 @@ export function MergeRulesDialog({
     const rules = ruleIds
       .map((id) => stagedRules[id]?.entity)
       .filter((rule) => rule !== undefined);
+    if (rules.length === 0) {
+      toast.error("The selected rules are no longer available. Select them again.");
+      onOpenChange(false);
+      return;
+    }
 
     // The rest of the working set, so the plan can tell when the merged rule's new rank changes
     // which of it and another rule runs last.
@@ -145,6 +156,7 @@ export function MergeRulesDialog({
     setMergeWarnings(plan.warnings);
     // Never suggest deleting the originals when the merged rule would not do what they did.
     setDeleteOriginals(defaultDeleteOriginals && plan.warnings.length === 0);
+    setDeleteChosen(false);
   }, [open, onOpenChange, ruleIds, defaultDeleteOriginals]);
 
   function addCondition() {
@@ -308,7 +320,10 @@ export function MergeRulesDialog({
               <Checkbox
                 id="merge-delete-originals"
                 checked={deleteOriginals}
-                onCheckedChange={(checked) => setDeleteOriginals(checked)}
+                onCheckedChange={(checked) => {
+                  setDeleteChosen(true);
+                  setDeleteOriginals(checked);
+                }}
               />
               <label
                 htmlFor="merge-delete-originals"

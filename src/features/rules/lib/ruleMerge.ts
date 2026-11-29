@@ -111,7 +111,14 @@ function isRepeatSafe(action: ConditionOrAction): boolean {
 const DERIVED_FIELDS: Record<string, string[]> = {
   category: ["category_group"],
   payee: ["payee_name"],
+  // Setting the payee by name also sets the payee id.
+  payee_name: ["payee"],
 };
+
+/** An action that reads other fields of the transaction when it runs. */
+function readsTransaction(action: ConditionOrAction): boolean {
+  return Boolean(action.options?.template || action.options?.formula);
+}
 
 function writtenField(action: ConditionOrAction): string | undefined {
   return action.op === "append-notes" || action.op === "prepend-notes" ? "notes" : action.field;
@@ -147,6 +154,10 @@ function joinActionSequences(rules: MergeSource[]): ConditionOrAction[] {
     const key = partKey(action);
     const field = action.op === "delete-transaction" ? "(delete)" : writtenField(action);
     if (field !== undefined && isRepeatSafe(action) && lastWrite.get(field) === key) continue;
+    // Anything else this action changes is no longer at the value an earlier setter left it.
+    for (const affected of writtenFields([action])) {
+      if (affected !== field) lastWrite.delete(affected);
+    }
     if (field !== undefined) lastWrite.set(field, key);
     out.push(action);
   }
@@ -284,6 +295,41 @@ function mergeSameActions(rules: MergeSource[]): MergedConditions | null {
   };
 }
 
+/**
+ * Actual's rule indexes. Before running rules on a transaction it keeps only the rules whose first
+ * condition on each of these fields could match it, by the imported payee's first letter or by the
+ * payee, plus every rule with no `is` / `is one of` style condition on that field.
+ */
+const CANDIDATE_INDEXES = [
+  { field: "imported_payee", firstChar: true },
+  { field: "payee", firstChar: false },
+] as const;
+const INDEXED_OPS = new Set(["is", "isNot", "oneOf", "notOneOf"]);
+
+/** The index keys a rule is filed under for one index, or "*" when it is checked on everything. */
+function indexKeys(rule: MergeSource, index: (typeof CANDIDATE_INDEXES)[number]): Set<string> | "*" {
+  const condition = rule.conditions.find((c) => c.field === index.field);
+  if (!condition || !INDEXED_OPS.has(condition.op)) return "*";
+  const values = Array.isArray(condition.value) ? condition.value : [condition.value];
+  const keys = new Set<string>();
+  for (const value of values) {
+    if (typeof value !== "string" || value === "") return "*";
+    keys.add(index.firstChar ? value[0].toLowerCase() : value.toLowerCase());
+  }
+  return keys;
+}
+
+/** True when Actual checks the merged rule on every transaction it checked the original on. */
+function checkedOnAtLeast(original: MergeSource, merged: MergeSource): boolean {
+  const mergedKeys = CANDIDATE_INDEXES.map((index) => indexKeys(merged, index));
+  if (mergedKeys.some((keys) => keys === "*")) return true;
+  return CANDIDATE_INDEXES.every((index, i) => {
+    const originalKeys = indexKeys(original, index);
+    const covering = mergedKeys[i];
+    return originalKeys !== "*" && covering !== "*" && [...originalKeys].every((key) => covering.has(key));
+  });
+}
+
 /** Two `set` actions on the same field with different values cannot both take effect. */
 function hasConflictingSets(actions: ConditionOrAction[]): boolean {
   const byField = new Map<string, string>();
@@ -311,6 +357,12 @@ const RUNS_FEWER_TIMES =
 export function planRuleMerge(sources: MergeSource[], others: MergeSource[] = []): RuleMergePlan {
   const rules = structuredClone(sources);
   const plan = proposeMerge(rules);
+  const mergedRule: MergeSource = { ...plan };
+  if (plan.conditions.length > 0 && rules.some((rule) => rule.conditions.length > 0 && !checkedOnAtLeast(rule, mergedRule))) {
+    plan.warnings.push(
+      "Actual only checks a rule on transactions that fit its first payee and imported payee conditions. The merged rule is checked on fewer transactions than the originals were, so it can miss ones they caught after an earlier rule changed the payee."
+    );
+  }
   const reordered = rulesRunInNewOrder(rules, plan, others);
   if (reordered > 0) {
     plan.warnings.push(
@@ -365,6 +417,10 @@ function canMeet(a: MergeSource, b: MergeSource): boolean {
 }
 
 function sharesFields(a: MergeSource, b: MergeSource): boolean {
+  // A template or formula can read any field, so its result can depend on the other rule's writes.
+  if ((a.actions.some(readsTransaction) && b.actions.length > 0) || (b.actions.some(readsTransaction) && a.actions.length > 0)) {
+    return true;
+  }
   const aWrites = writtenFields(a.actions);
   const bWrites = writtenFields(b.actions);
   const reads = (rule: MergeSource) => rule.conditions.flatMap((c) => (c.field ? [c.field] : []));
@@ -428,9 +484,17 @@ function proposeMerge(rules: MergeSource[]): RuleMergePlan {
     }
     // Each original ran only if the conditions still matched after the ones before it. When the
     // later rules add actions and something changes a field the conditions read, that may not hold.
-    if (!sameActionSequence(actions, ordered[0].actions) && actionsChangeConditions(actions, conditions)) {
+    const joinsRules = !sameActionSequence(actions, ordered[0].actions);
+    if (joinsRules && actionsChangeConditions(actions, conditions)) {
       warnings.push(
         "Some of these rules change a field their conditions check, so a later rule may not have matched after an earlier one ran. The merged rule always applies every action."
+      );
+    }
+    // Between rules Actual refreshes values that follow from the ones changed (the category's group,
+    // the payee's name). Inside one rule it doesn't, so a template or formula can read a stale value.
+    if (joinsRules && actions.some(readsTransaction)) {
+      warnings.push(
+        "These rules use templates or formulas, which can read values another rule's actions changed. In one rule they may see those values before Actual updates them, so the result can differ."
       );
     }
 

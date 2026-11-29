@@ -233,6 +233,58 @@ describe("planRuleMerge", () => {
     expect(plan.warnings).toHaveLength(1);
   });
 
+  it("keeps a repeated payee-name set when the payee changed in between", () => {
+    const setName: ConditionOrAction = { field: "payee_name", op: "set", value: "Apple" };
+    const setPayee: ConditionOrAction = { field: "payee", op: "set", value: "walmart", type: "id" };
+    const plan = planRuleMerge([
+      rule({ id: "a", conditions: [account("card")], actions: [setName, setPayee] }),
+      rule({ id: "b", conditions: [account("card")], actions: [setName] }),
+    ]);
+    expect(plan.actions).toEqual([setName, setPayee, setName]);
+  });
+
+  it("counts a template reading the merged rule's writes when checking other rules", () => {
+    const setAmount: ConditionOrAction = { field: "amount", op: "set", value: 1000 };
+    const other = rule({
+      id: "other",
+      conditions: [
+        { field: "payee", op: "oneOf", value: ["apple", "x"], type: "id" },
+        account("card"),
+        notes("seed"),
+      ],
+      actions: [{ field: "notes", op: "set", value: "", options: { template: "{{amount}}" } }],
+    });
+    const plan = planRuleMerge(
+      [
+        rule({ id: "a", conditions: [payee("apple")], actions: [setAmount] }),
+        rule({ id: "b", conditions: [payee("amazon")], actions: [setAmount] }),
+      ],
+      [other]
+    );
+    expect(plan.warnings).toHaveLength(1);
+  });
+
+  it("warns when the merged rule is checked on fewer transactions than an original", () => {
+    const plan = planRuleMerge([
+      rule({ conditions: [{ field: "imported_payee", op: "is", value: "Cloud", type: "string" }] }),
+      rule({ conditions: [payee("apple")] }),
+    ]);
+    expect(plan.conditionsOp).toBe("or");
+    expect(plan.warnings).toHaveLength(1);
+  });
+
+  it("warns when joined actions include a template that may read another rule's changes", () => {
+    const plan = planRuleMerge([
+      rule({ id: "a", conditions: [account("card")], actions: [setCategory("g2-category")] }),
+      rule({
+        id: "b",
+        conditions: [account("card")],
+        actions: [{ field: "notes", op: "set", value: "", options: { template: "{{category_group}}" } }],
+      }),
+    ]);
+    expect(plan.warnings).toHaveLength(1);
+  });
+
   it("ignores other rules that can't match the same transactions", () => {
     const other = rule({ id: "other", conditions: [payee("walmart")], actions: [setCategory("food")] });
     const plan = planRuleMerge(
