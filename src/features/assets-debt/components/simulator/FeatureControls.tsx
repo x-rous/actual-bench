@@ -1,14 +1,17 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { bpsToFraction, formatAmount, fractionToBps } from "../../lib/money";
-import { firstEligibleFundingRepaymentDate, isOffsetAssumptionKind, simKey, type SimComponent, type SimOffset, type SimulationState } from "../../lib/simulatorModel";
+import { addOffset, firstEligibleFundingRepaymentDate, isOffsetAssumptionKind, offsetNames, offsetOpeningBalance, setOffsetOpeningBalance, simKey, updateOffset, type SimComponent, type SimOffset, type SimulationState } from "../../lib/simulatorModel";
+import type { OffsetTracking } from "../../lib/useOffsetHistory";
 import { OFFSET_BASIS_OPTIONS, REPAYMENT_FREQUENCY_OPTIONS, REVOLVING_MODEL_OPTIONS } from "../../lib/vocabulary";
-import { DateField, FeatureSwitch, IntegerField, MoneyField, PercentField, SelectField } from "../fields";
+import { DateField, FeatureSwitch, IntegerField, MoneyField, PercentField, ReadOnlyField, SelectField } from "../fields";
+import { offsetRemovalPrompt, requestOffsetRemoval, type PendingOffsetRemoval } from "./offsetRemoval";
 import { ConfigurationSection } from "./ConfigurationSection";
 import { InterestOnlyControl } from "./InterestOnlyControl";
 
@@ -20,10 +23,19 @@ import { InterestOnlyControl } from "./InterestOnlyControl";
  * `propose`, which asks before switching to day-by-day (O1).
  */
 
-type Props = { sim: SimulationState; change: (next: SimulationState) => void; propose: (next: SimulationState) => void };
+/** What Link to Actual knows about the offsets: linked account names by placeholder id, and a way to go and link the rest. */
+export type OffsetAccounts = { names: Record<string, string>; onLink?: () => void };
+
+type Props = {
+  sim: SimulationState; change: (next: SimulationState) => void; propose: (next: SimulationState) => void;
+  /** Absent outside a loan workspace (no Link to Actual): offsets are then named by position and show no link status. */
+  accounts?: OffsetAccounts;
+  /** Actual balance history of the offsets tracked from Actual. */
+  history?: OffsetTracking;
+};
 
 
-export function FeatureControls({ sim, change, propose }: Props) {
+export function FeatureControls({ sim, change, propose, accounts, history }: Props) {
   const [stash, setStash] = useState<{ offsets: SimOffset[]; offsetEvents: SimulationState["assumptions"]; components: SimComponent[] }>({ offsets: [], offsetEvents: [], components: [] });
   const [feesOpen, setFeesOpen] = useState(false);
   const [offsetAdvancedOpen, setOffsetAdvancedOpen] = useState(false);
@@ -32,10 +44,17 @@ export function FeatureControls({ sim, change, propose }: Props) {
       ? "annuity-at-payment-frequency"
       : sim.profile.repaymentDerivation,
   );
-  const offset = sim.offsets[0];
+  const [openOffset, setOpenOffset] = useState<string | null>(null);
+  const [pendingRemoval, setPendingRemoval] = useState<PendingOffsetRemoval | null>(null);
+  const confirm = pendingRemoval ? offsetRemovalPrompt(sim, pendingRemoval, change) : null;
+  const names = offsetNames(sim, accounts?.names);
+  const nameOf = (o: SimOffset) => names.get(o.placeholderAccountId) ?? "Offset account";
+  const multiple = sim.offsets.length > 1;
+  // One offset is always open; with several, one at a time so the list stays a list.
+  const openKey = multiple ? openOffset : sim.offsets[0]?.key ?? null;
   const fundingOffset = sim.offsets.find((item) => item.fundScheduledRepayments) ?? null;
   const firstEligibleFundingDate = fundingOffset ? firstEligibleFundingRepaymentDate(sim, fundingOffset) : null;
-  const startingBalance = offset ? sim.assumptions.find((a) => a.kind === "offset-balance" && a.offsetAccountId === offset.placeholderAccountId && a.effectiveFrom <= offset.effectiveFrom) : undefined;
+  const money = (minor: number) => formatAmount(minor, sim.minorDigits);
 
   const toggleOffset = (on: boolean) => {
     if (!on) {
@@ -43,13 +62,17 @@ export function FeatureControls({ sim, change, propose }: Props) {
       change({ ...sim, offsets: [], assumptions: sim.assumptions.filter((a) => !isOffsetAssumptionKind(a.kind)) });
       return;
     }
-    const key = simKey("offset");
-    const offsets = stash.offsets.length ? stash.offsets : [{ key, placeholderAccountId: key, effectiveFrom: sim.startDate, effectiveTo: null, percentageBps: 10_000, basis: "total" as const, capMinor: null, fundScheduledRepayments: false, fundScheduledRepaymentsFrom: null, useActualBalance: false }];
-    const offsetEvents = stash.offsets.length ? stash.offsetEvents : [{ key: simKey("offset-balance"), kind: "offset-balance" as const, effectiveFrom: sim.startDate, recurrence: null, amountMinor: 0, feeTreatment: null, offsetAccountId: offsets[0].placeholderAccountId, note: null }];
-    propose({ ...sim, offsets, assumptions: [...sim.assumptions, ...offsetEvents] });
+    if (stash.offsets.length) propose({ ...sim, offsets: stash.offsets, assumptions: [...sim.assumptions, ...stash.offsetEvents] });
+    else propose(addOffset(sim).sim);
   };
+  const addAnother = () => {
+    const added = addOffset(sim);
+    propose(added.sim);
+    setOpenOffset(added.offset.key);
+    setOffsetAdvancedOpen(false);
+  };
+  const remove = (o: SimOffset) => setPendingRemoval(requestOffsetRemoval(sim, { key: o.key, name: nameOf(o) }, change));
 
-  const setOffset = (patch: Partial<SimOffset>) => change({ ...sim, offsets: sim.offsets.map((o, i) => (i === 0 ? { ...o, ...patch } : o)) });
   const setFundingSource = (key: string | null) => propose({
     ...sim,
     offsets: sim.offsets.map((item) => ({ ...item, fundScheduledRepayments: item.key === key })),
@@ -58,19 +81,24 @@ export function FeatureControls({ sim, change, propose }: Props) {
     ...sim,
     offsets: sim.offsets.map((item) => item.key === fundingOffset?.key ? { ...item, fundScheduledRepaymentsFrom: date || null } : item),
   });
-  /** The starting offset balance moves with the offset's start date. */
-  const setOffsetFrom = (date: string) => {
-    if (!offset || !date) return;
-    change({
-      ...sim,
-      offsets: sim.offsets.map((o, i) => (i === 0 ? { ...o, effectiveFrom: date } : o)),
-      assumptions: sim.assumptions.map((a) => (startingBalance && a.key === startingBalance.key ? { ...a, effectiveFrom: date } : a)),
-    });
+
+  /** Today's Actual balance of a tracked offset, on the balance it uses; null while unread. */
+  const actualBalance = (o: SimOffset): number | null => {
+    const point = history?.snapshots?.find((snapshot) => snapshot.accountId === o.placeholderAccountId)?.points.at(-1);
+    return point ? (o.basis === "cleared" ? point.clearedBalanceMinor : point.totalBalanceMinor) : null;
   };
-  const setStartingBalance = (minor: number | null) => {
-    if (!offset || !startingBalance) return;
-    change({ ...sim, assumptions: sim.assumptions.map((a) => (a.key === startingBalance.key ? { ...a, amountMinor: minor ?? 0 } : a)) });
-  };
+  const summary = (o: SimOffset): string => [
+    o.useActualBalance ? "From Actual" : money(offsetOpeningBalance(sim, o)?.amountMinor ?? 0),
+    `${(o.percentageBps / 100).toLocaleString("en-GB", { maximumFractionDigits: 2 })}%`,
+    o.basis === "cleared" ? "cleared" : null,
+    o.capMinor !== null ? `cap ${money(o.capMinor)}` : null,
+    o.effectiveFrom !== sim.startDate ? `from ${o.effectiveFrom}` : null,
+    o.effectiveTo ? `until ${o.effectiveTo}` : null,
+    o.fundScheduledRepayments ? "funds repayments" : null,
+  ].filter(Boolean).join(" · ");
+  const unlinked = (o: SimOffset) => !!accounts && !accounts.names[o.placeholderAccountId];
+  const simulatedTotal = sim.offsets.reduce((total, o) => total + (o.useActualBalance ? 0 : (offsetOpeningBalance(sim, o)?.amountMinor ?? 0)), 0);
+  const trackedCount = sim.offsets.filter((o) => o.useActualBalance).length;
 
   const toggleFees = (on: boolean) => {
     if (!on) {
@@ -155,57 +183,80 @@ export function FeatureControls({ sim, change, propose }: Props) {
       </ConfigurationSection>
 
       <ConfigurationSection
-        title="Offset account"
+        title="Offset accounts"
         enabled={sim.offsets.length > 0}
         onEnabledChange={toggleOffset}
-        collapsedSummary="Reduce eligible debt with an offset balance"
-        helpDescription="Controls the simulated offset balance used by the configured interest calculation."
-        help={[{ title: "Balance and eligibility", items: [
-          { term: "Starting balance", description: "Defaults to zero when the section is first enabled. It is the opening simulated offset balance; add later deposits and withdrawals under Events." },
+        collapsedSummary="Reduce eligible debt with offset balances"
+        helpDescription="Controls the offset balances used by the configured interest calculation."
+        help={[{ title: "Accounts", items: [
+          { term: "Several accounts", description: "Add one offset for each account that offsets this loan. Their eligible balances are added together. Accounts with the same terms can also be simulated as one combined balance." },
+          { term: "Linking", description: "Each offset is linked to its Actual account in Link to Actual, where several accounts can be added at once." },
+          { term: "Remove", description: "Removes the offset and its deposits, withdrawals and balance changes, as if it never existed. To keep the interest an account has already saved, set its offset end date instead." },
+        ] }, { title: "Balance and eligibility", items: [
+          { term: "Starting balance", description: "Defaults to zero. It is the opening simulated offset balance; add later deposits and withdrawals under Events. An offset tracked from Actual shows its Actual balance instead." },
           { term: "Offset share", description: "Defaults to 100%. It is the percentage of the offset balance eligible to reduce the configured debt basis." },
           { term: "Balance used", description: "Defaults to Total balance and selects which outstanding debt balance is eligible for the offset." },
           { term: "Cap", description: "Optionally limits the eligible offset amount without changing the account balance itself." },
           { term: "Offset start/end", description: "A new offset starts on the loan date with no end date. These fields control the effective interval without introducing new date synchronization or calculation rules." },
         ] }, { title: "Repayment funding", items: [
-          { term: "Draw repayments", description: "When enabled, available funds in the selected offset account simulate funding regular scheduled repayments and the final true-up." },
+          { term: "Draw repayments", description: "When enabled, available funds in the selected offset account simulate funding regular scheduled repayments and the final true-up. Only that account is drawn from." },
           { term: "Start drawing from", description: "Optional. Blank uses the existing default; when set, only eligible repayments on or after that date draw from offset." },
           { term: "Actual transactions", description: "Repayment funding is simulation-only. It does not create, move or match transactions in Actual." },
         ] }]}
       >
-        {offset ? (
+        {sim.offsets.length ? (
           <div className="flex flex-col gap-3">
-            <div className="grid grid-cols-2 gap-2">
-            <MoneyField label="Offset starting balance" valueMinor={startingBalance?.amountMinor ?? 0} minorDigits={sim.minorDigits} onChange={setStartingBalance} />
-            <DateField label="Offset start date" value={offset.effectiveFrom} onChange={setOffsetFrom} />
-            <PercentField label="Offset share" valueFraction={bpsToFraction(offset.percentageBps)} onChange={(fraction) => { const bps = fractionToBps(fraction); if (bps && bps >= 1 && bps <= 10_000) setOffset({ percentageBps: bps }); }} />
-            <SelectField label="Balance used" value={offset.basis} options={OFFSET_BASIS_OPTIONS} onChange={(basis) => setOffset({ basis: basis as SimOffset["basis"] })} />
-            </div>
-            <div className="border-t border-border pt-3">
-              <button type="button" aria-expanded={offsetAdvancedOpen} onClick={() => setOffsetAdvancedOpen((open) => !open)} className="flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                Advanced offset settings
-                <ChevronDown className={cn("size-4 transition-transform", offsetAdvancedOpen && "rotate-180")} aria-hidden="true" />
-              </button>
-              {offsetAdvancedOpen ? (
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <MoneyField label="Offset cap (optional)" valueMinor={offset.capMinor} minorDigits={sim.minorDigits} onChange={(capMinor) => setOffset({ capMinor: capMinor && capMinor > 0 ? capMinor : null })} />
-                  <DateField label="Offset end date (optional)" value={offset.effectiveTo ?? ""} onChange={(effectiveTo) => setOffset({ effectiveTo: effectiveTo || null })} />
-                </div>
-              ) : null}
-            </div>
+            {multiple ? (
+              <p className="text-xs text-muted-foreground">
+                {[`${sim.offsets.length} offset accounts`, trackedCount < sim.offsets.length ? `${money(simulatedTotal)} simulated starting balance` : null, trackedCount ? `${trackedCount} from Actual` : null].filter(Boolean).join(" · ")}
+              </p>
+            ) : null}
+            {multiple ? (
+              <ul aria-label="Offset accounts" className="flex flex-col divide-y divide-border rounded-md border border-border">
+                {sim.offsets.map((o) => {
+                  const open = o.key === openKey;
+                  const name = nameOf(o);
+                  return (
+                    <li key={o.key} className="flex flex-col">
+                      <div className="flex h-9 items-center gap-1 pl-2 pr-1">
+                        <button type="button" aria-expanded={open} onClick={() => { setOpenOffset(open ? null : o.key); setOffsetAdvancedOpen(false); }} className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} aria-hidden="true" />
+                          <span className="shrink-0 font-medium text-foreground">{name}</span>
+                          <span className="truncate text-muted-foreground">{summary(o)}</span>
+                        </button>
+                        {unlinked(o) ? <LinkTag onLink={accounts?.onLink} /> : null}
+                        <Button type="button" variant="ghost" size="icon-xs" aria-label={`Remove ${name}`} onClick={() => remove(o)}><Trash2 aria-hidden="true" /></Button>
+                      </div>
+                      {open ? (
+                        <div className="border-t border-border p-2">
+                          <OffsetFields sim={sim} offset={o} change={change} actualMinor={actualBalance(o)} history={history} advancedOpen={offsetAdvancedOpen} onAdvancedOpenChange={setOffsetAdvancedOpen} />
+                        </div>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <>
+                {unlinked(sim.offsets[0]) ? <p className="flex items-center gap-2 text-xs text-muted-foreground">Not linked to an Actual account yet. <LinkTag onLink={accounts?.onLink} /></p> : null}
+                <OffsetFields sim={sim} offset={sim.offsets[0]} change={change} actualMinor={actualBalance(sim.offsets[0])} history={history} advancedOpen={offsetAdvancedOpen} onAdvancedOpenChange={setOffsetAdvancedOpen} />
+              </>
+            )}
+            <Button type="button" variant="outline" size="sm" className="self-start" onClick={addAnother}><Plus aria-hidden="true" />Add offset account</Button>
             <div className="border-t border-border pt-3">
               {sim.offsets.length === 1 ? (
                 <FeatureSwitch
                   label="Draw scheduled repayments from offset"
-                  checked={offset.fundScheduledRepayments}
-                  onChange={(on) => setFundingSource(on ? offset.key : null)}
+                  checked={sim.offsets[0].fundScheduledRepayments}
+                  onChange={(on) => setFundingSource(on ? sim.offsets[0].key : null)}
                 />
               ) : (
                 <SelectField
                   label="Scheduled repayment funding account"
-                  value={sim.offsets.find((item) => item.fundScheduledRepayments)?.key ?? "none"}
+                  value={fundingOffset?.key ?? "none"}
                   options={[
                     { value: "none", label: "Other funds only" },
-                    ...sim.offsets.map((item, index) => ({ value: item.key, label: `Offset account ${index + 1}` })),
+                    ...sim.offsets.map((item) => ({ value: item.key, label: nameOf(item) })),
                   ]}
                   onChange={(value) => setFundingSource(value === "none" ? null : value)}
                 />
@@ -227,6 +278,7 @@ export function FeatureControls({ sim, change, propose }: Props) {
           </div>
         ) : null}
       </ConfigurationSection>
+      <ConfirmDialog open={confirm !== null} onOpenChange={(open) => !open && setPendingRemoval(null)} state={confirm} />
 
       <ConfigurationSection
         title="Fees and other costs"
@@ -258,6 +310,56 @@ export function FeatureControls({ sim, change, propose }: Props) {
 
       <FeesDialog open={feesOpen} onClose={() => setFeesOpen(false)} sim={sim} change={change} />
     </>
+  );
+}
+
+/** "Not linked": opens Link to Actual where the offset gets its account. */
+function LinkTag({ onLink }: { onLink?: () => void }) {
+  const className = "shrink-0 rounded border border-amber-300 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:border-amber-800 dark:text-amber-300";
+  return onLink
+    ? <button type="button" onClick={onLink} className={cn(className, "hover:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-amber-950/30")} title="Link it in Link to Actual">Not linked</button>
+    : <span className={className}>Not linked</span>;
+}
+
+/** One offset's own terms. A tracked offset shows its Actual balance in place of a starting balance it would ignore. */
+function OffsetFields({ sim, offset, change, actualMinor, history, advancedOpen, onAdvancedOpenChange }: {
+  sim: SimulationState; offset: SimOffset; change: (next: SimulationState) => void; /** Minor units; null while unread. */ actualMinor: number | null;
+  history?: OffsetTracking; advancedOpen: boolean; onAdvancedOpenChange: (open: boolean) => void;
+}) {
+  const opening = offsetOpeningBalance(sim, offset);
+  const set = (patch: Partial<SimOffset>) => change(updateOffset(sim, offset.key, patch));
+  /** The starting offset balance moves with the offset's start date. */
+  const setFrom = (date: string) => {
+    if (!date) return;
+    const next = updateOffset(sim, offset.key, { effectiveFrom: date });
+    change({ ...next, assumptions: next.assumptions.map((a) => (opening && a.key === opening.key ? { ...a, effectiveFrom: date } : a)) });
+  };
+  const setStartingBalance = (minor: number | null) => change(setOffsetOpeningBalance(sim, offset, minor ?? 0));
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid grid-cols-2 gap-2">
+        {offset.useActualBalance ? (
+          <ReadOnlyField label="Balance from Actual" value={actualMinor !== null ? formatAmount(actualMinor, sim.minorDigits) : history?.loading ? "Reading…" : "Not read yet"} hint={actualMinor !== null && history ? `On ${history.asOfDate}` : undefined} />
+        ) : (
+          <MoneyField label="Offset starting balance" valueMinor={opening?.amountMinor ?? 0} minorDigits={sim.minorDigits} onChange={setStartingBalance} />
+        )}
+        <DateField label="Offset start date" value={offset.effectiveFrom} onChange={setFrom} />
+        <PercentField label="Offset share" valueFraction={bpsToFraction(offset.percentageBps)} onChange={(fraction) => { const bps = fractionToBps(fraction); if (bps && bps >= 1 && bps <= 10_000) set({ percentageBps: bps }); }} />
+        <SelectField label="Balance used" value={offset.basis} options={OFFSET_BASIS_OPTIONS} onChange={(basis) => set({ basis: basis as SimOffset["basis"] })} />
+      </div>
+      <div className="border-t border-border pt-3">
+        <button type="button" aria-expanded={advancedOpen} onClick={() => onAdvancedOpenChange(!advancedOpen)} className="flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          Advanced offset settings
+          <ChevronDown className={cn("size-4 transition-transform", advancedOpen && "rotate-180")} aria-hidden="true" />
+        </button>
+        {advancedOpen ? (
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <MoneyField label="Offset cap (optional)" valueMinor={offset.capMinor} minorDigits={sim.minorDigits} onChange={(capMinor) => set({ capMinor: capMinor && capMinor > 0 ? capMinor : null })} />
+            <DateField label="Offset end date (optional)" value={offset.effectiveTo ?? ""} onChange={(effectiveTo) => set({ effectiveTo: effectiveTo || null })} />
+          </div>
+        ) : null}
+      </div>
+    </div>
   );
 }
 

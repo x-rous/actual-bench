@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Pencil } from "lucide-react";
+import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PILL_GROUP_CLASS, PillGroup, pillClass } from "@/components/ui/pill-group";
 import { Switch } from "@/components/ui/switch";
 import { getTransport } from "@/lib/actual";
@@ -16,7 +17,9 @@ import { selectActiveInstance, useConnectionStore } from "@/store/connection";
 import { useTransactionReference } from "@/components/transactions/useTransactionReference";
 import { cn } from "@/lib/utils";
 import { formatAmount } from "../../lib/money";
-import { reconcileTrackingComponents, simulationToModel, switchToDayByDay, type SaveIssue, type SimulationState, type TrackingComponent, type TrackingState } from "../../lib/simulatorModel";
+import { addOffset, offsetEvents, offsetOpeningBalance, reconcileTrackingComponents, simulationToModel, switchToDayByDay, updateOffset, type SaveIssue, type SimOffset, type SimulationState, type TrackingComponent, type TrackingState } from "../../lib/simulatorModel";
+import { offsetRemovalPrompt, requestOffsetRemoval, type PendingOffsetRemoval } from "../simulator/offsetRemoval";
+import { AddOffsetAccountsDialog } from "./AddOffsetAccountsDialog";
 import { DEBT_TYPE_OPTIONS } from "../../lib/vocabulary";
 import { AccountField, CategoryField, DateField, IntegerField, MoneyField, SelectField, TextField } from "../fields";
 
@@ -140,6 +143,36 @@ export function LinkToActual({ sim, setSimulation, tracking, setTracking, direct
   const [startMode, setStartMode] = useState<"number" | "date">("number");
   const noOffBudget = directory && !directory.accounts.some((a) => a.offBudget && !a.closed);
   const ref = useTransactionReference();
+  const [adding, setAdding] = useState(false);
+  const [pendingRemoval, setPendingRemoval] = useState<PendingOffsetRemoval | null>(null);
+  // Rebuilt from the simulation on screen, so a saved loan reloaded meanwhile is never overwritten by an older one.
+  const confirm = pendingRemoval && setSimulation ? offsetRemovalPrompt(sim, pendingRemoval, setSimulation) : null;
+  const map = tracking.offsetAccountMap;
+  const linkedTo = (o: SimOffset) => map[o.placeholderAccountId] || null;
+  const used = new Set(sim.offsets.flatMap((o) => (linkedTo(o) ? [linkedTo(o)!] : [])));
+  const daily = sim.profile.accrual !== "per-period";
+  const positionName = (i: number) => (sim.offsets.length > 1 ? `Offset account ${i + 1}` : "Offset account");
+  /**
+   * Link an offset. Linking one that has nothing simulated yet (zero balance, no events) on a day-by-day loan also
+   * turns on reading its balance from Actual: that is almost always why it is being linked, and nothing is lost.
+   */
+  const linkOffset = (o: SimOffset, accountId: string) => {
+    set({ offsetAccountMap: { ...map, [o.placeholderAccountId]: accountId } });
+    const untouched = !offsetEvents(sim, o).length && (offsetOpeningBalance(sim, o)?.amountMinor ?? 0) === 0;
+    if (accountId && !linkedTo(o) && daily && untouched && !o.useActualBalance && setSimulation) setSimulation(updateOffset(sim, o.key, { useActualBalance: true }));
+  };
+  const addAccounts = (accountIds: string[]) => {
+    if (!setSimulation) return;
+    let next = sim;
+    const nextMap = { ...map };
+    for (const accountId of accountIds) {
+      const added = addOffset(next, { useActualBalance: true });
+      next = added.sim;
+      nextMap[added.offset.placeholderAccountId] = accountId;
+    }
+    setSimulation(daily ? next : switchToDayByDay(next));
+    set({ offsetAccountMap: nextMap });
+  };
 
   if (!termLoan) {
     return <p className="m-4 rounded-md border px-3 py-2 text-sm text-muted-foreground">Only loans you owe with a repayment schedule can be tracked in Actual. This loan stays a calculation in Terms &amp; Schedule.</p>;
@@ -164,21 +197,34 @@ export function LinkToActual({ sim, setSimulation, tracking, setTracking, direct
               <Button type="button" size="sm" variant="outline" onClick={() => setSimulation(switchToDayByDay(sim))}>Calculate interest day by day</Button>
             </div>
           ) : null}
-          {sim.offsets.map((o, i) => {
-            const name = sim.offsets.length > 1 ? `Offset account ${i + 1}` : "Offset account";
-            return (
-              <div key={o.key} className="grid grid-cols-1 items-end gap-3 md:grid-cols-3">
-                <AccountField {...accountProps} placeholder="Choose the offset account" label={name} value={tracking.offsetAccountMap[o.placeholderAccountId] ?? ""} exclude={[tracking.liabilityAccountId]}
-                  onChange={(v) => set({ offsetAccountMap: { ...tracking.offsetAccountMap, [o.placeholderAccountId]: v } })} issue={issue(`offset:${o.key}`)} hint="The account whose balance you simulated as the offset. Required even for a draft." />
-                <label className="flex items-center justify-between gap-3 text-xs md:col-span-2">
-                  <span><span className="font-medium">Track offset balance from Actual</span><span className="block text-muted-foreground">Terms &amp; Schedule reads this account&apos;s balances from Actual. Nothing is written.</span></span>
-                  <Switch aria-label={`Track ${name.toLowerCase()} balance from Actual`} checked={o.useActualBalance} disabled={!setSimulation}
-                    onCheckedChange={(checked) => setSimulation?.({ ...sim, offsets: sim.offsets.map((item) => (item.key === o.key ? { ...item, useActualBalance: checked } : item)) })} />
-                </label>
-                {issue(`offsets.${i}.useActualBalance`) ? <p className="text-[11px] font-medium text-destructive md:col-span-3">{issue(`offsets.${i}.useActualBalance`)}</p> : null}
+          {sim.offsets.length || setSimulation ? (
+            <div role="group" aria-labelledby="offset-accounts-heading" className="flex flex-col gap-2 border-t border-border pt-3">
+              <div>
+                <h3 id="offset-accounts-heading" className="text-xs font-semibold">Offset accounts</h3>
+                <p className="text-xs text-muted-foreground">{sim.offsets.length ? "The Actual account behind each offset. Required even for a draft. Their terms are set in Terms & Schedule." : "None. Add the accounts whose balances reduce the interest on this loan."}</p>
               </div>
-            );
-          })}
+              {sim.offsets.map((o, i) => {
+                const name = positionName(i);
+                const accountId = linkedTo(o);
+                const accountName = directory?.accounts.find((a) => a.id === accountId)?.name;
+                const serverIssues = issues.filter((x) => x.field.startsWith(`offsets.${i}.`)).map((x) => x.message);
+                return (
+                  <div key={o.key} className="grid grid-cols-1 items-end gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]">
+                    <AccountField {...accountProps} placeholder="Choose the offset account" label={name} value={accountId ?? ""} exclude={[tracking.liabilityAccountId, ...[...used].filter((id) => id !== accountId)]}
+                      onChange={(v) => linkOffset(o, v)} issue={issue(`offset:${o.key}`)} />
+                    <label className="flex min-h-8 items-center justify-between gap-3 text-xs">
+                      <span><span className="font-medium">Track offset balance from Actual</span><span className="block text-muted-foreground">{!accountId ? "Choose the account first." : o.useActualBalance ? "Terms & Schedule reads this account's balances from Actual. Nothing is written." : "Off: the balance is simulated in Terms & Schedule."}</span></span>
+                      <Switch aria-label={`Track ${name.toLowerCase()} balance from Actual`} checked={o.useActualBalance} disabled={!setSimulation || (!accountId && !o.useActualBalance)}
+                        onCheckedChange={(checked) => setSimulation?.(updateOffset(sim, o.key, { useActualBalance: checked }))} />
+                    </label>
+                    {setSimulation ? <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${accountName ?? name.toLowerCase()}`} onClick={() => setPendingRemoval(requestOffsetRemoval(sim, { key: o.key, name: accountName ?? name }, setSimulation))}><Trash2 aria-hidden /></Button> : <span />}
+                    {serverIssues.length ? <p className="text-[11px] font-medium text-destructive md:col-span-3">{serverIssues.join("; ")}</p> : null}
+                  </div>
+                );
+              })}
+              {setSimulation ? <Button type="button" size="sm" variant="outline" className="self-start" onClick={() => setAdding(true)}><Plus aria-hidden />Add offset accounts</Button> : null}
+            </div>
+          ) : null}
         </Section>
 
         <Section n="2" done={!!loan} title="Repayments" lead="Transfers into the loan account count automatically. Add a payment rule only for repayments recorded as an expense in a bank account.">
@@ -298,6 +344,8 @@ export function LinkToActual({ sim, setSimulation, tracking, setTracking, direct
           <li>Each Apply is one write to Actual. Nothing is written until you Apply.</li>
         </ul>
       </aside>
+      <AddOffsetAccountsDialog open={adding} onOpenChange={setAdding} directory={directory} used={used} digits={digits} needsDaily={!daily} onAdd={addAccounts} />
+      <ConfirmDialog open={confirm !== null} onOpenChange={(open) => !open && setPendingRemoval(null)} state={confirm} />
     </div>
   );
 }

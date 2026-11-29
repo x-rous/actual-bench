@@ -46,12 +46,29 @@ A new loan can use the first two tabs straight away; the rest open once it is sa
 *The contract on the left, the calculation on the right: payoff date, total interest, the balance over time and the full schedule.*
 
 Enter the contract on the left: the kind of loan, amount, term, start date, interest rate and how
-often you repay, plus any interest-only period, balloon payment, offset account or fees. The right
+often you repay, plus any interest-only period, balloon payment, offset accounts or fees. The right
 side works out the rest: the repayment, total repaid and interest, the payoff date, a balance chart,
 the **Events** list and the full schedule.
 
 On a saved loan, edits wait for **Save changes**. Tick **Compare with saved** to see what an edit
 would change first.
+
+### Offset accounts
+
+A loan can have as many offset accounts as you use. Each one has its own share, cap and start and
+end dates, and their eligible balances are added together before interest is worked out. Terms &
+Schedule lists them one per line; open one to change its terms. With several, **Scheduled repayment
+funding account** chooses the one (if any) that pays the regular repayments; only that account is
+drawn from.
+
+You link each offset to its Actual account on **Link to Actual**, where **Add offset accounts** adds
+several at once. An offset tracked from Actual uses its real balance up to today, and your future
+deposits and withdrawals after that, so Terms & Schedule shows its Actual balance instead of a
+starting balance. Several accounts with the same terms can also be simulated as one combined
+balance.
+
+Removing an offset deletes it with its deposits and withdrawals, as if it had never existed. If you
+closed the account, set its **offset end date** instead to keep the interest it already saved.
 
 ### Events and what-ifs
 
@@ -159,8 +176,9 @@ interest a payment did not cover is carried to the next instalment.
 First create the loan's account in Actual: **off budget**, holding only this loan. Then, on **Link
 to Actual**:
 
-1. **Loan and its account:** the name, the kind of loan and the account (and an offset account, if
-   the loan has one).
+1. **Loan and its account:** the name, the kind of loan and the account, and the Actual account
+   behind each offset. **Add offset accounts** adds several at once, each with its balance read
+   from Actual; an account can be behind only one offset.
 2. **Repayments:** transfers into the loan account count on their own. If you record repayments as
    an expense from a bank account instead, add a **payment rule** that finds them.
 3. **Interest:** **Split each repayment** (the usual choice), or **Lender charges interest** if your

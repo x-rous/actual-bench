@@ -146,10 +146,11 @@ default when saving is available, and you can untick it. Saved connections are e
 Actual Bench password. Credentials enrolled for automations are encrypted separately with a vault key
 Bench generates on first start and keeps in `/data/secrets/vault.key`.
 
-Opening Bench from another machine by IP address (`http://192.168.1.50:3000`) and want Direct mode?
-Browsers only allow it over HTTPS. Add `ACTUAL_BENCH_HTTPS: "true"` under `environment:` and open
-`https://<your-server>:3000`: Bench serves HTTPS itself with a self-signed certificate, which your
-browser asks you to accept once.
+Opening Bench from another machine by IP address (`http://192.168.1.50:3000`) works out of the box,
+Direct mode included. Over plain HTTP your Actual server password crosses your network unencrypted,
+and encrypted budgets can't open, so HTTPS is recommended: add `ACTUAL_BENCH_HTTPS: "true"` under
+`environment:` and open `https://<your-server>:3000`. Bench then serves HTTPS itself with a
+self-signed certificate, which your browser asks you to accept once.
 
 Running behind a reverse proxy, want the edge build, or need to change a setting? See
 **[Installation](https://x-rous.github.io/actual-bench/getting-started/installation/)** and
@@ -157,11 +158,19 @@ Running behind a reverse proxy, want the edge build, or need to change a setting
 
 ### Desktop app
 
-No Docker? Install Actual Bench as an app on **Windows** or **macOS** from the
-[latest release](https://github.com/x-rous/actual-bench/releases/latest). It runs on your own
+No Docker? Install Actual Bench as an app on **Windows** or **macOS**. It runs on your own
 computer and works with the **Actual desktop app**: turn on Actual's built-in server (**Set up sync →
-Start**) and connect Bench to it in one click. See
-**[Desktop app](https://x-rous.github.io/actual-bench/administration/desktop-app/)**.
+Start**) and connect Bench to it in one click.
+
+| Computer | Download |
+|---|---|
+| Windows 10 or 11 (64-bit) | [Actual-Bench-win-x64.exe](https://github.com/x-rous/actual-bench/releases/latest/download/Actual-Bench-win-x64.exe) |
+| Mac with Apple silicon (M1 or later) | [Actual-Bench-mac-arm64.dmg](https://github.com/x-rous/actual-bench/releases/latest/download/Actual-Bench-mac-arm64.dmg) |
+| Mac with an Intel processor | [Actual-Bench-mac-x64.dmg](https://github.com/x-rous/actual-bench/releases/latest/download/Actual-Bench-mac-x64.dmg) |
+
+The installers aren't signed yet, so Windows and macOS warn the first time you open them. The
+**[Desktop app](https://x-rous.github.io/actual-bench/administration/desktop-app/)** guide shows how
+to get past the warning and connect to Actual.
 
 ### Hosted deployment
 

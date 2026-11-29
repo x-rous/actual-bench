@@ -5,8 +5,13 @@ sidebar:
   order: 2
 ---
 
-Use this page if you run Actual Bench yourself. Docker is the supported installation method. If another
-person runs it for you, go to [Connect to a budget](../connecting/).
+Use this page if you run Actual Bench yourself on a server. Docker is the supported installation
+method. If another person runs it for you, go to [Connect to a budget](../connecting/).
+
+:::tip[Just for your own computer?]
+The [desktop app](../../administration/desktop-app/) for Windows and macOS needs no Docker and no
+server. Download it, install it, and connect it to your Actual server or the Actual desktop app.
+:::
 
 :::note[You still need Actual Budget]
 Bench connects to an [Actual Budget](https://github.com/actualbudget/actual) server. It does not ship
@@ -22,8 +27,8 @@ mode.
 - Somewhere to put a **persistent volume** for the metadata database, or Bench forgets itself every
   restart.
 - **Browser access** to wherever you publish it.
-- For **Direct Actual Server mode**: your *browser* has to reach the Actual Server, which brings CORS
-  and cross-origin isolation requirements with it. See [Connect to a budget](../connecting/).
+- For **Direct Actual Server mode**: your *browser* has to reach the Actual Server, which may need CORS
+  allowed on it. See [Connect to a budget](../connecting/).
 - For **HTTP API Server mode**: the *container* has to reach `actual-http-api`.
 
 ## Choose a release channel
@@ -109,8 +114,8 @@ Open the app in your browser:
 The app opens on the connection screen. Continue with [Connect to a budget](../connecting/).
 
 :::tip[Use HTTPS when it isn't just localhost]
-The moment you open Bench from anywhere but its own machine, it needs HTTPS for Direct Actual Server
-mode: browsers only allow Direct mode on secure pages. No reverse proxy? Set
+Bench works over plain `http://` from another machine, but your Actual server password then crosses
+your network unencrypted, and encrypted budgets can't open in Direct mode. No reverse proxy? Set
 `ACTUAL_BENCH_HTTPS: "true"` and Bench serves HTTPS itself, with a self-signed certificate your
 browser asks you to accept once. See [Built-in HTTPS](../../administration/configuration/#built-in-https).
 :::

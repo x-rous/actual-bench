@@ -8,7 +8,9 @@ name: Desktop
 #   release, with the tag; the installers are attached to that release. (A
 #   `release: published` trigger would never fire: release-drafter publishes
 #   with GITHUB_TOKEN, and events caused by that token start no workflows.)
-# - Manual runs: a build of the current ref, as workflow artifacts.
+# - Manual runs: a build of the chosen branch, as workflow artifacts. Given a
+#   release tag, it builds that tag and attaches the installers to its
+#   release instead: the way to retry when a release's desktop step failed.
 #
 # Builds are unsigned (see desktop/electron-builder.config.cjs).
 
@@ -25,6 +27,12 @@ on:
         type: string
         required: true
   workflow_dispatch:
+    inputs:
+      release-tag:
+        description: "Release tag to build and attach the installers to (e.g. v1.4.1). Empty: just build the chosen branch."
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -45,6 +53,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          # Empty (pull requests, plain manual runs): the triggering ref.
+          ref: ${{ inputs.release-tag }}
           persist-credentials: false
 
       - name: Set up Node.js
@@ -86,6 +96,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          # Empty (pull requests, plain manual runs): the triggering ref.
+          ref: ${{ inputs.release-tag }}
           persist-credentials: false
 
       # The bundled Node is the one that runs the stage script, so it must be
@@ -133,7 +145,6 @@ jobs:
           path: |
             desktop/dist/*.exe
             desktop/dist/*.dmg
-            desktop/dist/*.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -165,6 +176,11 @@ jobs:
           pattern: actual-bench-desktop-*
           path: installers
           merge-multiple: true
+
+      # Lets people check a download, since the installers are unsigned.
+      - name: Write checksums
+        working-directory: installers
+        run: sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
 
       - name: Attach installers to the release
         run: gh release upload "$TAG" installers/* --clobber --repo "$REPO"

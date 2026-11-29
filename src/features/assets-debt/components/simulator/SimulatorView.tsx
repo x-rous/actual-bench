@@ -23,14 +23,14 @@ import type { DebtProjection } from "@/lib/financial-models/loan/projection";
 import { dailyEngineReason, derivedFirstPaymentDate, newSimulation, switchToDayByDay, withoutExtraTransactions, type SimAssumption, type SimRate, type SimulationState } from "../../lib/simulatorModel";
 import { useEventSavings } from "../../lib/useEventSavings";
 import { useLiveProjection } from "../../lib/useLiveProjection";
-import type { OffsetHistorySnapshot } from "@/lib/assets-debt/services/offsetHistoryService";
 import { labelOf, REPAYMENT_FREQUENCY_OPTIONS } from "../../lib/vocabulary";
 import { LoanChartPanel } from "../chart/LoanChartPanel";
 import { CalculationMethodDrawer } from "./CalculationMethodDrawer";
 import { DayByDayPrompt } from "./DayByDayPrompt";
 import { ExtraTransactionsDialog, type ExtraEditor } from "./ExtraTransactionsDialog";
 import { EventsSection } from "./ExtraTransactionsSection";
-import { FeatureControls } from "./FeatureControls";
+import { FeatureControls, type OffsetAccounts } from "./FeatureControls";
+import type { OffsetTracking } from "../../lib/useOffsetHistory";
 import { HeadlineMetrics, headlineSentence } from "./HeadlineMetrics";
 import { HowCalculatedDrawer } from "./HowCalculatedDrawer";
 import { PrimaryInputs } from "./PrimaryInputs";
@@ -85,13 +85,9 @@ export type SimulatorViewProps = {
   tracked?: (TrackedHistory & { onOpenLedger: () => void }) | null;
   /** Where the chart's Monthly/Yearly choice is remembered in this browser (a saved loan); absent: not remembered. */
   chartViewKey?: string;
-  offsetTracking?: {
-    asOfDate: string;
-    onAsOfDateChange: (date: string) => void;
-    snapshots: OffsetHistorySnapshot[] | undefined;
-    loading: boolean;
-    problems: string[];
-  };
+  offsetTracking?: OffsetTracking;
+  /** Linked Actual account names by offset placeholder id, and a way to open Link to Actual to link the rest. */
+  offsetAccounts?: OffsetAccounts;
 };
 
 function readChartView(key: string | undefined): "month" | "year" | null {
@@ -118,7 +114,7 @@ function composeTracked(projection: DebtProjection | null, contract: DebtProject
   };
 }
 
-export function SimulatorView({ sim, onChange, saved = null, editorDirty = false, title, loanName = "", badge, stepLabel, readOnly = false, revision, actions, offsetTracking, embedded = false, external, tracked = null, chartViewKey }: SimulatorViewProps) {
+export function SimulatorView({ sim, onChange, saved = null, editorDirty = false, title, loanName = "", badge, stepLabel, readOnly = false, revision, actions, offsetTracking, offsetAccounts, embedded = false, external, tracked = null, chartViewKey }: SimulatorViewProps) {
   const [comparingLocal, setComparing] = useState(false);
   const comparing = external ? external.comparing : comparingLocal;
   const [guide, setGuide] = useState<LoanGuideSection | null>(null);
@@ -140,7 +136,7 @@ export function SimulatorView({ sim, onChange, saved = null, editorDirty = false
   const noExtras = useMemo(() => withoutExtraTransactions(sim), [sim]);
   const hasExtras = noExtras !== sim;
   const needsActualOffsetHistory = sim.offsets.some((offset) => offset.useActualBalance);
-  const offsetProblems = offsetTracking?.problems ?? (needsActualOffsetHistory ? ["Save the Actual-linked offset mapping before calculating with its history."] : undefined);
+  const offsetProblems = offsetTracking?.problems ?? (needsActualOffsetHistory ? ["Link the tracked offset accounts in Link to Actual to read their balances."] : undefined);
   const trackedAt = useMemo(() => (tracked ? { startDate: tracked.startDate, anchor: tracked.anchor } : null), [tracked]);
   // A tracked loan always runs its projection without what-ifs too: the What-ifs impact and the From Actual impact need it.
   const live = useLiveProjection(sim, { compareWith: comparing && saved && (external || unsaved) ? saved : null, impactBaseline: hasExtras || tracked ? noExtras : null, offsetHistories: offsetTracking?.snapshots, suspend: offsetTracking?.loading, externalProblems: offsetProblems, tracked: trackedAt });
@@ -252,7 +248,7 @@ export function SimulatorView({ sim, onChange, saved = null, editorDirty = false
         {/* The inputs fill their column edge to edge (no rounding), with the same padding on every side. */}
         <aside aria-label="Loan inputs" className="flex w-full shrink-0 flex-col gap-3 bg-muted/40 p-4 lg:w-[396px]" data-testid="control-rail">
           <PrimaryInputs sim={sim} change={change} onCalculationMethod={() => setDialog("method")} onRateChanges={() => setRateEditor("list")} onDayCountGuide={() => setGuide("method")} />
-          <FeatureControls sim={sim} change={change} propose={propose} />
+          <FeatureControls sim={sim} change={change} propose={propose} accounts={offsetAccounts} history={offsetTracking} />
         </aside>
 
         <main aria-label="Results" className="flex min-w-0 flex-1 flex-col divide-y divide-border border-l border-border" data-testid="results-region">
@@ -292,7 +288,7 @@ export function SimulatorView({ sim, onChange, saved = null, editorDirty = false
           {chart && chart.points.length ? <div className="px-4 py-3"><LoanChartPanel data={chart} view={chartView} onViewChange={setChartView} digits={sim.minorDigits} /></div> : null}
           {events ? (
             <>
-              <EventsSection sim={sim} current={head} baseline={impactBaseline} savings={savings} onEdit={setExtraEditor} onRemove={removeExtra} onEditRate={setRateEditor} onRemoveRate={removeRate}
+              <EventsSection sim={sim} offsetAccountNames={offsetAccounts?.names} current={head} baseline={impactBaseline} savings={savings} onEdit={setExtraEditor} onRemove={removeExtra} onEditRate={setRateEditor} onRemoveRate={removeRate}
                 tracked={tracked ? {
                   startDate: tracked.startDate, installmentsBefore: tracked.installmentsBefore, today: tracked.today, ledgerEvents: tracked.ledgerEvents,
                   fromActual: [savings.fromActualAfter, contractHead], whatIfs: [head, impactBaseline],
@@ -322,7 +318,7 @@ export function SimulatorView({ sim, onChange, saved = null, editorDirty = false
         }}
       />
       {rateEditor !== null ? <RateChangesDialog onClose={() => setRateEditor(null)} sim={sim} propose={propose} initialEditor={rateEditor} /> : null}
-      <ExtraTransactionsDialog open={extraEditor !== null} onClose={() => setExtraEditor(null)} sim={sim} propose={propose} editor={extraEditor} />
+      <ExtraTransactionsDialog open={extraEditor !== null} onClose={() => setExtraEditor(null)} sim={sim} propose={propose} editor={extraEditor} offsetAccountNames={offsetAccounts?.names} />
       {guide ? <LoanGuide section={guide} onSection={setGuide} onClose={() => setGuide(null)} docsUrl={FEATURES.find((f) => f.id === "loans")?.docsUrl} /> : null}
       <CalculationMethodDrawer open={dialog === "method"} onClose={() => setDialog(null)} sim={sim} change={change} />
       <HowCalculatedDrawer open={dialog === "how"} onClose={() => setDialog(null)} sim={sim} projection={projection} revision={revision} unsaved={unsaved} tracked={tracked} />

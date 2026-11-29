@@ -32,7 +32,7 @@ The table lists every environment variable supported by the current application.
 | `ACTUAL_BENCH_WORKERS_MAX` | `2` | How many automation runs may be going at once. | No | Yes |
 | `ACTUAL_BENCH_WORKER_HEAP_MB` | `512` | Memory limit for each automation run, in MB. | No | Yes |
 | `ACTUAL_BENCH_AUTOMATION_EXECUTOR` | `worker` | Where automation runs execute: `worker` (their own thread) or `in-thread` (the server's own thread). | No | Yes |
-| `ACTUAL_BENCH_HTTPS` | `false` | `true` makes Bench serve HTTPS itself, with a self-signed certificate. For installs opened by IP address or LAN name without a reverse proxy. See [Built-in HTTPS](#built-in-https). | No | Yes |
+| `ACTUAL_BENCH_HTTPS` | `false` | `true` makes Bench serve HTTPS itself, with a self-signed certificate. Recommended for installs opened by IP address or LAN name without a reverse proxy. See [Built-in HTTPS](#built-in-https). | No | Yes |
 | `ACTUAL_BENCH_HTTPS_HOSTS` | *(unset)* | Extra names and IP addresses for the generated certificate, comma-separated (for example `192.168.1.50,bench.lan`). Only needed if you want to trust the certificate on your devices. | No | Yes |
 | `ACTUAL_BENCH_HTTPS_CERT`, `ACTUAL_BENCH_HTTPS_KEY` | *(unset)* | Paths to your own PEM certificate and key, used instead of the generated pair. Set both or neither. | Key: **Yes** | Yes |
 | `ACTUAL_BENCH_RUNTIME_DIR` | `actual-runtime`, next to the metadata database | Where automation runs keep the temporary copy of a budget they open themselves. | No | Yes |
@@ -163,10 +163,16 @@ you are chasing something.
 
 ## Built-in HTTPS
 
-Direct Actual Server mode only works when the browser opens Bench over **HTTPS**, or on
-`localhost`. Browsers allow the in-browser engine Direct mode uses on secure pages only, so
-`http://192.168.1.50:3000` fails whatever Bench does. If you already have a reverse proxy with HTTPS,
-keep using it. If you don't, turn on Bench's own:
+Bench works over plain HTTP, Direct Actual Server mode included, so `http://192.168.1.50:3000`
+works without any setup. Over plain HTTP, though:
+
+- your Actual server password crosses your network unencrypted;
+- **encrypted budgets can't open** in Direct mode: browsers only provide the decryption Actual uses
+  on secure pages (HTTPS, or `localhost`);
+- Actual's engine runs in its fallback storage mode, which keeps one tab per budget safe.
+
+Bench shows a notice when you use Direct mode over plain HTTP. If you already have a reverse proxy
+with HTTPS, keep using it. If you don't, turn on Bench's own:
 
 ```yaml
 environment:
