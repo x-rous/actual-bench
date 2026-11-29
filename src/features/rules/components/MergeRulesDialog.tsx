@@ -19,6 +19,7 @@ import { useEntityOptionsMap } from "../hooks/useEntityOptions";
 import {
   createEditorPart,
   createEditorParts,
+  serializeRuleDraft,
   stripEditorParts,
   validateRuleDraft,
   type EditorPart,
@@ -57,6 +58,8 @@ export function MergeRulesDialog({
   const [actions, setActions] = useState<EditorPart[]>([]);
   const [deleteOriginals, setDeleteOriginals] = useState(defaultDeleteOriginals);
   const [mergeWarnings, setMergeWarnings] = useState<string[]>([]);
+  // The proposed rule as it was planned, so edits made in the dialog can be told apart from it.
+  const [plannedDraft, setPlannedDraft] = useState<string | null>(null);
   const [saveAttempted, setSaveAttempted] = useState(false);
   const [touchedConditionIds, setTouchedConditionIds] = useState<Set<string>>(new Set());
   const [touchedActionIds, setTouchedActionIds] = useState<Set<string>>(new Set());
@@ -64,6 +67,14 @@ export function MergeRulesDialog({
   const validation = useMemo(
     () => validateRuleDraft({ stage, conditionsOp, conditions, actions }),
     [stage, conditionsOp, conditions, actions]
+  );
+  // The plan's warnings describe the rule it proposed. Once the draft is edited they no longer
+  // cover it, so say so rather than let the originals be deleted on an unchecked rule.
+  const draftEdited = useMemo(
+    () =>
+      plannedDraft !== null &&
+      serializeRuleDraft({ stage, conditionsOp, conditions, actions }) !== plannedDraft,
+    [plannedDraft, stage, conditionsOp, conditions, actions]
   );
   const hasBlockingErrors = useMemo(
     () =>
@@ -113,8 +124,18 @@ export function MergeRulesDialog({
 
     setStage(plan.stage);
     setConditionsOp(plan.conditionsOp);
-    setConditions(createEditorParts(plan.conditions));
-    setActions(createEditorParts(plan.actions));
+    const plannedConditions = createEditorParts(plan.conditions);
+    const plannedActions = createEditorParts(plan.actions);
+    setConditions(plannedConditions);
+    setActions(plannedActions);
+    setPlannedDraft(
+      serializeRuleDraft({
+        stage: plan.stage,
+        conditionsOp: plan.conditionsOp,
+        conditions: plannedConditions,
+        actions: plannedActions,
+      })
+    );
     setMergeWarnings(plan.warnings);
     // Never suggest deleting the originals when the merged rule would not do what they did.
     setDeleteOriginals(defaultDeleteOriginals && plan.warnings.length === 0);
@@ -254,17 +275,25 @@ export function MergeRulesDialog({
           onActionDelete={removeAction}
           onActionTouched={markActionTouched}
         >
-          {mergeWarnings.length > 0 && (
+          {(mergeWarnings.length > 0 || draftEdited) && (
             <div
               role="alert"
               className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-400"
             >
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <div className="space-y-1">
-                <p className="font-medium">This merged rule will not work exactly like the originals.</p>
+                {mergeWarnings.length > 0 && (
+                  <p className="font-medium">This merged rule will not work exactly like the originals.</p>
+                )}
                 {mergeWarnings.map((warning) => (
                   <p key={warning}>{warning}</p>
                 ))}
+                {draftEdited && (
+                  <p className={mergeWarnings.length === 0 ? "font-medium" : undefined}>
+                    You changed the proposed rule, so check it still does what the original rules did
+                    before deleting them.
+                  </p>
+                )}
               </div>
             </div>
           )}

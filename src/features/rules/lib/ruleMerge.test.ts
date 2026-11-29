@@ -55,6 +55,28 @@ describe("planRuleMerge", () => {
     ]);
   });
 
+  it("checks for overlap on the differing condition when factoring out shared ALL conditions", () => {
+    const append: ConditionOrAction = { field: "notes", op: "append-notes", value: " #tech" };
+    const disjoint = planRuleMerge([
+      rule({ conditions: [account("card"), payee("apple")], actions: [append] }),
+      rule({ conditions: [account("card"), payee("amazon")], actions: [append] }),
+    ]);
+    expect(disjoint.warnings).toEqual([]);
+
+    const overlapping = planRuleMerge([
+      rule({ conditions: [account("card"), payee("apple")], actions: [append] }),
+      rule({
+        conditions: [account("card"), { field: "payee", op: "oneOf", value: ["apple", "amazon"], type: "id" }],
+        actions: [append],
+      }),
+    ]);
+    expect(overlapping.conditions).toEqual([
+      account("card"),
+      { field: "payee", op: "oneOf", value: ["apple", "amazon"], type: "id" },
+    ]);
+    expect(overlapping.warnings).toHaveLength(1);
+  });
+
   it("keeps only the shared conditions when one rule is exactly them", () => {
     const plan = planRuleMerge([
       rule({ conditions: [account("card")] }),
