@@ -4,7 +4,7 @@
 import { useConnectionStore, type BrowserApiConnection } from "@/store/connection";
 import { BudgetNotOpenError, clearBrowserApiRuntimeCache, ensureBrowserApiBudgetOpen, getBrowserApiRuntime } from "./runtime";
 
-jest.mock("./environment", () => ({ assertDirectBrowserApiEnvironment: jest.fn() }));
+jest.mock("./environment", () => ({ assertDirectBrowserApiEnvironment: jest.fn(), assertCanOpenEncryptedBudget: jest.fn() }));
 
 type Deferred = { promise: Promise<void>; resolve: () => void; reject: (error: Error) => void };
 function deferred(): Deferred {
