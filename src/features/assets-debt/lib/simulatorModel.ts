@@ -548,7 +548,13 @@ export function detailToStates(detail: DebtDetail): { simulation: SimulationStat
   if (detail.blocked || !detail.config.ok) return null;
   const c = detail.config.config;
   const d = detail.debt;
-  const offsetPlaceholder = new Map(detail.offsets.map((o) => [o.actualAccountId, `offset:${o.id}`]));
+  // Saved assumptions name an account, not a link, and one account can have several links with separate dates. Each
+  // assumption belongs to the link in force on its date; outside every interval, to the account's last link, as before.
+  const offsetPlaceholder = (accountId: string, date: string): string => {
+    const links = detail.offsets.filter((o) => o.actualAccountId === accountId);
+    const owner = links.find((o) => o.effectiveFrom <= date && (o.effectiveTo === null || date < o.effectiveTo)) ?? links.at(-1);
+    return owner ? `offset:${owner.id}` : accountId;
+  };
   const simComponents: SimComponent[] = [];
   const trackingComponents: TrackingComponent[] = [];
   c.components.forEach((comp, i) => {
@@ -605,7 +611,7 @@ export function detailToStates(detail: DebtDetail): { simulation: SimulationStat
       recurrence: a.recurrence && !("unknown" in a.recurrence) ? (a.recurrence as SimAssumption["recurrence"]) : null,
       amountMinor: a.amountMinor ?? 0,
       feeTreatment: (a.feeTreatment as SimAssumption["feeTreatment"]) ?? null,
-      offsetAccountId: a.offsetAccountId ? (offsetPlaceholder.get(a.offsetAccountId) ?? a.offsetAccountId) : null,
+      offsetAccountId: a.offsetAccountId ? offsetPlaceholder(a.offsetAccountId, a.effectiveFrom) : null,
       note: a.note,
     })),
     revolving: c.revolving,

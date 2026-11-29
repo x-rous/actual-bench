@@ -510,6 +510,36 @@ describe("several offset accounts", () => {
     expect(again.ok && again.input.offsets.map((o) => o.id)).toEqual(getDebtDetail(db, saved.debt.id)!.offsets.map((o) => o.id));
   });
 
+  it("keeps each event with its own link when one account has links with separate dates, so removing one keeps the other's", () => {
+    const db = tempDebtDb();
+    const { s: base, first, second } = twoOffsets();
+    // The same account offsets until 1 June, then again from 1 July, with a deposit in each interval.
+    let s = updateOffset(updateOffset(base, first.key, { effectiveTo: "2024-06-01" }), second.key, { effectiveFrom: "2024-07-01", effectiveTo: null });
+    s = {
+      ...s,
+      assumptions: [
+        ...s.assumptions.filter((a) => a.key !== "deposit").map((a) => (a.offsetAccountId === second.placeholderAccountId && a.kind === "offset-balance" ? { ...a, effectiveFrom: "2024-07-01" } : a)),
+        { key: "feb", kind: "offset-deposit", effectiveFrom: "2024-02-01", recurrence: null, amountMinor: 10_000, feeTreatment: null, offsetAccountId: first.placeholderAccountId, note: null },
+        { key: "aug", kind: "offset-deposit", effectiveFrom: "2024-08-01", recurrence: null, amountMinor: 20_000, feeTreatment: null, offsetAccountId: second.placeholderAccountId, note: null },
+      ],
+    };
+    const tracking = { ...newTracking(s), name: "Home loan", liabilityAccountId: "acc-mortgage", offsetAccountMap: { [first.placeholderAccountId]: "acc-offset", [second.placeholderAccountId]: "acc-offset" } };
+    const built = statesToSaveInput(s, tracking, "budget-1", "bench-daily");
+    if (!built.ok) throw new Error(JSON.stringify(built.issues));
+    const check = validateDebtSave(db, built.input, directory());
+    expect(check.ok ? [] : check.issues).toEqual([]);
+    const saved = createDebtConfiguration(db, built.input, directory());
+    const loaded = detailToStates(getDebtDetail(db, saved.debt.id)!)!.simulation;
+    const [early, late] = [...loaded.offsets].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+    expect(offsetEvents(loaded, early).map((a) => a.amountMinor)).toEqual([10_000]);
+    expect(offsetEvents(loaded, late).map((a) => a.amountMinor)).toEqual([20_000]);
+    expect(offsetOpeningBalance(loaded, late)?.effectiveFrom).toBe("2024-07-01");
+    // Removing the later link keeps the February deposit and the earlier opening balance.
+    const removed = removeOffset(loaded, late.key);
+    expect(removed.assumptions.filter((a) => a.kind === "offset-deposit").map((a) => a.amountMinor)).toEqual([10_000]);
+    expect(offsetOpeningBalance(removed, early)?.amountMinor).toBe(10_000_000);
+  });
+
   it("refuses the same Actual account in two overlapping offsets on the server", () => {
     const db = tempDebtDb();
     const { s, first, second } = twoOffsets();
