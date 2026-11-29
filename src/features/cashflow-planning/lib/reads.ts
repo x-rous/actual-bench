@@ -199,7 +199,8 @@ export async function readBudget(connection: ConnectionInstance, queryClient: Qu
         // moves no cash, so it counts as nothing to spend.
         const budgeted = tracking ? category.budgeted : Math.max(0, category.budgeted);
         values[category.id] = budgeted;
-        if (budgeted !== 0) any = true;
+        // A month counts as budgeted when anything was allocated, even if it only took money back: that month then forecasts nothing.
+        if (category.budgeted !== 0) any = true;
       }
       // A month Actual created but nobody budgeted says nothing about the plan: later months repeat the last one that does.
       if (!any) continue;

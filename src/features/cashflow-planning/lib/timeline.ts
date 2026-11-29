@@ -28,7 +28,7 @@ export function milestones(doc: PlanDocument, computed: Computed): Milestone[] {
       for (let i = last; i >= 0; i--) if (result.values[i] !== 0) { end = i; break; }
       // Only a loan whose schedule is forecast can be paid off: a row with no forecast (a loan not tracked in Loans, or one whose
       // schedule could not be worked out) just stops after what was recorded, which says nothing about the loan.
-      if (!result.problem && computed.kinds[end] === "forecast" && end >= from && end < last) {
+      if (!result.problem && (computed.kinds[end] === "forecast" || computed.kinds[end] === "current") && end >= from && end < last) {
         out.push({ month: computed.months[end + 1], index: end + 1, rowId: row.id, label: `${row.name} paid off`, detail: `The last repayment, ${money(result.values[end])}, is in ${monthLabel(computed.months[end])}.` });
       }
     }

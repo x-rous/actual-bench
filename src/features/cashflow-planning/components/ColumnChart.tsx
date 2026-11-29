@@ -28,8 +28,10 @@ const INK = "fill-[#1d4ed8] dark:fill-blue-300";
 
 type Props = {
   doc: PlanDocument; computed: Computed; columns: Column[]; layout: ColumnLayout;
-  /** The columns drawn (the ones on screen and a few beside them). */
+  /** The columns drawn (on screen plus the overscan). */
   lo: number; hi: number;
+  /** The columns on screen, which set the scale. */
+  scaleLo: number; scaleHi: number;
   mode: ChartMode; onMode: (mode: ChartMode) => void;
   basis: SavingsBasis; onBasis: (basis: SavingsBasis) => void;
   hoverKey: string | null; activeKey: string | null;
@@ -71,7 +73,7 @@ function stack(flows: Bar["flows"]): { key: keyof typeof FLOW_COLOUR; from: numb
   });
 }
 
-export const ColumnChart = memo(function ColumnChart({ doc, computed, columns, layout, lo, hi, mode, onMode, basis, onBasis, hoverKey, activeKey, onHover, onPick }: Props) {
+export const ColumnChart = memo(function ColumnChart({ doc, computed, columns, layout, lo, hi, scaleLo, scaleHi, mode, onMode, basis, onBasis, hoverKey, activeKey, onHover, onPick }: Props) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const { show, hide } = useTip();
   const years = columns.length > 0 && columns.every((c) => c.kind === "year");
@@ -83,7 +85,7 @@ export const ColumnChart = memo(function ColumnChart({ doc, computed, columns, l
   const scale = useMemo(() => {
     let lowest = 0, highest = 0;
     // The months on screen set the scale: the rail above shows the whole plan, this chart is the close-up beside the figures.
-    for (const bar of bars.slice(lo, hi + 1)) {
+    for (const bar of bars.slice(scaleLo, scaleHi + 1)) {
       if (!barColumn(bar.column)) continue;
       if (mode === "balance") {
         lowest = Math.min(lowest, bar.cash);
@@ -98,7 +100,7 @@ export const ColumnChart = memo(function ColumnChart({ doc, computed, columns, l
     const pad = (highest - lowest || 1) * 0.06;
     return scaleY(lowest < 0 ? lowest - pad : 0, highest + pad, CHART_HEIGHT, TOP, BOTTOM, 3);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- barColumn follows `years`, which follows `columns`
-  }, [bars, lo, hi, mode, doc.minimumCash, years]);
+  }, [bars, scaleLo, scaleHi, mode, doc.minimumCash, years]);
   const { y, marks } = scale;
   const axis = compactAxis(marks);
   const base = y(0);

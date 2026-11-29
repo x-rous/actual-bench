@@ -309,7 +309,7 @@ function CellBlock({ doc, computed, snapshot, placed, row, column, onEdit, onSho
         </Headline>
       ) : kind === "current" ? (
         <Headline label="Expected by month end" value={money(result.values[i])}>
-          {actual ? <span>recorded so far {show ? <AmountLink onClick={show}><span className={INK}>{money(actual)}</span></AmountLink> : <span className={cn("tabular-nums", INK)}>{money(actual)}</span>}</span> : <span>nothing recorded yet</span>}
+          {actual || pieces.length > 0 ? <span>recorded so far {show ? <AmountLink onClick={show}><span className={INK}>{money(actual ?? 0)}</span></AmountLink> : <span className={cn("tabular-nums", INK)}>{money(actual ?? 0)}</span>}</span> : <span>nothing recorded yet</span>}
           <span aria-hidden>·</span><span>planned <span className="tabular-nums">{money(plan ?? 0)}</span></span>
           {from && <><span aria-hidden>·</span><span>from {from.toLowerCase()}</span></>}
         </Headline>
@@ -481,7 +481,7 @@ export function BasisBlock({ doc, snapshot, row, typical, problem, edit }: { doc
       ); })()}
       {row.basis.kind === "budget" && (() => { const basis = row.basis; const lag = basis.lag ?? 0; return (
         <div className="space-y-2">
-          <p className="text-muted-foreground">Coming months use this row&apos;s category budgets in Actual; after the last budgeted month, that month repeats. A transfer to an account another row follows (such as a loan) is forecast in that row instead.</p>
+          <p className="text-muted-foreground">Coming months use this row&apos;s category budgets in Actual; after the last budgeted month, that month repeats. A transfer to an account another row follows (such as a loan) is forecast in that row too.</p>
           <div className="space-y-1">
             <Label htmlFor="cf-lag" className="text-xs">Paid</Label>
             <Select id="cf-lag" size="sm" className="w-full" value={String(lag)} onValueChange={(v) => edit((r) => ({ ...r, basis: Number(v) === 1 || Number(v) === 2 ? { kind: "budget", lag: Number(v) as 1 | 2 } : { kind: "budget" } }))}

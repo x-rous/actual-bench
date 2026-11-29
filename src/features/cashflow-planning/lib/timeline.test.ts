@@ -34,6 +34,10 @@ describe("loan milestones", () => {
     values.problem = undefined;
     values.values = values.values.map((_, i) => (i < 6 ? 30_000 : 0));
     expect(milestones(doc, computed)).toEqual([expect.objectContaining({ month: "2026-07", label: "Car Loan paid off" })]);
+    // When the last repayment falls in the month in progress, the payoff next month is still marked.
+    computed.kinds = computed.kinds.map((_, i) => (i < 5 ? "actual" : i === 5 ? "current" : "forecast"));
+    computed.currentIndex = 5;
+    expect(milestones(doc, computed)).toEqual([expect.objectContaining({ month: "2026-07", label: "Car Loan paid off" })]);
   });
 });
 

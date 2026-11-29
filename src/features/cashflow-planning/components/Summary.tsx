@@ -168,6 +168,8 @@ export function TimelineRail({ doc, computed, viewport, onJump, milestones }: {
             onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, first }; hide(); }}
             onPointerMove={(e) => { if (drag.current) move(drag.current.first + Math.round((e.clientX - drag.current.x) / slot)); }}
             onPointerUp={(e) => { drag.current = null; e.currentTarget.releasePointerCapture(e.pointerId); }}
+            onPointerCancel={() => { drag.current = null; }}
+            onLostPointerCapture={() => { drag.current = null; }}
             onKeyDown={(e) => {
               const step = { ArrowLeft: -1, ArrowRight: 1, PageUp: -12, PageDown: 12 }[e.key];
               if (step !== undefined) { e.preventDefault(); move(first + step); }

@@ -170,6 +170,8 @@ export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selec
   }, []);
   // Before the grid is measured (and where nothing is measured, as in tests) every column is drawn.
   const { lo, hi } = port.width > 0 ? visibleColumns(layout, port.left - OVERSCAN_PX, port.left + port.width - LABEL_WIDTH + OVERSCAN_PX) : { lo: 0, hi: columns.length - 1 };
+  // The columns actually on screen, without the overscan: the monthly chart scales to these.
+  const onScreen = port.width > 0 ? visibleColumns(layout, port.left, port.left + port.width - LABEL_WIDTH) : { lo, hi };
   const padLeft = columns.length ? layout.starts[lo] ?? 0 : 0;
   const padRight = hi >= lo && columns.length ? layout.total - (layout.starts[hi] + layout.widths[hi]) : 0;
 
@@ -591,7 +593,7 @@ export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selec
     >
       {chart && (
         <ColumnChart
-          doc={doc} computed={computed} columns={columns} layout={layout} lo={lo} hi={hi} mode={chart.mode} onMode={chart.onMode} basis={chart.basis} onBasis={chart.onBasis}
+          doc={doc} computed={computed} columns={columns} layout={layout} lo={lo} hi={hi} scaleLo={onScreen.lo} scaleHi={onScreen.hi} mode={chart.mode} onMode={chart.onMode} basis={chart.basis} onBasis={chart.onBasis}
           hoverKey={hoverKey} activeKey={pickedColumn ?? selection?.col ?? null} onHover={setHoverKey} onPick={(key) => onPickColumn?.(key)}
         />
       )}
