@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, BookOpen, CalendarDays, Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleAlert, Loader2, MoreHorizontal, PanelRight, Plus, Redo2, RefreshCw, Settings2, SlidersHorizontal, Undo2 } from "lucide-react";
 import { toast } from "sonner";
+import { useQueryClient } from "@tanstack/react-query";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, type ConfirmState } from "@/components/ui/confirm-dialog";
@@ -16,6 +17,9 @@ import { downloadCsv } from "@/lib/csv";
 import { usePersistedFilters } from "@/hooks/usePersistedFilters";
 import { useLocalToday } from "@/features/assets-debt/lib/useLocalToday";
 import { TipProvider } from "@/features/financial-insights/components/charts/Tip";
+import { GateScreen } from "@/features/financial-insights/components/GateScreen";
+import { useFinancialInsightsGate } from "@/features/financial-insights/hooks/useFinancialInsights";
+import { selectActiveInstance, useConnectionStore } from "@/store/connection";
 import { money } from "@/features/financial-insights/format";
 import { placeActualsCached, unplannedTarget, type OptionalRead, type Placed } from "@/lib/cashflow-planning/actuals";
 import { NAME_MAX, PlanDocumentError, addGroup, addRow, duplicateDocument, exportPlanJson, importPlanJson, moveGroup, moveRow, moveRowBefore, placeRow, removeRow, renameGroup, setCells, updateRow } from "@/lib/cashflow-planning/document";
@@ -54,6 +58,10 @@ const DOCS_URL = FEATURES.find((f) => f.id === "cashflow-planning")?.docsUrl;
  * app database as they are edited; Actual is only ever read.
  */
 export function CashflowWorkspace() {
+  // The same check as Financial Insights: no plan opens until every account has a class that fits its placement.
+  const gate = useFinancialInsightsGate();
+  const queryClient = useQueryClient();
+  const connection = useConnectionStore(selectActiveInstance);
   const plans = usePlans();
   const today = useLocalToday();
   const order = useCashflowStore((s) => s.order);
@@ -70,7 +78,7 @@ export function CashflowWorkspace() {
   const needBudget = !!doc && doc.useActuals && doc.rows.some((r) => r.basis.kind === "budget");
   // Actual is read when the open plan uses it, and when there is no plan yet (a first plan is built from it).
   const movedIds = useMemo(() => Object.keys(doc?.moves ?? {}), [doc?.moves]);
-  const data = useCashflowData({ enabled: plans.ready && (!doc || doc.useActuals || newPlan), needBudget, movedIds });
+  const data = useCashflowData({ enabled: gate.state === "ready" && plans.ready && (!doc || doc.useActuals || newPlan), needBudget, movedIds });
   const snapshot = data.state === "ready" ? data.snapshot : null;
 
   const createPlan = async (document: PlanDocument): Promise<boolean> => {
@@ -83,6 +91,15 @@ export function CashflowWorkspace() {
 
   const title = "Cashflow Planning";
   if (!plans.budgetSyncId) return <PageLayout title={title}><Centered title="Open a budget to plan its cash" /></PageLayout>;
+  if (gate.state !== "ready") {
+    // Saved in Accounts or another tab since: read the accounts and their classes again.
+    const checkAgain = () => {
+      for (const queryKey of [["accounts", connection?.id], ["accountGroups", connection?.id], ["accountActivity"], ["accountClasses", connection?.budgetSyncId], ["accountFlags", connection?.budgetSyncId]]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
+    };
+    return <PageLayout title={title}><GateScreen gate={gate} onCheckAgain={checkAgain} feature={title} /></PageLayout>;
+  }
   if (plans.failed) return <PageLayout title={title}><Centered title="Your plans could not be loaded" detail="The app database did not answer." action={<Button size="sm" onClick={() => void plans.retry()}>Try again</Button>} /></PageLayout>;
   if (!plans.ready) return <PageLayout title={title}><Centered title="Loading your plans…" busy /></PageLayout>;
 

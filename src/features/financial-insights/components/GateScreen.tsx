@@ -13,11 +13,11 @@ const REASON: Record<SetupRow["status"], string> = {
 
 /**
  * What shows instead of every figure until each account is understood. No numbers, no partial view: setup happens
- * only in Accounts, so there is a single place to classify.
+ * only in Accounts, so there is a single place to classify. Cashflow Planning shows the same screen, under its own name.
  */
-export function GateScreen({ gate, onCheckAgain }: { gate: Exclude<Gate, { state: "ready" }>; onCheckAgain: () => void }) {
+export function GateScreen({ gate, onCheckAgain, feature = "Financial Insights" }: { gate: Exclude<Gate, { state: "ready" }>; onCheckAgain: () => void; feature?: string }) {
   if (gate.state === "none") {
-    return <Notice title="Connect to a budget" body="Financial Insights reads the budget you have open." />;
+    return <Notice title="Connect to a budget" body={`${feature} reads the budget you have open.`} />;
   }
   if (gate.state === "loading") {
     return <LoadingState title="Checking your accounts…" />;
@@ -29,7 +29,7 @@ export function GateScreen({ gate, onCheckAgain }: { gate: Exclude<Gate, { state
     <div className="mx-auto w-full max-w-3xl p-8">
       <h2 className="text-lg font-semibold">Let’s make sure every account is understood.</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Financial Insights needs two things from every account before it shows any figure: an account class, and a class that fits where the account sits (on or off budget). An off-budget account you do not want counted can be left out instead; it then needs neither.
+        {feature} needs two things from every account before it shows any figure: an account class, and a class that fits where the account sits (on or off budget). An off-budget account you do not want counted can be left out instead; it then needs neither.
         {" "}{gate.rows.length} {gate.rows.length === 1 ? "account needs" : "accounts need"} attention.
       </p>
       <ul className="mt-4 divide-y divide-border rounded-lg border border-border" aria-label="Accounts that need attention">
