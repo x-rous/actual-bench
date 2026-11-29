@@ -15,6 +15,7 @@ import { DraftPanel } from "./DraftPanel";
 import { BudgetDraftPanel } from "@/features/budget-management/components/BudgetDraftPanel";
 import { ConnectionOfflineBanner } from "./ConnectionOfflineBanner";
 import { BudgetCopyBanner } from "./BudgetCopyBanner";
+import { PlainHttpBanner } from "./PlainHttpBanner";
 import { NewVersionBanner } from "./NewVersionBanner";
 import { useConnectionStore, selectActiveInstance } from "@/store/connection";
 import { usePreloadEntities } from "@/hooks/useAllEntities";
@@ -187,6 +188,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <TopBar />
         <ConnectionOfflineBanner />
         <BudgetCopyBanner />
+        <PlainHttpBanner />
         <NewVersionBanner />
         <GlobalSearchModal />
         <QuickCreateDialog />

@@ -3,7 +3,7 @@
 import { useConnectionStore, type BrowserApiConnection } from "@/store/connection";
 import type { ActualApi, ActualApiRuntime } from "../runtime/types";
 import { exportRuntimeBudget } from "../runtime/archive";
-import { assertDirectBrowserApiEnvironment } from "./environment";
+import { assertCanOpenEncryptedBudget, assertDirectBrowserApiEnvironment } from "./environment";
 import { runtimeTiming } from "../runtime/diagnostics";
 import {
   SHUTDOWN_STEP_TIMEOUT_MS,
@@ -170,6 +170,7 @@ export async function getBrowserApiRuntime(
   const previous = lastStarted;
   const serverUrl = normalizeUrl(connection.baseUrl);
   const encryptionPassword = connection.encryptionPassword?.trim() || undefined;
+  if (encryptionPassword) assertCanOpenEncryptedBudget();
   const stillWanted = () => {
     if (activeRuntime?.key !== key) throw new SupersededOpenError("A newer budget is being opened.");
   };
