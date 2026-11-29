@@ -1,7 +1,9 @@
 # Assets & Debt: the loan simulator
 
 Developer notes for the loan pages (`src/features/assets-debt/`). A loan is simulated first and
-tracked in Actual second. Simulating never saves anything and never reads or writes Actual.
+tracked in Actual second. Simulating never saves anything and never writes to Actual. A fully
+simulated loan never reads Actual either; an offset tracked from Actual reads that account's balance
+history (read-only), even before the loan is saved.
 
 ## Two states
 
@@ -24,6 +26,29 @@ payment frequency, while interest accrues daily on Actual/365 Fixed and is charg
 repayment after that day's accrual. It recalculates the payment on a rate change and adjusts the
 last payment to clear the loan. It describes a calculation shape, not any lender. Reset restores
 this sample after confirmation when meaningful input would be lost.
+
+## Offset accounts
+
+A loan holds any number of `SimOffset`s, each with a stable key and placeholder account id and an
+opening `offset-balance` assumption. Every change goes through the helpers in `simulatorModel.ts`
+(`addOffset`, `updateOffset`, `removeOffset`, `offsetEvents`, `offsetNames`), by key, never by
+position. Terms & Schedule (`FeatureControls`) defines the offsets and their terms; Link to Actual
+maps each placeholder to an Actual account (`TrackingState.offsetAccountMap`), adds several at once
+(`AddOffsetAccountsDialog`) and keeps an account out of a second offset's picker. Removing an offset
+removes its assumptions and funding with it; its map entry is left in `TrackingState`, where it is
+inert because the save sends only the mappings of offsets that still exist (and switching the
+section back on restores it).
+
+Offsets are named by their linked account, otherwise "Offset account 2" by position. A saved loan
+reloads its links in stored order (start date, then account), so positions can change after a save;
+names cannot, because every saved offset is linked.
+
+`useOffsetHistory` reads the Actual history of every offset tracked from Actual using the mapping
+on screen, not the saved one, so linking an account shows its balances before saving. It is
+read-only. A tracked offset with no account, another budget being open, or any account that cannot
+be read blocks the projection with a named problem; it never calculates on the other accounts alone.
+The engine is unchanged: `eligibleOffset` adds each account's eligible balance, and only the one
+funding account (at most one at a time) pays scheduled repayments.
 
 ## Day-by-day interest
 
@@ -95,7 +120,7 @@ repayment totals in the amortization schedule.
 
 ## Where each setting lives
 
-- **Left configuration rail:** bordered fieldsets for Loan, Interest, Repayments, Offset account,
+- **Left configuration rail:** bordered fieldsets for Loan, Interest, Repayments, Offset accounts,
   and Fees and other costs. Each legend has an accessible explanation of its fields. Feature
   enablement uses switches; disabled dependent controls are hidden. Interest-only periods live
   with Interest, and blank optional contract/offset fields are labelled explicitly.

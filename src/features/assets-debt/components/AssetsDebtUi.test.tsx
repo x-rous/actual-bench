@@ -95,11 +95,12 @@ function wrap(ui: React.ReactElement) {
 }
 
 /** A stateful simulator, reporting every state it is given. */
-function Harness({ initial, saved = null, onState }: { initial: SimulationState; saved?: SimulationState | null; onState?: (s: SimulationState) => void }) {
+function Harness({ initial, saved = null, onState, offsetAccounts }: { initial: SimulationState; saved?: SimulationState | null; onState?: (s: SimulationState) => void; offsetAccounts?: { names: Record<string, string>; onLink?: () => void } }) {
   const [state, setState] = useState(initial);
   return (
     <SimulatorView
       sim={state}
+      offsetAccounts={offsetAccounts}
       saved={saved}
       onChange={(next) => {
         setState(next);
@@ -560,15 +561,15 @@ describe("the simulator workspace", () => {
     wrap(<Harness initial={shortLoan()} />);
     const permanent = ["Loan", "Interest Rate", "Repayments"].map((name) => screen.getByRole("group", { name }));
     for (const section of permanent) expect(section).toHaveClass("rounded-lg", "border");
-    const optional = ["Interest-only periods", "Balloon payment", "Offset account", "Fees and other costs"].map((name) => screen.getByRole("group", { name }));
+    const optional = ["Interest-only periods", "Balloon payment", "Offset accounts", "Fees and other costs"].map((name) => screen.getByRole("group", { name }));
     // Switched off, each option is a light card row (not a full group) that stays visible.
     for (const section of optional) expect({ tag: section.tagName, light: section.classList.contains("bg-background") }).toEqual({ tag: "DIV", light: true });
-    for (const name of ["Loan", "Interest Rate", "Repayments", "Interest-only periods", "Balloon payment", "Offset account", "Fees and other costs"]) {
+    for (const name of ["Loan", "Interest Rate", "Repayments", "Interest-only periods", "Balloon payment", "Offset accounts", "Fees and other costs"]) {
       expect(screen.getByRole("button", { name: `About ${name} help` })).toBeInTheDocument();
     }
     const ordered = [...permanent, ...optional];
     for (let index = 1; index < ordered.length; index++) expect(ordered[index - 1].compareDocumentPosition(ordered[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    for (const label of ["Interest-only periods", "Balloon payment", "Offset account", "Fees and other costs"]) {
+    for (const label of ["Interest-only periods", "Balloon payment", "Offset accounts", "Fees and other costs"]) {
       const control = screen.getByRole("switch", { name: new RegExp(label) });
       expect(control).toHaveAttribute("aria-checked", "false");
       expect(control).toHaveAttribute("tabindex", "0");
@@ -709,9 +710,9 @@ describe("O1: features that need day-by-day interest", () => {
     expect(project(next).ok).toBe(true);
     expect(await screen.findByLabelText("Offset starting balance")).toBeInTheDocument();
     expect(screen.queryByText("Enter the starting balance of your offset account.")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "About Offset account help" }));
-    expect(await screen.findByRole("dialog", { name: "Offset account help" })).toHaveTextContent(/opening simulated offset balance/);
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Offset account help" }), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "About Offset accounts help" }));
+    expect(await screen.findByRole("dialog", { name: "Offset accounts help" })).toHaveTextContent(/opening simulated offset balance/);
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Offset accounts help" }), { key: "Escape" });
     // The Calculation method summary follows the switch.
     expect(screen.getByText(/Daily interest · Level payment/)).toBeInTheDocument();
     expect(mocked.createDebt).not.toHaveBeenCalled();
@@ -799,6 +800,112 @@ describe("O1: features that need day-by-day interest", () => {
     await waitFor(() => expect(prompt()).toBeNull());
     expect(states).toHaveLength(accepted);
   });
+});
+
+describe("several offset accounts in Terms & Schedule", () => {
+  const dailyLoan = () => shortLoan({ profile: { ...shortLoan().profile, ...DAILY_MONTHLY_CHARGE } });
+  const openingOf = (s: SimulationState, i: number) => s.assumptions.find((a) => a.kind === "offset-balance" && a.offsetAccountId === s.offsets[i].placeholderAccountId)?.amountMinor;
+
+  it("adds offsets, edits each one on its own, lists them one per line and names the funding choices", async () => {
+    const states: SimulationState[] = [];
+    wrap(<Harness initial={dailyLoan()} onState={(s) => states.push(s)} />);
+    fireEvent.click(screen.getByRole("switch", { name: /Offset accounts/ }));
+    await waitFor(() => expect(states.at(-1)?.offsets).toHaveLength(1));
+    // One offset: its fields are shown directly, as before.
+    type("Offset starting balance", "100000");
+    fireEvent.blur(screen.getByLabelText("Offset starting balance"));
+    await waitFor(() => expect(openingOf(states.at(-1)!, 0)).toBe(10_000_000));
+
+    fireEvent.click(screen.getByRole("button", { name: "Add offset account" }));
+    await waitFor(() => expect(states.at(-1)?.offsets).toHaveLength(2));
+    const list = screen.getByRole("list", { name: "Offset accounts" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(list).getByText("100,000.00 · 100%")).toBeInTheDocument();
+    // The new one opens for editing; the first stays collapsed.
+    expect(screen.getAllByLabelText("Offset starting balance")).toHaveLength(1);
+    type("Offset starting balance", "50000");
+    fireEvent.blur(screen.getByLabelText("Offset starting balance"));
+    type("Offset share", "80");
+    fireEvent.blur(screen.getByLabelText("Offset share"));
+    await waitFor(() => expect(states.at(-1)?.offsets[1].percentageBps).toBe(8_000));
+    const last = states.at(-1)!;
+    expect([openingOf(last, 0), openingOf(last, 1)]).toEqual([10_000_000, 5_000_000]);
+    expect(last.offsets[0].percentageBps).toBe(10_000);
+    expect(screen.getByText(/2 offset accounts · 150,000\.00 simulated starting balance/)).toBeInTheDocument();
+    const funding = screen.getByLabelText("Scheduled repayment funding account");
+    expect(funding).toBeInTheDocument();
+    expect(screen.queryByText("Not linked")).toBeNull();
+  });
+
+  it("shows the linked Actual account names and a Not linked tag that opens Link to Actual", () => {
+    const first = offsetOf(1_000_000);
+    const second = offsetOf(500_000);
+    const initial = { ...dailyLoan(), offsets: [...first.offsets, ...second.offsets], assumptions: [...first.assumptions, ...second.assumptions] };
+    const onLink = jest.fn();
+    wrap(<Harness initial={initial} offsetAccounts={{ names: { [first.offsets[0].placeholderAccountId]: "Everyday savings" }, onLink }} />);
+    const list = screen.getByRole("list", { name: "Offset accounts" });
+    expect(within(list).getByText("Everyday savings")).toBeInTheDocument();
+    expect(within(list).getByText("Offset account 2")).toBeInTheDocument();
+    fireEvent.click(within(list).getByRole("button", { name: "Not linked" }));
+    expect(onLink).toHaveBeenCalled();
+  });
+
+  it("shows a tracked offset's Actual balance instead of a starting balance it would ignore", () => {
+    const tracked = offsetOf(0);
+    const initial = { ...dailyLoan(), offsets: tracked.offsets.map((o) => ({ ...o, useActualBalance: true })), assumptions: tracked.assumptions };
+    wrap(<Harness initial={initial} offsetAccounts={{ names: { [tracked.offsets[0].placeholderAccountId]: "Everyday savings" } }} />);
+    expect(screen.queryByLabelText("Offset starting balance")).toBeNull();
+    expect(screen.getByText("Balance from Actual")).toBeInTheDocument();
+    // No history is given here, so the projection is blocked rather than run on a simulated balance.
+    expect(screen.getByText(/Link the tracked offset accounts in Link to Actual/)).toBeInTheDocument();
+  });
+
+  it("removes one offset with its events after asking, and switching the section off and on restores them all", async () => {
+    const states: SimulationState[] = [];
+    const first = offsetOf(1_000_000);
+    const second = offsetOf(500_000);
+    const deposit = { key: "dep", kind: "offset-deposit" as const, effectiveFrom: "2024-03-01", recurrence: null, amountMinor: 10_000, feeTreatment: null, offsetAccountId: second.offsets[0].placeholderAccountId, note: null };
+    const initial = { ...dailyLoan(), offsets: [...first.offsets, ...second.offsets], assumptions: [...first.assumptions, ...second.assumptions, deposit] };
+    wrap(<Harness initial={initial} onState={(s) => states.push(s)} />);
+
+    fireEvent.click(screen.getByRole("switch", { name: /Offset accounts/ }));
+    await waitFor(() => expect(states.at(-1)?.offsets).toEqual([]));
+    fireEvent.click(screen.getByRole("switch", { name: /Offset accounts/ }));
+    await waitFor(() => expect(states.at(-1)?.offsets).toHaveLength(2));
+    expect(states.at(-1)!.assumptions).toEqual(expect.arrayContaining([deposit]));
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Offset account 2" }));
+    const confirm = await screen.findByRole("dialog", { name: "Remove Offset account 2?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Remove offset" }));
+    await waitFor(() => expect(states.at(-1)?.offsets.map((o) => o.key)).toEqual([first.offsets[0].key]));
+    expect(states.at(-1)!.assumptions.filter((a) => a.offsetAccountId === second.offsets[0].placeholderAccountId)).toEqual([]);
+    expect(openingOf(states.at(-1)!, 0)).toBe(1_000_000);
+  });
+
+  it("assigns a new offset event to the chosen account and names it in the events list", async () => {
+    const states: SimulationState[] = [];
+    const first = offsetOf(1_000_000);
+    const second = offsetOf(500_000);
+    const initial = { ...dailyLoan(), offsets: [...first.offsets, ...second.offsets], assumptions: [...first.assumptions, ...second.assumptions] };
+    Element.prototype.scrollIntoView = jest.fn();
+    wrap(<Harness initial={initial} onState={(s) => states.push(s)} offsetAccounts={{ names: { [second.offsets[0].placeholderAccountId]: "Bills account" } }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Extra payment" }, WAIT));
+    const dialog = await screen.findByRole("dialog", { name: "Extra payment" });
+    fireEvent.click(within(dialog).getByRole("combobox", { name: "Destination" }));
+    const toOffset = screen.getByRole("option", { name: "Offset account" });
+    fireEvent.pointerDown(toOffset, { pointerType: "mouse" });
+    fireEvent.pointerUp(toOffset, { pointerType: "mouse" });
+    fireEvent.mouseUp(toOffset, { button: 0 });
+    fireEvent.click(toOffset);
+    fireEvent.change(await within(dialog).findByLabelText("Deposit amount", undefined, WAIT), { target: { value: "250" } });
+    // The account picker names the linked offset by its Actual account.
+    fireEvent.click(within(dialog).getAllByRole("button").find((b) => b.getAttribute("aria-label") === "Offset account")!);
+    fireEvent.click(screen.getByRole("option", { name: "Bills account" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save event" }));
+    await waitFor(() => expect(states.at(-1)?.assumptions.some((a) => a.kind === "offset-deposit")).toBe(true));
+    expect(states.at(-1)!.assumptions.find((a) => a.kind === "offset-deposit")?.offsetAccountId).toBe(second.offsets[0].placeholderAccountId);
+    expect(await screen.findByText(/Bills account · Deposited into the offset account/, undefined, WAIT)).toBeInTheDocument();
+  }, 15_000);
 });
 
 describe("contract terms and lender-stated repayment", () => {

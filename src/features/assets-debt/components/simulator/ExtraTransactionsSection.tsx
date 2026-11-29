@@ -9,7 +9,7 @@ import { DropdownMenu, DropdownMenuItem, DropdownMenuTrigger } from "@/component
 import { cn } from "@/lib/utils";
 import { formatAmount, fractionToPercent } from "../../lib/money";
 import { deltas, type Headline } from "../../lib/results";
-import type { SimAssumption, SimAssumptionKind, SimRate, SimulationState } from "../../lib/simulatorModel";
+import { offsetNames, type SimAssumption, type SimAssumptionKind, type SimRate, type SimulationState } from "../../lib/simulatorModel";
 import { assumptionDetails, KIND_LABEL, listedExtraTransactions, type ExtraEditor } from "./ExtraTransactionsDialog";
 import { HelpDialogButton } from "./ConfigurationSection";
 import { formatChartDate } from "../chart/chartMeta";
@@ -123,8 +123,11 @@ function rateDetails(rate: SimRate): string {
   return [repayment, rate.paymentEffectiveFrom ? `Repayment changes ${rate.paymentEffectiveFrom}` : null, rate.source, rate.note].filter(Boolean).join(" · ");
 }
 
-export function EventsSection({ sim, current, baseline, savings, onEdit, onRemove, onEditRate, onRemoveRate, tracked }: { sim: SimulationState; current: Headline | null; baseline: Headline | null; /** What each event saves (date order). */ savings?: EventSavings; onEdit: (editor: ExtraEditor) => void; onRemove: (assumption: SimAssumption) => void; onEditRate: (editor: "new" | SimRate) => void; onRemoveRate: (rate: SimRate) => void; /** A loan tracked in Actual. */ tracked?: TrackedEvents }) {
+export function EventsSection({ sim, offsetAccountNames, current, baseline, savings, onEdit, onRemove, onEditRate, onRemoveRate, tracked }: { sim: SimulationState; /** Linked Actual account names by offset placeholder id. */ offsetAccountNames?: Record<string, string>; current: Headline | null; baseline: Headline | null; /** What each event saves (date order). */ savings?: EventSavings; onEdit: (editor: ExtraEditor) => void; onRemove: (assumption: SimAssumption) => void; onEditRate: (editor: "new" | SimRate) => void; onRemoveRate: (rate: SimRate) => void; /** A loan tracked in Actual. */ tracked?: TrackedEvents }) {
   /** Why an event kind can't be added to this loan, or null. */
+  const names = offsetNames(sim, offsetAccountNames);
+  /** Which offset an offset event affects, once the loan has more than one. */
+  const offsetLabel = (a: SimAssumption) => (sim.offsets.length > 1 && a.offsetAccountId ? names.get(a.offsetAccountId) ?? null : null);
   const kindUnavailable = (kind: SimAssumptionKind): string | null =>
     kind === "payment-change" && sim.profile.amortization === "progressive-principal"
       ? "A progressive loan's repayment comes from its principal growth. Add a contract recast date when your lender changes it."
@@ -230,7 +233,7 @@ export function EventsSection({ sim, current, baseline, savings, onEdit, onRemov
                       <td className="px-3 py-1.5 text-right font-medium tabular-nums">{formatAmount(row.assumption.amountMinor, sim.minorDigits)}</td>
                       <SavesCell savings={savings} eventKey={row.assumption.key} included={!passed && !off && source !== "Before tracking"} digits={sim.minorDigits} />
                       {sourceCell}
-                      <td className="px-3 py-1.5 text-muted-foreground">{passed ? "Passed, not in the projection: what happened is in the Loan Ledger" : off ? `Off: not in the projection · ${assumptionDetails(row.assumption)}` : assumptionDetails(row.assumption)}</td>
+                      <td className="px-3 py-1.5 text-muted-foreground">{passed ? "Passed, not in the projection: what happened is in the Loan Ledger" : off ? `Off: not in the projection · ${assumptionDetails(row.assumption, offsetLabel(row.assumption))}` : assumptionDetails(row.assumption, offsetLabel(row.assumption))}</td>
                       <td className="px-4 py-1.5">
                         <div className="flex justify-end gap-1">
                           {!passed ? <Button type="button" variant="ghost" size="xs" onClick={() => onEdit(row.assumption)} aria-label={`Edit ${KIND_LABEL[row.assumption.kind]} on ${row.date}`}>Edit</Button> : null}

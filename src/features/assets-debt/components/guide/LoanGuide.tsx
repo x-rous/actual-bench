@@ -115,7 +115,7 @@ export function LoanGuide({ section, onSection, onClose, docsUrl }: { section: L
           {section === "start" && <>
             <Para>A loan in Bench can be two things. Until it is saved it is a <b>loan calculator</b>: change the amount, rate or term and see the repayment, the interest and the payoff date at once. Once it is saved and linked to its account in Actual, it is <b>tracked</b>: Bench lines each installment up with the payment you made, and splits it into principal and interest when you say so.</Para>
             <div className="grid max-w-[64.5rem] gap-3 sm:grid-cols-2">
-              <Card tone="calc" icon={Calculator} title="A calculator, while it is not saved">Every figure updates as you type: repayment, total interest, payoff date, the chart and the full schedule. Try extra payments, rate changes or a shorter term. Nothing is stored and nothing reads or writes Actual. See {link("calculator", "Terms & Schedule")}.</Card>
+              <Card tone="calc" icon={Calculator} title="A calculator, while it is not saved">Every figure updates as you type: repayment, total interest, payoff date, the chart and the full schedule. Try extra payments, rate changes or a shorter term. Nothing is stored and nothing writes to Actual; an offset tracked from Actual still reads its balance history. See {link("calculator", "Terms & Schedule")}.</Card>
               <Card tone="loan" icon={Link2} title="Tracked, once it is saved and linked">The loan reads its off-budget account in Actual. Repayments shows each installment and whether it is recorded; one Apply turns a whole payment into a principal and interest split. See {link("link", "Link to Actual")}.</Card>
             </div>
             <Heading>Your first tracked loan</Heading>
@@ -143,7 +143,8 @@ export function LoanGuide({ section, onSection, onClose, docsUrl }: { section: L
               ["Loan", "Type, amount, years and months, and the start date (when the money was paid out)."],
               ["Interest rate", "The annual rate and the day count. Most loans use Actual/365 Fixed; see Calculation method."],
               ["Repayments", "How often, and optionally the contract's repayment, first repayment date and maturity date, when your contract states them."],
-              ["Optional features", "Interest-only periods, a balloon payment, an offset account, and fees or other costs."],
+              ["Optional features", "Interest-only periods, a balloon payment, offset accounts, and fees or other costs."],
+              ["Offset accounts", "One line for each account that offsets the loan, each with its own share, cap and dates; their eligible balances are added together. Link them, several at once, in Link to Actual; one tracked from Actual shows its Actual balance here. Remove deletes an offset with its events; an end date instead keeps the interest it already saved. With several, choose which one, if any, pays the scheduled repayments."],
             ]} />
             <Heading>The chart</Heading>
             <ChartSketch />
@@ -157,8 +158,8 @@ export function LoanGuide({ section, onSection, onClose, docsUrl }: { section: L
             <Para>Events are things that change the loan between its regular repayments. Add them with the buttons above the Events list. They affect the calculation; adding an event does not create a transaction in Actual.</Para>
             <Heading>Choose an event</Heading>
             <Example caption="Event types and what you can set" head={["Event", "How it works"]} rows={[
-              ["Extra payment", "Pay extra toward the loan or deposit into an enabled offset account. Set an amount and date; optionally repeat weekly, fortnightly, monthly, quarterly or annually through an end date."],
-              ["Redraw / Withdraw", "Borrow more from the loan or withdraw from an enabled offset account. Set an amount and date; optionally repeat through an end date."],
+              ["Extra payment", "Pay extra toward the loan or deposit into any of the offset accounts. Set an amount and date; optionally repeat weekly, fortnightly, monthly, quarterly or annually through an end date."],
+              ["Redraw / Withdraw", "Borrow more from the loan or withdraw from any of the offset accounts. Set an amount and date; optionally repeat through an end date."],
               ["Fee", "Add a cost paid in cash or added to the loan. Set an amount and date; optionally repeat through an end date."],
               ["Rate change", "Set a new rate and start date, with optional repayment and rate limits. Each change is entered separately."],
               ["Repayment change", "Set a new scheduled repayment amount from a chosen date. Each change is entered separately."],
@@ -200,7 +201,7 @@ export function LoanGuide({ section, onSection, onClose, docsUrl }: { section: L
           {section === "link" && <>
             <Para>Link to Actual connects the calculation to the loan&apos;s account in Actual. Create that account in Actual first: it must be <b>off budget</b>, and hold only this loan.</Para>
             <Steps items={[
-              ["Loan and its account", "The name, the kind of loan and the off-budget account. If the loan has an offset account, choose that account too."],
+              ["Loan and its account", "The name, the kind of loan and the off-budget account. Choose the account behind each offset; Add offset accounts adds several at once, each with its balance read from Actual."],
               ["Repayments", "Transfers into the loan account count by themselves. If you record repayments as an expense in a bank account instead, add a payment rule that finds them (up to 10 rules)."],
               ["Interest", "Split each repayment (the usual choice), or, when your lender's own interest rows arrive in the loan account, Lender charges interest. Choose the interest category, the loan payment category, and what to add to each line's Notes (#interest by default)."],
               ["Tracking start", "The first installment Bench tracks, by installment number or due date. Earlier ones count as paid as contracted."],

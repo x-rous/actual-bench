@@ -12,13 +12,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { selectActiveInstance, useConnectionStore } from "@/store/connection";
-import { getTransport } from "@/lib/actual";
-import { readOffsetHistories, type OffsetHistorySnapshot } from "@/lib/assets-debt/services/offsetHistoryService";
 import type { DebtDetail } from "@/lib/assets-debt/services/debtConfigService";
 import { archiveDebt, createDebt, DebtApiError, deleteDebtPermanently, getDebt, listDebts, recordDebtObservation, updateDebt } from "../lib/debtsApi";
-import { detailToStates, newSimulation, newTracking, statesToSaveInput, summarizeProfile, type SaveIssue, type SimulationState, type TrackingState } from "../lib/simulatorModel";
+import { detailToStates, linkedOffsetAccountNames, newSimulation, newTracking, statesToSaveInput, summarizeProfile, type SaveIssue, type SimulationState, type TrackingState } from "../lib/simulatorModel";
 import { LOANS_PATH, loanPath } from "../lib/routes";
 import { useAccountDirectory } from "../lib/useAccountDirectory";
+import { useOffsetHistory } from "../lib/useOffsetHistory";
 import { SAVE_BOUNDARY } from "./saveBoundary";
 import { ScheduleControls, SimulatorView } from "./simulator/SimulatorView";
 import { strategyAdvice } from "../lib/strategyAdvice";
@@ -129,6 +128,8 @@ function NewLoanEditor() {
 
   const dirty = !!sim && (sim.principalMinor !== null || sim.termMonths !== null);
   useLeaveGuard(dirty);
+  const offsetTracking = useOffsetHistory(sim, tracking, budget, directory.data);
+  const offsetAccountNames = useMemo(() => (sim && tracking ? linkedOffsetAccountNames(sim, tracking, directory.data?.accounts ?? []) : {}), [sim, tracking, directory.data]);
 
   const save = useMutation({
     mutationFn: async (status: "active" | "draft") => {
@@ -194,7 +195,8 @@ function NewLoanEditor() {
       <IssueList issues={issues} />
       {tab === "calculation" ? (
         <SimulatorView embedded sim={sim} onChange={setSim} title="Schedule" loanName={tracking.name} badge="Not saved yet" revision={null} actions={null}
-          external={{ comparing: false, dialog: scheduleDialog, onDialogChange: setScheduleDialog, resetOpen, onResetOpenChange: setResetOpen, exportTarget }} />
+          external={{ comparing: false, dialog: scheduleDialog, onDialogChange: setScheduleDialog, resetOpen, onResetOpenChange: setResetOpen, exportTarget }}
+          offsetTracking={offsetTracking} offsetAccounts={{ names: offsetAccountNames, onLink: complete ? toSetup : undefined }} />
       ) : (
         <>
           <p className="px-4 pt-3 text-xs text-muted-foreground">{SAVE_BOUNDARY} {summarizeProfile(sim.profile)}.</p>
@@ -225,29 +227,10 @@ function LoanEditor({ id }: { id: string }) {
   const [issues, setIssues] = useState<SaveIssue[]>([]);
   const [savePhase, setSavePhase] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
-  const [offsetAsOfDate, setOffsetAsOfDate] = useState(today());
   const [comparing, setComparing] = useState(false);
   const [scheduleDialog, setScheduleDialog] = useState<"method" | "how" | null>(null);
   const [exportTarget, setExportTarget] = useState<HTMLSpanElement | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
-  const trackedOffsetAccounts = useMemo(
-    () => debt.data?.offsets.filter((offset) => offset.useActualBalance === true).map((offset) => offset.actualAccountId) ?? [],
-    [debt.data]
-  );
-  const offsetHistory = useQuery({
-    queryKey: ["assets-debt", "offset-history", connection?.id, id, offsetAsOfDate, trackedOffsetAccounts.join("|")],
-    queryFn: () => {
-      if (!connection) throw new Error("No active connection");
-      return readOffsetHistories(getTransport(connection), { accountIds: trackedOffsetAccounts, asOfDate: offsetAsOfDate });
-    },
-    enabled: !!connection && connection.budgetSyncId === debt.data?.debt.budgetSyncId && trackedOffsetAccounts.length > 0,
-  });
-  const offsetSnapshots = useMemo((): OffsetHistorySnapshot[] | undefined => {
-    if (!offsetHistory.data?.ok || !debt.data) return undefined;
-    const placeholder = new Map(debt.data.offsets.map((offset) => [offset.actualAccountId, `offset:${offset.id}`]));
-    return offsetHistory.data.snapshots.map((snapshot) => ({ ...snapshot, accountId: placeholder.get(snapshot.accountId) ?? snapshot.accountId }));
-  }, [offsetHistory.data, debt.data]);
-
   const [editingBase, setEditingBase] = useState<typeof saved>(null);
   // The optional "what changed" note describes a save; on its own it is not a change.
   const dirty = !!editingBase && !!sim && !!tracking && (JSON.stringify(editingBase.simulation) !== JSON.stringify(sim) || JSON.stringify(editingBase.tracking) !== JSON.stringify({ ...tracking, changeSummary: editingBase.tracking.changeSummary }));
@@ -261,6 +244,8 @@ function LoanEditor({ id }: { id: string }) {
   }
   useLeaveGuard(dirty);
   const detail = debt.data;
+  const offsetTracking = useOffsetHistory(sim, tracking, detail?.debt.budgetSyncId ?? null, directory.data);
+  const offsetAccountNames = useMemo(() => (sim && tracking ? linkedOffsetAccountNames(sim, tracking, directory.data?.accounts ?? []) : {}), [sim, tracking, directory.data]);
   const readOnly = detail?.debt.status === "archived";
   const activatable = !!tracking?.name.trim();
   const loanTracking = useLoanTracking(detail);
@@ -445,17 +430,7 @@ function LoanEditor({ id }: { id: string }) {
       {tab === "assets" ? <LinkedAssetsTab detail={detail} digits={sim.minorDigits} today={loanTracking.today} owedMinor={result ? result.figures.owedInActualMinor : null} /> : null}
       {tab === "calculation" ? (
         <SimulatorView embedded sim={sim} onChange={setSim} saved={saved.simulation} editorDirty={dirty} chartViewKey={`assets-debt:chart-view:${id}`} title="Schedule" loanName={tracking.name || detail.debt.name} badge={state} readOnly={readOnly} revision={detail.debt.currentRevision} actions={null} tracked={scheduleTracked}
-          external={{ comparing: dirty && comparing, dialog: scheduleDialog, onDialogChange: setScheduleDialog, resetOpen, onResetOpenChange: setResetOpen, exportTarget }} offsetTracking={trackedOffsetAccounts.length ? {
-          asOfDate: offsetAsOfDate,
-          onAsOfDateChange: setOffsetAsOfDate,
-          snapshots: offsetSnapshots,
-          loading: offsetHistory.isLoading || offsetHistory.isFetching,
-          problems: offsetHistory.isError
-            ? [offsetHistory.error instanceof Error ? offsetHistory.error.message : "Actual offset history could not be read."]
-            : offsetHistory.data && !offsetHistory.data.ok
-              ? offsetHistory.data.failures.map((failure) => `${failure.accountId}: ${failure.message}`)
-              : [],
-        } : undefined} />
+          external={{ comparing: dirty && comparing, dialog: scheduleDialog, onDialogChange: setScheduleDialog, resetOpen, onResetOpenChange: setResetOpen, exportTarget }} offsetTracking={offsetTracking} offsetAccounts={{ names: offsetAccountNames, onLink: readOnly ? undefined : () => setTab("setup") }} />
       ) : null}
       {tab === "setup" ? (
         <LinkToActual sim={sim} setSimulation={readOnly ? undefined : setSim} tracking={tracking} setTracking={setTracking} directory={directory.data} issues={issues} rules={loanTracking.bundle?.rules ?? (detail.debt.status === "active" ? [] : null)} onEditRules={() => ws.setDialog("rules")} saved readOnly={readOnly} />

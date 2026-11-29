@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { SyncSourceTransaction } from "@/lib/actual/transport";
 import type { AccountDirectory } from "@/lib/assets-debt/actual/ledgerPort";
-import { newTracking, type SimulationState, type TrackingState } from "../../lib/simulatorModel";
+import { addOffset, newTracking, type SimulationState, type TrackingState } from "../../lib/simulatorModel";
 import { offsetOf, sim } from "../../lib/simulatorTestKit";
 import { LinkToActual, resolveTrackingStart, scanLoanAccount } from "./LinkToActual";
 
@@ -15,6 +15,7 @@ jest.mock("@/store/connection", () => ({
 jest.mock("@/lib/actual", () => ({
   getTransport: () => ({
     listTransactionsForSync: async () => mockRows.current,
+    getAccountBalances: async () => new Map([["chk", 1250.5], ["sav", 40000]]),
     getAccounts: async () => [], getCategoryGroups: async () => ({ groups: [], categories: [] }), getPayees: async () => [], getTags: async () => [],
   }),
 }));
@@ -24,6 +25,8 @@ const DIRECTORY: AccountDirectory = {
   accounts: [
     { id: "chk", name: "Everyday", offBudget: false, closed: false },
     { id: "loan", name: "Home loan", offBudget: true, closed: false },
+    { id: "sav", name: "Savings", offBudget: false, closed: false },
+    { id: "old", name: "Old savings", offBudget: false, closed: true },
   ],
   categories: [
     { id: "cat-loan", name: "Loan payments", groupName: "Bills", isIncome: false, hidden: false },
@@ -47,6 +50,25 @@ function Harness({ initial, simulation = loan() }: { initial: Partial<TrackingSt
   const update = (next: TrackingState) => { changed.current = next; setTracking(next); };
   return <LinkToActual sim={simulation} tracking={tracking} setTracking={update} directory={DIRECTORY} issues={[]} rules={[]} onEditRules={() => {}} saved />;
 }
+/** Link to Actual that can change the calculation too, as on a loan that is not archived. */
+const latest: { sim: SimulationState | null; tracking: TrackingState | null } = { sim: null, tracking: null };
+function EditableHarness({ simulation, initial = {} }: { simulation: SimulationState; initial?: Partial<TrackingState> }) {
+  const [state, setState] = useState(simulation);
+  const [tracking, setTracking] = useState<TrackingState>(() => editableTracking(simulation, initial));
+  const updateSim = (next: SimulationState) => { latest.sim = next; setState(next); };
+  const updateTracking = (next: TrackingState) => { latest.tracking = next; setTracking(next); };
+  return <LinkToActual sim={state} setSimulation={updateSim} tracking={tracking} setTracking={updateTracking} directory={DIRECTORY} issues={[]} rules={[]} onEditRules={() => {}} saved />;
+}
+const editableTracking = (simulation: SimulationState, initial: Partial<TrackingState>): TrackingState => ({ ...newTracking(simulation), name: "Home loan", liabilityAccountId: "loan", ...initial });
+function renderEditable(simulation: SimulationState, initial: Partial<TrackingState> = {}) {
+  latest.sim = simulation;
+  latest.tracking = editableTracking(simulation, initial);
+  return wrap(<EditableHarness simulation={simulation} initial={initial} />);
+}
+const pick = (picker: string, account: string) => {
+  fireEvent.click(screen.getByRole("button", { name: picker }));
+  fireEvent.click(screen.getByRole("option", { name: account }));
+};
 function wrap(ui: React.ReactElement) {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
 }
@@ -148,6 +170,87 @@ describe("Link to Actual", () => {
   it("only a term loan you owe can be tracked; any other loan stays a calculation", () => {
     wrap(<Harness initial={{ direction: "owed-to-me" } as Partial<TrackingState>} />);
     expect(screen.getByText(/Only loans you owe with a repayment schedule can be tracked in Actual/)).toBeInTheDocument();
+  });
+});
+
+describe("Link to Actual: several offset accounts", () => {
+  beforeAll(() => { Element.prototype.scrollIntoView = jest.fn(); });
+
+  it("adds several on-budget accounts at once, each linked and tracked, and will not offer one twice", async () => {
+    renderEditable(loan());
+    expect(screen.getByText(/None\. Add the accounts whose balances reduce the interest/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add offset accounts" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add offset accounts" });
+    // Open on-budget accounts only: not the off-budget loan, not the closed account.
+    expect(within(dialog).getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual(["Everyday", "Savings"]);
+    expect(await within(dialog).findByText("1,250.50")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Everyday" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Savings" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add 2 accounts" }));
+    await waitFor(() => expect(latest.sim?.offsets).toHaveLength(2));
+    const offsets = latest.sim!.offsets;
+    expect(offsets.every((o) => o.useActualBalance && o.percentageBps === 10_000 && o.effectiveFrom === latest.sim!.startDate)).toBe(true);
+    expect(offsets.map((o) => latest.tracking!.offsetAccountMap[o.placeholderAccountId])).toEqual(["chk", "sav"]);
+    // Each new offset carries its own opening balance.
+    expect(offsets.map((o) => latest.sim!.assumptions.filter((a) => a.kind === "offset-balance" && a.offsetAccountId === o.placeholderAccountId).length)).toEqual([1, 1]);
+    expect(screen.getByRole("switch", { name: "Track offset account 1 balance from Actual" })).toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add offset accounts" }));
+    const again = await screen.findByRole("dialog", { name: "Add offset accounts" });
+    expect(within(again).getByRole("checkbox", { name: "Everyday" })).toBeDisabled();
+    expect(within(again).getAllByText("Already an offset")).toHaveLength(2);
+  });
+
+  it("keeps an account linked to one offset out of the others' pickers", () => {
+    const first = addOffset(loan());
+    const second = addOffset(first.sim);
+    renderEditable(second.sim, { offsetAccountMap: { [first.offset.placeholderAccountId]: "chk" } });
+    fireEvent.click(screen.getByRole("button", { name: "Offset account 2" }));
+    expect(screen.queryByRole("option", { name: "Everyday" })).toBeNull();
+    expect(screen.getByRole("option", { name: "Savings" })).toBeInTheDocument();
+  });
+
+  it("turns tracking on when linking an offset with nothing simulated, and leaves a simulated balance alone", () => {
+    const blank = addOffset(loan());
+    const { unmount } = renderEditable(blank.sim);
+    expect(screen.getByRole("switch", { name: "Track offset account balance from Actual" })).toHaveAttribute("aria-disabled", "true");
+    pick("Offset account", "Everyday");
+    expect(latest.sim!.offsets[0].useActualBalance).toBe(true);
+    expect(screen.getByText(/reads this account's balances from Actual\. Nothing is written/)).toBeInTheDocument();
+    unmount();
+
+    renderEditable(loan(offsetOf(500_000)));
+    pick("Offset account", "Everyday");
+    expect(latest.tracking!.offsetAccountMap[latest.sim!.offsets[0].placeholderAccountId]).toBe("chk");
+    expect(latest.sim!.offsets[0].useActualBalance).toBe(false);
+  });
+
+  it("asks before removing an offset that has events, then removes only it and its events", async () => {
+    const first = addOffset(loan());
+    const second = addOffset(first.sim);
+    const withDeposit = { ...second.sim, assumptions: [...second.sim.assumptions, { key: "dep", kind: "offset-deposit" as const, effectiveFrom: "2024-03-01", recurrence: null, amountMinor: 10_000, feeTreatment: null, offsetAccountId: second.offset.placeholderAccountId, note: null }] };
+    renderEditable(withDeposit, { offsetAccountMap: { [second.offset.placeholderAccountId]: "sav" } });
+    fireEvent.click(screen.getByRole("button", { name: "Remove Savings" }));
+    const confirm = await screen.findByRole("dialog", { name: "Remove Savings?" });
+    expect(confirm).toHaveTextContent(/has 1 event .* set an offset end date/);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Remove offset" }));
+    await waitFor(() => expect(latest.sim!.offsets.map((o) => o.key)).toEqual([first.offset.key]));
+    expect(latest.sim!.assumptions.some((a) => a.offsetAccountId === second.offset.placeholderAccountId)).toBe(false);
+    // One with nothing but its opening balance goes without asking.
+    fireEvent.click(screen.getByRole("button", { name: "Remove offset account" }));
+    expect(latest.sim!.offsets).toEqual([]);
+  });
+
+  it("on a loan that works out interest per period, says adding offsets switches it to day by day", async () => {
+    const periodic = loan({ profile: { ...loan().profile, accrual: "per-period", capitalization: "at-charge" } });
+    renderEditable(periodic);
+    fireEvent.click(screen.getByRole("button", { name: "Add offset accounts" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add offset accounts" });
+    expect(dialog).toHaveTextContent(/switches this loan to calculating interest day by day/);
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Savings" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add 1 account" }));
+    await waitFor(() => expect(latest.sim!.offsets).toHaveLength(1));
+    expect(latest.sim!.profile.accrual).not.toBe("per-period");
   });
 });
 

@@ -53,6 +53,16 @@ the next period. Per-period installments are allocated in due-date order, so one
 gets its own period's interest. "Next payment" is the first installment after today that no
 payment covers.
 
+## Offset accounts
+
+Each offset of a tracked loan is linked to its own Actual account; any of them can also be tracked
+from Actual, in any mix with simulated offsets. A tracked offset's Actual history is authoritative
+through the cutoff date, and its future simulated deposits and withdrawals apply after it. The
+loans list and the tracked projection read the saved links (`trackedLoan.ts`, `DebtList.tsx`);
+Terms & Schedule reads the links being edited (`useOffsetHistory`). Reading offset balances never
+writes to Actual, and an account whose history cannot be read blocks the projection instead of
+being left out.
+
 ## Payment rules
 
 A payment rule finds repayments recorded as an expense in a bank account instead of a transfer. Rules use the shared

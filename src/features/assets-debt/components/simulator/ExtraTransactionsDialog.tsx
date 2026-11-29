@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatAmount } from "../../lib/money";
-import { extraTransactions, simKey, type SimAssumption, type SimAssumptionKind, type SimulationState } from "../../lib/simulatorModel";
+import { extraTransactions, offsetNames, simKey, type SimAssumption, type SimAssumptionKind, type SimulationState } from "../../lib/simulatorModel";
 import { AccountField, DateField, FeatureSwitch, MoneyField, SelectField, TextField } from "../fields";
 
 export const KIND_LABEL: Record<SimAssumptionKind, string> = {
@@ -37,8 +37,10 @@ export function describeAssumption(assumption: SimAssumption, digits: number): s
   return `${KIND_LABEL[assumption.kind]} ${amount} on ${assumption.effectiveFrom}${assumption.recurrence ? `, then ${assumption.recurrence.frequency} until ${assumption.recurrence.until}` : ""}${assumption.kind === "fee" ? ` (${assumption.feeTreatment === "capitalized" ? "added to the loan" : "paid in cash"})` : ""}`;
 }
 
-export function assumptionDetails(assumption: SimAssumption): string {
+/** `offsetName`: the offset account an offset event affects, named when the loan has several. */
+export function assumptionDetails(assumption: SimAssumption, offsetName?: string | null): string {
   const details = [
+    offsetName ?? null,
     assumption.kind === "offset-balance" ? "Replaces the offset balance from this date" : null,
     assumption.kind === "offset-deposit" ? "Deposited into the offset account" : null,
     assumption.kind === "offset-withdrawal" ? "Withdrawn from the offset account" : null,
@@ -54,7 +56,7 @@ export type ExtraEditor = SimAssumptionKind | SimAssumption;
 /** The key of an event not saved yet. */
 const NEW_EVENT = "new-event";
 
-export function ExtraTransactionsDialog({ open, onClose, sim, propose, editor }: { open: boolean; onClose: () => void; sim: SimulationState; propose: (next: SimulationState) => void; editor: ExtraEditor | null }) {
+export function ExtraTransactionsDialog({ open, onClose, sim, propose, editor, offsetAccountNames }: { open: boolean; onClose: () => void; sim: SimulationState; propose: (next: SimulationState) => void; editor: ExtraEditor | null; /** Linked Actual account names by offset placeholder id. */ offsetAccountNames?: Record<string, string> }) {
   const offset = sim.offsets[0] ?? null;
   const draft = useMemo(() => {
     if (!open || !editor) return null;
@@ -77,13 +79,13 @@ export function ExtraTransactionsDialog({ open, onClose, sim, propose, editor }:
           <DialogTitle>{draft ? KIND_LABEL[draft.kind] : "Event"}</DialogTitle>
           <DialogDescription>{draft?.kind === "offset-balance" ? "Replace the absolute offset account balance from this date. This is not a deposit or withdrawal." : draft && (draft.kind === "extra-repayment" || draft.kind === "offset-deposit" || draft.kind === "draw" || draft.kind === "offset-withdrawal") ? "Choose whether this event applies to the loan or an active offset account." : "This event affects only this simulation until the loan is saved."}</DialogDescription>
         </DialogHeader>
-        {draft ? <AssumptionEditor key={draft.key} item={draft} sim={sim} onCancel={onClose} onSave={save} /> : null}
+        {draft ? <AssumptionEditor key={draft.key} item={draft} sim={sim} offsetAccountNames={offsetAccountNames} onCancel={onClose} onSave={save} /> : null}
       </DialogContent>
     </Dialog>
   );
 }
 
-function AssumptionEditor({ item, sim, onCancel, onSave }: { item: SimAssumption; sim: SimulationState; onCancel: () => void; onSave: (assumption: SimAssumption) => void }) {
+function AssumptionEditor({ item, sim, offsetAccountNames, onCancel, onSave }: { item: SimAssumption; sim: SimulationState; offsetAccountNames?: Record<string, string>; onCancel: () => void; onSave: (assumption: SimAssumption) => void }) {
   const [draft, setDraft] = useState(item);
   const set = (patch: Partial<SimAssumption>) => setDraft((current) => ({ ...current, ...patch }));
   const canRepeat = REPEATS.includes(draft.kind);
@@ -100,7 +102,8 @@ function AssumptionEditor({ item, sim, onCancel, onSave }: { item: SimAssumption
   const destination = draft.kind === "offset-deposit" ? "offset" : "loan";
   const source = draft.kind === "offset-withdrawal" ? "offset" : "loan";
   // Simulated accounts: no budget status or group, so the picker lists them flat.
-  const offsetAccounts = sim.offsets.map((offset, index) => ({ id: offset.placeholderAccountId, name: `Offset account ${index + 1}` }));
+  const names = offsetNames(sim, offsetAccountNames);
+  const offsetAccounts = sim.offsets.map((offset) => ({ id: offset.placeholderAccountId, name: names.get(offset.placeholderAccountId) ?? "Offset account" }));
 
   return (
     <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); if (!problems.length) onSave(draft); }}>
