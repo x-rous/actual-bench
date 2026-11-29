@@ -96,9 +96,9 @@ template: |
 
   Actual Bench as an app for your computer, with no Docker or server of your own:
 
-  - **Windows (64-bit):** [Actual-Bench-win-x64.exe](https://github.com/x-rous/actual-bench/releases/download/v$RESOLVED_VERSION/Actual-Bench-win-x64.exe)
-  - **Mac with Apple silicon (M1 or later):** [Actual-Bench-mac-arm64.dmg](https://github.com/x-rous/actual-bench/releases/download/v$RESOLVED_VERSION/Actual-Bench-mac-arm64.dmg)
-  - **Mac with an Intel processor:** [Actual-Bench-mac-x64.dmg](https://github.com/x-rous/actual-bench/releases/download/v$RESOLVED_VERSION/Actual-Bench-mac-x64.dmg)
+  - **Windows (64-bit):** [Actual-Bench-win-x64.exe](https://github.com/x-rous/actual-bench/releases/download/$RESOLVED_TAG/Actual-Bench-win-x64.exe)
+  - **Mac with Apple silicon (M1 or later):** [Actual-Bench-mac-arm64.dmg](https://github.com/x-rous/actual-bench/releases/download/$RESOLVED_TAG/Actual-Bench-mac-arm64.dmg)
+  - **Mac with an Intel processor:** [Actual-Bench-mac-x64.dmg](https://github.com/x-rous/actual-bench/releases/download/$RESOLVED_TAG/Actual-Bench-mac-x64.dmg)
 
   The installers aren't signed yet, so Windows and macOS warn the first time you open them. The [desktop app guide](https://x-rous.github.io/actual-bench/administration/desktop-app/) shows how to get past the warning. `SHA256SUMS.txt` lists each file's checksum.
 
@@ -106,4 +106,4 @@ template: |
 
   $CHANGES
 
-  **Full Changelog**: https://github.com/x-rous/actual-bench/compare/$PREVIOUS_TAG...v$RESOLVED_VERSION
+  **Full Changelog**: https://github.com/x-rous/actual-bench/compare/$PREVIOUS_TAG...$RESOLVED_TAG
