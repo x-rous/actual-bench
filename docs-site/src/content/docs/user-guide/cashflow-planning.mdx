@@ -33,9 +33,9 @@ You can keep several plans per budget (a careful one and an optimistic one, for 
 
 ## Read the grid
 
-![A five-year cash plan: cash today, the lowest point in the next 12 months and the forecast closing balances, a chart of the closing balance with the forecast dashed, and the month-by-month grid of income and expenses with the plan overview beside it.](../../../assets/screenshots/user-guide/cashflow-plan.png)
+![A five-year cash plan. The key figures: cash today 31,890.30, the lowest point in the next 12 months 31,727.04 at the end of Nov 2026, 33,594.14 at the end of 2026 and 128,864.72 at the end of the plan in Dec 2030. Under them the timeline of the whole plan, framing the months the grid shows, Oct 2026 to Aug 2027. Over the grid, the monthly chart has a bar above each month: October in blue, November outlined in amber, the forecast months grey. The grid lists income, expenses and savings month by month, with Net cashflow, Closing balance and Cash + savings pinned at the bottom, and the plan overview beside it.](../../../assets/screenshots/user-guide/cashflow-plan.png)
 
-*Past months from Actual in blue, this month in amber, the forecast in black - and the chart above shows where it all leads.*
+*Past months from Actual in blue, this month in amber, the forecast in black. The timeline shows the whole plan, and each bar of the monthly chart sits over its month.*
 
 Each column is a month, followed by a total for each calendar year. **Years** shows one column per year. The header of a month says what it holds:
 
@@ -47,7 +47,11 @@ The opening balance of a month is the closing balance of the one before. Past cl
 
 Rows sit in four sections: **Income**, **Expenses**, **Savings & investments** and **Loans & debt**. Amounts are positive in their section's direction. A negative expense is a refund, a negative saving is a withdrawal back into cash, and a negative debt amount is new borrowing.
 
-The figures at the top give the answers: cash today, the lowest point of the next 12 months, the first month below your minimum cash, the balance at the end of the year and of the plan, and the net of the next 12 months. The chart shows the balance over the whole plan; select a year in it to show that year in the grid.
+The figures at the top give the answers: cash today, the lowest point of the next 12 months, the first month below your minimum cash, the balance at the end of the year and of the plan, and the net of the next 12 months. A plan that starts after the current month opens with the forecast of the months before it.
+
+Under the figures, a slim **timeline** shows the closing cash of the whole plan: recorded months in blue, the forecast grey and dashed, and red wherever it is below your minimum (the grey dotted line marked *Min*). A zero line, your goals and flags for what the plan already knows will change (a loan paid off, a repeating amount that ends) are on it too. Hover a month to see its money in and out, closing cash and how far it is from your minimum. The framed part is exactly what the grid shows, named beside the timeline ("Showing Oct 2026 – Aug 2027") above a key to its lines: drag the frame or click the timeline to move the grid, or focus the frame and use the arrow keys (a month), Page Up and Page Down (a year), Home and End. With a minimum set, the figures at the top say how many months away the first month below it is.
+
+The **monthly chart** over the grid has a bar for each column, right above it. **Balance** shows the closing cash of each month (actual bars in blue, the forecast grey and outlined, months below your minimum hatched in red), scaled to the months on screen; the switch beside it adds savings on top of the cash. **Flows** shows the money in above the line and what was spent, saved and repaid below it, with the net as a dot. Click a bar to see that month's summary.
 
 ## What counts as cash
 
@@ -59,7 +63,7 @@ A plan balances and forecasts its **cash** accounts. Unless you choose otherwise
 | Savings, Fixed Deposit, Investment, Retirement (locked or not), Other Asset you can use now | Savings |
 | Loan, Property, Vehicle, Other Fixed Asset, locked Checking or Cash, other assets and liabilities, accounts left out of reports | Outside the plan |
 
-Access comes from the **Accessible** column on the Accounts page. When some savings are locked, the pinned savings line splits into **Savings you can use (estimate)** and **Locked savings (estimate)**, and the details panel and goals can count cash, cash and the savings you can use, or cash and all savings. The panel remembers its choice for each plan.
+Access comes from the **Accessible** column on the Accounts page. Under the closing balance, **Cash + savings** adds the savings; its arrow opens the savings lines that make it up (recorded balances for past months, an estimate after), split into **Savings you can use** and **Locked savings** when some are locked, and the details panel and goals can count cash, cash and the savings you can use, or cash and all savings. The panel remembers its choice for each plan.
 
 Credit cards are cash by default, so a card purchase lowers the balance when it is made and paying the card moves nothing. If you would rather follow the bank balance only, set the card to **Outside the plan** in **Plan settings → Accounts**: card purchases then leave the plan, and each card payment shows as money leaving cash.
 
@@ -86,9 +90,9 @@ Each row chooses where its coming months come from:
 | --- | --- |
 | Repeating amounts and typed cells | Amounts you know: a salary each month, rent each quarter, a fee each year. Each repeating amount has a start, an optional end and an optional yearly change. |
 | Average of recent months | Day-to-day spending. The average of the row's last 3, 6, 12 or 24 complete months, with an optional yearly change. |
-| Actual's budget | What you budgeted for the followed categories. Months after the last budgeted one repeat it. **Paid** can delay it by one or two months, for a credit card paid after its statement: a month then shows what the cards recorded for those categories the month before (the larger of that and the budget while the month is in progress), and the budget for months still to come. |
+| Actual's budget | What you budgeted for the followed categories. Months after the last budgeted one repeat it. A negative amount budgeted is money coming back in a tracking budget, and nothing to spend in an envelope budget. **Paid** can delay it by one or two months, for a credit card paid after its statement: a month then shows what the cards recorded for those categories the month before (the larger of that and the budget while the month is in progress), and the budget for months still to come. |
 | Actual schedules | The upcoming dates and amounts of the schedules you choose. |
-| Loan schedule | The repayments the Loans page projects for a tracked loan, until it is paid off. **Whole repayment** (the default) forecasts each whole instalment, and counts the interest and fee lines of repayments already recorded as splits in this row instead of their category's. **Principal only** counts what lowers the loan and leaves the interest with its category's row. |
+| Loan schedule | The repayments the Loans page projects for a tracked loan, until it is paid off. **Whole repayment** (the default) forecasts each whole instalment, and counts the interest and fee lines of repayments already recorded as splits in this row instead of their category's. **Principal only** counts what lowers the loan and leaves the interest with its category's row. When Loans cannot work out the schedule, the row says why and has no forecast until it is fixed there. |
 
 A typed amount in a coming month always wins over the row's source and is marked in the corner of the cell. Delete it to follow the source again.
 
@@ -113,9 +117,10 @@ The real balances do not change, so a **Moved between months** line appears unde
 - Space or Enter on a label collapses and expands a section or group.
 - F2 or a double-click renames a row or group, Insert adds a row below, and Alt+Up/Down or dragging a row's name moves it (drop it on a group or section heading to put it there).
 - The bar under the grid adds up the selected cells of rows (sum, average, smallest, largest and how many); click a figure to copy it. Ctrl+Z and Ctrl+Y undo and redo changes to the open plan. The **Guide** button in the plan bar opens an in-app guide to reading and working in a plan, and `?` opens it at the shortcuts.
-- **Past months**, beside Months and Years in the plan bar (plans that use Actual), chooses whether past months show actual, planned or the difference. **View** holds the balance chart, decimals, and whether a Total column follows each year of months (the Years view always shows them). The calendar button beside the plan name brings the current month back into view. Use the arrows or the month picker next to the plan name to move through the years, and the search box above the row names filters rows.
+- Close the details panel with its ×; a slim **Details** strip stays on the right, and clicking it (or pressing `D`) brings the panel back. Click an empty part of the grid to clear the selection and see the plan overview again.
+- **Past months**, beside Months and Years in the plan bar (plans that use Actual), chooses whether past months show actual, planned or the difference. A past month's plan is what you typed or set to repeat; rows whose coming months come from Actual (an average, the budget, schedules or a loan) have no plan for past months, and Budget Cockpit is where to compare a month with its budget. A typed amount stays the month's plan (its cell is marked); the details panel says whether it was typed or repeating and can clear a typed one. The **Monthly chart** switch after Past months shows or hides the chart over the grid. **View** holds decimals and whether a Total column follows each year of months (the Years view always shows them). The calendar button in the plan bar brings the current month back into view. The grid runs through every month of the plan: scroll it, or move the frame on the timeline. The search box above the row names filters rows.
 
-Net cashflow and the closing balance stay in view under the grid while you scroll.
+Net cashflow, the closing balance and, with savings accounts, Cash + savings stay in view under the grid while you scroll.
 
 ## Minimum cash, goals and savings
 
@@ -126,7 +131,9 @@ Net cashflow and the closing balance stay in view under the grid while you scrol
 In **Plan settings**:
 
 - **Minimum cash to keep** marks every month whose closing balance falls below it and names the first one at the top.
-- **Goals** are an amount of cash, or cash plus savings, to reach by a month. The plan shows whether the forecast gets there and how much more a month it would take.
+- **Goals** are a balance to reach by a month, such as 50,000 by Dec 2027, counted on cash or on cash and savings. The plan shows whether the forecast gets there and how much more a month it would take; once the month is over, the goal shows whether it was reached or missed. **Add a goal** in the plan overview, or click a goal's name, opens this tab.
+
+With nothing selected, the details panel shows the **plan overview**: first anything that needs a look (a row whose forecast cannot be worked out, or a link counted twice), then your goals, what Actual recorded in the last 12 months that is not in plan, and how the grid works.
 - **Expected yearly growth of savings** is used for the savings estimate under the grid: the balance of your savings accounts, then what the plan puts aside each month. Market changes are not forecast.
 
 ## Saving

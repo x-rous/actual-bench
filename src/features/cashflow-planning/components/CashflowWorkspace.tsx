@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, BookOpen, CalendarDays, Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleAlert, Loader2, MoreHorizontal, PanelRight, Plus, Redo2, RefreshCw, Settings2, SlidersHorizontal, Undo2 } from "lucide-react";
+import { AlertTriangle, BookOpen, CalendarDays, Check, ChevronsLeft, CircleAlert, Loader2, MoreHorizontal, Plus, Redo2, RefreshCw, Settings2, SlidersHorizontal, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { PageLayout } from "@/components/layout/PageLayout";
@@ -22,34 +22,32 @@ import { useFinancialInsightsGate } from "@/features/financial-insights/hooks/us
 import { selectActiveInstance, useConnectionStore } from "@/store/connection";
 import { money } from "@/features/financial-insights/format";
 import { placeActualsCached, unplannedTarget, type OptionalRead, type Placed } from "@/lib/cashflow-planning/actuals";
-import { NAME_MAX, PlanDocumentError, addGroup, addRow, duplicateDocument, exportPlanJson, importPlanJson, moveGroup, moveRow, moveRowBefore, placeRow, removeRow, renameGroup, setCells, updateRow } from "@/lib/cashflow-planning/document";
+import { NAME_MAX, PlanDocumentError, planEndMonth, addGroup, addRow, duplicateDocument, exportPlanJson, importPlanJson, moveGroup, moveRow, moveRowBefore, placeRow, removeRow, renameGroup, setCells, updateRow } from "@/lib/cashflow-planning/document";
 import { computePlan, type Computed } from "@/lib/cashflow-planning/engine";
 import { linkNotes as buildLinkNotes } from "@/lib/cashflow-planning/linkNotes";
-import { monthLabel, yearOf } from "@/lib/cashflow-planning/months";
+import { addMonths, monthLabel } from "@/lib/cashflow-planning/months";
 import { SECTIONS, SECTION_LABEL, type Month, type PlanDocument, type PlanRow, type SavingsBasis, type SectionId, type UnreadablePlan } from "@/lib/cashflow-planning/types";
 import { FEATURES } from "@/lib/features/catalogue";
 import { requestFor } from "../lib/transactions";
-import { MonthJumpPopover } from "@/features/budget-management/components/MonthJumpPopover";
-import { cn } from "@/lib/utils";
 import { useCashflowData } from "../hooks/useCashflowData";
 import { usePlanActions, usePlanAutosave, usePlans } from "../hooks/usePlans";
-import { buildColumns, buildLines, lastTwelveMonths, lineKey, planYears, type Column, type Line } from "../lib/view";
+import { SAVINGS_DETAIL_KEY, buildColumns, buildLines, lastTwelveMonths, lineKey, type Column, type Line } from "../lib/view";
+import { milestones as findMilestones } from "../lib/timeline";
 import { useCashflowStore, type PlanSession } from "../store";
 import { AddRowDialog } from "./AddRowDialog";
 import { CashflowGuide, type CashflowGuideSection } from "./guide/CashflowGuide";
 import { INSPECTOR_MAX, INSPECTOR_MIN, Inspector, type TransactionsRequest } from "./Inspector";
 import { NewPlanDialog } from "./NewPlanDialog";
-import { PlanGrid, type CellEdit, type GridCommand, type GridSelection, type PastMode } from "./PlanGrid";
+import { PlanGrid, type CellEdit, type GridCommand, type GridSelection, type PastMode, type ScrollRequest } from "./PlanGrid";
+import type { ChartMode } from "./ColumnChart";
 import { PlanSettingsDialog } from "./PlanSettingsDialog";
 import { GoalCard } from "./GoalCard";
 import { MonthSummary } from "./MonthSummary";
-import { BalanceChart, SummaryStrip } from "./Summary";
+import { SummaryStrip, TimelineRail } from "./Summary";
 import { TransactionsDialog } from "./TransactionsDialog";
 
-type ViewPrefs = { mode: "months" | "years"; cents: boolean; chart: boolean; pastMode: PastMode; /** Whether each year in the months view is followed by its Total column. */ totals: boolean; details: boolean; collapsed: string[]; panelWidth: number; /** The balance the details panel shows, per plan id. */ savingsBasis?: Record<string, SavingsBasis> };
+type ViewPrefs = { mode: "months" | "years"; cents: boolean; chart: boolean; /** What the chart over the grid shows. */ chartMode?: ChartMode; /** Whether the savings lines above Cash + savings are open. */ savingsDetail?: boolean; pastMode: PastMode; /** Whether each year in the months view is followed by its Total column. */ totals: boolean; details: boolean; collapsed: string[]; panelWidth: number; /** The balance the details panel shows, per plan id. */ savingsBasis?: Record<string, SavingsBasis> };
 const navButton = "flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-40";
-/** How many years the grid draws at once; the navigator and the month picker move through the rest of the plan. */
-const YEARS_ON_SCREEN = 2;
 const DEFAULT_VIEW: ViewPrefs = { mode: "months", cents: false, chart: true, pastMode: "actual", totals: true, details: true, collapsed: [], panelWidth: 400 };
 const DOCS_URL = FEATURES.find((f) => f.id === "cashflow-planning")?.docsUrl;
 
@@ -78,7 +76,9 @@ export function CashflowWorkspace() {
   const needBudget = !!doc && doc.useActuals && doc.rows.some((r) => r.basis.kind === "budget");
   // Actual is read when the open plan uses it, and when there is no plan yet (a first plan is built from it).
   const movedIds = useMemo(() => Object.keys(doc?.moves ?? {}), [doc?.moves]);
-  const data = useCashflowData({ enabled: gate.state === "ready" && plans.ready && (!doc || doc.useActuals || newPlan), needBudget, movedIds });
+  // Schedules are worked out as far as the furthest plan reaches (a year ahead when there is none yet), with a little room for a plan made longer.
+  const horizon = useMemo(() => order.reduce((last, id) => { const d = sessions[id]?.doc; const end = d ? planEndMonth(d) : last; return end > last ? end : last; }, addMonths(today.slice(0, 7), 12)), [order, sessions, today]);
+  const data = useCashflowData({ enabled: gate.state === "ready" && plans.ready && (!doc || doc.useActuals || newPlan), needBudget, movedIds, horizon });
   const snapshot = data.state === "ready" ? data.snapshot : null;
 
   const createPlan = async (document: PlanDocument): Promise<boolean> => {
@@ -129,7 +129,7 @@ export function CashflowWorkspace() {
   return (
     <TipProvider>
       <PlanView
-        key={session.id} session={session} doc={doc} data={data} today={today}
+        key={session.id} session={session} doc={doc} data={data}
         planOptions={order.map((id) => ({ value: id, label: sessions[id]?.doc.name ?? "Plan" }))}
         onNewPlan={() => setNewPlan(true)} onRetrySave={() => autosave.retry(session.id)} onOverwrite={() => autosave.overwrite(session.id)}
         onReload={() => void actions.reload(session.id)} onDelete={() => actions.remove(session.id)} onCreate={createPlan}
@@ -185,23 +185,29 @@ function SaveStatusBadge({ session, onRetry }: { session: PlanSession; onRetry: 
 }
 
 type PlanViewProps = {
-  session: PlanSession; doc: PlanDocument; data: ReturnType<typeof useCashflowData>; today: string;
+  session: PlanSession; doc: PlanDocument; data: ReturnType<typeof useCashflowData>;
   planOptions: { value: string; label: string }[];
   onNewPlan: () => void; onRetrySave: () => void; onOverwrite: () => void; onReload: () => void;
   onDelete: () => Promise<boolean>; onCreate: (doc: PlanDocument) => Promise<boolean>;
   unreadable: UnreadablePlan[]; onDeleteUnreadable: (id: string) => void;
 };
 
-function PlanView({ session, doc, data, today, planOptions, onNewPlan, onRetrySave, onOverwrite, onReload, onDelete, onCreate, unreadable, onDeleteUnreadable }: PlanViewProps) {
+function PlanView({ session, doc, data, planOptions, onNewPlan, onRetrySave, onOverwrite, onReload, onDelete, onCreate, unreadable, onDeleteUnreadable }: PlanViewProps) {
   const store = useCashflowStore;
   const [view, setView] = usePersistedFilters<ViewPrefs>("filters:cashflow-planning", DEFAULT_VIEW);
   const [selection, setSelection] = useState<GridSelection | null>(null);
-  const [settings, setSettings] = useState(false);
+  /** Plan settings, open on a tab, or closed. */
+  const [settings, setSettings] = useState<false | "general" | "goals">(false);
   const [transactions, setTransactions] = useState<TransactionsRequest | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [find, setFind] = useState("");
-  const [scrollToken, setScrollToken] = useState(0);
-  const [scrollMonth, setScrollMonth] = useState<Month | null>(null);
+  /** What the grid should bring into view next (null month: the current month); the rail and the Today button ask. */
+  const [scrollRequest, setScrollRequest] = useState<ScrollRequest>({ month: null, align: "start", token: 0 });
+  const jump = (month: Month | null, align: ScrollRequest["align"] = "start") => setScrollRequest((r) => ({ month, align, token: r.token + 1 }));
+  /** The plan months the grid shows, which the rail frames. */
+  const [viewport, setViewport] = useState<{ first: number; last: number } | null>(null);
+  // Scrolling reports the range often; the page only redraws when it really changes.
+  const updateViewport = useCallback((next: { first: number; last: number }) => setViewport((v) => (v && v.first === next.first && v.last === next.last ? v : next)), []);
   /** The month or year picked in the grid's header: its summary replaces the plan overview. */
   const [pickedColumn, setPickedColumn] = useState<string | null>(null);
   const [adding, setAdding] = useState<{ section: SectionId; groupId: string | null; afterRowId?: string } | null>(null);
@@ -215,17 +221,13 @@ function PlanView({ session, doc, data, today, planOptions, onNewPlan, onRetrySa
   const waiting = doc.useActuals && data.state !== "ready";
   const computed: Computed | null = useMemo(() => (waiting ? null : computePlan(doc, snapshot, placed)), [waiting, doc, snapshot, placed]);
 
-  const years = useMemo(() => (computed ? planYears(computed.months) : []), [computed]);
-  const [fromYearState, setFromYear] = useState<number | null>(null);
-  const defaultYear = computed ? (computed.currentIndex >= 0 ? yearOf(computed.months[computed.currentIndex]) : years[0]) : Number(today.slice(0, 4));
-  const fromYear = Math.min(Math.max(fromYearState ?? defaultYear, years[0] ?? defaultYear), years[years.length - 1] ?? defaultYear);
-  const span = Math.min(YEARS_ON_SCREEN, Math.max(1, years.length));
+  const milestones = useMemo(() => (computed ? findMilestones(doc, computed) : []), [doc, computed]);
 
   const collapsed = useMemo(() => new Set(view.collapsed), [view.collapsed]);
-  const lines = useMemo(() => (computed ? buildLines(doc, computed, collapsed, find) : []), [doc, computed, collapsed, find]);
+  const lines = useMemo(() => (computed ? buildLines(doc, computed, collapsed, find, { savingsDetail: view.savingsDetail }) : []), [doc, computed, collapsed, find, view.savingsDetail]);
   // Cells a transaction counted in another month left or joined, by grid line.
   const shiftedCells = useMemo(() => new Set([...(placed?.shiftNotes.keys() ?? [])].map((k) => (k.startsWith("unplanned:") ? k : `row:${k}`))), [placed]);
-  const columns = useMemo(() => (computed ? buildColumns(computed.months, { mode: view.mode, fromYear, span, totals: view.totals }) : []), [computed, view.mode, view.totals, fromYear, span]);
+  const columns = useMemo(() => (computed ? buildColumns(computed.months, { mode: view.mode, totals: view.totals }) : []), [computed, view.mode, view.totals]);
 
   // Links an earlier row already holds: a warning only when something is counted twice, otherwise a quiet note.
   const linkNotes = useMemo(() => (computed ? buildLinkNotes(doc, computed, placed) : new Map()), [doc, computed, placed]);
@@ -244,20 +246,25 @@ function PlanView({ session, doc, data, today, planOptions, onNewPlan, onRetrySa
   const undo = () => store.getState().undo(session.id);
   const redo = () => store.getState().redo(session.id);
 
-  // Undo and redo belong to the plan while this page is open; a focused field keeps its own.
+  // Undo and redo belong to the plan while this page is open; a focused field keeps its own. D shows or hides the details panel.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
-      if (document.querySelector('[role="dialog"]')) return;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "d") {
+        event.preventDefault();
+        setView((v) => ({ ...v, details: !v.details }));
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       const k = event.key.toLowerCase();
       if (k === "z" && !event.shiftKey) { event.preventDefault(); store.getState().undo(session.id); }
       else if (k === "y" || (k === "z" && event.shiftKey)) { event.preventDefault(); store.getState().redo(session.id); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [session.id, store]);
+  }, [session.id, store, setView]);
 
   const selectedLine: Line | null = selection ? lines.find((l) => l.key === selection.line) ?? null : null;
   const pickedColumnValue = pickedColumn ? columns.find((c) => c.key === pickedColumn) ?? null : null;
@@ -315,11 +322,9 @@ function PlanView({ session, doc, data, today, planOptions, onNewPlan, onRetrySa
     const request = requestFor(doc, snapshot, placed, { kind: "unplanned", key: `unplanned:${section}`, section, label: SECTION_LABEL[section], values: [], aggregate: "sum" }, months, "last 12 months");
     if (request) setTransactions(request);
   };
-  const goToToday = () => { setFromYear(null); setScrollMonth(null); setView((v) => ({ ...v, mode: "months" })); setScrollToken((n) => n + 1); };
-  /** Brings a month to the left edge of the grid. */
-  const goToWindow = (month: Month) => { setFromYear(yearOf(month)); setScrollMonth(month); setView((v) => ({ ...v, mode: "months" })); setScrollToken((n) => n + 1); };
+  const goToToday = () => { setView((v) => ({ ...v, mode: "months" })); jump(null); };
   /** Shows a month's closing balance in the grid: where the top figures point. */
-  const goToMonth = (month: Month) => { setFromYear(yearOf(month)); setView((v) => ({ ...v, mode: "months" })); setSelection({ line: "closing", col: month }); };
+  const goToMonth = (month: Month) => { setView((v) => ({ ...v, mode: "months" })); setSelection({ line: "closing", col: month }); jump(month, "center"); };
 
   const onCommand = (command: GridCommand) => {
     switch (command.type) {
@@ -361,7 +366,7 @@ function PlanView({ session, doc, data, today, planOptions, onNewPlan, onRetrySa
   };
   const exportCsv = () => {
     if (!computed) return;
-    const all = buildLines(doc, computed, new Set());
+    const all = buildLines(doc, computed, new Set(), "", { savingsDetail: true });
     const header = ["Line", "Section", ...computed.months];
     const rows = all.map((line) => [
       line.kind === "row" ? line.row.name : line.kind === "group" ? line.group.name : line.label,
@@ -387,7 +392,7 @@ function PlanView({ session, doc, data, today, planOptions, onNewPlan, onRetrySa
       <Select size="sm" className="w-56" value={session.id} title="Open another plan" onValueChange={(id) => store.getState().select(id)} options={planOptions} />
       <SaveStatusBadge session={session} onRetry={onRetrySave} />
       <div className="flex items-center gap-1.5">
-        <Button size="sm" variant="outline" onClick={() => setSettings(true)}><Settings2 className="size-3.5" aria-hidden />Plan settings</Button>
+        <Button size="sm" variant="outline" onClick={() => setSettings("general")}><Settings2 className="size-3.5" aria-hidden />Plan settings</Button>
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button size="icon-sm" variant="outline" aria-label="More plan actions" />}><MoreHorizontal className="size-3.5" aria-hidden /></DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-48 text-xs">
@@ -402,20 +407,8 @@ function PlanView({ session, doc, data, today, planOptions, onNewPlan, onRetrySa
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {view.mode === "months" && years.length > 0 && computed && (
-        <>
-        {divider}
-        <div className="flex items-center gap-0.5" role="group" aria-label="Year navigation">
-          <button type="button" onClick={() => goToWindow(`${years[0]}-01`)} disabled={fromYear <= years[0]} aria-label="First year" title="First year" className={navButton}><ChevronsLeft className="size-3.5" aria-hidden /></button>
-          <button type="button" onClick={() => setFromYear(fromYear - 1)} disabled={fromYear <= years[0]} aria-label="Back 1 year" title="Back 1 year" className={navButton}><ChevronLeft className="size-3.5" aria-hidden /></button>
-          <MonthJumpPopover windowStart={`${fromYear}-01`} rangeLabel={`Jan ${String(fromYear).slice(2)} – Dec ${String(Math.min(fromYear + span - 1, years[years.length - 1])).slice(2)}`} availableMonths={computed.months} onWindowChange={goToWindow} />
-          <button type="button" onClick={() => setFromYear(fromYear + 1)} disabled={fromYear + span > years[years.length - 1]} aria-label="Forward 1 year" title="Forward 1 year" className={navButton}><ChevronRight className="size-3.5" aria-hidden /></button>
-          <button type="button" onClick={() => goToWindow(`${Math.max(years[0], years[years.length - 1] - span + 1)}-01`)} disabled={fromYear + span > years[years.length - 1]} aria-label="Last year" title="Last year" className={navButton}><ChevronsRight className="size-3.5" aria-hidden /></button>
-          {doc.useActuals && computed.currentIndex >= 0 && <button type="button" onClick={goToToday} aria-label="Go to the current month" title="Go to the current month" className={cn(navButton, "ml-0.5")}><CalendarDays className="size-3.5" aria-hidden /></button>}
-        </div>
-        </>
-      )}
       {divider}
+      {doc.useActuals && computed && computed.currentIndex >= 0 && <button type="button" onClick={goToToday} aria-label="Go to the current month" title="Go to the current month" className={navButton}><CalendarDays className="size-3.5" aria-hidden /></button>}
       <PillGroup<ViewPrefs["mode"]> options={[{ value: "months", label: "Months" }, { value: "years", label: "Years" }]} value={view.mode} onChange={(mode) => setView((v) => ({ ...v, mode }))} />
       {doc.useActuals && (
         <div className="flex items-center gap-1.5">
@@ -429,6 +422,9 @@ function PlanView({ session, doc, data, today, planOptions, onNewPlan, onRetrySa
             value={view.pastMode} onChange={(pastMode) => setView((p) => ({ ...p, pastMode }))} />
         </div>
       )}
+      <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground" title="The chart over the grid: a bar for each column, the closing balance or the money in and out">
+        <Switch checked={view.chart} onCheckedChange={(chart) => setView((v) => ({ ...v, chart }))} />Monthly chart
+      </label>
       <div className="ml-auto flex flex-wrap items-center gap-1.5">
         {divider}
         <Button size="icon-sm" variant="ghost" onClick={undo} disabled={session.past.length === 0} aria-label="Undo" title="Undo (Ctrl+Z)"><Undo2 className="size-3.5" aria-hidden /></Button>
@@ -437,7 +433,6 @@ function PlanView({ session, doc, data, today, planOptions, onNewPlan, onRetrySa
           <PopoverTrigger render={<Button size="sm" variant="outline" />}><SlidersHorizontal className="size-3.5" aria-hidden />View</PopoverTrigger>
           <PopoverContent align="end" className="w-80 divide-y divide-border p-0 text-xs">
             <section className="space-y-3 p-3">
-              <label className="flex cursor-pointer items-center justify-between gap-3"><span><span className="block font-medium">Balance chart</span><span className="text-muted-foreground">The closing balance above the grid.</span></span><Switch checked={view.chart} onCheckedChange={(chart) => setView((p) => ({ ...p, chart }))} /></label>
               <label className="flex cursor-pointer items-center justify-between gap-3"><span><span className="block font-medium">Show decimals</span><span className="text-muted-foreground">Amounts as 12,000.00 instead of 12,000.</span></span><Switch checked={view.cents} onCheckedChange={(cents) => setView((p) => ({ ...p, cents }))} /></label>
               <label className="flex cursor-pointer items-center justify-between gap-3"><span><span className="block font-medium">Year totals</span><span className="text-muted-foreground">A Total column after each year of months. The Years view always shows them.</span></span><Switch checked={view.totals} onCheckedChange={(totals) => setView((p) => ({ ...p, totals }))} /></label>
             </section>
@@ -449,7 +444,6 @@ function PlanView({ session, doc, data, today, planOptions, onNewPlan, onRetrySa
           </Button>
         )}
         <Button size="sm" variant="outline" title="How to read and work in a cash plan, and the keyboard shortcuts (?)" onClick={() => setGuide("start")}><BookOpen className="size-3.5" aria-hidden />Guide</Button>
-        <Button size="icon-sm" variant={view.details ? "secondary" : "ghost"} aria-pressed={view.details} aria-label={view.details ? "Hide details" : "Show details"} title="Details panel" onClick={() => setView((v) => ({ ...v, details: !v.details }))}><PanelRight className="size-3.5" aria-hidden /></Button>
       </div>
       <input ref={fileInput} type="file" accept="application/json,.json" className="hidden" aria-hidden tabIndex={-1} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void importFile(file); }} />
     </div>
@@ -471,7 +465,7 @@ function PlanView({ session, doc, data, today, planOptions, onNewPlan, onRetrySa
       ) : (
         <>
           <SummaryStrip doc={doc} computed={computed} onGo={goToMonth} />
-          {view.chart && <BalanceChart doc={doc} computed={computed} window={view.mode === "months" ? { fromYear, span } : null} onPickYear={(year) => { setFromYear(year); setView((v) => ({ ...v, mode: "months" })); }} />}
+          <TimelineRail doc={doc} computed={computed} viewport={viewport} milestones={milestones} onJump={(index, align) => jump(computed.months[index], align)} />
           <div className="flex min-h-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
               {doc.rows.length === 0 && (
@@ -481,7 +475,8 @@ function PlanView({ session, doc, data, today, planOptions, onNewPlan, onRetrySa
               )}
               <PlanGrid
                 doc={doc} computed={computed} lines={lines} columns={columns} cents={view.cents} pastMode={view.pastMode} selection={selection} problems={problems} linkNotes={linkNotes}
-                shiftedCells={shiftedCells} find={find} onFind={setFind} scrollToken={scrollToken} scrollMonth={scrollMonth}
+                shiftedCells={shiftedCells} find={find} onFind={setFind} scrollRequest={scrollRequest} onViewport={updateViewport}
+                chart={view.chart ? { mode: view.chartMode ?? "balance", onMode: (chartMode) => setView((v) => ({ ...v, chartMode })), basis: view.savingsBasis?.[session.id] ?? "cash", onBasis: (basis) => setView((v) => ({ ...v, savingsBasis: { ...v.savingsBasis, [session.id]: basis } })) } : null}
                 onSelect={(next) => { setSelection(next); setPickedColumn(null); }}
                 pickedColumn={pickedColumn} onPickColumn={(key, fromKeyboard) => {
                   // A click on a header replaces the selection; the keyboard keeps the active cell, and the summary stands in for its details until the cell moves or Escape closes it.
@@ -490,25 +485,35 @@ function PlanView({ session, doc, data, today, planOptions, onNewPlan, onRetrySa
                   if (key) setView((v) => ({ ...v, details: true }));
                 }}
                 onCollapseAll={(collapse) => setView((v) => ({ ...v, collapsed: collapse ? [...SECTIONS.map((x) => `section:${x}`), ...doc.groups.map((g) => `group:${g.id}`)] : [] }))}
-                onToggle={(k) => setView((v) => ({ ...v, collapsed: v.collapsed.includes(k) ? v.collapsed.filter((x) => x !== k) : [...v.collapsed, k] }))}
+                onToggle={(k) => setView((v) => (k === SAVINGS_DETAIL_KEY ? { ...v, savingsDetail: !v.savingsDetail } : { ...v, collapsed: v.collapsed.includes(k) ? v.collapsed.filter((x) => x !== k) : [...v.collapsed, k] }))}
                 onEdit={editCells} onCommand={onCommand} onNotice={(message) => toast.message(message)}
               />
             </div>
+            {/* Closed, the panel leaves a strip where it was: one click (or D) brings it back. */}
+            {!view.details && (
+              <button
+                type="button" aria-label="Show details" aria-expanded={false} title="Show the details panel (D)" onClick={() => setView((v) => ({ ...v, details: true }))}
+                className="flex w-7 shrink-0 flex-col items-center gap-2 border-l border-border bg-muted/40 py-2 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <ChevronsLeft className="size-3.5 shrink-0" aria-hidden />
+                <span className="font-medium [writing-mode:vertical-rl]">Details</span>
+              </button>
+            )}
             {view.details && (
               <Inspector
                 doc={doc} computed={computed} snapshot={snapshot} placed={placed} line={pickedColumnValue ? null : selectedLine} column={pickedColumnValue ? null : selectedColumn} problems={problems} linkNotes={linkNotes}
                 width={Math.min(INSPECTOR_MAX, Math.max(INSPECTOR_MIN, view.panelWidth))} onResize={(panelWidth) => setView((v) => ({ ...v, panelWidth }))}
                 onEdit={edit} onSelectLine={selectLine} onAddRow={addRowTo} onDeleteRow={deleteRow} onShowTransactions={setTransactions}
                 onClose={() => setView((v) => ({ ...v, details: false }))}
-                overviewSubtitle={pickedColumnValue ? (pickedColumnValue.kind === "year" ? (pickedColumnValue.partial ? "Year total (part of the year)" : "Year total") : !doc.useActuals ? "Plan" : computed.kinds[pickedColumnValue.index] === "actual" ? "Actual" : computed.kinds[pickedColumnValue.index] === "current" ? "This month, recorded so far and expected" : "Forecast") : undefined}
+                overviewSubtitle={pickedColumnValue?.kind === "year" ? (pickedColumnValue.partial ? "Year total (part of the year)" : "Year total") : undefined}
                 overviewTitle={pickedColumn && pickedColumnValue ? (pickedColumnValue.kind === "month" ? monthLabel(pickedColumnValue.month) : String(pickedColumnValue.year)) : undefined}
-                overview={pickedColumnValue ? <MonthSummary doc={doc} computed={computed} snapshot={snapshot} placed={placed} column={pickedColumnValue} basis={view.savingsBasis?.[session.id] ?? "cash"} onBasis={(basis) => setView((v) => ({ ...v, savingsBasis: { ...v.savingsBasis, [session.id]: basis } }))} onShowTransactions={setTransactions} onSelectLine={selectLine} /> : <Overview doc={doc} computed={computed} data={data} problems={problems} placed={placed} onShowUnplanned={showUnplanned} onSelectLine={selectLine} onOpenSettings={() => setSettings(true)} onHelp={() => setGuide("working")} />}
+                overview={pickedColumnValue ? <MonthSummary doc={doc} computed={computed} snapshot={snapshot} placed={placed} column={pickedColumnValue} basis={view.savingsBasis?.[session.id] ?? "cash"} onBasis={(basis) => setView((v) => ({ ...v, savingsBasis: { ...v.savingsBasis, [session.id]: basis } }))} onShowTransactions={setTransactions} onSelectLine={selectLine} /> : <Overview doc={doc} computed={computed} data={data} problems={problems} placed={placed} onShowUnplanned={showUnplanned} onSelectLine={selectLine} onAddGoal={() => setSettings("goals")} cents={view.cents} onHelp={() => setGuide("working")} />}
               />
             )}
           </div>
         </>
       )}
-      {settings && <PlanSettingsDialog doc={doc} snapshot={snapshot} onEdit={edit} onClose={() => setSettings(false)} />}
+      {settings && <PlanSettingsDialog doc={doc} snapshot={snapshot} initialTab={settings} onEdit={edit} onClose={() => setSettings(false)} />}
       {transactions && snapshot && placed && <TransactionsDialog request={transactions} doc={doc} snapshot={snapshot} placed={placed} onEdit={edit} onClose={() => setTransactions(null)} />}
       {adding && <AddRowDialog doc={doc} snapshot={snapshot} section={adding.section} groupId={adding.groupId} onAdd={added} onClose={() => setAdding(null)} />}
       {guide && <CashflowGuide section={guide} onSection={setGuide} onClose={() => setGuide(null)} docsUrl={DOCS_URL} />}
@@ -518,7 +523,10 @@ function PlanView({ session, doc, data, today, planOptions, onNewPlan, onRetrySa
 }
 
 /** What the details panel shows when nothing is selected: goals, what needs a look, and how the grid works. */
-function Overview({ doc, computed, data, problems, placed, onShowUnplanned, onSelectLine, onOpenSettings, onHelp }: { onHelp: () => void; /** Lists the transactions behind a "Not in plan" figure of the last 12 months. */ onShowUnplanned: (section: SectionId) => void; doc: PlanDocument; computed: Computed; data: ReturnType<typeof useCashflowData>; problems: ReadonlyMap<string, string>; placed: Placed | null; onSelectLine: (key: string | null) => void; onOpenSettings: () => void }) {
+function Overview({ doc, computed, data, problems, placed, onShowUnplanned, onSelectLine, onAddGoal, cents, onHelp }: {
+  /** Opens Plan settings on its Goals tab (to add a goal, or edit one). */ onAddGoal: () => void;
+  /** Amounts with decimals, as the View setting says. */ cents: boolean;
+  onHelp: () => void; /** Lists the transactions behind a "Not in plan" figure of the last 12 months. */ onShowUnplanned: (section: SectionId) => void; doc: PlanDocument; computed: Computed; data: ReturnType<typeof useCashflowData>; problems: ReadonlyMap<string, string>; placed: Placed | null; onSelectLine: (key: string | null) => void }) {
   const rowName = new Map(doc.rows.map((r) => [r.id, r.name]));
   // What Actual recorded in the last twelve months that no row follows, per section.
   const unplanned = useMemo(() => {
@@ -533,15 +541,6 @@ function Overview({ doc, computed, data, problems, placed, onShowUnplanned, onSe
   const heading = "text-[11px] font-semibold uppercase tracking-wide text-muted-foreground";
   return (
     <>
-      <section className="space-y-2">
-        <h3 className={heading}>Goals</h3>
-        {computed.goals.length === 0 ? <p className="text-muted-foreground">No goals yet. <button type="button" className="underline underline-offset-2" onClick={onOpenSettings}>Add one in Plan settings</button> to see whether the forecast gets there.</p> : (
-          <ul className="space-y-1.5">
-            {computed.goals.map((result) => <GoalCard key={result.goal.id} result={result} computed={computed} />)}
-          </ul>
-        )}
-      </section>
-
       {problems.size > 0 && (
         <section className="space-y-2">
           <h3 className={heading}>Needs a look</h3>
@@ -552,6 +551,22 @@ function Overview({ doc, computed, data, problems, placed, onShowUnplanned, onSe
           </ul>
         </section>
       )}
+
+
+      <section className="space-y-2">
+        <h3 className={heading}>Goals</h3>
+        {computed.goals.length === 0 ? (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-muted-foreground">No goals yet. A goal is a balance to reach by a month, such as 50,000 by Dec 2027.</p>
+            <Button size="xs" variant="outline" className="shrink-0" onClick={onAddGoal}><Plus className="size-3" aria-hidden />Add a goal</Button>
+          </div>
+        ) : (
+          <ul className="space-y-1.5">
+            {computed.goals.map((result) => <GoalCard key={result.goal.id} result={result} computed={computed} cents={cents} onEdit={onAddGoal} />)}
+          </ul>
+        )}
+      </section>
+
 
       {unplanned.length > 0 && (
         <section className="space-y-2">
@@ -604,7 +619,7 @@ function Overview({ doc, computed, data, problems, placed, onShowUnplanned, onSe
             <ul className="list-disc space-y-1 pl-4 text-muted-foreground">{items.map((item) => <li key={item}>{item}</li>)}</ul>
           </div>
         ))}
-        <button type="button" className="underline underline-offset-2" onClick={onHelp}>Open the guide</button>
+        <div className="flex justify-center pt-1"><Button size="sm" variant="outline" onClick={onHelp}><BookOpen className="size-3.5" aria-hidden />Open the guide</Button></div>
       </section>
     </>
   );

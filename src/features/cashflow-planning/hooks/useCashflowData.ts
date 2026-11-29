@@ -10,7 +10,8 @@ import { useAccountClasses } from "@/features/accounts/hooks/useAccountClasses";
 import { useAccountFlags } from "@/features/accounts/hooks/useAccountFlags";
 import { useLocalToday } from "@/features/assets-debt/lib/useLocalToday";
 import type { OptionalRead, SnapAccount, Snapshot } from "@/lib/cashflow-planning/actuals";
-import { readBudget, readLedger, readLoanForecasts, readShifts } from "../lib/reads";
+import { readBudget, readLedger, readLoanForecasts, readShifts, scheduleSnapshots } from "../lib/reads";
+import type { Month } from "@/lib/cashflow-planning/types";
 
 const EMPTY_COSTS: Snapshot["loanCosts"] = [];
 const EMPTY_SHIFTS: Snapshot["shifts"] = [];
@@ -34,7 +35,11 @@ export type CashflowData =
  * categories, monthly movements, schedules), then the loans' projections and, only when a row follows it, the budget.
  * Account classes and flags come from the app database, as on the Accounts page. Read-only.
  */
-export function useCashflowData(options: { enabled: boolean; needBudget: boolean; /** Ids of the transactions the open plan counts in another month. */ movedIds?: readonly string[] }): CashflowData {
+export function useCashflowData(options: {
+  enabled: boolean; needBudget: boolean;
+  /** Ids of the transactions the open plan counts in another month. */ movedIds?: readonly string[];
+  /** The last month any of the budget's plans reaches: schedules are worked out up to its end, no further. */ horizon: Month;
+}): CashflowData {
   const connection = useConnectionStore(selectActiveInstance);
   const queryClient = useQueryClient();
   const today = useLocalToday();
@@ -112,15 +117,18 @@ export function useCashflowData(options: { enabled: boolean; needBudget: boolean
   const schedulesFailed = ledger.data?.schedulesFailed ?? false;
   const failedReads = useMemo((): OptionalRead[] => [...(schedulesFailed ? ["schedules" as const] : []), ...(loansFailed ? ["loans" as const] : []), ...(shiftsFailed ? ["shifts" as const] : [])], [schedulesFailed, loansFailed, shiftsFailed]);
 
+  // Working out schedule dates is the costly part of a schedule: it is redone only when the plans reach further, never on a plan edit.
+  const schedules = useMemo(() => scheduleSnapshots(ledger.data?.schedules ?? [], options.horizon), [ledger.data?.schedules, options.horizon]);
+
   const snapshot = useMemo((): Snapshot | null => {
     if (!ledger.data || !accounts) return null;
     return {
       failedReads,
       today, accounts, categories: ledger.data.categories, movement: ledger.data.movement, startingBalances: ledger.data.startingBalances,
-      uncategorizedIn: ledger.data.uncategorizedIn, transfersIn: ledger.data.transfersIn, schedules: ledger.data.schedules,
+      uncategorizedIn: ledger.data.uncategorizedIn, transfersIn: ledger.data.transfersIn, schedules,
       loans: loans.data?.forecasts ?? {}, loanCosts: loans.data?.costs ?? EMPTY_COSTS, shifts: shifts.data ?? EMPTY_SHIFTS, budget: budget.data ?? null,
     };
-  }, [ledger.data, accounts, today, loans.data, shifts.data, budget.data, failedReads]);
+  }, [ledger.data, accounts, today, loans.data, shifts.data, budget.data, failedReads, schedules]);
 
   const { isError: ledgerFailed, error: ledgerError, isFetching: ledgerFetching, data: ledgerData } = ledger;
   const metaFailed = classes.failed || flags.failed;

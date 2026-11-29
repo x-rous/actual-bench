@@ -15,10 +15,10 @@ function grid(selection: GridSelection | null, rowId?: string, onEdit: (edits: u
   let doc = { ...createPlanDocument({ name: "T", startMonth: "2026-01", years: 1 }), useActuals: false, rows: [row, other] };
   doc = setCells(doc, [{ rowId: row.id, month: "2026-06", amount: 10_000 }, { rowId: row.id, month: "2026-07", amount: 20_000 }, { rowId: other.id, month: "2026-06", amount: 50_000 }]);
   const computed = computePlan(doc, null, null);
-  const columns = buildColumns(computed.months, { mode: "months", fromYear: 2026, span: 1 });
+  const columns = buildColumns(computed.months, { mode: "months" });
   const lines = buildLines(doc, computed, new Set());
   const sel = selection ?? null;
-  render(<PlanGrid doc={doc} computed={computed} lines={lines} columns={columns} cents={false} pastMode="actual" selection={sel && rowId ? { ...sel, line: `row:${row.id}`, anchor: sel.anchor ? { ...sel.anchor, line: `row:${row.id}` } : undefined } : sel} problems={new Map()} linkNotes={new Map()} shiftedCells={new Set()} find="" onFind={() => {}} scrollToken={0} onSelect={() => {}} onCollapseAll={() => {}} onToggle={() => {}} onEdit={onEdit} onCommand={() => {}} onNotice={() => {}} />);
+  render(<PlanGrid doc={doc} computed={computed} lines={lines} columns={columns} cents={false} pastMode="actual" selection={sel && rowId ? { ...sel, line: `row:${row.id}`, anchor: sel.anchor ? { ...sel.anchor, line: `row:${row.id}` } : undefined } : sel} problems={new Map()} linkNotes={new Map()} shiftedCells={new Set()} find="" onFind={() => {}} onSelect={() => {}} onCollapseAll={() => {}} onToggle={() => {}} onEdit={onEdit} onCommand={() => {}} onNotice={() => {}} />);
 }
 
 describe("the selection bar under the grid", () => {
