@@ -1,7 +1,7 @@
 import { SECTIONS, SECTION_SIGN, type Goal, type Month, type PlanDocument, type PlanRow, type SavingsBasis, type SectionId } from "./types";
 import type { Placed, Snapshot } from "./actuals";
 import { ruleAmount } from "./document";
-import { addMonths, monthIndex, monthRange } from "./months";
+import { addMonths, monthIndex, monthRange, monthsBetween } from "./months";
 
 /**
  * The plan calculated month by month. Pure: a document, the placement of Actual's movements (or none), and the result.
@@ -30,7 +30,16 @@ export type RowResult = {
   problem?: string;
 };
 
-export type GoalResult = { goal: Goal; /** Projected balance in the goal's month, or null when the month is outside the plan. */ projected: number | null; shortfall: number | null; /** What to add each month from now to close the shortfall. */ perMonth: number | null };
+export type GoalResult = {
+  goal: Goal;
+  /** Projected balance in the goal's month (the recorded one once that month is over), or null when the month is outside the plan. */
+  projected: number | null;
+  shortfall: number | null;
+  /** What to add each month from now to close the shortfall; null once the goal's month is over. */
+  perMonth: number | null;
+  /** The goal's month is over: it was reached or missed, and nothing is left to add. */
+  past: boolean;
+};
 
 export type Computed = {
   months: Month[];
@@ -100,13 +109,17 @@ function categoriesOf(row: PlanRow, snapshot: Snapshot): string[] {
 }
 
 export function computePlan(doc: PlanDocument, snapshot: Snapshot | null, placed: Placed | null): Computed {
-  const count = doc.months;
-  const months = monthRange(doc.startMonth, count);
   const live = doc.useActuals && snapshot && placed ? { snapshot, placed } : null;
   const currentMonth = live ? live.snapshot.today.slice(0, 7) : null;
-  const currentIndex = currentMonth ? months.indexOf(currentMonth) : -1;
-  const kinds: MonthKind[] = months.map((m) => (!currentMonth ? "forecast" : m < currentMonth ? "actual" : m === currentMonth ? "current" : "forecast"));
-  const firstIndex = monthIndex(doc.startMonth);
+  // A plan that starts after the current month is worked out from the current month on, so the months before its first one
+  // (and what is still expected this month) carry into its opening balance; only the plan's own months are returned.
+  const gap = currentMonth && currentMonth < doc.startMonth ? monthsBetween(currentMonth, doc.startMonth) : 0;
+  const first = addMonths(doc.startMonth, -gap);
+  let count = doc.months + gap;
+  let months = monthRange(first, count);
+  let currentIndex = currentMonth ? months.indexOf(currentMonth) : -1;
+  let kinds: MonthKind[] = months.map((m) => (!currentMonth ? "forecast" : m < currentMonth ? "actual" : m === currentMonth ? "current" : "forecast"));
+  let firstIndex = monthIndex(first);
   const at = (month: Month) => monthIndex(month) - firstIndex;
 
   // ── Row forecasts ──────────────────────────────────────────────────────────
@@ -270,7 +283,7 @@ export function computePlan(doc: PlanDocument, snapshot: Snapshot | null, placed
     const section = sectionTotals[row.section];
     for (let i = 0; i < count; i++) { section[i] += values[i]; if (group) group[i] += values[i]; }
   }
-  const inTransit = zeros(count), startingBalances = zeros(count), moved = zeros(count);
+  let inTransit = zeros(count), startingBalances = zeros(count), moved = zeros(count);
   if (live) {
     for (const section of SECTIONS) {
       for (const [month, amount] of live.placed.unplanned[section]) {
@@ -284,12 +297,12 @@ export function computePlan(doc: PlanDocument, snapshot: Snapshot | null, placed
   }
 
   // ── Balances ───────────────────────────────────────────────────────────────
-  const net = zeros(count), opening = zeros(count), closing = zeros(count);
+  let net = zeros(count), opening = zeros(count), closing = zeros(count);
   let balance = doc.openingBalance;
   if (live) {
     // Everything recorded before the plan's first month.
     balance = 0;
-    for (const [month, amount] of live.placed.cashChange) if (month < doc.startMonth) balance += amount;
+    for (const [month, amount] of live.placed.cashChange) if (month < first) balance += amount;
   }
   const cashNow = live ? [...live.placed.cashChange.values()].reduce((sum, amount) => sum + amount, 0) : doc.openingBalance;
   for (let i = 0; i < count; i++) {
@@ -302,7 +315,7 @@ export function computePlan(doc: PlanDocument, snapshot: Snapshot | null, placed
     balance += flow;
     closing[i] = balance;
   }
-  const belowMinimum = closing.map((amount, i) => doc.minimumCash !== null && kinds[i] !== "actual" && amount < doc.minimumCash);
+  let belowMinimum = closing.map((amount, i) => doc.minimumCash !== null && kinds[i] !== "actual" && amount < doc.minimumCash);
 
   // ── Savings estimate ───────────────────────────────────────────────────────
   // One estimate for all savings, and the same for the locked part: the recorded balance, then what the plan puts aside, with growth.
@@ -314,7 +327,7 @@ export function computePlan(doc: PlanDocument, snapshot: Snapshot | null, placed
     let running = 0;
     // A plan that starts in the future starts from today's balance.
     if (live && kinds[0] === "forecast") running = total;
-    else for (const [month, amount] of change) if (month < doc.startMonth) running += amount;
+    else for (const [month, amount] of change) if (month < first) running += amount;
     for (let i = 0; i < count; i++) {
       if (kinds[i] === "actual") running += change.get(months[i]) ?? 0;
       // Today's balance, plus what the plan still expects to be put aside this month.
@@ -326,7 +339,8 @@ export function computePlan(doc: PlanDocument, snapshot: Snapshot | null, placed
   };
   let savings: number[] | null = null;
   let lockedSavings: number[] | null = null;
-  const savingsDocRows = doc.rows.filter((r) => r.section === "savings");
+  // A savings row that follows an account outside the plan's savings moves money the estimate never held a balance for: it is left out.
+  const savingsDocRows = doc.rows.filter((r) => r.section === "savings" && (!live || r.links.accounts.length === 0 || r.links.accounts.some((l) => live.placed.savingsIds.has(l.id))));
   if ((live && live.placed.savingsIds.size > 0) || savingsDocRows.length > 0) {
     savings = estimate(live?.placed.savingsChange ?? new Map<Month, number>(), savingsDocRows.map((r) => rows.get(r.id)!));
     const lockedIds = live?.placed.lockedSavingsIds ?? new Set<string>();
@@ -339,6 +353,20 @@ export function computePlan(doc: PlanDocument, snapshot: Snapshot | null, placed
       lockedSavings = estimate(live?.placed.lockedSavingsChange ?? new Map<Month, number>(), lockedRows.map((r) => rows.get(r.id)!),
         (row, amount) => (allLocked.has(row) ? amount : Math.max(0, amount)));
     }
+  }
+
+  // ── The plan's own months ──────────────────────────────────────────────────
+  if (gap > 0) {
+    const cut = <T,>(values: T[]): T[] => values.slice(gap);
+    for (const result of rows.values()) { result.values = cut(result.values); result.actual = cut(result.actual); result.plan = cut(result.plan); result.source = cut(result.source); }
+    for (const [id, values] of groupTotals) groupTotals.set(id, cut(values));
+    for (const section of SECTIONS) { sectionTotals[section] = cut(sectionTotals[section]); unplanned[section] = cut(unplanned[section]); }
+    [months, kinds, inTransit, startingBalances, moved, net, opening, closing, belowMinimum] = [cut(months), cut(kinds), cut(inTransit), cut(startingBalances), cut(moved), cut(net), cut(opening), cut(closing), cut(belowMinimum)];
+    if (savings) savings = cut(savings);
+    if (lockedSavings) lockedSavings = cut(lockedSavings);
+    count = doc.months;
+    currentIndex = -1;
+    firstIndex = monthIndex(doc.startMonth);
   }
 
   // ── Key figures ────────────────────────────────────────────────────────────
@@ -365,11 +393,14 @@ export function computePlan(doc: PlanDocument, snapshot: Snapshot | null, placed
 
   const goals = doc.goals.map((goal): GoalResult => {
     const i = at(goal.month);
-    if (i < 0 || i >= count) return { goal, projected: null, shortfall: null, perMonth: null };
+    if (i < 0 || i >= count) return { goal, projected: null, shortfall: null, perMonth: null, past: false };
     const projected = closing[i] + savingsOnBasis(goal.basis, savings, lockedSavings, i);
     const shortfall = Math.max(0, goal.amount - projected);
-    const monthsLeft = i - from;
-    return { goal, projected, shortfall, perMonth: shortfall > 0 && monthsLeft > 0 ? Math.ceil(shortfall / monthsLeft) : shortfall > 0 ? shortfall : 0 };
+    // A month that is over was reached or missed: there is nothing left to add to it.
+    if (currentMonth && goal.month < currentMonth) return { goal, projected, shortfall, perMonth: null, past: true };
+    // Months from now to the goal's month, the months before a plan that starts later included.
+    const monthsLeft = i - from + (currentIndex < 0 && !ended ? gap : 0);
+    return { goal, projected, shortfall, perMonth: shortfall > 0 && monthsLeft > 0 ? Math.ceil(shortfall / monthsLeft) : shortfall > 0 ? shortfall : 0, past: false };
   });
 
   return {

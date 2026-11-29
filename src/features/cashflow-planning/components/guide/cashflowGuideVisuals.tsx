@@ -31,7 +31,6 @@ const ROWS: SketchRow[] = [
 
 function fill(row: SketchRow, kind: Kind): string {
   if (row.kind === "row") return kind === "actual" ? "bg-muted/40" : kind === "current" ? "bg-amber-500/10" : "bg-background";
-  if (row.kind === "group") return kind === "actual" ? "bg-muted" : kind === "current" ? "bg-amber-500/15" : "bg-muted/60";
   if (row.kind === "section") return "bg-muted";
   return kind === "current" ? "bg-amber-500/10" : kind === "actual" ? "bg-muted/40" : "bg-background";
 }
@@ -57,13 +56,13 @@ export function GridSketch() {
         </div>
         {ROWS.map((row) => (
           <div key={row.label} className={cn("grid border-b last:border-b-0", cols, row.kind === "net" && "border-t")}>
-            <span className={cn("truncate px-2 py-1.5", row.kind === "row" && "pl-6", row.kind === "group" && "bg-muted/60 pl-4 font-semibold", row.kind === "section" && "bg-muted text-[11px] font-semibold uppercase tracking-wide", (row.kind === "balance") && "font-semibold", row.kind === "net" && "text-muted-foreground")}>{row.label}</span>
+            <span className={cn("truncate px-2 py-1.5", row.kind === "row" && "pl-6", row.kind === "group" && "pl-4 font-semibold", row.kind === "section" && "bg-muted text-[11px] font-semibold uppercase tracking-wide", (row.kind === "balance") && "font-semibold")}>{row.label}</span>
             {row.cells.map((cell, i) => {
               const kind = MONTHS[i].kind;
               const typed = typeof cell === "object";
               const text = typed ? cell.v : cell;
               return (
-                <span key={i} className={cn("relative px-2 py-1.5 text-right tabular-nums", fill(row, kind), kind === "actual" && row.kind !== "net" && INK, row.kind === "net" && "text-muted-foreground", (row.kind === "section" || row.kind === "balance" || row.kind === "group") && "font-semibold")}>
+                <span key={i} className={cn("relative px-2 py-1.5 text-right tabular-nums", fill(row, kind), kind === "actual" && INK, (row.kind === "section" || row.kind === "balance" || row.kind === "group") && "font-semibold")}>
                   {typed && <span aria-hidden className="absolute right-[3px] top-[3px] size-0 border-[3px] border-transparent border-r-foreground border-t-foreground" />}
                   {text}
                 </span>
@@ -83,11 +82,12 @@ export function LayoutSketch() {
   return (
     <Figure wide label="The parts of the Cashflow Planning page" caption={<span>Everything is saved as you go; nothing here writes to Actual.</span>}>
       <div className="space-y-2 text-xs">
-        <Block className="flex flex-wrap items-center gap-x-4 gap-y-1"><b>Plan bar</b><span className="text-muted-foreground">plan picker · Saved · Plan settings · plan menu (…) · month window · Months / Years · Past months · Undo, Redo · View · Refresh · Guide</span></Block>
+        <Block className="flex flex-wrap items-center gap-x-4 gap-y-1"><b>Plan bar</b><span className="text-muted-foreground">plan picker · Saved · Plan settings · plan menu (…) · Today · Months / Years · Past months · Monthly chart · Undo, Redo · View · Refresh · Guide</span></Block>
         <Block className="flex flex-wrap items-center gap-x-4 gap-y-1"><b>Key figures</b><span className="text-muted-foreground">Cash today · Lowest point, next 12 months · Minimum cash · End of the year · Next 12 months · End of plan</span></Block>
+        <Block className="flex flex-wrap items-center gap-x-4 gap-y-1"><b>Timeline</b><span className="text-muted-foreground">the closing cash of the whole plan; its frame is the months the grid shows: drag it to move the grid</span></Block>
         <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_14rem]">
-          <Block className="space-y-1.5"><p><b>The grid</b></p><div className="space-y-1">{[70, 45, 60, 52].map((w, i) => <div key={i} className="h-2 rounded bg-muted" style={{ width: `${w}%` }} />)}</div><p className="text-muted-foreground">Past months, this month and the forecast, line by line. Net cashflow and Closing balance stay pinned at the bottom, with the savings estimate (split into what you can use and what is locked, when some savings are locked) and Cash + savings under them when there are savings accounts.</p></Block>
-          <Block className="space-y-1"><p><b>Details panel</b></p><p className="text-muted-foreground">The plan overview, or whatever you select: a row, a month, a year.</p></Block>
+          <Block className="space-y-1.5"><p><b>The grid</b></p><div className="space-y-1">{[70, 45, 60, 52].map((w, i) => <div key={i} className="h-2 rounded bg-muted" style={{ width: `${w}%` }} />)}</div><p className="text-muted-foreground">The monthly chart on top, a bar over each column. Then every month of the plan in one scroll: past months, this month and the forecast, line by line. Net cashflow, Closing balance and, with savings accounts, Cash + savings stay pinned at the bottom.</p></Block>
+          <Block className="space-y-1"><p><b>Details panel</b></p><p className="text-muted-foreground">The plan overview, or whatever you select: a row, a month, a year. Closed, it leaves a Details strip; the strip or D brings it back.</p></Block>
         </div>
       </div>
     </Figure>
@@ -106,6 +106,7 @@ export const SHORTCUTS: { title: string; keys: [string, string][] }[] = [
     ["Page Up / Page Down", "Move twelve lines"],
     ["Space or Enter on a label", "Collapse or expand a section or group"],
     ["S", "Show the summary of the selected cell's month or year"],
+    ["D", "Show or hide the details panel"],
     ["Esc", "Close the summary, then clear the selection and show the plan overview"],
   ] },
   { title: "Amounts", keys: [

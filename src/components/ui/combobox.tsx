@@ -427,6 +427,7 @@ export function MultiSearchableCombobox({
   onChange,
   placeholder = "- select -",
   triggerClassName,
+  popupClassName,
   selectableGroups = false,
   ariaLabel,
   summary,
@@ -439,6 +440,8 @@ export function MultiSearchableCombobox({
   onChange: (v: string[]) => void;
   placeholder?: string;
   triggerClassName?: string;
+  /** Classes for the list that opens, which is otherwise as wide as the trigger (at least 180px): a small trigger can ask for a wider list. */
+  popupClassName?: string;
   /**
    * Makes the group headings choices in their own right, so picking one stands
    * for everything beneath it.
@@ -632,7 +635,7 @@ export function MultiSearchableCombobox({
           <PopoverPrimitive.Positioner side="bottom" align="start" sideOffset={4} className="z-[80] outline-none">
             <PopoverPrimitive.Popup
               initialFocus={searchRef}
-              className="w-(--anchor-width) min-w-[180px] rounded-md border border-border bg-popover shadow-md outline-none"
+              className={cn("w-(--anchor-width) min-w-[180px] rounded-md border border-border bg-popover shadow-md outline-none", popupClassName)}
             >
               <div className="flex items-center gap-1.5 border-b border-border px-2 py-1.5">
                 <Search className="h-3 w-3 shrink-0 text-muted-foreground" />

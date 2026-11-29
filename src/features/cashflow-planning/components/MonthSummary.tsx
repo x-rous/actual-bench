@@ -77,8 +77,9 @@ export function MonthSummary({ doc, computed, snapshot, placed, column, basis, o
   basis: SavingsBasis; onBasis: (basis: SavingsBasis) => void;
   onShowTransactions: (request: TransactionsRequest) => void; onSelectLine: (key: string | null) => void;
 }) {
-  const indexes = column.kind === "month" ? [column.index] : column.indexes;
-  const months = indexes.map((i) => computed.months[i]);
+  const indexes = useMemo(() => (column.kind === "month" ? [column.index] : column.indexes), [column]);
+  // Kept while the column is the same, so the transactions behind each figure are not looked up again on every render.
+  const months = useMemo(() => indexes.map((i) => computed.months[i]), [indexes, computed.months]);
   const label = column.kind === "month" ? monthLabel(column.month) : String(column.year);
   const kind = column.kind === "month" ? computed.kinds[column.index] : null;
   const first = indexes[0], last = indexes[indexes.length - 1];

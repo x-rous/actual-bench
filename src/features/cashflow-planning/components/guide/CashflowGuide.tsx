@@ -30,7 +30,7 @@ export function CashflowGuide({ section, onSection, onClose, docsUrl }: { sectio
         <Steps items={[
           ["Create a plan", "Start from your Actual data (a row for everything that moved cash in the last 12 months), from an empty plan, or as a plain worksheet that does not use Actual at all."],
           ["Set what each row follows", <>A row follows categories, category groups or accounts in Actual, and has its own forecast: a typed amount, an average, the budget, a schedule or a loan. See {link("rows", "Rows and forecasts")}.</>],
-          ["Read the answers", "The key figures say how low your cash gets and when, whether it stays above your minimum, and whether you reach your goals. Click any month to see what it is made of."],
+          ["Read the answers", "The key figures say how low your cash gets and when, whether it stays above your minimum and for how long, and whether you reach your goals. The timeline shows the whole plan at a glance. Click any month to see what it is made of."],
         ]} />
         <Grid>
           <Card icon={Grid3x3} tone="value" title="One grid, past and future">Past months are recorded figures; this month is what was recorded so far plus what is still expected; later months are the forecast. See {link("reading", "Reading the grid")}.</Card>
@@ -51,15 +51,23 @@ export function CashflowGuide({ section, onSection, onClose, docsUrl }: { sectio
         </Grid>
         <Heading>Sections, groups and rows</Heading>
         <Example caption="What each line is" head={["Line", "What it is"]} rows={[
-          ["Section (INCOME, EXPENSES, SAVINGS & INVESTMENTS, LOANS & DEBT)", "A band that adds up everything under it. Collapse it to see only the total."],
-          ["Group", "A subtotal you create, tinted and bold. It adds up its rows and is not typed into."],
+          ["Opening balance", "Where the month starts: the closing balance of the month before. For a plan that starts after this month, it includes the forecast of the months in between."],
+          ["Section (INCOME, EXPENSES, SAVINGS & INVESTMENTS, LOANS & DEBT)", "The only grey band: it adds up everything under it. Collapse it to see only the total."],
+          ["Group", "A subtotal you create, in bold (a colour you give it tints it). It adds up its rows and is not typed into."],
           ["Row", "One thing you plan, on a white background in the forecast. This is where you type amounts."],
           ["Not in plan", "What Actual recorded that no row follows. It keeps the months adding up, and its details can turn each item into a row."],
-          ["Net cashflow, Closing balance, Savings (estimate), Cash + savings", "Pinned at the bottom of the grid, so they stay in view while you scroll. The savings lines appear when the plan has savings accounts; when some are locked (Accessible is Locked on the Accounts page), Savings splits into Savings you can use and Locked savings."],
+          ["Net cashflow, Closing balance, Cash + savings", "Pinned at the bottom of the grid, so they stay in view while you scroll. Cash + savings appears when the plan has savings accounts; its arrow opens the savings lines that make it up, split into Savings you can use and Locked savings when some are locked (Accessible is Locked on the Accounts page). Recorded months are in blue; later months are an estimate."],
         ]} />
         <Callout title="Amounts are positive in their section’s direction">An expense of 500 is typed as 500. A negative amount is the reverse: a refund in Expenses, a withdrawal in Savings, new borrowing in Loans & debt.</Callout>
         <Heading>Past months, three ways</Heading>
-        <Para>The <b>Past months</b> switch in the plan bar, beside Months and Years, lets past months show <b>Actual</b> (what was recorded), <b>Planned</b> (what the plan said), or the <b>Difference</b>, where better and worse than planned are coloured and signed. A past month’s plan is known only if you typed it or set it to repeat.</Para>
+        <Para>The <b>Past months</b> switch in the plan bar, beside Months and Years, lets past months show <b>Actual</b> (what was recorded), <b>Planned</b> (what the plan said), or the <b>Difference</b>, where better and worse than planned are coloured and signed. A past month’s plan is what you typed or set to repeat in the plan; a row whose months come from Actual (an average, the budget, schedules or a loan) has none, and comparing a month with its budget is what Budget Cockpit is for. A typed amount stays its month’s plan after the month ends: its cell keeps the corner mark, and the details panel can clear it.</Para>
+        <Heading>The timeline and the monthly chart</Heading>
+        <Grid cols={2}>
+          <Card icon={Grid3x3} tone="value" title="The timeline: the whole plan">Under the key figures, a line of the closing cash for every month of the plan: recorded in blue, the forecast grey and dashed, and red wherever it is below your minimum (the grey dotted line marked Min). A zero line, your goals (diamonds) and flags for what the plan knows will change, such as a loan paid off, are on it too. Hover a month to see its money in and out, closing cash and distance from the minimum.</Card>
+          <Card icon={Grid3x3} tone="kept" title="Its frame is the grid">The framed part is exactly the months the grid shows, named beside it (“Showing Oct 2026 – Aug 2027”) with a key to the lines. Drag the frame or click the timeline to move the grid; scroll the grid and the frame follows. From the keyboard, the frame moves a month with the arrows, a year with Page Up and Page Down, and to either end with Home and End.</Card>
+          <Card icon={Grid3x3} tone="income" title="The monthly chart: a bar over each column">Balance shows the closing cash of each month: recorded bars in blue, this month outlined in amber, the forecast grey and outlined, months below your minimum hatched in red, and a tick for the balance at the end of each year. Its scale fits the months on screen. Cash, + usable savings or + all savings stacks savings on top of the cash.</Card>
+          <Card icon={Grid3x3} tone="warn" title="Flows, and what a bar tells you">Flows shows money in above the line and what was spent, saved and repaid below it, with the net as a dot. Hover a bar to highlight its column; click it for the month’s summary. A small mark flags a month where a starting balance was added (an account joined the plan’s cash), which is not income. The Monthly chart switch in the plan bar hides the chart.</Card>
+        </Grid>
         <Callout tone="warn" title="Why past months cannot be typed into">A past month is a fact in Actual, and editing it would make the plan disagree with the real balances. To change what happened, change it in Actual and press <b>Refresh</b>.</Callout>
       </>}
 
@@ -74,11 +82,11 @@ export function CashflowGuide({ section, onSection, onClose, docsUrl }: { sectio
         <Heading>Where the forecast comes from</Heading>
         <Example caption="The coming months of a row" head={["Source", "What the coming months use"]} rows={[
           ["Typed amounts", "A number you type into a month. It always wins and is marked with a corner."],
-          ["A repeating amount", "An amount every 1 to 24 months, with a start, an optional end and a yearly change."],
+          ["A repeating amount", "An amount every 1 to 24 months, with a start, an optional end and a yearly change. Used while the forecast comes from repeating amounts and typed cells; a row that keeps some under another source says so, with a button to remove them."],
           ["Average", "The average of the last 3, 6, 12 or 24 complete months, with an optional yearly change."],
-          ["Budget", "Actual’s budget for the followed categories. Months past the last budgeted one repeat it. Set Paid to the month after for a credit card paid after its statement."],
+          ["Budget", "Actual’s budget for the followed categories. Months past the last budgeted one repeat it. A negative amount budgeted is money coming back in a tracking budget, and nothing to spend in an envelope budget. Set Paid to the month after for a credit card paid after its statement."],
           ["Schedule", "The upcoming dates and amounts of Actual schedules."],
-          ["Loan", "The repayments the Loans page projects for a tracked loan."],
+          ["Loan", "The repayments the Loans page projects for a tracked loan. When Loans cannot work out the schedule, the row says why, at the top of its details, and has no forecast until it is fixed there."],
         ]} />
         <Heading>Loan repayments</Heading>
         <Para>A row that follows a tracked loan counts the <b>whole repayment</b> by default: each instalment is forecast whole, and the interest and fee lines of repayments already recorded as splits count in the loan row instead of in their category, so nothing is counted twice. Choose <b>Principal only</b> to keep the interest with its category. Money that arrives from a loan account is borrowing: it shows under Income and is never netted against repayments.</Para>
@@ -97,11 +105,12 @@ export function CashflowGuide({ section, onSection, onClose, docsUrl }: { sectio
         <Heading>With the mouse</Heading>
         <Grid>
           <Card icon={Keyboard} tone="value" title="Select and extend">Click a cell, or drag across several. Shift-click extends the selection; drag the small square at the corner to fill to the right. The bar under the grid adds up what is selected: sum, average, smallest and largest. Click a figure to copy it.</Card>
-          <Card icon={Keyboard} tone="income" title="Open a summary">Click a month (or a year’s Total) in the header to see its summary in the details panel. The keyboard way is S on a cell.</Card>
+          <Card icon={Keyboard} tone="income" title="Open a summary">Click a month (or a year’s Total) in the header, or its bar in the monthly chart, to see its summary in the details panel. The keyboard way is S on a cell. Click an empty part of the grid to go back to the plan overview.</Card>
           <Card icon={Keyboard} tone="warn" title="Rows and groups">Double-click a name to rename it; drag a label onto another row, a group or a section to move it; right-click for the full menu.</Card>
         </Grid>
         <Heading>Finding your way</Heading>
-        <Para>The search box above the labels filters rows by name. <b>Expand all</b> and <b>Collapse all</b> sit beside it. The grid opens on the current month, the calendar button in the plan bar returns to it, and the key figures at the top open their month in the grid.</Para>
+        <Para>The grid is one timeline over every month of the plan: scroll it, or drag the frame on the timeline, and the arrow keys, ranges, paste and fill reach any month. The search box above the labels filters rows by name, with <b>Expand all</b> and <b>Collapse all</b> beside it. The grid opens on the current month, the calendar button in the plan bar returns to it, and the key figures at the top open their month in the grid.</Para>
+        <Callout title="The details panel">It shows the plan overview, or what you select. A row shows the selected month as one large figure (recorded in blue, or expected), what was planned and how it compares, then where its forecast comes from and what it follows. Close it with its ×: a slim Details strip stays on the right, and clicking it, or pressing D, brings it back.</Callout>
         <Callout title="Undo is per plan">{"Ctrl/⌘ + Z and Ctrl/⌘ + Y undo and redo changes to the plan you are in. Undo only changes the working copy; the next save stores the result."}</Callout>
       </>}
 
@@ -110,16 +119,18 @@ export function CashflowGuide({ section, onSection, onClose, docsUrl }: { sectio
         <Grid>
           <Card icon={Target} tone="value" title="Cash today">The balance of the plan’s cash accounts now. The forecast starts from here.</Card>
           <Card icon={Target} tone="warn" title="Lowest point, next 12 months">How low your cash gets, and at the end of which month.</Card>
-          <Card icon={Target} tone="spend" title="Minimum cash">An emergency-fund floor you set in Plan settings. The strip shows the first month it is crossed, or that it never is.</Card>
+          <Card icon={Target} tone="spend" title="Minimum cash">An emergency-fund floor you set in Plan settings. The strip shows the first month cash falls below it and how many months away that is, or that it never does.</Card>
           <Card icon={Target} tone="income" title="End of the year and of the plan">The forecast closing balance on 31 December and in the plan’s last month.</Card>
           <Card icon={Target} tone="kept" title="Next 12 months, net">What the next twelve whole months add or take, and the monthly average.</Card>
           <Card icon={Target} tone="neutral" title="A plan that has ended">If every month of a plan is in the past, nothing is looked ahead over and the strip says so.</Card>
         </Grid>
         <Heading>Goals and savings</Heading>
-        <Para>A <b>goal</b> is an amount of cash, or of cash plus savings, to reach by a month. The plan shows whether the forecast gets there and how much more a month it would take. The <b>savings estimate</b> starts from the balance of your savings accounts, adds what the plan puts aside each month, and can grow at an expected yearly rate.</Para>
+        <Para>A <b>goal</b> is a balance to reach by a month, such as 50,000 by Dec 2027, counted on cash, cash and the savings you can use, or cash and all savings. The plan overview shows whether the forecast gets there and how much more a month it would take; once the month is over, the goal says Reached or Missed. <b>Add a goal</b> in the overview, or click a goal’s name, opens the Goals tab of Plan settings. The <b>savings estimate</b> starts from the balance of your savings accounts, adds what the plan puts aside each month, and can grow at an expected yearly rate.</Para>
+        <Heading>The plan overview</Heading>
+        <Para>What the details panel shows when nothing is selected: first anything that <b>needs a look</b> (a row whose forecast cannot be worked out, or a link counted twice), then your <b>goals</b>, what Actual recorded in the last 12 months that is <b>not in plan</b>, and how the grid works.</Para>
         <Heading>The month summary</Heading>
         <Para>Click a month, or a year’s Total, to see it in the details panel: the closing balance and its change, where the cash went (income, expenses, savings, debt and other movements, with the transactions behind each), the biggest lines of every section, a switch between Cash, Cash + the savings you can use and Cash + all savings (remembered for each plan), and any minimum-cash or goal alerts.</Para>
-        <Callout title="The chart">A chart under the key figures draws the balance over the whole plan: recorded solid, forecast dashed, with the minimum, your goals and, when there are savings accounts, cash plus savings. Hide it under View.</Callout>
+        <Callout title="The timeline and the chart">Both are described in {link("reading", "Reading the grid")}.</Callout>
       </>}
 
       {section === "plans" && <>
@@ -135,13 +146,13 @@ export function CashflowGuide({ section, onSection, onClose, docsUrl }: { sectio
         <Para>When the budget has credit cards, you choose whether to count card spending when it happens (cards are cash) or card payments only (cards are outside the plan, each with a payments row).</Para>
         <Heading>Plan settings</Heading>
         <Example caption="What you can set" head={["Setting", "What it does"]} rows={[
-          ["First and last month", "The plan runs from the first month to the last, 6 months to 50 years, ending in any month. Shortening it removes typed amounts and goals outside the new months; Undo brings them back."],
+          ["First and last month", "The plan runs from the first month to the last, 6 months to 50 years, ending in any month. A plan that starts after this month opens with the forecast of the months in between. Shortening it removes typed amounts and goals outside the new months; Undo brings them back."],
           ["Minimum cash", "The floor the key figures and the balance row warn about."],
           ["Accounts", "Per plan, each account is cash, savings or outside. By default Checking and Cash accounts you can use now and credit cards are cash; Savings, Fixed Deposits, investments and retirement accounts are savings (locked or not), as is an Other Asset you can use now; everything else is outside. Classes and access come from the Accounts page."],
           ["Goals and savings growth", "The targets and the expected yearly growth the answers use."],
         ]} />
         <Heading>Plan menu</Heading>
-        <Para>The <b>…</b> menu starts a new plan, duplicates the plan, exports it as JSON, imports one, exports the figures as CSV, and deletes the plan. Export a plan first if you may want it back: deleting removes it for good, and nothing in Actual changes. <b>Refresh</b> reads Actual again to pick up changes made elsewhere.</Para>
+        <Para>The <b>…</b> menu starts a new plan, duplicates the plan, exports it as JSON, imports one, exports the figures as CSV, and deletes the plan. Export a plan first if you may want it back: deleting removes it for good, and nothing in Actual changes. <b>Refresh</b> reads Actual again to pick up changes made elsewhere. <b>View</b> holds <b>Show decimals</b> (amounts as 12,000.00 instead of 12,000, in the grid and on goals) and <b>Year totals</b> (a Total column after each year of months).</Para>
       </>}
     </GuideFrame>
   );

@@ -25,7 +25,7 @@ const ROLE_LABEL: Record<PlanAccountRole, string> = { cash: "Cash", savings: "Sa
  * The plan's own settings. Every change is applied to the plan straight away and saved with it, like an edit in the grid
  * (and can be undone the same way), except the first month and length, which can drop typed amounts and so ask first.
  */
-export function PlanSettingsDialog({ doc, snapshot, onEdit, onClose }: { doc: PlanDocument; snapshot: Snapshot | null; onEdit: (change: (doc: PlanDocument) => PlanDocument) => void; onClose: () => void }) {
+export function PlanSettingsDialog({ doc, snapshot, initialTab = "general", onEdit, onClose }: { doc: PlanDocument; snapshot: Snapshot | null; /** The tab it opens on ("Add a goal" opens Goals). */ initialTab?: "general" | "goals"; onEdit: (change: (doc: PlanDocument) => PlanDocument) => void; onClose: () => void }) {
   const [start, setStart] = useState<Month>(doc.startMonth);
   const [last, setLast] = useState<Month>(planEndMonth(doc));
   const [showClosed, setShowClosed] = useState(false);
@@ -48,7 +48,7 @@ export function PlanSettingsDialog({ doc, snapshot, onEdit, onClose }: { doc: Pl
           <DialogTitle>Plan settings</DialogTitle>
           <DialogDescription>Changes apply to this plan as you make them and are saved with it. Nothing here changes Actual.</DialogDescription>
         </DialogHeader>
-        <Tabs defaultValue="general" className="flex min-h-0 flex-1 flex-col">
+        <Tabs defaultValue={initialTab} className="flex min-h-0 flex-1 flex-col">
           <TabsList aria-label="Plan settings" className="shrink-0 px-4">
             <TabsTrigger value="general">General</TabsTrigger>
             {doc.useActuals && snapshot && <TabsTrigger value="accounts">Accounts</TabsTrigger>}

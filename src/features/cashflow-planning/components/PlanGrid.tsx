@@ -14,7 +14,9 @@ import { NAME_MAX, formatAmountInput, parseAmount, parseAmountExpression } from 
 import type { Computed, MonthKind } from "@/lib/cashflow-planning/engine";
 import { monthShort } from "@/lib/cashflow-planning/months";
 import { type Month, type PlanDocument, type SectionId } from "@/lib/cashflow-planning/types";
-import { LABEL_WIDTH, aggregate, formatCell, isPinned, lineKey, type Column, type Line } from "../lib/view";
+import { LABEL_WIDTH, SAVINGS_DETAIL_KEY, aggregate, columnLayout, formatCell, isPinned, lineKey, monthIndexesOf, visibleColumns, type Column, type Line } from "../lib/view";
+import { CHART_HEIGHT, ColumnChart, type ChartMode } from "./ColumnChart";
+import type { SavingsBasis } from "@/lib/cashflow-planning/types";
 
 export type PastMode = "actual" | "plan" | "diff";
 
@@ -55,10 +57,12 @@ type Props = {
   shiftedCells: ReadonlySet<string>;
   find: string;
   onFind: (text: string) => void;
-  /** Changes whenever the grid should bring the current month into view. */
-  scrollToken: number;
-  /** When the scroll token changes: the month to bring to the left edge, or null for the current month. */
-  scrollMonth?: Month | null;
+  /** A month to bring into view (null: the current month), at the left edge or in the middle; a new `token` asks again. */
+  scrollRequest?: ScrollRequest | null;
+  /** The plan months on screen (first and last month index), whenever they change: the timeline rail shows them. */
+  onViewport?: (range: { first: number; last: number }) => void;
+  /** The chart over the grid, or null to hide it. */
+  chart?: { mode: ChartMode; onMode: (mode: ChartMode) => void; basis: SavingsBasis; onBasis: (basis: SavingsBasis) => void } | null;
   onSelect: (selection: GridSelection | null) => void;
   /** The column picked in the header, and the call that picks one. */
   pickedColumn?: string | null;
@@ -74,6 +78,13 @@ type Props = {
 };
 
 const PAGE = 12;
+/** The column header row (as tall as the details panel's header, so the two line up) and each pinned line, in pixels: what covers the rows at the top and at the bottom. */
+const HEADER_HEIGHT = 32;
+const PINNED_ROW_HEIGHT = 29;
+/** Columns drawn beyond each edge of the screen, in pixels, so a quick scroll does not show blanks. */
+const OVERSCAN_PX = 400;
+
+export type ScrollRequest = { month: Month | null; align: "start" | "center"; token: number };
 /** How a month's header says what it is: recorded months in ink blue, the current one in amber, forecast (or plan) months in the normal colour. `word` is for hovering and screen readers. */
 function statusTag(kind: MonthKind, usesActuals: boolean): { word: string; className: string } {
   if (!usesActuals) return { word: "Plan", className: "" };
@@ -123,7 +134,7 @@ function buildPlanTotals(doc: PlanDocument, computed: Computed): Map<string, (nu
 
 type Menu = { x: number; y: number; line: string; col: string | null };
 
-export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selection, problems, linkNotes, shiftedCells, find, onFind, scrollToken, scrollMonth, pickedColumn, onPickColumn, onSelect, onCollapseAll, onToggle, onEdit, onCommand, onNotice }: Props) {
+export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selection, problems, linkNotes, shiftedCells, find, onFind, scrollRequest, onViewport, chart, pickedColumn, onPickColumn, onSelect, onCollapseAll, onToggle, onEdit, onCommand, onNotice }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const gridId = useId();
   const [editing, setEditing] = useState<{ line: string; col: string; text: string } | null>(null);
@@ -137,6 +148,64 @@ export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selec
 
   const lineIndex = useMemo(() => new Map(lines.map((l, i) => [l.key, i])), [lines]);
   const colIndex = useMemo(() => new Map(columns.map((c, i) => [c.key, i])), [columns]);
+
+  // ── One continuous timeline, drawn only where it is on screen ──
+  const monthWidth = cents ? 109 : 93;
+  const [port, setPort] = useState({ left: 0, width: 0 });
+  // With only year columns there is room to spare: they share the width (136 px at least) rather than leave half the grid empty.
+  const onlyYears = columns.length > 0 && columns.every((c) => c.kind === "year");
+  const yearWidth = onlyYears ? Math.max(136, Math.floor((port.width - LABEL_WIDTH) / columns.length)) : monthWidth + 12;
+  const layout = useMemo(() => columnLayout(columns, { month: monthWidth, year: yearWidth }), [columns, monthWidth, yearWidth]);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    let frame = 0;
+    const measure = () => { frame = 0; setPort((p) => (p.left === el.scrollLeft && p.width === el.clientWidth ? p : { left: el.scrollLeft, width: el.clientWidth })); };
+    const onScroll = () => { if (!frame) frame = requestAnimationFrame(measure); };
+    measure();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onScroll);
+    observer?.observe(el);
+    return () => { el.removeEventListener("scroll", onScroll); observer?.disconnect(); if (frame) cancelAnimationFrame(frame); };
+  }, []);
+  // Before the grid is measured (and where nothing is measured, as in tests) every column is drawn.
+  const { lo, hi } = port.width > 0 ? visibleColumns(layout, port.left - OVERSCAN_PX, port.left + port.width - LABEL_WIDTH + OVERSCAN_PX) : { lo: 0, hi: columns.length - 1 };
+  // The columns actually on screen, without the overscan: the monthly chart scales to these.
+  const onScreen = port.width > 0 ? visibleColumns(layout, port.left, port.left + port.width - LABEL_WIDTH) : { lo, hi };
+  const padLeft = columns.length ? layout.starts[lo] ?? 0 : 0;
+  const padRight = hi >= lo && columns.length ? layout.total - (layout.starts[hi] + layout.widths[hi]) : 0;
+
+  // The plan months on screen, for the timeline rail.
+  useEffect(() => {
+    if (!onViewport || port.width === 0 || columns.length === 0) return;
+    const shown = visibleColumns(layout, port.left, port.left + port.width - LABEL_WIDTH);
+    // A year's Total beside the months stands for months that are not on screen: only month columns count, except in the
+    // Years view, where every column is a year.
+    const years = columns.every((c) => c.kind === "year");
+    const months = columns.slice(shown.lo, shown.hi + 1).flatMap((c) => (years || c.kind === "month" ? monthIndexesOf(c) : []));
+    if (months.length) onViewport({ first: Math.min(...months), last: Math.max(...months) });
+  }, [onViewport, port, layout, columns]);
+
+  /** Scrolls so column `c` is in view: at the left edge, in the middle, or only as far as needed. */
+  const reveal = (c: number, align: "start" | "center" | "nearest", lead = 0) => {
+    const el = scroller.current;
+    if (!el || c < 0 || c >= columns.length) return;
+    const start = layout.starts[c], w = layout.widths[c], room = el.clientWidth - LABEL_WIDTH;
+    if (align === "start") el.scrollLeft = Math.max(0, start - lead);
+    else if (align === "center") el.scrollLeft = Math.max(0, start + w / 2 - room / 2);
+    else if (start < el.scrollLeft) el.scrollLeft = start;
+    else if (start + w > el.scrollLeft + room) el.scrollLeft = start + w - room;
+  };
+  const columnOfMonth = (month: Month): number => columns.findIndex((c) => c.kind === "month" ? c.month === month : c.indexes.some((i) => computed.months[i] === month));
+
+  // The values each line shows in each month, worked out once per render instead of per cell: in the Planned and Difference
+  // views a past month shows the plan or the difference, and a year's Total adds up what its months show.
+  const shownValues = useMemo(() => (pastMode === "actual" ? null : new Map(lines.map((line) => {
+    const shown = computed.kinds.map((kind, i) => monthValue(line, i, kind, pastMode, planTotals));
+    return [line.key, { shown, filled: shown.map((v) => v ?? 0) }] as const;
+  }))), [lines, computed.kinds, pastMode, planTotals]);
+  const tones = useMemo(() => new Map(lines.map((line) => [line.key, toneOf(doc, line)])), [doc, lines]);
+  const [hoverKey, setHoverKey] = useState<string | null>(null);
 
   // The rectangle between the active cell and where the range started.
   const range = useMemo(() => {
@@ -174,31 +243,33 @@ export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selec
   }, [range, lines, columns, kinds, pastMode, planTotals]);
 
   useEffect(() => {
-    if (!selection?.col) return;
+    if (!selection) return;
     const el = scroller.current;
-    const cell = el?.querySelector<HTMLElement>(`[data-cell="${CSS.escape(`${selection.line}|${selection.col}`)}"]`);
-    if (!el || !cell) return;
-    // A pinned line is always in view at the bottom: only the columns can need scrolling, never the rows (the browser would
-    // take the pinned cells for being out of view, behind the padding that keeps other cells clear of them).
-    if (lines.some((l) => l.key === selection.line && isPinned(l))) {
-      const box = el.getBoundingClientRect(), at = cell.getBoundingClientRect();
-      const visibleLeft = box.left + LABEL_WIDTH, visibleRight = box.left + el.clientWidth;
-      if (at.left < visibleLeft) el.scrollLeft -= visibleLeft - at.left;
-      else if (at.right > visibleRight) el.scrollLeft += at.right - visibleRight;
-      return;
-    }
-    cell.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (!el) return;
+    // The column first: it may not be drawn yet. Then the row, by its label, which is always drawn; a pinned line is always
+    // in view at the bottom, so it never needs the rows scrolled (the browser would take it for hidden behind the padding).
+    const c = selection.col ? colIndex.get(selection.col) : undefined;
+    if (c !== undefined) reveal(c, "nearest");
+    if (lines.some((l) => l.key === selection.line && isPinned(l))) return;
+    // Vertically only, by hand: asking the browser to bring the sticky label into view would also scroll back to the left.
+    const label = document.getElementById(cellId(gridId, selection.line, ""));
+    if (!label) return;
+    const box = el.getBoundingClientRect(), at = label.getBoundingClientRect();
+    const top = box.top + HEADER_HEIGHT + (chart ? CHART_HEIGHT : 0);
+    const bottom = box.top + el.clientHeight - PINNED_ROW_HEIGHT * lines.filter(isPinned).length;
+    if (at.top < top) el.scrollTop -= top - at.top;
+    else if (at.bottom > bottom) el.scrollTop += at.bottom - bottom;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the selection moves, not whenever the lines are rebuilt
   }, [selection]);
 
   // Open on the current month (one month of history beside it), and again whenever asked.
-  const monthWidth = cents ? 109 : 93;
   useEffect(() => {
-    const el = scroller.current;
-    const th = scrollMonth ? el?.querySelector<HTMLElement>(`th[data-month="${scrollMonth}"]`) : el?.querySelector<HTMLElement>('th[data-now="true"]');
-    if (el && th) el.scrollLeft = Math.max(0, th.offsetLeft - LABEL_WIDTH - (scrollMonth ? 0 : monthWidth));
+    const month = scrollRequest?.month ?? null;
+    if (month) { reveal(columnOfMonth(month), scrollRequest?.align ?? "start"); return; }
+    const now = columns.findIndex((c) => c.kind === "month" && computed.kinds[c.index] === "current");
+    if (now >= 0) reveal(now, scrollRequest?.align ?? "start", monthWidth);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when asked: not on every change of width or columns
-  }, [scrollToken]);
+  }, [scrollRequest?.token]);
 
   const focusGrid = () => scroller.current?.focus();
 
@@ -358,7 +429,8 @@ export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selec
       setEditing({ line: line.key, col: column.key, text: text ?? (typed !== undefined ? formatAmountInput(typed) : "") });
       return true;
     };
-    const collapsible = line && (line.kind === "section" || line.kind === "group") ? line : null;
+    // Sections and groups open and close; so do the savings lines above Cash + savings.
+    const toggleKey = line && (line.kind === "section" || line.kind === "group") ? line.key : line?.kind === "memo" && line.detail && at?.col === null ? SAVINGS_DETAIL_KEY : null;
     const last = columns.length - 1;
     switch (event.key) {
       case "ArrowDown":
@@ -384,8 +456,8 @@ export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selec
       case "PageUp": event.preventDefault(); step(-PAGE, 0, event.shiftKey); return;
       // Tab from the last column leaves the grid for the next control instead of stopping there.
       case "Tab": if (selection?.col && !(selection.col === columns[last]?.key && !event.shiftKey)) { event.preventDefault(); step(0, event.shiftKey ? -1 : 1, false); } return;
-      case " ": if (collapsible) { event.preventDefault(); onToggle(collapsible.key); } return;
-      case "Enter": if (startEdit(null)) event.preventDefault(); else if (collapsible) { event.preventDefault(); onToggle(collapsible.key); } return;
+      case " ": if (toggleKey) { event.preventDefault(); onToggle(toggleKey); } return;
+      case "Enter": if (startEdit(null)) event.preventDefault(); else if (toggleKey) { event.preventDefault(); onToggle(toggleKey); } return;
       case "F2": event.preventDefault(); if (at?.col === null && line) startRename(line); else startEdit(null); return;
       case "Insert": if (line) { event.preventDefault(); addBelow(line); } return;
       // A summary opened from the keyboard closes first, leaving the active cell where it is.
@@ -408,15 +480,20 @@ export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selec
   };
 
 
-  // With only year columns there is room to spare: wider columns read better than a narrow block.
-  const yearWidth = columns.every((c) => c.kind === "year") ? 136 : monthWidth + 12;
-
   // The lines are memoized, so they are handed callbacks that never change and reach the latest state through a ref.
   const dragging = useRef<"select" | "fill" | null>(null);
   /** Set when Escape closes an editor, so the blur that follows as focus returns to the grid does not commit what was typed. */
   const cancelled = useRef({ edit: false, rename: false });
   const latest = useRef({ commit, onSelect, onToggle, onCommand, selection, range, fillRight, fillTo, startRename, lines, lineIndex, colIndex });
   useLayoutEffect(() => { latest.current = { commit, onSelect, onToggle, onCommand, selection, range, fillRight, fillTo, startRename, lines, lineIndex, colIndex }; });
+  // Only the columns near the screen are drawn: a cell being typed in that scrolls out of them is saved first, never dropped.
+  useEffect(() => {
+    if (!editing) return;
+    const c = colIndex.get(editing.col);
+    if (c !== undefined && (c < lo || c > hi)) latest.current.commit(editing.text, { line: editing.line, col: editing.col }, null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the drawn columns move
+  }, [lo, hi]);
+
   useEffect(() => {
     const up = () => {
       if (dragging.current === "fill") { const { fillTo: to, range: r, fillRight: fill } = latest.current; if (to !== null && r && to > r.right) fill(to); setFillTo(null); }
@@ -437,6 +514,7 @@ export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selec
       scroller.current?.focus();
     },
     cellEnter: (line, col) => {
+      setHoverKey(col);
       const { selection: current, colIndex: cols, range: r } = latest.current;
       if (dragging.current === "select" && current?.col) latest.current.onSelect({ line, col, anchor: current.anchor ?? { line: current.line, col: current.col } });
       else if (dragging.current === "fill" && r) setFillTo(Math.max(r.right, cols.get(col) ?? r.right));
@@ -472,6 +550,8 @@ export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selec
   }), []);
 
   const body = lines.filter((l) => !isPinned(l)), pinned = lines.filter(isPinned);
+  const chartHeight = chart ? CHART_HEIGHT : 0;
+  const drawn = columns.slice(lo, hi + 1);
   // The focus stays on the grid; the active cell (or the row label) is what assistive technology reads out.
   const activeId = selection && lineIndex.has(selection.line) ? cellId(gridId, selection.line, selection.col ?? "") : undefined;
 
@@ -480,7 +560,7 @@ export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selec
     const inRange = range && r >= range.top && r <= range.bottom ? range : null;
     return (
       <GridLine
-        key={line.key} line={line} gridId={gridId} rowNumber={r + HEADER_ROWS + 1} columns={columns} kinds={kinds} cents={cents} pastMode={pastMode} planTotals={planTotals}
+        key={line.key} line={line} gridId={gridId} rowNumber={r + HEADER_ROWS + 1} columns={columns} lo={lo} hi={hi} padLeft={padLeft} padRight={padRight} kinds={kinds} cents={cents} pastMode={pastMode} planTotals={planTotals} shown={shownValues?.get(line.key) ?? null}
         belowMinimum={line.kind === "balance" && line.key === "closing" ? computed.belowMinimum : null}
         activeCol={selection?.line === line.key ? selection.col ?? "" : null}
         rangeLeft={inRange ? inRange.left : -1} rangeRight={inRange ? inRange.right : -1}
@@ -491,7 +571,7 @@ export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selec
         problem={line.kind === "row" ? problems.get(line.row.id) ?? null : null}
         note={line.kind === "row" && linkNotes.get(line.row.id)?.severity === "note" ? linkNotes.get(line.row.id)!.summary : null}
         unlinked={line.kind === "row" && doc.useActuals && line.row.links.categories.length + line.row.links.categoryGroups.length + line.row.links.accounts.length === 0}
-        shiftedCells={shiftedCells} dropTarget={dropTarget?.line === line.key ? dropTarget.pos : null} tone={toneOf(doc, line)}
+        shiftedCells={shiftedCells} dropTarget={dropTarget?.line === line.key ? dropTarget.pos : null} tone={tones.get(line.key) ?? null}
         handlers={handlers}
       />
     );
@@ -503,16 +583,28 @@ export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selec
       ref={scroller} tabIndex={0} role="grid" aria-label="Cash plan" aria-rowcount={lines.length + HEADER_ROWS} aria-colcount={columns.length + 1} aria-activedescendant={activeId} onKeyDown={onKeyDown}
       onPaste={(event) => { if (!editing && !renaming && event.target === event.currentTarget) { event.preventDefault(); paste(event.clipboardData.getData("text/plain")); } }}
       // A click on the empty space around the table clears the selection, which shows the plan overview again.
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onSelect(null); }}
-      className="cashflow-scroll relative min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-ring/60"
-      style={{ "--cf-label-width": `${LABEL_WIDTH}px`, scrollPaddingLeft: LABEL_WIDTH, scrollPaddingTop: 32, scrollPaddingBottom: 29 * pinned.length } as React.CSSProperties}
+      // So does a click on the empty part of the table: the space under the rows and the cells that stand in for columns off screen.
+      onMouseDown={(e) => { if (e.target === e.currentTarget || (e.button === 0 && (e.target as HTMLElement).closest("[data-empty]"))) onSelect(null); }}
+      onMouseLeave={() => setHoverKey(null)}
+      // The active cell (or row label) shows where the keyboard is. Only a grid reached with Tab and nothing selected gets a ring,
+      // drawn inside its edges so it never darkens the borders it shares with the rail, the chart and the details panel.
+      className={cn("cashflow-scroll relative min-h-0 flex-1 overflow-auto outline-none", !selection && "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60")}
+      style={{ "--cf-label-width": `${LABEL_WIDTH}px`, scrollPaddingLeft: LABEL_WIDTH, scrollPaddingTop: HEADER_HEIGHT + chartHeight, scrollPaddingBottom: PINNED_ROW_HEIGHT * pinned.length } as React.CSSProperties}
     >
-      <table role="presentation" className="border-separate border-spacing-0 text-xs select-none" style={{ tableLayout: "fixed", height: "100%", width: LABEL_WIDTH + columns.reduce((sum, c) => sum + (c.kind === "year" ? yearWidth : monthWidth), 0) }}>
+      {chart && (
+        <ColumnChart
+          doc={doc} computed={computed} columns={columns} layout={layout} lo={lo} hi={hi} scaleLo={onScreen.lo} scaleHi={onScreen.hi} mode={chart.mode} onMode={chart.onMode} basis={chart.basis} onBasis={chart.onBasis}
+          hoverKey={hoverKey} activeKey={pickedColumn ?? selection?.col ?? null} onHover={setHoverKey} onPick={(key) => onPickColumn?.(key)}
+        />
+      )}
+      <table role="presentation" className="border-separate border-spacing-0 text-xs select-none" style={{ tableLayout: "fixed", height: chart ? `calc(100% - ${CHART_HEIGHT}px)` : "100%", width: LABEL_WIDTH + columns.reduce((sum, c) => sum + (c.kind === "year" ? yearWidth : monthWidth), 0) }}>
         <colgroup>
           <col style={{ width: LABEL_WIDTH, minWidth: LABEL_WIDTH }} />
-          {columns.map((c) => <col key={c.key} style={{ width: c.kind === "year" ? yearWidth : monthWidth, minWidth: c.kind === "year" ? yearWidth : monthWidth }} />)}
+          <col style={{ width: padLeft }} />
+          {drawn.map((c) => <col key={c.key} style={{ width: c.kind === "year" ? yearWidth : monthWidth, minWidth: c.kind === "year" ? yearWidth : monthWidth }} />)}
+          <col style={{ width: padRight }} />
         </colgroup>
-        <thead role="rowgroup" className="sticky top-0 z-30">
+        <thead role="rowgroup" className="sticky z-30" style={{ top: chartHeight }}>
           <tr role="row" aria-rowindex={1}>
             <th role="columnheader" scope="col" aria-colindex={1} className="sticky left-0 z-40 h-8 border-b-2 border-r border-border bg-muted px-2 py-0 text-left align-middle font-normal">
               <div className="flex items-center gap-1">
@@ -521,24 +613,28 @@ export function PlanGrid({ doc, computed, lines, columns, cents, pastMode, selec
                 <button type="button" tabIndex={-1} onClick={() => onCollapseAll(true)} aria-label="Collapse all sections and groups" title="Collapse all" className="flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"><ChevronsDownUp className="size-4" aria-hidden /></button>
               </div>
             </th>
-            {columns.map((c, ci) => {
-              if (c.kind === "year") return <th key={c.key} role="columnheader" scope="col" aria-selected={pickedColumn === c.key} onClick={() => onPickColumn?.(c.key)} title="Show a summary of this year (S on a cell of this column)" className={cn("h-8 cursor-pointer border-b-2 border-l-2 bg-[color-mix(in_oklab,var(--muted),var(--foreground)_6%)] px-2 text-right align-middle text-xs hover:brightness-95 dark:hover:brightness-125", pickedColumn === c.key ? "border-b-primary/70" : "border-b-border", "border-l-border")}>
+            <th aria-hidden className="border-b-2 border-border bg-muted p-0" />
+            {drawn.map((c, k) => {
+              const ci = lo + k;
+              const hovered = hoverKey === c.key;
+              if (c.kind === "year") return <th key={c.key} role="columnheader" scope="col" aria-colindex={ci + 2} aria-selected={pickedColumn === c.key} onMouseEnter={() => setHoverKey(c.key)} onClick={() => onPickColumn?.(c.key)} title="Show a summary of this year (S on a cell of this column)" className={cn("h-8 cursor-pointer border-b-2 border-l-2 bg-[color-mix(in_oklab,var(--muted),var(--foreground)_6%)] px-2 text-right align-middle text-xs hover:brightness-95 dark:hover:brightness-125", hovered && "brightness-95 dark:brightness-125", pickedColumn === c.key ? "border-b-primary/70" : "border-b-border", "border-l-border")}>
                 <span className="whitespace-nowrap font-semibold leading-tight">{c.partial ? "Total*" : "Total"} <span className="font-normal text-foreground/70">{c.year}</span>{c.partial && <span className="sr-only"> (not a full year in this plan)</span>}</span>
               </th>;
               const kind = kinds[c.index];
               const tag = statusTag(kind, doc.useActuals);
               return (
-                <th key={c.key} role="columnheader" scope="col" aria-selected={pickedColumn === c.key} data-month={c.month} data-now={kind === "current" || undefined} onClick={() => onPickColumn?.(c.key)} title={`${monthShort(c.month)} ${c.month.slice(0, 4)}: ${tag.word}. Show a summary of this month (S on a cell of this column)`} className={cn("h-8 cursor-pointer border-b-2 bg-muted px-1.5 text-right align-middle text-xs hover:brightness-95 dark:hover:brightness-125", kind === "current" ? "border-primary font-bold" : pickedColumn === c.key ? "border-primary/70 font-semibold" : "border-border font-semibold", kind === "current" && "bg-[color-mix(in_oklab,var(--color-amber-500)_12%,var(--background))]", kind === "forecast" && c.index > 0 && kinds[c.index - 1] === "actual" && "border-l border-l-primary/30", startsYear(columns, ci) && "border-l-2 border-l-border")}>
+                <th key={c.key} role="columnheader" scope="col" aria-colindex={ci + 2} aria-selected={pickedColumn === c.key} data-month={c.month} onMouseEnter={() => setHoverKey(c.key)} data-now={kind === "current" || undefined} onClick={() => onPickColumn?.(c.key)} title={`${monthShort(c.month)} ${c.month.slice(0, 4)}: ${tag.word}. Show a summary of this month (S on a cell of this column)`} className={cn("h-8 cursor-pointer border-b-2 bg-muted px-1.5 text-right align-middle text-xs hover:brightness-95 dark:hover:brightness-125", hovered && "brightness-95 dark:brightness-125", kind === "current" ? "border-primary font-bold" : pickedColumn === c.key ? "border-primary/70 font-semibold" : "border-border font-semibold", kind === "current" && "bg-[color-mix(in_oklab,var(--color-amber-500)_12%,var(--background))]", kind === "forecast" && c.index > 0 && kinds[c.index - 1] === "actual" && "border-l border-l-primary/30", startsYear(columns, ci) && "border-l-2 border-l-border")}>
                   <span className={cn("whitespace-nowrap leading-tight", tag.className)}>{monthShort(c.month)} {c.month.slice(0, 4)}<span className="sr-only">, {tag.word}</span></span>
                 </th>
               );
             })}
+            <th aria-hidden className="border-b-2 border-border bg-muted p-0" />
           </tr>
         </thead>
         <tbody role="rowgroup">
           {body.map(renderLine)}
-          {find.trim() !== "" && !body.some((l) => l.kind === "row") && <tr role="row"><td role="gridcell" colSpan={columns.length + 1} className="px-3 py-4 text-muted-foreground">No row is named like “{find.trim()}”.</td></tr>}
-          <FillerRow columns={columns} kinds={kinds} />
+          {find.trim() !== "" && !body.some((l) => l.kind === "row") && <tr role="row"><td role="gridcell" colSpan={drawn.length + 3} className="px-3 py-4 text-muted-foreground">No row is named like “{find.trim()}”.</td></tr>}
+          <FillerRow columns={columns} lo={lo} hi={hi} kinds={kinds} />
         </tbody>
         {/* What everything above adds up to stays in view. */}
         <tfoot role="rowgroup" className="sticky bottom-0 z-30 shadow-[0_-1px_0_color-mix(in_oklab,var(--foreground)_25%,transparent)]">{pinned.map(renderLine)}</tfoot>
@@ -660,7 +756,11 @@ type LineHandlers = {
 
 type LineProps = {
   line: Line; gridId: string; rowNumber: number; columns: Column[]; kinds: readonly MonthKind[]; cents: boolean; pastMode: PastMode;
+  /** The columns drawn (`lo` to `hi`), and the width of the timeline left out before and after them. */
+  lo: number; hi: number; padLeft: number; padRight: number;
   planTotals: ReadonlyMap<string, (number | null)[]> | null;
+  /** What the line shows in each month in the Planned and Difference views (null in the Actual view), worked out once. */
+  shown: { shown: (number | null)[]; filled: number[] } | null;
   belowMinimum: readonly boolean[] | null;
   /** The active column key on this line, "" when the line itself is selected, null when it is not. */
   activeCol: string | null;
@@ -707,11 +807,13 @@ function toneOf(doc: PlanDocument, line: Line): { fill: string; stripe: string }
  * Takes the height the rows leave over, so the pinned lines sit at the bottom of the grid even when the plan is short, and
  * carries the columns' fills (the past, the current month, the forecast, the year dividers) down to them.
  */
-function FillerRow({ columns, kinds }: { columns: Column[]; kinds: readonly MonthKind[] }) {
+function FillerRow({ columns, lo, hi, kinds }: { columns: Column[]; lo: number; hi: number; kinds: readonly MonthKind[] }) {
   return (
-    <tr role="presentation" aria-hidden style={{ height: "100%" }}>
+    <tr role="presentation" aria-hidden data-empty style={{ height: "100%" }}>
       <td className="sticky left-0 z-20 border-r border-border/60 bg-background p-0" />
-      {columns.map((column, i) => {
+      <td className="p-0" />
+      {columns.slice(lo, hi + 1).map((column, k) => {
+        const i = lo + k;
         const kind = column.kind === "month" ? kinds[column.index] : null;
         return (
           <td key={column.key} className={cn("p-0",
@@ -720,11 +822,12 @@ function FillerRow({ columns, kinds }: { columns: Column[]; kinds: readonly Mont
             startsYear(columns, i) && "border-l-2 border-l-border")} />
         );
       })}
+      <td className="p-0" />
     </tr>
   );
 }
 
-const GridLine = memo(function GridLine({ line, gridId, rowNumber, columns, kinds, cents, pastMode, planTotals, belowMinimum, activeCol, rangeLeft, rangeRight, fillRight, handleAt, editing, renaming, problem, note, unlinked, shiftedCells, dropTarget, tone, handlers }: LineProps) {
+const GridLine = memo(function GridLine({ line, gridId, rowNumber, columns, lo, hi, padLeft, padRight, kinds, cents, pastMode, planTotals, shown, belowMinimum, activeCol, rangeLeft, rangeRight, fillRight, handleAt, editing, renaming, problem, note, unlinked, shiftedCells, dropTarget, tone, handlers }: LineProps) {
   const strong = line.kind === "section" || line.kind === "balance" || (line.kind === "memo" && line.key === "total");
   const band = line.kind === "section";
   const pinned = isPinned(line);
@@ -733,9 +836,13 @@ const GridLine = memo(function GridLine({ line, gridId, rowNumber, columns, kind
   const section = sectionOfLine(line);
   // Pinned lines sit over the scrolling ones, so their background must be opaque.
   const droppable = line.kind === "row" || line.kind === "group" || line.kind === "section";
-  const sumLine = line.kind === "group";
   const closing = line.kind === "balance" && line.key === "closing";
-  const rowTone = cn(band && "bg-muted", line.kind === "balance" && "bg-[color-mix(in_oklab,var(--muted)_60%,var(--background))]", closing && "border-t border-t-foreground/25 bg-muted", line.kind === "memo" && line.key === "total" && "border-t border-t-border");
+  // One fill, one meaning: only a section is a band. Balances and totals are told apart by weight and rules, as on a printed
+  // statement: a rule under the opening balance, above the closing balance and above Cash + savings.
+  // One border colour inside the grid: the darker rule is kept for the top of the pinned block only (it separates it from the
+  // rows scrolling behind it); the rules under the opening balance and above the closing balance and Cash + savings use the
+  // normal border, their bold figures saying the rest.
+  const rowTone = cn(band && "bg-muted", line.kind === "balance" && line.key === "opening" && "border-b border-b-border", closing && "border-t border-t-border", line.kind === "memo" && line.key === "total" && "border-t border-t-border");
 
   return (
     <tr
@@ -764,9 +871,14 @@ const GridLine = memo(function GridLine({ line, gridId, rowNumber, columns, kind
         id={cellId(gridId, line.key, "")} role="rowheader" scope="row" aria-selected={activeCol === ""}
         onContextMenu={(e) => handlers.menu(line.key, null, e)}
         style={tone && activeCol === null ? { backgroundColor: tone.fill } : undefined}
-        className={cn("sticky left-0 z-20 h-7 border-b border-r border-border/60 bg-background p-0 text-left font-normal", sumLine && "bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))]", rowTone, activeCol !== null && "bg-accent", activeCol === "" && "outline outline-2 -outline-offset-2 outline-primary", dropTarget === "into" && "bg-accent shadow-[inset_0_0_0_2px_var(--primary)]")}
+        className={cn("sticky left-0 z-20 h-7 border-b border-r border-border/60 bg-background p-0 text-left font-normal", rowTone, activeCol !== null && "bg-accent", activeCol === "" && "outline outline-2 -outline-offset-2 outline-primary", dropTarget === "into" && "bg-accent shadow-[inset_0_0_0_2px_var(--primary)]")}
       >
-        <div style={tone ? { borderLeft: `3px solid ${tone.stripe}` } : undefined} className={cn("flex h-7 items-center gap-1 pr-1", line.kind === "row" ? (line.depth === 2 ? "pl-8" : "pl-6") : line.kind === "group" ? "pl-2" : line.kind === "unplanned" ? "pl-6" : "pl-1.5")}>
+        <div style={tone ? { borderLeft: `3px solid ${tone.stripe}` } : undefined} className={cn("flex h-7 items-center gap-1 pr-1", line.kind === "row" ? (line.depth === 2 ? "pl-8" : "pl-6") : line.kind === "group" ? "pl-2" : line.kind === "unplanned" || (line.kind === "memo" && (line.key === "savings" || line.key === "locked")) ? "pl-6" : "pl-1.5")}>
+          {line.kind === "memo" && line.detail && (
+            <button type="button" tabIndex={-1} onClick={() => handlers.toggle(SAVINGS_DETAIL_KEY)} aria-expanded={line.detail === "open"} aria-label={line.detail === "open" ? "Hide the savings lines" : "Show the savings lines"} title={line.detail === "open" ? "Hide the savings lines" : "Show the savings lines that add up to it"} className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground">
+              {line.detail === "open" ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}
+            </button>
+          )}
           {(line.kind === "section" || line.kind === "group") && (
             <button type="button" tabIndex={-1} onClick={() => handlers.toggle(line.key)} aria-expanded={!line.collapsed} aria-label={`${line.collapsed ? "Expand" : "Collapse"} ${label}`} className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground">
               {line.collapsed ? <ChevronRight className="size-3.5" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}
@@ -783,7 +895,7 @@ const GridLine = memo(function GridLine({ line, gridId, rowNumber, columns, kind
               type="button" tabIndex={-1} title={line.kind === "row" ? `${label} (drag to move, double-click to rename)` : label}
               onClick={() => handlers.selectLine(line.key)} onDoubleClick={() => handlers.startRename(line.key)}
               draggable={line.kind === "row"} onDragStart={line.kind === "row" ? (e) => { e.dataTransfer.setData(ROW_MIME, line.row.id); e.dataTransfer.effectAllowed = "move"; } : undefined}
-              className={cn("min-w-0 truncate rounded-sm text-left outline-none", line.kind === "memo" && line.hint ? "flex-initial" : "flex-1", strong && "font-semibold", band && "text-[11px] uppercase tracking-wide", line.kind === "group" && "font-semibold", line.kind === "unplanned" && "italic text-muted-foreground", line.kind === "memo" && !strong && "text-muted-foreground")}
+              className={cn("min-w-0 truncate rounded-sm text-left outline-none", line.kind === "memo" && line.hint ? "flex-initial" : "flex-1", strong && "font-semibold", band && "text-[11px] uppercase tracking-wide", line.kind === "group" && "font-semibold", line.kind === "unplanned" && "italic text-muted-foreground", line.kind === "memo" && !strong && line.key !== "net" && "text-muted-foreground")}
             >
               {label}{line.kind === "group" && line.collapsed && <span className="ml-1.5 font-normal text-foreground/60">{line.count}</span>}
             </button>
@@ -805,7 +917,9 @@ const GridLine = memo(function GridLine({ line, gridId, rowNumber, columns, kind
           )}
         </div>
       </th>
-      {columns.map((column, c) => {
+      <td aria-hidden data-empty className="p-0" style={{ width: padLeft }} />
+      {columns.slice(lo, hi + 1).map((column, k) => {
+        const c = lo + k;
         const cellKey = `${line.key}|${column.key}`;
         const active = activeCol === column.key;
         const inRange = c >= rangeLeft && c <= rangeRight;
@@ -813,20 +927,21 @@ const GridLine = memo(function GridLine({ line, gridId, rowNumber, columns, kind
         const mouse = { onMouseDown: (e: React.MouseEvent) => handlers.cellDown(line.key, column.key, e), onMouseEnter: () => handlers.cellEnter(line.key, column.key), onContextMenu: (e: React.MouseEvent) => handlers.menu(line.key, column.key, e) };
         if (column.kind === "year") {
           // A year adds up the months as they are shown: the plan, or the difference, in the past months of those views.
-          const total = aggregate(pastMode === "actual" ? values : values.map((_, i) => monthValue(line, i, kinds[i], pastMode, planTotals) ?? 0), column.indexes, line.aggregate);
+          const total = aggregate(shown ? shown.filled : values, column.indexes, line.aggregate);
           return (
-            <td key={column.key} id={cellId(gridId, line.key, column.key)} data-cell={cellKey} role="gridcell" aria-selected={active} {...mouse}
+            <td key={column.key} id={cellId(gridId, line.key, column.key)} data-cell={cellKey} role="gridcell" aria-colindex={c + 2} aria-selected={active} {...mouse}
               className={cn("relative z-0 h-7 cursor-default border-b border-l-2 border-border px-2 text-right font-medium tabular-nums whitespace-nowrap", "bg-muted", rowTone, strong && "font-semibold", inRange && "bg-accent", active && "outline outline-2 -outline-offset-2 outline-primary")}>
               {total === 0 && (line.kind === "row" || line.kind === "unplanned") ? "" : total === 0 && (line.kind === "group" || line.kind === "section") ? <span className="text-muted-foreground/60">–</span> : formatCell(total, cents)}
             </td>
           );
         }
         const kind = kinds[column.index];
-        const value = monthValue(line, column.index, kind, pastMode, planTotals);
+        const value = shown ? shown.shown[column.index] : monthValue(line, column.index, kind, pastMode, planTotals);
         const boundary = column.index > 0 && kind !== "actual" && kinds[column.index - 1] === "actual";
         // Recorded figures are "written in ink": a dark blue, where the forecast stays in the normal text colour. The fill and the header say so too.
-        const ink = kind === "actual" && pastMode === "actual" && (line.kind === "row" || line.kind === "group" || line.kind === "section" || line.kind === "balance" || (line.kind === "memo" && (line.key === "total" || line.key === "net")));
-        const typed = line.kind === "row" && kind !== "actual" && line.row.cells[column.month] !== undefined;
+        const ink = kind === "actual" && pastMode === "actual" && (line.kind === "row" || line.kind === "group" || line.kind === "section" || line.kind === "balance" || (line.kind === "memo" && (line.key === "total" || line.key === "net" || line.key === "savings" || line.key === "locked")));
+        // A typed amount is marked in past months too: there it is the month's plan, and it stays until it is cleared.
+        const typed = line.kind === "row" && line.row.cells[column.month] !== undefined;
         const below = belowMinimum?.[column.index] ?? false;
         const editable = isEditable(line, column, kinds);
         const diff = kind === "actual" && pastMode === "diff" && value !== null && value !== 0 && section !== null;
@@ -835,7 +950,7 @@ const GridLine = memo(function GridLine({ line, gridId, rowNumber, columns, kind
         const shifted = shiftedCells.has(`${line.key}|${column.month}`);
         if (editing?.col === column.key) {
           return (
-            <td key={column.key} id={cellId(gridId, line.key, column.key)} data-cell={cellKey} role="gridcell" aria-selected className="h-7 border-b border-border/40 p-0">
+            <td key={column.key} id={cellId(gridId, line.key, column.key)} data-cell={cellKey} role="gridcell" aria-colindex={c + 2} aria-selected className="h-7 border-b border-border/40 p-0">
               <Input
                 autoFocus value={editing.text} aria-label={`${label}, ${column.month}`} inputMode="text"
                 onChange={(e) => handlers.editText(e.target.value)}
@@ -855,13 +970,13 @@ const GridLine = memo(function GridLine({ line, gridId, rowNumber, columns, kind
         }
         return (
           <td
-            key={column.key} id={cellId(gridId, line.key, column.key)} data-cell={cellKey} role="gridcell" aria-selected={active} aria-readonly={!editable} {...mouse}
+            key={column.key} id={cellId(gridId, line.key, column.key)} data-cell={cellKey} role="gridcell" aria-colindex={c + 2} aria-selected={active} aria-readonly={!editable} {...mouse}
             onDoubleClick={() => { if (editable && line.kind === "row") { const cell = line.row.cells[column.month]; handlers.startEdit(line.key, column.key, cell !== undefined ? formatAmountInput(cell) : ""); } }}
-            title={typed ? "Typed amount (overrides the forecast)" : shifted ? "Includes or leaves out a transaction counted in another month" : undefined}
+            title={typed ? (kind === "actual" ? "Typed amount: this month's plan (select the cell to clear it)" : "Typed amount (overrides the forecast)") : shifted ? "Includes or leaves out a transaction counted in another month" : undefined}
             className={cn(
               "relative z-0 h-7 cursor-default border-b border-border/40 px-2 text-right tabular-nums whitespace-nowrap",
               pinned ? (kind === "current" ? "bg-[color-mix(in_oklab,var(--color-amber-500)_10%,var(--background))]" : kind === "actual" ? "bg-[color-mix(in_oklab,var(--muted)_30%,var(--background))]" : "bg-background") : cn(kind === "actual" && "bg-muted/30", kind === "current" && "bg-amber-500/10"),
-              startsYear(columns, c) && "border-l-2 border-l-border", rowTone, line.kind === "section" && kind === "current" && "bg-[color-mix(in_oklab,var(--color-amber-500)_12%,var(--muted))]", sumLine && (kind === "actual" ? "bg-[color-mix(in_oklab,var(--muted)_70%,var(--background))]" : kind === "current" ? "bg-[color-mix(in_oklab,var(--color-amber-500)_12%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]" : "bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))]"), line.kind === "row" && kind === "forecast" && "bg-background", boundary && kind !== "current" && "border-l border-l-primary/30", strong && "font-semibold", line.kind === "group" && "font-semibold", (line.kind === "unplanned" || (line.kind === "memo" && !strong)) && "text-muted-foreground",
+              startsYear(columns, c) && "border-l-2 border-l-border", rowTone, line.kind === "section" && kind === "current" && "bg-[color-mix(in_oklab,var(--color-amber-500)_12%,var(--muted))]", (line.kind === "row" || line.kind === "group") && kind === "forecast" && "bg-background", boundary && kind !== "current" && "border-l border-l-primary/30", strong && "font-semibold", line.kind === "group" && "font-semibold", (line.kind === "unplanned" || (line.kind === "memo" && !strong && line.key !== "net")) && "text-muted-foreground",
 ink && "text-[#1d4ed8] dark:text-blue-300",               below && "text-destructive",
               diff && (better ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"),
               inRange && "bg-accent", inFill && "bg-accent/60 outline-dashed outline-1 -outline-offset-1 outline-primary/60", active && "outline outline-2 -outline-offset-2 outline-primary",
@@ -875,6 +990,7 @@ ink && "text-[#1d4ed8] dark:text-blue-300",               below && "text-destruc
           </td>
         );
       })}
+      <td aria-hidden data-empty className="p-0" style={{ width: padRight }} />
     </tr>
   );
 });

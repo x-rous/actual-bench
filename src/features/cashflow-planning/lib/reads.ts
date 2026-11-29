@@ -8,11 +8,12 @@ import { getDebt, listDebts } from "@/features/assets-debt/lib/debtsApi";
 import { projectAfterAnchor, readTrackedLoan } from "@/features/assets-debt/lib/trackedLoan";
 import { recordedCostRows } from "@/features/financial-insights/lib/loanSchedules";
 import { budgetMonthDataQueryOptions } from "@/features/budget-management/lib/monthDataQuery";
+import { fetchBudgetPreferences } from "@/lib/api/preferences";
 import type { ConnectionInstance } from "@/store/connection";
-import type { Account, AccountGroup } from "@/types/entities";
-import { MAX_YEARS, type Month } from "@/lib/cashflow-planning/types";
+import type { Account, AccountGroup, Schedule } from "@/types/entities";
+import type { Month } from "@/lib/cashflow-planning/types";
 import type { BudgetSnapshot, LoanCostLine, LoanForecast, ShiftedTransaction, SnapCategory, SnapSchedule } from "@/lib/cashflow-planning/actuals";
-import { addMonths } from "@/lib/cashflow-planning/months";
+import { addMonths, monthEnd } from "@/lib/cashflow-planning/months";
 import { scheduleDates } from "@/lib/cashflow-planning/scheduleDates";
 
 /**
@@ -30,7 +31,8 @@ export type LedgerRead = {
   startingBalances: DatedAmount[];
   uncategorizedIn: DatedAmount[];
   transfersIn: (DatedAmount & { transferAccountId: string })[];
-  schedules: SnapSchedule[];
+  /** The schedules as read, without dates: their dates depend on how far ahead the plans reach (`scheduleSnapshots`). */
+  schedules: LedgerSchedule[];
   /** The schedules could not be read: `schedules` is then empty, which says nothing about the user's links. */
   schedulesFailed: boolean;
   readAt: string;
@@ -61,23 +63,32 @@ export async function readLedger(connection: ConnectionInstance, today: string, 
 
   onStage?.("Reading schedules…");
   // Schedules are optional: a plan works without them, and a failed read only disables the rows that follow one.
-  let schedules: SnapSchedule[] = [];
+  let schedules: LedgerSchedule[] = [];
   let schedulesFailed = false;
   try {
-    // The last day of a year, which exists in every year (today's month and day would not on 29 February).
-    const horizon = `${Number(today.slice(0, 4)) + MAX_YEARS + 1}-12-31`;
     const payees = new Map((await transport.getPayees()).map((p) => [p.id, p.name]));
-    schedules = (await transport.getSchedules()).map((schedule): SnapSchedule => {
+    schedules = (await transport.getSchedules()).map((schedule): LedgerSchedule => {
       const name = schedule.name?.trim() || (schedule.payeeId ? payees.get(schedule.payeeId) : undefined) || "Unnamed schedule";
       const amount = typeof schedule.amount === "number" ? schedule.amount : schedule.amount ? Math.round((schedule.amount.num1 + schedule.amount.num2) / 2) : null;
-      const dates = scheduleDates(schedule, horizon);
-      return { id: schedule.id, name, completed: schedule.completed, amount, dates: dates.ok ? dates.dates : null, ...(dates.ok ? {} : { problem: dates.problem }) };
+      return { id: schedule.id, name, completed: schedule.completed, amount, recurrence: { completed: schedule.completed, nextDate: schedule.nextDate, date: schedule.date } };
     });
   } catch {
     schedules = [];
     schedulesFailed = true;
   }
   return { accounts, accountGroups, categories, movement, startingBalances, uncategorizedIn, transfersIn, schedules, schedulesFailed, readAt: new Date().toISOString() };
+}
+
+/** A schedule as read from Actual: its recurrence is turned into dates once the horizon is known. */
+export type LedgerSchedule = Omit<SnapSchedule, "dates" | "problem"> & { recurrence: Pick<Schedule, "completed" | "nextDate" | "date"> };
+
+/** The schedules with their dates up to the end of `horizon` (the last month any open plan reaches). */
+export function scheduleSnapshots(schedules: readonly LedgerSchedule[], horizon: Month): SnapSchedule[] {
+  const to = monthEnd(horizon);
+  return schedules.map(({ recurrence, ...schedule }) => {
+    const dates = scheduleDates(recurrence, to);
+    return { ...schedule, dates: dates.ok ? dates.dates : null, ...(dates.ok ? {} : { problem: dates.problem }) };
+  });
 }
 
 export type LoanRead = { forecasts: Record<string, LoanForecast>; costs: LoanCostLine[] };
@@ -169,6 +180,9 @@ export const BUDGET_MONTHS_AHEAD = 24;
  */
 export async function readBudget(connection: ConnectionInstance, queryClient: QueryClient, currentMonth: Month): Promise<BudgetSnapshot> {
   const existing = new Set(await getTransport(connection).getBudgetMonths());
+  // Actual's own budget type, through the same cached read Budget Cockpit uses. Unknown counts as envelope (the careful reading).
+  const preferences = await queryClient.fetchQuery({ queryKey: ["budgetPreferences", connection.id], queryFn: () => fetchBudgetPreferences(connection), staleTime: 5 * 60 * 1000 }).catch(() => null);
+  const tracking = preferences?.budgetMode === "tracking";
   const months: BudgetSnapshot["months"] = {};
   let lastMonth: Month | null = null;
   let unreadMonths = 0;
@@ -180,9 +194,13 @@ export async function readBudget(connection: ConnectionInstance, queryClient: Qu
       const values: Record<string, number> = {};
       let any = false;
       for (const category of Object.values(data.categoriesById)) {
-        const budgeted = Math.abs(category.budgeted);
+        // A negative amount budgeted is never turned into spending. In a tracking budget it is what you expect back (a refund),
+        // so it keeps its sign and comes in as money; in an envelope budget it only takes money back out of the category, which
+        // moves no cash, so it counts as nothing to spend.
+        const budgeted = tracking ? category.budgeted : Math.max(0, category.budgeted);
         values[category.id] = budgeted;
-        if (budgeted !== 0) any = true;
+        // A month counts as budgeted when anything was allocated, even if it only took money back: that month then forecasts nothing.
+        if (category.budgeted !== 0) any = true;
       }
       // A month Actual created but nobody budgeted says nothing about the plan: later months repeat the last one that does.
       if (!any) continue;

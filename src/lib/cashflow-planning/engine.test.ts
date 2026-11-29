@@ -266,6 +266,23 @@ describe("key figures when today is outside the plan", () => {
     expect(future.kpis.lowest12).not.toBeNull();
     expect(future.kpis.firstBelow).toBe("2027-01");
   });
+
+  it("carries the months before a plan that starts later into its opening balance", () => {
+    // From 15 Mar 2026, the forecast of Mar to Dec 2026 lands between today's cash and the plan's first month.
+    const fromNow = run(plan((d) => ({ ...d, months: 24 })));
+    const later = run({ ...plan(), startMonth: "2027-01" });
+    expect(later.months[0]).toBe("2027-01");
+    expect(later.months).toHaveLength(12);
+    expect(later.opening[0]).toBe(fromNow.opening[fromNow.months.indexOf("2027-01")]);
+    expect(later.opening[0]).not.toBe(later.kpis.cashNow);
+    expect(later.closing[11]).toBe(fromNow.closing[fromNow.months.indexOf("2027-12")]);
+  });
+
+  it("says a goal whose month is over was reached or missed, with nothing left to add", () => {
+    const result = run(plan((d) => ({ ...d, goals: [{ id: "g", name: "House", month: "2026-01", amount: 1_000_000_000, basis: "cash" }] })));
+    expect(result.goals[0]).toMatchObject({ past: true, perMonth: null });
+    expect(result.goals[0].shortfall).toBeGreaterThan(0);
+  });
 });
 
 describe("whole loan repayments", () => {

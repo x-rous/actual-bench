@@ -64,6 +64,9 @@ const BASIS_LABEL: Record<BasisKind, string> = {
   manual: "Repeating amounts and typed cells", average: "Average of recent months", budget: "Actual's budget", schedule: "Actual schedules", loan: "Loan schedule (from Loans)",
 };
 
+/** The basis inside a sentence ("… come from Actual's budget"). */
+const BASIS_PHRASE: Record<BasisKind, string> = { manual: "repeating amounts", average: "the average of recent months", budget: "Actual's budget", schedule: "Actual schedules", loan: "the loan schedule" };
+
 const EVERY_OPTIONS = [{ value: "1", label: "Every month" }, { value: "2", label: "Every 2 months" }, { value: "3", label: "Every 3 months" }, { value: "6", label: "Every 6 months" }, { value: "12", label: "Every year" }, { value: "24", label: "Every 2 years" }];
 
 /** The row's notes: a local draft while typing, the document's text otherwise, so an undo shows at once and is never written back. */
@@ -73,7 +76,7 @@ function NotesField({ value, onCommit }: { value: string; onCommit: (notes: stri
   return <Textarea aria-label="Notes" value={draft ?? value} maxLength={NOTES_MAX} rows={2} className="text-xs" onChange={(e) => setDraft(e.target.value)} onBlur={commit} />;
 }
 
-/** A panel's title and, when there is one, what it is about (a month and what it is), on one line: the title gives way first. */
+/** A panel's title and, when there is one, the month or year it is about, on one line: the title gives way first. */
 function PanelTitle({ title, subtitle }: { title: string; subtitle?: string | null }) {
   return (
     <div className="flex min-w-0 flex-1 items-baseline gap-2">
@@ -83,18 +86,16 @@ function PanelTitle({ title, subtitle }: { title: string; subtitle?: string | nu
   );
 }
 
-/** The period a panel is about, for its header: a month with what it is (Actual, This month, Forecast), or a year. */
-function periodOf(column: Column | null, computed: Computed, doc: PlanDocument): string | null {
+/** The period a panel is about, for its header: a month or a year. Whether it is recorded or forecast is said by the panel itself. */
+function periodOf(column: Column | null): string | null {
   if (!column) return null;
-  if (column.kind === "year") return `${column.year}${column.partial ? " · part of the year" : ""}`;
-  const kind = computed.kinds[column.index];
-  return `${monthLabel(column.month)} · ${doc.useActuals ? (kind === "actual" ? "Actual" : kind === "current" ? "This month" : "Forecast") : "Plan"}`;
+  return column.kind === "year" ? `${column.year}${column.partial ? " · part of the year" : ""}` : monthLabel(column.month);
 }
 
 export function Inspector(props: Props) {
   const { line, column, onClose, width, onResize } = props;
   const title = !line ? props.overviewTitle ?? "Plan overview" : line.kind === "row" ? line.row.name : line.kind === "group" ? line.group.name : line.label;
-  const period = line ? periodOf(column, props.computed, props.doc) : null;
+  const period = line ? periodOf(column) : null;
   // Only a picked month has a line under its title; for everything else the grid already shows what was selected.
   const subtitle = !line ? props.overviewSubtitle : period;
   // Dragging the left edge resizes the panel; the arrow keys do the same for keyboard users.
@@ -120,7 +121,7 @@ export function Inspector(props: Props) {
             <PanelTitle title={title} subtitle={subtitle} />
             <div className="ml-auto flex items-center gap-1">
               {line?.kind === "group" && <GroupMenu groupId={line.group.id} name={line.group.name} onEdit={props.onEdit} onSelectLine={props.onSelectLine} />}
-              <Button size="icon-xs" variant="ghost" onClick={onClose} aria-label="Close details"><X className="size-3.5" aria-hidden /></Button>
+              <Button size="icon-xs" variant="ghost" onClick={onClose} aria-label="Close details" title="Close details (D)"><X className="size-3.5" aria-hidden /></Button>
             </div>
           </header>
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 text-xs">
@@ -150,6 +151,45 @@ function Block({ title, children, action }: { title?: string; children: ReactNod
 const AmountLink = ({ onClick, strong, children }: { onClick: () => void; strong?: boolean; children: ReactNode }) => (
   <button type="button" onClick={onClick} title="Show the transactions" className={cn("tabular-nums underline decoration-dotted decoration-muted-foreground/60 underline-offset-2 hover:decoration-foreground", strong && "font-semibold")}>{children}</button>
 );
+
+/** Recorded figures are "written in ink", as in the grid. */
+const INK = "text-[#1d4ed8] dark:text-blue-300";
+
+/**
+ * The figure a panel is about, large, with what it is above it and its context under it. With `onShow` the figure lists the
+ * transactions behind it.
+ */
+function Headline({ label, value, ink, onShow, children }: { label: string; value: string; ink?: boolean; onShow?: () => void; children?: ReactNode }) {
+  const figure = cn("text-xl font-semibold leading-tight tabular-nums", ink && INK);
+  return (
+    <div className="space-y-0.5">
+      <p className="text-muted-foreground">{label}</p>
+      {onShow
+        ? <button type="button" onClick={onShow} title="Show the transactions" className={cn(figure, "underline decoration-dotted decoration-muted-foreground/50 underline-offset-4 hover:decoration-foreground")}>{value}</button>
+        : <p className={figure}>{value}</p>}
+      {children && <div className="flex flex-wrap items-baseline gap-x-1.5 text-muted-foreground">{children}</div>}
+    </div>
+  );
+}
+
+/**
+ * Actual against plan, in words (the words carry the direction, so the amount has no sign). More income than planned, or less spent, saved or repaid, is better than planned
+ * (green); the other way is amber, as in the grid's Difference view.
+ */
+function Versus({ section, actual, plan }: { section: PlanRow["section"]; actual: number; plan: number }) {
+  const diff = actual - plan;
+  if (diff === 0) return <span>as planned</span>;
+  const better = section === "income" ? diff > 0 : diff < 0;
+  return <span className={cn("font-medium tabular-nums", better ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400")}>{money(Math.abs(diff))} {diff > 0 ? "more" : "less"} than planned</span>;
+}
+
+/** Where a past month's planned figure comes from: a typed amount, or a repeating amount (the only two a past month can have). */
+function pastSource(row: PlanRow, typed: boolean): string {
+  return typed ? "(typed)" : row.basis.kind === "manual" ? "(repeating amount)" : "";
+}
+
+/** The source a basis gives its months: "From" is only said when a month comes from somewhere else (a typed amount, say). */
+const BASIS_SOURCE: Record<BasisKind, CellSource> = { manual: "rule", average: "average", budget: "budget", schedule: "schedule", loan: "loan" };
 
 const Fact = ({ label, children, strong, onClick }: { label: string; children: ReactNode; strong?: boolean; /** Makes the amount open the transactions behind it. */ onClick?: () => void }) => (
   <div className="flex items-baseline justify-between gap-3"><span className="text-muted-foreground">{label}</span>{onClick ? <AmountLink onClick={onClick} strong={strong}>{children}</AmountLink> : <span className={strong ? "font-semibold tabular-nums" : "tabular-nums"}>{children}</span>}</div>
@@ -193,7 +233,7 @@ function RowPanel({ doc, computed, snapshot, placed, row, column, problems, link
   return (
     <>
       <header className="flex h-8 shrink-0 items-center gap-2 border-b-2 border-border bg-muted px-3">
-        <PanelTitle title={row.name} subtitle={column ? periodOf(column, computed, doc) : null} />
+        <PanelTitle title={row.name} subtitle={periodOf(column)} />
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button size="icon-xs" variant="ghost" aria-label={`More for ${row.name}`} />}><MoreHorizontal className="size-3.5" aria-hidden /></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44">
@@ -203,13 +243,14 @@ function RowPanel({ doc, computed, snapshot, placed, row, column, problems, link
             <DropdownMenuItem variant="destructive" onClick={() => onDeleteRow(row.id)}><Trash2 className="size-3.5" aria-hidden />Delete row</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button size="icon-xs" variant="ghost" onClick={onClose} aria-label="Close details"><X className="size-3.5" aria-hidden /></Button>
+        <Button size="icon-xs" variant="ghost" onClick={onClose} aria-label="Close details" title="Close details (D)"><X className="size-3.5" aria-hidden /></Button>
       </header>
       <div className="min-h-0 flex-1 divide-y divide-border overflow-y-auto p-3 text-xs [&>section]:py-4 [&>section:first-child]:pt-0 [&>section:last-child]:pb-0">
         {note && <LinkNoteBlock note={note} onSelectLine={onSelectLine} />}
         {problem && problem !== note?.summary && <p role="status" className="flex gap-2 rounded-md border border-amber-500/40 bg-amber-50 p-2 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />{problem}</p>}
         {column && <CellBlock doc={doc} computed={computed} snapshot={snapshot} placed={placed} row={row} column={column} onEdit={onEdit} onShowTransactions={onShowTransactions} />}
-        <BasisBlock doc={doc} snapshot={snapshot} row={row} typical={result.typical} problem={result.problem} edit={edit} />
+        {/* The forecast's problem is said once: at the top of the panel when it is shown there, else in the Forecast section. */}
+        <BasisBlock doc={doc} snapshot={snapshot} row={row} typical={result.typical} problem={problem && problem !== note?.summary && problem === result.problem ? undefined : result.problem} edit={edit} />
         {doc.useActuals && snapshot && <LinksBlock doc={doc} snapshot={snapshot} row={row} edit={edit} />}
         <Block title="Notes">
           <NotesField key={row.id} value={row.notes ?? ""} onCommit={(notes) => edit((r) => { const next = { ...r }; if (notes) next.notes = notes; else delete next.notes; return next; })} />
@@ -222,14 +263,22 @@ function RowPanel({ doc, computed, snapshot, placed, row, column, problems, link
 function CellBlock({ doc, computed, snapshot, placed, row, column, onEdit, onShowTransactions }: Pick<Props, "doc" | "computed" | "snapshot" | "placed" | "onEdit" | "onShowTransactions"> & { row: PlanRow; column: Column }) {
   const result = computed.rows.get(row.id)!;
   const months = monthsOf(column, computed);
-  const pieces = useMemo(() => (placed && snapshot ? contributionsOf(placed, snapshot, row.id, new Set(months)) : []), [placed, snapshot, row.id, months]);
+  // Everything recorded, including a category whose transactions add up to nothing (a purchase and its refund), so they can still be
+  // listed; the breakdown shows only the pieces that add something.
+  const recorded = useMemo(() => (placed && snapshot ? contributionsOf(placed, snapshot, row.id, new Set(months), true) : []), [placed, snapshot, row.id, months]);
+  const pieces = useMemo(() => recorded.filter((piece) => piece.amount !== 0), [recorded]);
+  // A single piece that is the row itself (a row that follows one category of its own name) says nothing new: it is left out.
+  const telling = pieces.length > 1 || (pieces.length === 1 && pieces[0].label !== row.name);
+  const sign = row.section === "income" ? 1 : -1;
   if (column.kind === "year") {
     const total = aggregate(result.values, column.indexes, "sum");
+    const show = recorded.length ? () => onShowTransactions({ targets: [row.id], title: `${row.name}, ${column.year}`, months, items: recorded, sign }) : undefined;
     return (
       <Block>
-        <Fact label="Total" strong onClick={pieces.length ? () => onShowTransactions({ targets: [row.id], title: `${row.name}, ${column.year}`, months, items: pieces, sign: row.section === "income" ? 1 : -1 }) : undefined}>{money(total)}</Fact>
-        <Fact label="Monthly average">{money(Math.round(total / column.indexes.length))}</Fact>
-        <Pieces pieces={pieces} onShow={pieces.length ? (items) => onShowTransactions({ targets: [row.id], title: `${row.name}, ${column.year}`, months, items, sign: row.section === "income" ? 1 : -1 }) : undefined} />
+        <Headline label={column.partial ? "Total for the months of the year in the plan" : "Total for the year"} value={money(total)} onShow={show}>
+          <span>{money(Math.round(total / column.indexes.length))} a month on average</span>
+        </Headline>
+        {telling && <Pieces pieces={pieces} onShow={pieces.length ? (items) => onShowTransactions({ targets: [row.id], title: `${row.name}, ${column.year}`, months, items, sign }) : undefined} />}
       </Block>
     );
   }
@@ -243,12 +292,33 @@ function CellBlock({ doc, computed, snapshot, placed, row, column, onEdit, onSho
     onEdit((d) => setCells(d, monthRange(month, count + 1).map((m) => ({ rowId: row.id, month: m, amount }))));
   };
   const clearAfter = () => onEdit((d) => setCells(d, Object.keys(row.cells).filter((m) => m >= month).map((m) => ({ rowId: row.id, month: m, amount: null }))));
+  const show = recorded.length ? () => onShowTransactions({ targets: [row.id], title: `${row.name}, ${monthLabel(month)}`, months, items: recorded, sign }) : undefined;
+  const source = result.source[i];
+  // Where the amount comes from, only when that is not the forecast setting shown below (a typed amount, a repeating amount on an average row…).
+  const from = kind !== "actual" && source !== BASIS_SOURCE[row.basis.kind] ? SOURCE_LABEL[source] : null;
   return (
     <Block>
-      {actual !== null && <Fact label={kind === "current" ? "Recorded so far" : "Recorded in Actual"} strong={kind === "actual"} onClick={pieces.length ? () => onShowTransactions({ targets: [row.id], title: `${row.name}, ${monthLabel(month)}`, months, items: pieces, sign: row.section === "income" ? 1 : -1 }) : undefined}>{money(actual)}</Fact>}
-      {kind === "actual"
-        ? <><Fact label="Planned">{plan === null ? "-" : money(plan)}</Fact>{plan !== null && <Fact label="Difference">{money((actual ?? 0) - plan)}</Fact>}</>
-        : <><Fact label={kind === "current" ? "Planned for the month" : "Forecast"} strong={kind === "forecast"}>{money(plan ?? 0)}</Fact>{kind === "current" && <Fact label="Expected by month end" strong>{money(result.values[i])}</Fact>}<Fact label="From">{SOURCE_LABEL[result.source[i]]}</Fact></>}
+      {kind === "actual" ? (
+        <Headline label="Recorded in Actual" value={money(actual ?? 0)} ink onShow={show}>
+          {plan === null
+            // A past month's plan is only what was typed or set to repeat in the plan itself. A row whose months come from Actual has
+            // none, and its Forecast section below already says where they come from, so nothing is added here.
+            ? (row.basis.kind === "manual" ? <span>Nothing was planned for this month</span> : null)
+            : <>
+                <span>planned <span className="tabular-nums">{money(plan)}</span> {pastSource(row, typed !== undefined)}</span>
+                {typed !== undefined && <button type="button" className="underline underline-offset-2 hover:text-foreground" title="Remove the typed amount, so this month's plan follows the row's forecast setting" onClick={() => onEdit((d) => setCells(d, [{ rowId: row.id, month, amount: null }]))}>Clear</button>}
+                <span aria-hidden>·</span><Versus section={row.section} actual={actual ?? 0} plan={plan} />
+              </>}
+        </Headline>
+      ) : kind === "current" ? (
+        <Headline label="Expected by month end" value={money(result.values[i])}>
+          {actual || recorded.length > 0 ? <span>recorded so far {show ? <AmountLink onClick={show}><span className={INK}>{money(actual ?? 0)}</span></AmountLink> : <span className={cn("tabular-nums", INK)}>{money(actual ?? 0)}</span>}</span> : <span>nothing recorded yet</span>}
+          <span aria-hidden>·</span><span>planned <span className="tabular-nums">{money(plan ?? 0)}</span></span>
+          {from && <><span aria-hidden>·</span><span>from {from.toLowerCase()}</span></>}
+        </Headline>
+      ) : (
+        <Headline label="Forecast" value={money(plan ?? 0)}>{from && <span>From {from.toLowerCase()}</span>}</Headline>
+      )}
       {kind !== "actual" && (
         <div className="space-y-2 rounded-md border border-border p-2">
           <div className="flex items-center gap-2">
@@ -271,7 +341,7 @@ function CellBlock({ doc, computed, snapshot, placed, row, column, onEdit, onSho
           <p className="text-muted-foreground">Change this in the transaction list, or with a #YYYY-MM tag in the transaction&apos;s note in Actual.</p>
         </div>
       )}
-      {kind !== "forecast" && <Pieces pieces={pieces} onShow={pieces.length ? (items) => onShowTransactions({ targets: [row.id], title: `${row.name}, ${monthLabel(month)}`, months, items, sign: row.section === "income" ? 1 : -1 }) : undefined} />}
+      {kind !== "forecast" && telling && <Pieces pieces={pieces} onShow={(items) => onShowTransactions({ targets: [row.id], title: `${row.name}, ${monthLabel(month)}`, months, items, sign })} />}
     </Block>
   );
 }
@@ -333,27 +403,35 @@ export function LinksBlock({ doc, snapshot, row, edit }: { doc: PlanDocument; sn
       <p className="text-muted-foreground">Past months show what Actual recorded for these. A category or account can be followed by one row only.</p>
       <div className="space-y-1">
         <span className="text-xs font-medium">Categories</span>
-        <MultiSearchableCombobox
-          ariaLabel="Categories this row follows" selectableGroups options={categoryOptions} coveredIds={covered} placeholder="No categories" triggerClassName="w-full"
-          summary={categoryCount === 0 ? undefined : `${row.links.categoryGroups.length ? `${row.links.categoryGroups.length} ${row.links.categoryGroups.length === 1 ? "group" : "groups"}` : ""}${row.links.categoryGroups.length && row.links.categories.length ? ", " : ""}${row.links.categories.length ? `${row.links.categories.length} ${row.links.categories.length === 1 ? "category" : "categories"}` : ""}`}
-          values={[...row.links.categoryGroups.map((id) => `group:${id}`), ...row.links.categories]}
-          onChange={(values) => edit((r) => ({ ...r, links: { ...r.links, categoryGroups: values.filter((v) => v.startsWith("group:")).map((v) => v.slice(6)), categories: values.filter((v) => !v.startsWith("group:")) } }))}
-        />
-        {categoryCount > 0 && (
-          <ul className="flex flex-wrap gap-1" aria-label="Followed categories">
-            {row.links.categoryGroups.map((id) => <Chip key={`g${id}`} label={`${groupName.get(id) ?? "Deleted group"} (group)`} onRemove={() => edit((r) => ({ ...r, links: { ...r.links, categoryGroups: r.links.categoryGroups.filter((x) => x !== id) } }))} />)}
-            {row.links.categories.map((id) => <Chip key={id} label={categoryName.get(id) ?? "Deleted category"} onRemove={() => edit((r) => ({ ...r, links: { ...r.links, categories: r.links.categories.filter((x) => x !== id) } }))} />)}
-          </ul>
-        )}
+        {/* The chips are what is followed; the picker beside them adds more (it is the whole control while nothing is followed). */}
+        <div className="flex flex-wrap items-center gap-1">
+          {categoryCount > 0 && (
+            <ul className="contents" aria-label="Followed categories">
+              {row.links.categoryGroups.map((id) => <Chip key={`g${id}`} label={`${groupName.get(id) ?? "Deleted group"} (group)`} onRemove={() => edit((r) => ({ ...r, links: { ...r.links, categoryGroups: r.links.categoryGroups.filter((x) => x !== id) } }))} />)}
+              {row.links.categories.map((id) => <Chip key={id} label={categoryName.get(id) ?? "Deleted category"} onRemove={() => edit((r) => ({ ...r, links: { ...r.links, categories: r.links.categories.filter((x) => x !== id) } }))} />)}
+            </ul>
+          )}
+          {/* The shared picker grows to fill its row: a fixed box keeps "+ Add" the size of a button beside the chips. */}
+          <div className={categoryCount ? "w-24 shrink-0" : "w-full"}>
+          <MultiSearchableCombobox
+            ariaLabel="Categories this row follows" selectableGroups options={categoryOptions} coveredIds={covered} placeholder="No categories" triggerClassName={categoryCount ? "h-6 min-h-6 w-full px-2 py-0 text-xs" : "w-full"} popupClassName="w-80"
+            summary={categoryCount === 0 ? undefined : "+ Add"}
+            values={[...row.links.categoryGroups.map((id) => `group:${id}`), ...row.links.categories]}
+            onChange={(values) => edit((r) => ({ ...r, links: { ...r.links, categoryGroups: values.filter((v) => v.startsWith("group:")).map((v) => v.slice(6)), categories: values.filter((v) => !v.startsWith("group:")) } }))}
+          />
+          </div>
+        </div>
       </div>
       <div className="space-y-1">
         <span className="text-xs font-medium">Accounts</span>
+        <div className={row.links.accounts.length ? "w-24" : "w-full"}>
         <MultiSearchableCombobox
-          ariaLabel="Accounts this row follows" options={accountOptions} placeholder="No accounts" triggerClassName="w-full"
-          summary={row.links.accounts.length === 0 ? undefined : `${row.links.accounts.length} ${row.links.accounts.length === 1 ? "account" : "accounts"}`}
+          ariaLabel="Accounts this row follows" options={accountOptions} placeholder="No accounts" triggerClassName={row.links.accounts.length ? "h-6 min-h-6 w-full px-2 py-0 text-xs" : "w-full"} popupClassName="w-80"
+          summary={row.links.accounts.length === 0 ? undefined : "+ Add"}
           values={row.links.accounts.map((a) => a.id)}
           onChange={(values) => edit((r) => ({ ...r, links: { ...r.links, accounts: values.map((id) => r.links.accounts.find((a) => a.id === id) ?? { id }) } }))}
         />
+        </div>
         {row.links.accounts.length > 0 && (
           <ul className="divide-y divide-border/50 rounded-md border border-border">
             {row.links.accounts.map((link) => (
@@ -393,20 +471,20 @@ export function BasisBlock({ doc, snapshot, row, typical, problem, edit }: { doc
       </div>
       {row.basis.kind === "average" && (() => { const basis = row.basis; return (
         <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span>Averaged over the last</span>
-            <PillGroup<string> options={AVERAGE_WINDOWS.map((m) => ({ value: String(m), label: `${m} mo` }))} value={String(basis.months)} onChange={(v) => edit((r) => ({ ...r, basis: { ...basis, months: Number(v) as AverageWindow } }))} />
+          <div className="space-y-1">
+            <span className="text-muted-foreground">Averaged over the last</span>
+            <PillGroup<string> options={AVERAGE_WINDOWS.map((m) => ({ value: String(m), label: `${m} months` }))} value={String(basis.months)} onChange={(v) => edit((r) => ({ ...r, basis: { ...basis, months: Number(v) as AverageWindow } }))} />
           </div>
           <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="cf-growth" className="text-xs">Yearly change, in percent</Label>
-            <PercentField id="cf-growth" className="w-20" value={basis.growthPct ?? 0} onCommit={(growthPct) => edit((r) => ({ ...r, basis: growthPct ? { ...basis, growthPct } : { kind: "average", months: basis.months } }))} />
+            <Label htmlFor="cf-growth" className="text-xs font-normal text-muted-foreground">Yearly change<span className="sr-only">, in percent</span></Label>
+            <span className="flex items-center gap-1"><PercentField id="cf-growth" className="w-20" value={basis.growthPct ?? 0} onCommit={(growthPct) => edit((r) => ({ ...r, basis: growthPct ? { ...basis, growthPct } : { kind: "average", months: basis.months } }))} /><span className="text-muted-foreground" aria-hidden>%</span></span>
           </div>
-          {typical !== null && <Fact label="Comes to, each month" strong>{money(typical)}</Fact>}
+          {typical !== null && <div className="flex items-baseline justify-between gap-3 border-t border-border/60 pt-2"><span>Comes to, each month</span><span className="text-sm font-semibold tabular-nums">{money(typical)}</span></div>}
         </div>
       ); })()}
       {row.basis.kind === "budget" && (() => { const basis = row.basis; const lag = basis.lag ?? 0; return (
         <div className="space-y-2">
-          <p className="text-muted-foreground">Uses what Actual&apos;s budget holds for the categories this row follows, from this month on. Months after the last budgeted one repeat it. If another row follows an account these categories pay into (a loan, for example), that money is forecast there too.</p>
+          <p className="text-muted-foreground">Coming months use this row&apos;s category budgets in Actual; after the last budgeted month, that month repeats. A transfer to an account another row follows (such as a loan) is forecast in that row too.</p>
           <div className="space-y-1">
             <Label htmlFor="cf-lag" className="text-xs">Paid</Label>
             <Select id="cf-lag" size="sm" className="w-full" value={String(lag)} onValueChange={(v) => edit((r) => ({ ...r, basis: Number(v) === 1 || Number(v) === 2 ? { kind: "budget", lag: Number(v) as 1 | 2 } : { kind: "budget" } }))}
@@ -432,6 +510,12 @@ export function BasisBlock({ doc, snapshot, row, typical, problem, edit }: { doc
         </div>
       ); })()}
       {problem && <p className="text-amber-700 dark:text-amber-400">{problem}</p>}
+      {row.basis.kind !== "manual" && row.rules.length > 0 && (
+        <p className="flex flex-wrap items-baseline gap-x-2 text-muted-foreground" role="status">
+          <span>{row.rules.length === 1 ? "1 repeating amount is" : `${row.rules.length} repeating amounts are`} kept but not used while the coming months come from {BASIS_PHRASE[row.basis.kind]}. Typed amounts still apply.</span>
+          <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => edit((r) => ({ ...r, rules: [] }))}>Remove {row.rules.length === 1 ? "it" : "them"}</button>
+        </p>
+      )}
       {row.basis.kind === "manual" && (
         <div className="space-y-2">
           {row.rules.map((rule) => (
