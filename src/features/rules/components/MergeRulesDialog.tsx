@@ -120,7 +120,13 @@ export function MergeRulesDialog({
       .map((id) => stagedRules[id]?.entity)
       .filter((rule) => rule !== undefined);
 
-    const plan = planRuleMerge(rules);
+    // The rest of the working set, so the plan can tell when the merged rule's new rank changes
+    // which of it and another rule runs last.
+    const selected = new Set(ruleIds);
+    const otherRules = Object.values(stagedRules)
+      .filter((staged) => !staged.isDeleted && !selected.has(staged.entity.id))
+      .map((staged) => staged.entity);
+    const plan = planRuleMerge(rules, otherRules);
 
     setStage(plan.stage);
     setConditionsOp(plan.conditionsOp);

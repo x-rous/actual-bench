@@ -42,23 +42,63 @@ function sameActionSequence(a: ConditionOrAction[], b: ConditionOrAction[]): boo
 }
 
 /** With one condition, ALL and ANY mean the same thing, so the operator is irrelevant. */
-function effectiveOp(rule: MergeSource): ConditionsOp | null {
+function effectiveOp(rule: Pick<MergeSource, "conditions" | "conditionsOp">): ConditionsOp | null {
   return rule.conditions.length <= 1 ? null : rule.conditionsOp;
 }
 
 const STAGE_ORDER: Record<string, number> = { pre: 0, default: 1, post: 2 };
 
+/** Actual's `OP_SCORES`: how specific each condition operator is, for ranking rules. */
+const OP_SCORES: Record<string, number> = {
+  is: 10,
+  isNot: 10,
+  oneOf: 9,
+  notOneOf: 9,
+  isapprox: 5,
+  isbetween: 5,
+  gt: 1,
+  gte: 1,
+  lt: 1,
+  lte: 1,
+  contains: 0,
+  doesNotContain: 0,
+  matches: 0,
+  hasTags: 0,
+  hasAnyTag: 0,
+  onBudget: 0,
+  offBudget: 0,
+};
+
+const EXACT_OPS = new Set(["is", "isNot", "isapprox", "oneOf", "notOneOf"]);
+
 /**
- * The order Actual runs these rules in on a transaction they all match: by stage, then by id. Rules
- * merged on shared conditions score the same, so the id decides which one's actions came first.
+ * Actual's `computeScore`. Every condition counts, repeats included, and an unknown operator resets
+ * the running total to 0, exactly as Actual's reduce does. Higher scores run later, so they win.
  */
+function ruleScore(rule: Pick<MergeSource, "conditions">): number {
+  const score = rule.conditions.reduce(
+    (total, condition) => (OP_SCORES[condition.op] === undefined ? 0 : total + OP_SCORES[condition.op]),
+    0
+  );
+  return rule.conditions.every((condition) => EXACT_OPS.has(condition.op)) ? score * 2 : score;
+}
+
+/**
+ * Actual's `rankRules` comparison: by stage, then score, then id. Returns 0 when the order can't be
+ * known (a rule without an id, such as one not yet created).
+ */
+function compareRunOrder(a: MergeSource, b: MergeSource): number {
+  const stage = STAGE_ORDER[a.stage || "default"] - STAGE_ORDER[b.stage || "default"];
+  if (stage !== 0) return stage;
+  const score = ruleScore(a) - ruleScore(b);
+  if (score !== 0) return score;
+  if (a.id === undefined || b.id === undefined) return 0;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** The order Actual runs these rules in on a transaction they all match. */
 function inRunOrder(rules: MergeSource[]): MergeSource[] {
-  return [...rules].sort((a, b) => {
-    const stage = STAGE_ORDER[a.stage || "default"] - STAGE_ORDER[b.stage || "default"];
-    if (stage !== 0) return stage;
-    if (a.id === undefined || b.id === undefined) return 0;
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-  });
+  return [...rules].sort(compareRunOrder);
 }
 
 /** An action that leaves the transaction unchanged when it runs a second time. */
@@ -73,16 +113,44 @@ const DERIVED_FIELDS: Record<string, string[]> = {
   payee: ["payee_name"],
 };
 
-/** True when any of the actions writes a field one of the conditions reads. */
-function actionsChangeConditions(actions: ConditionOrAction[], conditions: ConditionOrAction[]): boolean {
+function writtenField(action: ConditionOrAction): string | undefined {
+  return action.op === "append-notes" || action.op === "prepend-notes" ? "notes" : action.field;
+}
+
+/** Every field the actions change, including condition fields derived from them. */
+function writtenFields(actions: ConditionOrAction[]): Set<string> {
   const changed = new Set<string>();
   for (const action of actions) {
-    const field = action.op === "append-notes" || action.op === "prepend-notes" ? "notes" : action.field;
+    const field = writtenField(action);
     if (!field) continue;
     changed.add(field);
     for (const derived of DERIVED_FIELDS[field] ?? []) changed.add(derived);
   }
+  return changed;
+}
+
+/** True when any of the actions writes a field one of the conditions reads. */
+function actionsChangeConditions(actions: ConditionOrAction[], conditions: ConditionOrAction[]): boolean {
+  const changed = writtenFields(actions);
   return conditions.some((condition) => condition.field !== undefined && changed.has(condition.field));
+}
+
+/**
+ * Joins the rules' action sequences in run order, dropping only an action whose second run changes
+ * nothing: a constant `set` repeating the value its field was last set to, or a second delete.
+ * Everything else, including a repeated `set` after the field was changed again, is kept.
+ */
+function joinActionSequences(rules: MergeSource[]): ConditionOrAction[] {
+  const lastWrite = new Map<string, string>();
+  const out: ConditionOrAction[] = [];
+  for (const action of rules.flatMap((rule) => rule.actions)) {
+    const key = partKey(action);
+    const field = action.op === "delete-transaction" ? "(delete)" : writtenField(action);
+    if (field !== undefined && isRepeatSafe(action) && lastWrite.get(field) === key) continue;
+    if (field !== undefined) lastWrite.set(field, key);
+    out.push(action);
+  }
+  return out;
 }
 
 /** The values an `is` / `is one of` condition matches, or null when it is any other kind. */
@@ -240,8 +308,85 @@ const RUNS_FEWER_TIMES =
  * matched. Anything else has no single-rule equivalent, so it keeps every condition and action and
  * warns.
  */
-export function planRuleMerge(sources: MergeSource[]): RuleMergePlan {
-  const rules = inRunOrder(structuredClone(sources));
+export function planRuleMerge(sources: MergeSource[], others: MergeSource[] = []): RuleMergePlan {
+  const rules = structuredClone(sources);
+  const plan = proposeMerge(rules);
+  const reordered = rulesRunInNewOrder(rules, plan, others);
+  if (reordered > 0) {
+    plan.warnings.push(
+      reordered === 1
+        ? "Another rule that can match the same transactions and changes the same fields will now run in a different order against the merged rule, which can change the result."
+        : `${reordered} other rules that can match the same transactions and change the same fields will now run in a different order against the merged rule, which can change the result.`
+    );
+  }
+  return plan;
+}
+
+/** The rule conditions as alternatives: each one alone under ANY, all of them together under ALL. */
+function conditionClauses(rule: Pick<MergeSource, "conditions" | "conditionsOp">): ConditionOrAction[][] {
+  return effectiveOp(rule) === "or" ? rule.conditions.map((c) => [c]) : [rule.conditions];
+}
+
+/** True when both clauses require `is` / `is one of` values on the same field that never meet. */
+function clausesExclude(a: ConditionOrAction[], b: ConditionOrAction[]): boolean {
+  return a.some((x) => {
+    const xValues = oneOfValues(x);
+    if (!xValues) return false;
+    const xSet = new Set(xValues.map((v) => v.toLowerCase()));
+    return b.some((y) => {
+      const yValues = oneOfValues(y);
+      if (!yValues || oneOfGroupKey(x) !== oneOfGroupKey(y)) return false;
+      return yValues.every((v) => !xSet.has(v.toLowerCase()));
+    });
+  });
+}
+
+/** False only when no transaction can match both rules. Actual never runs a rule with no conditions. */
+function canBothMatch(
+  a: Pick<MergeSource, "conditions" | "conditionsOp">,
+  b: Pick<MergeSource, "conditions" | "conditionsOp">
+): boolean {
+  if (a.conditions.length === 0 || b.conditions.length === 0) return false;
+  return conditionClauses(a).some((x) => conditionClauses(b).some((y) => !clausesExclude(x, y)));
+}
+
+function sharesFields(a: MergeSource, b: MergeSource): boolean {
+  const aWrites = writtenFields(a.actions);
+  const bWrites = writtenFields(b.actions);
+  const reads = (rule: MergeSource) => rule.conditions.flatMap((c) => (c.field ? [c.field] : []));
+  return (
+    [...aWrites].some((field) => bWrites.has(field)) ||
+    reads(b).some((field) => aWrites.has(field)) ||
+    reads(a).some((field) => bWrites.has(field))
+  );
+}
+
+/**
+ * Counts the other rules whose order against the merged rule differs from their order against an
+ * original they could meet on a transaction. The merged rule has a new id and often a new score
+ * (`is one of` ranks below `is`, and ANY adds its conditions' scores), so it can move past rules
+ * that change the same fields, and the one that runs last wins.
+ */
+function rulesRunInNewOrder(originals: MergeSource[], plan: RuleMergePlan, others: MergeSource[]): number {
+  const merged: MergeSource = {
+    stage: plan.stage,
+    conditionsOp: plan.conditionsOp,
+    conditions: plan.conditions,
+    actions: plan.actions,
+  };
+  return others.filter((other) => {
+    if (!canBothMatch(merged, other) || !sharesFields(merged, other)) return false;
+    // With no id yet the merged rule only has a known order when the stage or score decides it.
+    const mergedOrder = Math.sign(compareRunOrder(merged, other));
+    return originals.some((original) => {
+      if (!canBothMatch(original, other)) return false;
+      const originalOrder = Math.sign(compareRunOrder(original, other));
+      return mergedOrder === 0 || originalOrder === 0 || mergedOrder !== originalOrder;
+    });
+  }).length;
+}
+
+function proposeMerge(rules: MergeSource[]): RuleMergePlan {
   const warnings: string[] = [];
 
   const stages = [...new Set(rules.map((rule) => rule.stage || "default"))];
@@ -258,7 +403,8 @@ export function planRuleMerge(sources: MergeSource[]): RuleMergePlan {
     (rule) => sameConditionSet(rule.conditions, first.conditions) && effectiveOp(rule) === effectiveOp(first)
   );
   if (sameConditions) {
-    const actions = dedupe(rules.flatMap((rule) => rule.actions));
+    const ordered = inRunOrder(rules);
+    const actions = joinActionSequences(ordered);
     const conditions = dedupe(first.conditions);
 
     if (hasConflictingSets(actions)) {
@@ -266,17 +412,13 @@ export function planRuleMerge(sources: MergeSource[]): RuleMergePlan {
         "These rules set the same field to different values. Only one value can apply, so keep the action you want."
       );
     }
-    const identicalActions = rules.every((rule) => sameActionSequence(rule.actions, first.actions));
-    if (!identicalActions && actionsChangeConditions(actions, conditions)) {
+    // Each original ran only if the conditions still matched after the ones before it. When the
+    // later rules add actions and something changes a field the conditions read, that may not hold.
+    if (!sameActionSequence(actions, ordered[0].actions) && actionsChangeConditions(actions, conditions)) {
       warnings.push(
         "Some of these rules change a field their conditions check, so a later rule may not have matched after an earlier one ran. The merged rule always applies every action."
       );
     }
-    const repeated = rules
-      .flatMap((rule) => dedupe(rule.actions))
-      .filter((action) => !isRepeatSafe(action))
-      .map(partKey);
-    if (new Set(repeated).size < repeated.length) warnings.push(RUNS_FEWER_TIMES);
 
     return {
       stage,

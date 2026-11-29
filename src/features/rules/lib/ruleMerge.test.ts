@@ -157,13 +157,70 @@ describe("planRuleMerge", () => {
     expect(plan.warnings).toHaveLength(1);
   });
 
-  it("warns when rules with the same conditions both add the same note", () => {
+  it("keeps an action both rules with the same conditions applied, when applying it twice differs", () => {
     const append: ConditionOrAction = { field: "notes", op: "append-notes", value: " #apple" };
     const plan = planRuleMerge([
-      rule({ conditions: [payee("apple")], actions: [append] }),
-      rule({ conditions: [payee("apple")], actions: [append, setCategory("tech")] }),
+      rule({ id: "a", conditions: [payee("apple")], actions: [append] }),
+      rule({ id: "b", conditions: [payee("apple")], actions: [append, setCategory("tech")] }),
     ]);
+    expect(plan.warnings).toEqual([]);
+    expect(plan.actions).toEqual([append, append, setCategory("tech")]);
+  });
+
+  it("keeps a repeated set when the field changed in between", () => {
+    const setBase: ConditionOrAction = { field: "notes", op: "set", value: "base" };
+    const append: ConditionOrAction = { field: "notes", op: "append-notes", value: "!" };
+    const prepend: ConditionOrAction = { field: "notes", op: "prepend-notes", value: "?" };
+    const plan = planRuleMerge([
+      rule({ id: "a", conditions: [payee("apple")], actions: [setBase, append] }),
+      rule({ id: "b", conditions: [payee("apple")], actions: [setBase, prepend] }),
+    ]);
+    expect(plan.actions).toEqual([setBase, append, setBase, prepend]);
+  });
+
+  it("drops a constant set that repeats the value its field already has", () => {
+    const plan = planRuleMerge([
+      rule({ id: "a", conditions: [payee("apple")], actions: [setCategory("tech")] }),
+      rule({ id: "b", conditions: [payee("apple")], actions: [setCategory("tech")] }),
+    ]);
+    expect(plan.actions).toEqual([setCategory("tech")]);
+  });
+
+  it("orders the originals by score before id, as Actual does", () => {
+    const double: ConditionOrAction = { field: "amount", op: "set", value: 0, options: { formula: "=amount*2" } };
+    const addOne: ConditionOrAction = { field: "amount", op: "set", value: 0, options: { formula: "=amount+1" } };
+    const plan = planRuleMerge([
+      // Same condition set, but the repeated condition gives "a" the higher score, so "b" runs first.
+      rule({ id: "a", conditions: [payee("apple"), account("card"), payee("apple")], actions: [double] }),
+      rule({ id: "b", conditions: [payee("apple"), account("card")], actions: [addOne] }),
+    ]);
+    expect(plan.actions).toEqual([addOne, double]);
+  });
+
+  it("warns when the merged rule's new rank moves it past another rule changing the same field", () => {
+    const other = rule({
+      id: "other",
+      conditions: [
+        { field: "payee", op: "oneOf", value: ["apple", "amazon"], type: "id" },
+        account("card"),
+        notes("seed"),
+      ],
+      actions: [setCategory("gifts")],
+    });
+    const plan = planRuleMerge(
+      [rule({ id: "a", conditions: [payee("apple")] }), rule({ id: "b", conditions: [payee("amazon")] })],
+      [other]
+    );
     expect(plan.warnings).toHaveLength(1);
+  });
+
+  it("ignores other rules that can't match the same transactions", () => {
+    const other = rule({ id: "other", conditions: [payee("walmart")], actions: [setCategory("food")] });
+    const plan = planRuleMerge(
+      [rule({ id: "a", conditions: [payee("apple")] }), rule({ id: "b", conditions: [payee("amazon")] })],
+      [other]
+    );
+    expect(plan.warnings).toEqual([]);
   });
 
   it("warns when rules with the same conditions set a field to different values", () => {
