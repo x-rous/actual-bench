@@ -23,22 +23,9 @@ import {
   validateRuleDraft,
   type EditorPart,
 } from "../lib/ruleEditor";
+import { planRuleMerge } from "../lib/ruleMerge";
 import type { ConditionOrAction, RuleStage, ConditionsOp } from "@/types/entities";
 import { Checkbox } from "@/components/ui/checkbox";
-
-function partsKey(part: ConditionOrAction): string {
-  return JSON.stringify({ field: part.field, op: part.op, value: part.value });
-}
-
-function deduplicateParts(parts: ConditionOrAction[]): ConditionOrAction[] {
-  const seen = new Set<string>();
-  return parts.filter((part) => {
-    const key = partsKey(part);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
 
 type Props = {
   open: boolean;
@@ -69,6 +56,7 @@ export function MergeRulesDialog({
   const [conditions, setConditions] = useState<EditorPart[]>([]);
   const [actions, setActions] = useState<EditorPart[]>([]);
   const [deleteOriginals, setDeleteOriginals] = useState(defaultDeleteOriginals);
+  const [mergeWarnings, setMergeWarnings] = useState<string[]>([]);
   const [saveAttempted, setSaveAttempted] = useState(false);
   const [touchedConditionIds, setTouchedConditionIds] = useState<Set<string>>(new Set());
   const [touchedActionIds, setTouchedActionIds] = useState<Set<string>>(new Set());
@@ -121,26 +109,15 @@ export function MergeRulesDialog({
       .map((id) => stagedRules[id]?.entity)
       .filter((rule) => rule !== undefined);
 
-    const stages = [...new Set(rules.map((rule) => rule.stage || "default"))];
-    const mergedStage: RuleStage =
-      stages.length === 1 ? (stages[0] as RuleStage) : "default";
+    const plan = planRuleMerge(rules);
 
-    const mergedOp: ConditionsOp = rules.every((rule) => rule.conditionsOp === "or")
-      ? "or"
-      : "and";
-
-    const allConditions = deduplicateParts(
-      rules.flatMap((rule) => structuredClone(rule.conditions))
-    );
-    const allActions = deduplicateParts(
-      rules.flatMap((rule) => structuredClone(rule.actions))
-    );
-
-    setStage(mergedStage);
-    setConditionsOp(mergedOp);
-    setConditions(createEditorParts(allConditions));
-    setActions(createEditorParts(allActions));
-    setDeleteOriginals(defaultDeleteOriginals);
+    setStage(plan.stage);
+    setConditionsOp(plan.conditionsOp);
+    setConditions(createEditorParts(plan.conditions));
+    setActions(createEditorParts(plan.actions));
+    setMergeWarnings(plan.warnings);
+    // Never suggest deleting the originals when the merged rule would not do what they did.
+    setDeleteOriginals(defaultDeleteOriginals && plan.warnings.length === 0);
   }, [open, onOpenChange, ruleIds, defaultDeleteOriginals]);
 
   function addCondition() {
@@ -277,6 +254,20 @@ export function MergeRulesDialog({
           onActionDelete={removeAction}
           onActionTouched={markActionTouched}
         >
+          {mergeWarnings.length > 0 && (
+            <div
+              role="alert"
+              className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-400"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <div className="space-y-1">
+                <p className="font-medium">This merged rule will not work exactly like the originals.</p>
+                {mergeWarnings.map((warning) => (
+                  <p key={warning}>{warning}</p>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="space-y-3 rounded-md border border-border p-4">
             <div className="flex items-center gap-2.5">
               <Checkbox

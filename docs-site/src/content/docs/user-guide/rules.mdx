@@ -89,9 +89,12 @@ the whole transaction, so they appear only under **Apply to the whole transactio
 ## Merge rules
 
 1. Select the rules to combine and choose **Merge**.
-2. Check the merged rule. **Delete originals** is ticked for exact duplicates and unticked for near
-   ones.
-3. Confirm to stage it.
+2. Check the merged rule. Rules with the same actions become one rule that matches whatever any of
+   them matched, with values on the same field folded into **is one of**. Rules with the same
+   conditions keep those conditions and combine their actions.
+3. If the merged rule can't do exactly what the originals did, a warning says why and **Delete
+   originals** stays unticked. Coming from Rule Diagnostics, it is ticked otherwise.
+4. Confirm to stage it.
 
 Split rules cannot be merged, because combining two would produce a rule nobody wrote.
 
