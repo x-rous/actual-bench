@@ -350,6 +350,20 @@ function canBothMatch(
   return conditionClauses(a).some((x) => conditionClauses(b).some((y) => !clausesExclude(x, y)));
 }
 
+/**
+ * False only when the two rules can never both act on one transaction. Actual checks each rule
+ * against the transaction as the rules before it left it, so a rule that writes a field the other's
+ * conditions read can make it match even when their conditions start out disjoint.
+ */
+function canMeet(a: MergeSource, b: MergeSource): boolean {
+  if (a.conditions.length === 0 || b.conditions.length === 0) return false;
+  return (
+    canBothMatch(a, b) ||
+    actionsChangeConditions(a.actions, b.conditions) ||
+    actionsChangeConditions(b.actions, a.conditions)
+  );
+}
+
 function sharesFields(a: MergeSource, b: MergeSource): boolean {
   const aWrites = writtenFields(a.actions);
   const bWrites = writtenFields(b.actions);
@@ -375,11 +389,11 @@ function rulesRunInNewOrder(originals: MergeSource[], plan: RuleMergePlan, other
     actions: plan.actions,
   };
   return others.filter((other) => {
-    if (!canBothMatch(merged, other) || !sharesFields(merged, other)) return false;
+    if (!canMeet(merged, other) || !sharesFields(merged, other)) return false;
     // With no id yet the merged rule only has a known order when the stage or score decides it.
     const mergedOrder = Math.sign(compareRunOrder(merged, other));
     return originals.some((original) => {
-      if (!canBothMatch(original, other)) return false;
+      if (!canMeet(original, other)) return false;
       const originalOrder = Math.sign(compareRunOrder(original, other));
       return mergedOrder === 0 || originalOrder === 0 || mergedOrder !== originalOrder;
     });

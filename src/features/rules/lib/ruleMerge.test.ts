@@ -214,6 +214,25 @@ describe("planRuleMerge", () => {
     expect(plan.warnings).toHaveLength(1);
   });
 
+  it("warns when another rule, disjoint at first, changes a field the merged conditions read", () => {
+    // Before the merge this rule (score 19) ran before the Apple rule (20) and its new payee made
+    // the Apple rule match; the merged rule (18) now runs first and misses it.
+    const other = rule({
+      id: "other",
+      conditions: [
+        { field: "payee", op: "oneOf", value: ["walmart", "target"], type: "id" },
+        account("card"),
+        notes("seed"),
+      ],
+      actions: [{ field: "payee", op: "set", value: "apple", type: "id" }],
+    });
+    const plan = planRuleMerge(
+      [rule({ id: "a", conditions: [payee("apple")] }), rule({ id: "b", conditions: [payee("amazon")] })],
+      [other]
+    );
+    expect(plan.warnings).toHaveLength(1);
+  });
+
   it("ignores other rules that can't match the same transactions", () => {
     const other = rule({ id: "other", conditions: [payee("walmart")], actions: [setCategory("food")] });
     const plan = planRuleMerge(
