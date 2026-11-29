@@ -19,26 +19,14 @@ import { useEntityOptionsMap } from "../hooks/useEntityOptions";
 import {
   createEditorPart,
   createEditorParts,
+  serializeRuleDraft,
   stripEditorParts,
   validateRuleDraft,
   type EditorPart,
 } from "../lib/ruleEditor";
+import { planRuleMerge } from "../lib/ruleMerge";
 import type { ConditionOrAction, RuleStage, ConditionsOp } from "@/types/entities";
 import { Checkbox } from "@/components/ui/checkbox";
-
-function partsKey(part: ConditionOrAction): string {
-  return JSON.stringify({ field: part.field, op: part.op, value: part.value });
-}
-
-function deduplicateParts(parts: ConditionOrAction[]): ConditionOrAction[] {
-  const seen = new Set<string>();
-  return parts.filter((part) => {
-    const key = partsKey(part);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
 
 type Props = {
   open: boolean;
@@ -69,6 +57,11 @@ export function MergeRulesDialog({
   const [conditions, setConditions] = useState<EditorPart[]>([]);
   const [actions, setActions] = useState<EditorPart[]>([]);
   const [deleteOriginals, setDeleteOriginals] = useState(defaultDeleteOriginals);
+  // Whether "Delete originals" holds a choice the user made, rather than the default it opened with.
+  const [deleteChosen, setDeleteChosen] = useState(false);
+  const [mergeWarnings, setMergeWarnings] = useState<string[]>([]);
+  // The proposed rule as it was planned, so edits made in the dialog can be told apart from it.
+  const [plannedDraft, setPlannedDraft] = useState<string | null>(null);
   const [saveAttempted, setSaveAttempted] = useState(false);
   const [touchedConditionIds, setTouchedConditionIds] = useState<Set<string>>(new Set());
   const [touchedActionIds, setTouchedActionIds] = useState<Set<string>>(new Set());
@@ -77,6 +70,18 @@ export function MergeRulesDialog({
     () => validateRuleDraft({ stage, conditionsOp, conditions, actions }),
     [stage, conditionsOp, conditions, actions]
   );
+  // The plan's warnings describe the rule it proposed. Once the draft is edited they no longer
+  // cover it, so say so rather than let the originals be deleted on an unchecked rule.
+  const draftEdited = useMemo(
+    () =>
+      plannedDraft !== null &&
+      serializeRuleDraft({ stage, conditionsOp, conditions, actions }) !== plannedDraft,
+    [plannedDraft, stage, conditionsOp, conditions, actions]
+  );
+  // The default only vouches for the proposed rule. Once it is edited, deleting the originals needs
+  // the user's own tick.
+  if (draftEdited && deleteOriginals && !deleteChosen) setDeleteOriginals(false);
+
   const hasBlockingErrors = useMemo(
     () =>
       validation.formErrors.length > 0 ||
@@ -120,27 +125,38 @@ export function MergeRulesDialog({
     const rules = ruleIds
       .map((id) => stagedRules[id]?.entity)
       .filter((rule) => rule !== undefined);
+    if (rules.length === 0) {
+      toast.error("The selected rules are no longer available. Select them again.");
+      onOpenChange(false);
+      return;
+    }
 
-    const stages = [...new Set(rules.map((rule) => rule.stage || "default"))];
-    const mergedStage: RuleStage =
-      stages.length === 1 ? (stages[0] as RuleStage) : "default";
+    // The rest of the working set, so the plan can tell when the merged rule's new rank changes
+    // which of it and another rule runs last.
+    const selected = new Set(ruleIds);
+    const otherRules = Object.values(stagedRules)
+      .filter((staged) => !staged.isDeleted && !selected.has(staged.entity.id))
+      .map((staged) => staged.entity);
+    const plan = planRuleMerge(rules, otherRules);
 
-    const mergedOp: ConditionsOp = rules.every((rule) => rule.conditionsOp === "or")
-      ? "or"
-      : "and";
-
-    const allConditions = deduplicateParts(
-      rules.flatMap((rule) => structuredClone(rule.conditions))
+    setStage(plan.stage);
+    setConditionsOp(plan.conditionsOp);
+    const plannedConditions = createEditorParts(plan.conditions);
+    const plannedActions = createEditorParts(plan.actions);
+    setConditions(plannedConditions);
+    setActions(plannedActions);
+    setPlannedDraft(
+      serializeRuleDraft({
+        stage: plan.stage,
+        conditionsOp: plan.conditionsOp,
+        conditions: plannedConditions,
+        actions: plannedActions,
+      })
     );
-    const allActions = deduplicateParts(
-      rules.flatMap((rule) => structuredClone(rule.actions))
-    );
-
-    setStage(mergedStage);
-    setConditionsOp(mergedOp);
-    setConditions(createEditorParts(allConditions));
-    setActions(createEditorParts(allActions));
-    setDeleteOriginals(defaultDeleteOriginals);
+    setMergeWarnings(plan.warnings);
+    // Never suggest deleting the originals when the merged rule would not do what they did.
+    setDeleteOriginals(defaultDeleteOriginals && plan.warnings.length === 0);
+    setDeleteChosen(false);
   }, [open, onOpenChange, ruleIds, defaultDeleteOriginals]);
 
   function addCondition() {
@@ -277,12 +293,37 @@ export function MergeRulesDialog({
           onActionDelete={removeAction}
           onActionTouched={markActionTouched}
         >
+          {(mergeWarnings.length > 0 || draftEdited) && (
+            <div
+              role="alert"
+              className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-400"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <div className="space-y-1">
+                {mergeWarnings.length > 0 && (
+                  <p className="font-medium">This merged rule will not work exactly like the originals.</p>
+                )}
+                {mergeWarnings.map((warning) => (
+                  <p key={warning}>{warning}</p>
+                ))}
+                {draftEdited && (
+                  <p className={mergeWarnings.length === 0 ? "font-medium" : undefined}>
+                    You changed the proposed rule, so check it still does what the original rules did
+                    before deleting them.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
           <div className="space-y-3 rounded-md border border-border p-4">
             <div className="flex items-center gap-2.5">
               <Checkbox
                 id="merge-delete-originals"
                 checked={deleteOriginals}
-                onCheckedChange={(checked) => setDeleteOriginals(checked)}
+                onCheckedChange={(checked) => {
+                  setDeleteChosen(true);
+                  setDeleteOriginals(checked);
+                }}
               />
               <label
                 htmlFor="merge-delete-originals"
