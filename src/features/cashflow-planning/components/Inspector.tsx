@@ -263,13 +263,16 @@ function RowPanel({ doc, computed, snapshot, placed, row, column, problems, link
 function CellBlock({ doc, computed, snapshot, placed, row, column, onEdit, onShowTransactions }: Pick<Props, "doc" | "computed" | "snapshot" | "placed" | "onEdit" | "onShowTransactions"> & { row: PlanRow; column: Column }) {
   const result = computed.rows.get(row.id)!;
   const months = monthsOf(column, computed);
-  const pieces = useMemo(() => (placed && snapshot ? contributionsOf(placed, snapshot, row.id, new Set(months)) : []), [placed, snapshot, row.id, months]);
+  // Everything recorded, including a category whose transactions add up to nothing (a purchase and its refund), so they can still be
+  // listed; the breakdown shows only the pieces that add something.
+  const recorded = useMemo(() => (placed && snapshot ? contributionsOf(placed, snapshot, row.id, new Set(months), true) : []), [placed, snapshot, row.id, months]);
+  const pieces = useMemo(() => recorded.filter((piece) => piece.amount !== 0), [recorded]);
   // A single piece that is the row itself (a row that follows one category of its own name) says nothing new: it is left out.
   const telling = pieces.length > 1 || (pieces.length === 1 && pieces[0].label !== row.name);
   const sign = row.section === "income" ? 1 : -1;
   if (column.kind === "year") {
     const total = aggregate(result.values, column.indexes, "sum");
-    const show = pieces.length ? () => onShowTransactions({ targets: [row.id], title: `${row.name}, ${column.year}`, months, items: pieces, sign }) : undefined;
+    const show = recorded.length ? () => onShowTransactions({ targets: [row.id], title: `${row.name}, ${column.year}`, months, items: recorded, sign }) : undefined;
     return (
       <Block>
         <Headline label={column.partial ? "Total for the months of the year in the plan" : "Total for the year"} value={money(total)} onShow={show}>
@@ -289,7 +292,7 @@ function CellBlock({ doc, computed, snapshot, placed, row, column, onEdit, onSho
     onEdit((d) => setCells(d, monthRange(month, count + 1).map((m) => ({ rowId: row.id, month: m, amount }))));
   };
   const clearAfter = () => onEdit((d) => setCells(d, Object.keys(row.cells).filter((m) => m >= month).map((m) => ({ rowId: row.id, month: m, amount: null }))));
-  const show = pieces.length ? () => onShowTransactions({ targets: [row.id], title: `${row.name}, ${monthLabel(month)}`, months, items: pieces, sign }) : undefined;
+  const show = recorded.length ? () => onShowTransactions({ targets: [row.id], title: `${row.name}, ${monthLabel(month)}`, months, items: recorded, sign }) : undefined;
   const source = result.source[i];
   // Where the amount comes from, only when that is not the forecast setting shown below (a typed amount, a repeating amount on an average row…).
   const from = kind !== "actual" && source !== BASIS_SOURCE[row.basis.kind] ? SOURCE_LABEL[source] : null;
@@ -309,7 +312,7 @@ function CellBlock({ doc, computed, snapshot, placed, row, column, onEdit, onSho
         </Headline>
       ) : kind === "current" ? (
         <Headline label="Expected by month end" value={money(result.values[i])}>
-          {actual || pieces.length > 0 ? <span>recorded so far {show ? <AmountLink onClick={show}><span className={INK}>{money(actual ?? 0)}</span></AmountLink> : <span className={cn("tabular-nums", INK)}>{money(actual ?? 0)}</span>}</span> : <span>nothing recorded yet</span>}
+          {actual || recorded.length > 0 ? <span>recorded so far {show ? <AmountLink onClick={show}><span className={INK}>{money(actual ?? 0)}</span></AmountLink> : <span className={cn("tabular-nums", INK)}>{money(actual ?? 0)}</span>}</span> : <span>nothing recorded yet</span>}
           <span aria-hidden>·</span><span>planned <span className="tabular-nums">{money(plan ?? 0)}</span></span>
           {from && <><span aria-hidden>·</span><span>from {from.toLowerCase()}</span></>}
         </Headline>

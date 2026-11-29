@@ -78,7 +78,7 @@ export function TimelineRail({ doc, computed, viewport, onJump, milestones }: {
   const host = useRef<HTMLDivElement>(null);
   const width = useWidth(host, 900);
   const { show, hide } = useTip();
-  const drag = useRef<{ x: number; first: number } | null>(null);
+  const drag = useRef<{ x: number; first: number; pointer: number } | null>(null);
   const { months, closing, kinds } = computed;
   const count = months.length;
   const inner = Math.max(1, width - RAIL.side * 2);
@@ -165,11 +165,11 @@ export function TimelineRail({ doc, computed, viewport, onJump, milestones }: {
             aria-valuetext={`${monthLabel(months[first])} to ${monthLabel(months[last])}`} title="The months shown in the grid: drag to move through the plan"
             className="absolute top-1 cursor-grab rounded border-2 border-[#1d4ed8]/60 bg-[#1d4ed8]/[0.05] outline-none dark:border-blue-300/60 focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
             style={{ left: RAIL.side + first * slot, width: Math.max(8, shownSpan * slot), height: RAIL.height - RAIL.bottom - 1 }}
-            onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, first }; hide(); }}
-            onPointerMove={(e) => { if (drag.current) move(drag.current.first + Math.round((e.clientX - drag.current.x) / slot)); }}
-            onPointerUp={(e) => { drag.current = null; e.currentTarget.releasePointerCapture(e.pointerId); }}
-            onPointerCancel={() => { drag.current = null; }}
-            onLostPointerCapture={() => { drag.current = null; }}
+            onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, first, pointer: e.pointerId }; hide(); }}
+            onPointerMove={(e) => { if (drag.current?.pointer === e.pointerId) move(drag.current.first + Math.round((e.clientX - drag.current.x) / slot)); }}
+            onPointerUp={(e) => { if (drag.current?.pointer === e.pointerId) drag.current = null; e.currentTarget.releasePointerCapture(e.pointerId); }}
+            onPointerCancel={(e) => { if (drag.current?.pointer === e.pointerId) drag.current = null; }}
+            onLostPointerCapture={(e) => { if (drag.current?.pointer === e.pointerId) drag.current = null; }}
             onKeyDown={(e) => {
               const step = { ArrowLeft: -1, ArrowRight: 1, PageUp: -12, PageDown: 12 }[e.key];
               if (step !== undefined) { e.preventDefault(); move(first + step); }
