@@ -145,7 +145,7 @@ export function ModuleMap() {
             unset="An Other Asset (money owed to you, a deposit paid) is not a fixed asset: Assets and Financial Insights flag an asset whose account has that class and ask you to review it." />
           <Module name="Cashflow Planning" classes={["Every class"]}
             uses="A plan's automatic cash, savings and outside roles follow the class and access: Checking and Cash you can use now are cash; savings and investments are tracked beside it, split into what you can use and what is locked."
-            unset="An on-budget account without a class counts as cash; an off-budget one is outside the plan." />
+            unset="Like Financial Insights, the page stays locked and lists the accounts that are missing a class or sit in a placement their class does not accept." />
           <Module name="Credit Cards" classes={["Credit Card"]}
             uses="The cards listed are your open, on-budget accounts of class Credit Card."
             unset="An account that is not a Credit Card is not listed as a card." />

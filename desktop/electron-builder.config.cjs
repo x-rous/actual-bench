@@ -34,7 +34,10 @@ module.exports = {
   // (Next.js, React, better-sqlite3). One level down, it is kept.
   extraResources: [{ from: ".stage", to: ".", filter: ["server/**/*", "runtime/**/*"] }],
   asar: true,
-  artifactName: "Actual-Bench-${version}-${os}-${arch}.${ext}",
+  // No version in the name: releases/latest/download/<name> then always
+  // serves the newest installer, so the README and docs can link to it
+  // directly. The version is still in the app, the installer and the DMG title.
+  artifactName: "Actual-Bench-${os}-${arch}.${ext}",
 
   win: {
     // nsis: the installer attached to GitHub releases.
@@ -68,7 +71,8 @@ module.exports = {
   },
 
   mac: {
-    target: [{ target: "dmg" }, { target: "zip" }],
+    // dmg only: a zip is what an auto-updater downloads, and there is none.
+    target: [{ target: "dmg" }],
     category: "public.app-category.finance",
     // The bundled Node 24 runtime needs macOS 13.5 or later.
     minimumSystemVersion: "13.5",

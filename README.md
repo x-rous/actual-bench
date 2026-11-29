@@ -158,11 +158,19 @@ Running behind a reverse proxy, want the edge build, or need to change a setting
 
 ### Desktop app
 
-No Docker? Install Actual Bench as an app on **Windows** or **macOS** from the
-[latest release](https://github.com/x-rous/actual-bench/releases/latest). It runs on your own
+No Docker? Install Actual Bench as an app on **Windows** or **macOS**. It runs on your own
 computer and works with the **Actual desktop app**: turn on Actual's built-in server (**Set up sync →
-Start**) and connect Bench to it in one click. See
-**[Desktop app](https://x-rous.github.io/actual-bench/administration/desktop-app/)**.
+Start**) and connect Bench to it in one click.
+
+| Computer | Download |
+|---|---|
+| Windows 10 or 11 (64-bit) | [Actual-Bench-win-x64.exe](https://github.com/x-rous/actual-bench/releases/latest/download/Actual-Bench-win-x64.exe) |
+| Mac with Apple silicon (M1 or later) | [Actual-Bench-mac-arm64.dmg](https://github.com/x-rous/actual-bench/releases/latest/download/Actual-Bench-mac-arm64.dmg) |
+| Mac with an Intel processor | [Actual-Bench-mac-x64.dmg](https://github.com/x-rous/actual-bench/releases/latest/download/Actual-Bench-mac-x64.dmg) |
+
+The installers aren't signed yet, so Windows and macOS warn the first time you open them. The
+**[Desktop app](https://x-rous.github.io/actual-bench/administration/desktop-app/)** guide shows how
+to get past the warning and connect to Actual.
 
 ### Hosted deployment
 
