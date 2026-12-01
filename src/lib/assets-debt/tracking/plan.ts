@@ -169,10 +169,11 @@ export type TrackingResult =
         /**
          * Instalments due by today with no payment (Missing, or still within the grace days), or null. `amountMinor` is
          * what they owe; `assumedPaidOn` is when the projection assumes it is paid, and `with` says why that date.
+         * `withNextMinor` is the part paid with the next installment (the rest, still within the grace days, today).
          */
         overdue: {
           count: number; firstNo: number; missing: number; amountMinor: number; interestMinor: number; sinceDate: string; daysOverdue: number;
-          assumedPaidOn: string | null; with: "today" | "next-installment" | "right-away"; nextInstallmentNo: number | null;
+          assumedPaidOn: string | null; with: "today" | "next-installment" | "right-away"; nextInstallmentNo: number | null; withNextMinor: number;
         } | null;
         counts: Record<InstallmentStatus, number>;
         /** Interest in the recorded and unrecorded installments since the tracking start, in minor units. */
@@ -743,7 +744,9 @@ export function planTracking(input: TrackingInput): TrackingResult {
     const charged = calc.separateCharges
       ? lenderCharged && lenderUnpaidMinor > 0 && calc.chargesPostedFor(previousDueDate(due), due.date, today, lenderRows) ? lenderUnpaidMinor : Math.max(due.scheduledMinor - due.feesMinor - (due.scheduledPrincipalMinor ?? due.principalMinor), 0)
       : null;
-    const interest = charged ?? calc.preview(due, due.date, due.scheduledMinor, due.feesMinor) ?? due.interestMinor;
+    // Interest since the last real payment that the overdue installments' collection already pays is not this one's.
+    const own = charged === null && overdueInterestToSkip > 0 ? Math.max(calc.accruedTo(due.date) - overdueInterestToSkip, 0) : null;
+    const interest = charged ?? own ?? calc.preview(due, due.date, due.scheduledMinor, due.feesMinor) ?? due.interestMinor;
     return { amountMinor: Math.min(scheduledPrincipal(due), calc.balanceMinor) + interest + due.feesMinor, chargedInterestMinor: charged };
   }
   /**
@@ -765,10 +768,17 @@ export function planTracking(input: TrackingInput): TrackingResult {
    * the principal on that date (interest from the next period), the overdue interest being outside their periods.
    */
   function planArrears(arrears: AnchorArrears): void {
-    const at = arrears.collect[0]?.date;
-    if (!at) return;
-    // The overdue principal leaves the balance on the collection date; the overdue interest is not this installment's.
-    if (arrears.principalMinor > 0) calc.extra(at, arrears.principalMinor);
+    if (!arrears.collect.length) return;
+    // Each collection pays the overdue interest first; the principal it pays leaves the balance on its own date.
+    let interestLeft = arrears.interestMinor;
+    let principalLeft = arrears.principalMinor;
+    for (const c of arrears.collect) {
+      const interestPaid = Math.min(c.amountMinor, interestLeft);
+      interestLeft -= interestPaid;
+      const principalPaid = Math.min(c.amountMinor - interestPaid, principalLeft);
+      principalLeft -= principalPaid;
+      if (principalPaid > 0) calc.extra(c.date, principalPaid);
+    }
     if (calc.daily) {
       if (lenderCharged) lenderUnpaidMinor = Math.max(lenderUnpaidMinor - arrears.interestMinor, 0);
       else overdueInterestToSkip = arrears.interestMinor;
@@ -776,13 +786,14 @@ export function planTracking(input: TrackingInput): TrackingResult {
   }
 
   function planInstallment(due: Due, payment: Payment | null, competing: boolean): Installment {
+    // Overdue installments are assumed paid first (on or before the next upcoming one), so its expected amount and split
+    // are its own: a principal-based amount must not hold the overdue interest again.
+    if (!payment && due.date > today && arrearsAtRestart && !arrearsPlanned) { planArrears(arrearsAtRestart); arrearsPlanned = true; }
     const base = { no: due.no, dueDate: due.date, scheduledMinor: expectedFor(due), payment, feesMinor: 0, proposal: null, note: null } as const;
     if (!payment) {
       const upcoming = due.date > today;
       const missing = !upcoming && addDays(due.date, debt.missingGraceDays) < today;
       if (upcoming) {
-        // Overdue installments are assumed paid first (on or before this one), so this one's split is its own.
-        if (arrearsAtRestart && !arrearsPlanned) { planArrears(arrearsAtRestart); arrearsPlanned = true; }
         // Planned as paid on its due date for the scheduled amount, after everything that really happened.
         // The planned split pays the same interest the expected amount holds.
         const charged = expectedParts(due).chargedInterestMinor;
@@ -1030,6 +1041,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
       count: a.instalments, firstNo: overdueDues[0].no, missing, amountMinor: a.interestMinor + a.principalMinor, interestMinor: a.interestMinor, sinceDate: a.sinceDate,
       daysOverdue: Math.max(0, daysBetween(a.sinceDate, today)), assumedPaidOn: paidOn,
       with: missing === 0 ? "today" : nextNo !== null ? "next-installment" : "right-away", nextInstallmentNo: nextNo,
+      withNextMinor: nextNo !== null ? a.collect.filter((c) => c.date === paidOn).reduce((sum, c) => sum + c.amountMinor, 0) : 0,
     };
   }
 

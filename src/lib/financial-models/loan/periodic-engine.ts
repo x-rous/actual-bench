@@ -182,8 +182,9 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
    */
   let arrears: ArrearsState = { interestMinor: anchor.arrears?.interestMinor ?? 0, principalMinor: anchor.arrears?.principalMinor ?? 0 };
   const pendingCollections = [...collectionsByDate(anchor.arrears, anchor.date, req.to)].flatMap(([date, amounts]) => amounts.map((amountMinor) => ({ date, amountMinor })));
-  const collectArrears = (limit: IsoDate) => {
-    while (pendingCollections.length && compareDates(pendingCollections[0].date, limit) <= 0) {
+  const collectArrears = (limit: IsoDate, inclusive = true) => {
+    const due = (date: IsoDate) => { const order = compareDates(date, limit); return order < 0 || (order === 0 && inclusive); };
+    while (pendingCollections.length && due(pendingCollections[0].date)) {
       const c = pendingCollections.shift()!;
       const split = splitCollection(arrears, c.amountMinor, balance);
       if (split.interestMinor + split.principalMinor === 0) continue;
@@ -194,7 +195,6 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
   };
   for (const date of dates) {
     if (stopped) break;
-    collectArrears(date);
     // A contract recast date, or the day after an interest-only phase ends, in this period: the new series (and a
     // recast level payment) starts from the balance at the start of that day, before anything paid on or after it.
     const contractDate = model.paymentRecasts.map((r) => r.date).filter((d) => compareDates(d, periodStart) > 0 && compareDates(d, date) <= 0).sort().at(-1) ?? null;
@@ -203,10 +203,13 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
     const phaseDay = phaseEnd ? addDays(phaseEnd, 1) : null;
     const basisDay = contractDate && phaseDay ? (compareDates(contractDate, phaseDay) >= 0 ? contractDate : phaseDay) : contractDate ?? phaseDay;
     if (basisDay) {
+      collectArrears(basisDay, false);
       const early = applyBetween(basisDay, false);
       if (early) return early;
     }
     const balanceAtBasisDay = balance;
+    // Collections on or after the basis day lower the balance after it, before this date's scheduled payment.
+    collectArrears(date);
     const betweenProblem = applyBetween(date, false);
     if (betweenProblem) return betweenProblem;
     const rate = rates.rateOn(periodStart);
@@ -374,8 +377,9 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
   if (!stopped) {
     const trailing = applyBetween(req.to, true);
     if (trailing) return trailing;
-    collectArrears(req.to);
   }
+  // Overdue amounts stay owed after a payoff: the overdue interest (and any principal left) is still collected.
+  collectArrears(req.to);
 
   return {
     ok: true,

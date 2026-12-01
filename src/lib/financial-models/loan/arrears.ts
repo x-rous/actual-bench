@@ -23,7 +23,8 @@ export function validateArrears(arrears: AnchorArrears, anchor: { date: IsoDate;
   let collected = 0;
   for (const c of arrears.collect) {
     if (!Number.isSafeInteger(c.amountMinor) || c.amountMinor <= 0) return bad("Each overdue payment must be a positive number of minor units.");
-    collected += c.amountMinor;
+    // A collection on or before the anchor is ignored (collectionsByDate), so it does not count towards the total.
+    if (compareDates(c.date, anchor.date) > 0) collected += c.amountMinor;
   }
   if (collected > arrears.interestMinor + arrears.principalMinor) return bad("The overdue payments add up to more than is overdue.");
   return null;
@@ -67,7 +68,7 @@ export function collectionEvent(
     certainty: "assumed",
     ref: null,
     cashMovementMinor: -(split.interestMinor + split.principalMinor),
-    principalMovementMinor: -split.principalMinor,
+    principalMovementMinor: split.principalMinor ? -split.principalMinor : 0,
     interestMinor: split.interestMinor,
     feesMinor: 0,
     balanceBeforeMinor,

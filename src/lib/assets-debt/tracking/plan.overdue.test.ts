@@ -31,9 +31,9 @@ function transfer(date: string, amount: number) {
 
 const PAID = ["2026-07-27", "2026-08-27", "2026-09-27", "2026-10-27"];
 
-function plan(today: string, opts: { paid?: string[]; extra?: ReturnType<typeof transfer>[]; catchUp?: OverdueCatchUp; m?: LoanModelSnapshot } = {}) {
+function plan(today: string, opts: { paid?: string[]; amounts?: number[]; extra?: ReturnType<typeof transfer>[]; catchUp?: OverdueCatchUp; m?: LoanModelSnapshot } = {}) {
   const m = opts.m ?? model();
-  const rows = [transfer(m.terms.openingDate, -1_500_000_00), ...(opts.paid ?? PAID).map((d) => transfer(d, 8_378_91)), ...(opts.extra ?? [])];
+  const rows = [transfer(m.terms.openingDate, -1_500_000_00), ...(opts.paid ?? PAID).map((d, i) => transfer(d, opts.amounts?.[i] ?? 8_378_91)), ...(opts.extra ?? [])];
   const input: TrackingInput = {
     debt: { id: "d", budgetSyncId: "b", liabilityAccountId: "loan", trackingStartDueDate: "2026-07-27", representation: "split", loanPaymentCategoryId: "c", interestCategoryId: "ci", feeCategoryId: null, principalNoteSuffix: "", interestNoteSuffix: "#i", toleranceMinor: 100, missingGraceDays: 5, ...(opts.catchUp ? { overdueCatchUp: opts.catchUp } : {}) },
     model: m, today, accounts: [{ id: "loan", name: "L", offBudget: true, closed: false }, { id: "checking", name: "C", offBudget: false, closed: false }],
@@ -97,6 +97,34 @@ describe("overdue instalments on a tracked loan", () => {
     expect(tracked.result.anchor).toMatchObject({ date: "2026-11-27", restartDate: "2026-11-27", accruedInterestMinor: 0 });
     expect(tracked.result.anchor.arrears).toBeUndefined();
     expect(tracked.result.figures.overdue).toBeNull();
+  });
+
+  it("one Missing and one waiting: two collections, each taking its principal on its own date", () => {
+    // 27 Nov is Missing, 27 Dec still within the grace days on 30 Dec.
+    const tracked = plan("2026-12-30");
+    const a = tracked.result.anchor.arrears!;
+    expect(a.instalments).toBe(2);
+    expect(a.collect).toEqual([{ date: "2026-12-30", amountMinor: 8_378_91 }, { date: "2027-01-27", amountMinor: 8_378_91 }]);
+    // Next payment adds only the part paid with installment 7, not the one assumed paid today.
+    expect(tracked.result.figures.overdue).toMatchObject({ count: 2, amountMinor: 16_757_82, with: "next-installment", nextInstallmentNo: 7, withNextMinor: 8_378_91 });
+    const rows = project(tracked);
+    const seventh = rows.find((e) => e.date === "2027-01-27" && e.certainty === "scheduled")!;
+    // The planned split of installment 7 is the projection's: the overdue principal left the balance on each collection's date.
+    expect(tracked.result.installments[6]).toMatchObject({ no: 7, interestMinor: seventh.interestMinor, principalMinor: -seventh.principalMovementMinor });
+  });
+
+  it("principal-based loans: the next installment's expected amount holds only its own interest", () => {
+    const cp = model({ amortization: "constant-principal", repaymentDerivation: "contractual-fixed" });
+    const contract = simulate({ model: cp, anchor: { date: cp.terms.openingDate, principalMinor: cp.terms.openingPrincipalMinor, accruedInterestMinor: 0, source: "opening" }, events: [], to: "2027-01-01" });
+    if (!contract.ok) throw new Error(contract.blocked.map((b) => b.message).join("; "));
+    const contractRows = contract.events.filter((e) => e.type === "repayment");
+    const tracked = plan("2026-12-05", { m: cp, amounts: contractRows.slice(0, 4).map((e) => -e.cashMovementMinor) });
+    expect(tracked.result.figures.overdue).toMatchObject({ count: 1, missing: 1 });
+    // Installment 6 pays its scheduled principal plus 30 days of interest on the unpaid balance. The overdue interest
+    // goes with the arrears; counted again in the expected amount, it would have been taken as extra principal.
+    const sixth = tracked.result.installments[5];
+    expect(sixth).toMatchObject({ no: 6, interestMinor: 5_568_02, principalMinor: -contractRows[5].principalMovementMinor });
+    expect(sixth.scheduledMinor).toBe(sixth.principalMinor + sixth.interestMinor);
   });
 
   it("per-period loans restart at the missed due date and collect it with the next instalment", () => {

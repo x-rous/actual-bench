@@ -182,14 +182,16 @@ export function SimulatorView({ sim, onChange, saved = null, editorDirty = false
   const details = useMemo(() => {
     if (!tracked || !events || !head) return undefined;
     const today = calendarTodayForDetails;
-    const paid = events.filter((e) => e.date <= today).reduce((sum, e) => sum + e.interestMinor, 0);
+    // An overdue installment the schedule assumes paid is still to pay until Actual records it.
+    const happened = events.filter((e) => e.date <= today && e.diagnostics?.overdueCollection !== true);
+    const paid = happened.reduce((sum, e) => sum + e.interestMinor, 0);
     const months = head.payoffDate ? Math.max(0, Math.round((Date.parse(`${head.payoffDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / (86_400_000 * 30.4375))) : null;
     const left = months === null || !head.payoffDate ? null : head.payoffDate <= today ? "Paid off" : months === 0 ? "Less than a month left" : `${Math.floor(months / 12) ? `${Math.floor(months / 12)} ${Math.floor(months / 12) === 1 ? "yr" : "yrs"} ` : ""}${months % 12 ? `${months % 12} ${months % 12 === 1 ? "mo" : "mos"} ` : ""}left`.trim();
     // A tracked loan also says how far along it is: installments paid of all, and what has been repaid of the total.
     const isRepayment = (e: { eventType: string }) => e.eventType === "repayment" || e.eventType === "final-payment";
-    const made = tracked ? events.filter((e) => isRepayment(e) && e.date <= today).length : 0;
+    const made = tracked ? happened.filter(isRepayment).length : 0;
     const total = tracked ? events.filter(isRepayment).length : 0;
-    const repaidSoFar = tracked ? headline(events.filter((e) => e.date <= today)).totalRepaidMinor : 0;
+    const repaidSoFar = tracked ? headline(happened).totalRepaidMinor : 0;
     return {
       interest: `Paid so far ${formatAmount(paid, sim.minorDigits)} · still to pay ${formatAmount(head.totalInterestMinor - paid, sim.minorDigits)}`,
       payoff: left,

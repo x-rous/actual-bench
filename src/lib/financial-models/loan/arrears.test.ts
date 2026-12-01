@@ -78,7 +78,7 @@ describe("overdue instalments at the anchor", () => {
     const arrears = { interestMinor: 11_321_64, principalMinor: 5_436_18, sinceDate: "2026-11-27", instalments: 2, collect: [{ date: "2027-01-10", amountMinor: 8_000_00 }, { date: "2027-01-27", amountMinor: 8_757_82 }] };
     const rows = payments(simulate({ model: daily(), anchor: { ...restart(arrears), date: "2026-12-27", principalMinor: 1_488_111_93 }, events: [], to: "2027-02-01" }));
     const collections = rows.filter((e) => e.diagnostics.overdueCollection === true);
-    expect(collections.map((e) => [e.interestMinor, -e.principalMovementMinor])).toEqual([[8_000_00, 0], [3_321_64, 5_436_18]]);
+    expect(collections.map((e) => [e.interestMinor, Math.abs(e.principalMovementMinor)])).toEqual([[8_000_00, 0], [3_321_64, 5_436_18]]);
     expect(collections.at(-1)!.diagnostics.overdueLeftMinor).toBe(0);
   });
 
@@ -89,6 +89,34 @@ describe("overdue instalments at the anchor", () => {
     const tooMuch = simulate({ model: daily(), anchor: restart(missed([{ date: "2026-12-27", amountMinor: 9_000_00 }])), events: [], to: "2027-02-01" });
     expect(tooMuch.ok).toBe(false);
     if (!tooMuch.ok) expect(tooMuch.blocked[0].message).toMatch(/more than is overdue/);
+  });
+
+  it("ignores a collection on or before the anchor when checking the total", () => {
+    const r = simulate({ model: daily(), anchor: restart(missed([{ date: "2026-11-27", amountMinor: 8_378_91 }, { date: "2026-12-27", amountMinor: 8_378_91 }])), events: [], to: "2027-02-01" });
+    expect(payments(r).filter((e) => e.diagnostics.overdueCollection === true)).toHaveLength(1);
+  });
+
+  it("still collects the overdue interest after an extra repayment pays the loan off", () => {
+    // Paid off on 10 Dec (the overdue principal is in the balance); the overdue interest is still owed on 27 Dec.
+    const payoff = { kind: "extra-repayment" as const, date: "2026-12-10", amountMinor: 1_488_111_93, certainty: "observed" as const, ref: { source: "actual" as const, id: "x" } };
+    const daily10 = simulate({ model: daily(), anchor: restart(missed([{ date: "2026-12-27", amountMinor: 8_378_91 }])), events: [payoff], to: "2027-02-01" });
+    if (!daily10.ok) throw new Error("blocked");
+    const collected = daily10.events.find((e) => e.diagnostics.overdueCollection === true);
+    expect(collected).toMatchObject({ date: "2026-12-27", interestMinor: 5_753_62, principalMovementMinor: 0 });
+
+    const model = daily({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" });
+    const arrears = { interestMinor: 5_568_02, principalMinor: 2_810_89, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2027-01-27", amountMinor: 8_378_91 }] };
+    // An extra repayment on the 27 Dec due date that clears what that instalment leaves.
+    const plain = simulate({ model, anchor: restart(arrears), events: [], to: "2027-01-01" });
+    if (!plain.ok) throw new Error("blocked");
+    const left = plain.events.find((e) => e.date === "2026-12-27" && e.type === "repayment" && e.certainty === "scheduled")!.balanceAfterMinor;
+    const onDue = { ...payoff, date: "2026-12-27", amountMinor: left };
+    const periodic = simulate({ model, anchor: restart(arrears), events: [onDue], to: "2027-03-01" });
+    if (!periodic.ok) throw new Error(periodic.blocked.map((b) => b.message).join("; "));
+    const last = periodic.events.filter((e) => e.diagnostics.overdueCollection === true).at(-1);
+    // Paid off on 27 Dec: the overdue principal went with the payoff; only the overdue interest is left to collect.
+    expect(periodic.closing.paidOff).toBe(true);
+    expect(last).toMatchObject({ date: "2027-01-27", interestMinor: 5_568_02, principalMovementMinor: 0, balanceAfterMinor: 0 });
   });
 
   it("per-period loans: the overdue instalment is collected before the next one, whose interest runs on the unpaid principal", () => {

@@ -62,7 +62,10 @@ export function inputFor(sim: SimulationState, histories?: readonly OffsetHistor
   if (tracked?.mode === "projection") {
     const { anchor } = tracked.at;
     const restart = anchor.restartDate ?? anchor.date;
-    return { model, anchor: { date: restart, principalMinor: anchor.principalMinor, accruedInterestMinor: anchor.accruedInterestMinor ?? 0, scheduledPaymentMinor: anchor.scheduledPaymentMinor, progressiveBasis: anchor.progressiveBasis ?? null, unpaidInterestMinor: anchor.unpaidInterestMinor ?? null, corrections: anchor.corrections ?? null, arrears: anchor.arrears ?? null, source: "tracked" }, events: [...merged.events.filter((e) => e.date > restart), ...(anchor.events ?? []).filter((e) => e.date > restart)], from: restart, to: window.to };
+    // An overdue installment assumed paid after the window (the loan's last one, paid today) still needs its payment.
+    const lastCollection = anchor.arrears?.collect.reduce((last, c) => (c.date > last ? c.date : last), "") ?? "";
+    const to = lastCollection > window.to ? lastCollection : window.to;
+    return { model, anchor: { date: restart, principalMinor: anchor.principalMinor, accruedInterestMinor: anchor.accruedInterestMinor ?? 0, scheduledPaymentMinor: anchor.scheduledPaymentMinor, progressiveBasis: anchor.progressiveBasis ?? null, unpaidInterestMinor: anchor.unpaidInterestMinor ?? null, corrections: anchor.corrections ?? null, arrears: anchor.arrears ?? null, source: "tracked" }, events: [...merged.events.filter((e) => e.date > restart), ...(anchor.events ?? []).filter((e) => e.date > restart)], from: restart, to };
   }
   return { model, anchor: { date: model.terms.openingDate, principalMinor: model.terms.openingPrincipalMinor, accruedInterestMinor: 0, source: "opening" }, events: merged.events, from: window.from, to: window.to };
 }

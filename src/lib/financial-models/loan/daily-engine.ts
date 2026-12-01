@@ -657,7 +657,8 @@ function simulateDailyImpl(req: SimulationRequest, behavior: DailyEngineBehavior
   /** The assumed payments of overdue instalments due on `date`: overdue interest first, then overdue principal. */
   function collectArrears(date: IsoDate): void {
     for (const amountMinor of collections.get(date) ?? []) {
-      if (paidOff) return;
+      // A payoff clears the principal (overdue principal included), never the overdue interest held apart from it.
+      if (paidOff && arrears.interestMinor === 0) return;
       const before = minor(debt);
       const split = splitCollection(arrears, amountMinor, before);
       if (split.interestMinor + split.principalMinor === 0) continue;
