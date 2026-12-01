@@ -146,6 +146,21 @@ describe("overdue instalments at the anchor", () => {
     expect(withRate.closing).toMatchObject({ principalMinor: 0, paidOff: false });
   });
 
+  it("a missed final instalment is collected in full when assumed paid, then its days-late interest", () => {
+    // Six instalments, the last due 27 Dec 2026 and not paid; with no next instalment it is assumed paid now (5 Jan).
+    const short = { ...daily(), terms: { ...daily().terms, contractualTermMonths: 6, amortizationTermMonths: 6 } } as LoanModelSnapshot;
+    const anchor = { date: "2026-12-27", principalMinor: 250_000_00, accruedInterestMinor: 0, scheduledPaymentMinor: 251_000_00, source: "tracked" as const,
+      arrears: { interestMinor: 950_00, principalMinor: 250_000_00, sinceDate: "2026-12-27", instalments: 1, collect: [{ date: "2027-01-05", amountMinor: 250_950_00 }] } };
+    const r = simulate({ model: short, anchor, events: [], to: "2027-02-01" });
+    if (!r.ok) throw new Error(r.blocked.map((b) => b.message).join("; "));
+    const paid = payments(r);
+    expect(paid[0]).toMatchObject({ date: "2027-01-05", certainty: "assumed", interestMinor: 950_00, principalMovementMinor: -250_000_00, balanceAfterMinor: 0 });
+    // The 9 days of interest on the late principal are charged on the next monthly date, and the loan is then paid off.
+    expect(paid[1]).toMatchObject({ date: "2027-01-27", type: "final-payment", principalMovementMinor: 0 });
+    expect(paid[1].interestMinor).toBeGreaterThan(0);
+    expect(r.closing).toMatchObject({ principalMinor: 0, paidOff: true });
+  });
+
   it("per-period loans pay collections and extra repayments in date order", () => {
     const model = daily({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" });
     const arrears = { interestMinor: 5_568_02, principalMinor: 2_810_89, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2026-12-20", amountMinor: 8_378_91 }] };

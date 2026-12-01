@@ -805,8 +805,13 @@ export function planTracking(input: TrackingInput): TrackingResult {
         // Daily interest since the last real payment still holds the overdue installments' interest, paid with the arrears.
         const ownInterest = overdueInterestToSkip > 0 ? Math.max(calc.accruedTo(due.date) - overdueInterestToSkip, 0) : undefined;
         overdueInterestToSkip = 0;
+        // A lender that charges interest with each repayment posts this one's charge on its due date, so the plan pays at
+        // least the interest owed by then, not only the lender rows already in Actual (none yet for a future date).
+        const lenderOwn = lenderCharged && !calc.separateCharges
+          ? ownInterest ?? (calc.daily ? calc.accruedTo(due.date) : calc.preview(due, due.date, base.scheduledMinor, due.feesMinor) ?? due.interestMinor)
+          : 0;
         const plannedInterest = charged !== null ? Math.min(charged, Math.max(base.scheduledMinor - due.feesMinor, 0))
-          : lenderCharged ? Math.min(lenderUnpaidMinor, Math.max(base.scheduledMinor - due.feesMinor, 0))
+          : lenderCharged ? Math.min(Math.max(lenderUnpaidMinor, lenderOwn), Math.max(base.scheduledMinor - due.feesMinor, 0))
           : ownInterest !== undefined ? Math.min(ownInterest, Math.max(base.scheduledMinor - due.feesMinor, 0)) : undefined;
         const planned = calc.repayment(due, due.date, base.scheduledMinor, plannedInterest);
         if (plannedInterest !== undefined && planned && lenderCharged) { lenderUnpaidMinor = Math.max(lenderUnpaidMinor - plannedInterest, 0); lenderRows = 0; }
@@ -908,11 +913,16 @@ export function planTracking(input: TrackingInput): TrackingResult {
       lenderUnpaidToday = lenderUnpaidMinor;
       if (step.date > anchorDate && !step.unpaid) anchorDate = step.date;
       restartDate = [anchorDate, coveredThrough ?? "", lastOverdue?.date ?? ""].reduce((a, b) => (b > a ? b : a));
-      if (step.unpaid && calc.daily) {
+      if (calc.daily && (step.unpaid || overdueInterestThrough.size)) {
         const accrued = calc.accruedTo(step.date);
         const notCharged = calc.separateCharges ? Math.max(accrued - Math.min(calc.chargedBy(step.date), accrued), 0) : accrued;
-        overdueInterestThrough.set(step.date, notCharged);
-        if (step.date === lastOverdue?.date) overdueInterestMinor = notCharged;
+        if (step.unpaid) {
+          overdueInterestThrough.set(step.date, notCharged);
+          if (step.date === lastOverdue?.date) overdueInterestMinor = notCharged;
+        } else {
+          // A later real payment settles the interest accrued so far: an earlier overdue date keeps only what is left.
+          for (const [date, minor] of overdueInterestThrough) overdueInterestThrough.set(date, Math.min(minor, notCharged));
+        }
       }
       if (calc.daily) {
         // Everything owed since the last repayment carries over: with interest charged on its own day, the part already

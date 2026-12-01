@@ -166,6 +166,29 @@ describe("overdue instalments on a tracked loan", () => {
     const sixth = tracked.result.installments[5];
     // Its scheduled principal plus 30 days on the unpaid balance; the 27 Nov interest is paid with the arrears.
     expect(sixth.scheduledMinor).toBe(-rows[5].principalMovementMinor + 5_568_02);
+    // The planned split pays that interest (the lender charges it with the payment), not principal in its place.
+    const a = tracked.result.anchor;
+    expect(sixth).toMatchObject({ interestMinor: 5_568_02, principalMinor: -rows[5].principalMovementMinor, balanceAfterMinor: a.principalMinor - a.arrears!.principalMinor + rows[5].principalMovementMinor });
+  });
+
+  it("lender-charged loans with nothing overdue: the next installment pays the interest the lender will charge with it", () => {
+    const { m, rows } = constantPrincipal();
+    const charges = rows.slice(0, 5).map((e) => ({ bank: tx({ accountId: "elsewhere", date: e.date, amount: 0 }), loan: tx({ accountId: "loan", date: e.date, amount: -e.interestMinor, payeeName: "Interest" }) }));
+    const tracked = plan("2026-11-30", { m, paid: [...PAID, "2026-11-27"], amounts: rows.slice(0, 5).map((e) => -e.cashMovementMinor), lenderCharged: true, extra: charges });
+    expect(tracked.result.figures.overdue).toBeNull();
+    expect(tracked.result.installments[5]).toMatchObject({ no: 6, status: "upcoming", interestMinor: rows[5].interestMinor, principalMinor: -rows[5].principalMovementMinor });
+  });
+
+  it("principal-based loans: interest a later payment settled is not counted again for a Missing installment", () => {
+    const { m, rows } = constantPrincipal();
+    // 27 Nov is Missing; 27 Dec was paid (8,378.91, all of it interest); 27 Jan is still within the grace days on 30 Jan.
+    const tracked = plan("2027-01-30", { m, paid: [...PAID, "2026-12-27"], amounts: [...rows.slice(0, 4), rows[5]].map((e) => -e.cashMovementMinor) });
+    const a = tracked.result.anchor.arrears!;
+    expect(a.instalments).toBe(2);
+    // The 27 Dec payment paid 8,378.91 of the 11,321.64 accrued since 27 Oct: installment 5 still owes its principal and
+    // the 2,942.73 of its interest left, collected with installment 8; the rest (installment 7) is assumed paid today.
+    const missingPart = -rows[4].principalMovementMinor + 11_321_64 - 8_378_91;
+    expect(a.collect).toEqual([{ date: "2027-01-30", amountMinor: a.interestMinor + a.principalMinor - missingPart }, { date: "2027-02-27", amountMinor: missingPart }]);
   });
 
   it("per-period loans restart at the missed due date and collect it with the next instalment", () => {

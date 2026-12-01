@@ -302,7 +302,7 @@ export function SimulatorView({ sim, onChange, saved = null, editorDirty = false
                   onOpenLedger: tracked.onOpenLedger,
                 } : undefined} />
               <div data-testid="schedule-region" className="pt-3">
-                <ScheduleTable events={events} profile={sim.profile} startDate={sim.startDate} firstPaymentDate={isIsoDate(sim.startDate) && (!sim.firstPaymentDate || isIsoDate(sim.firstPaymentDate)) ? derivedFirstPaymentDate(sim) : undefined} digits={sim.minorDigits} today={calendarToday} tracked={tracked ? { startDate: tracked.startDate, today: tracked.today, missingDueDates: tracked.missingDueDates, anchorDate: tracked.anchor.date, installmentsBefore: tracked.installmentsBefore } : null}
+                <ScheduleTable events={events} profile={sim.profile} startDate={sim.startDate} firstPaymentDate={isIsoDate(sim.startDate) && (!sim.firstPaymentDate || isIsoDate(sim.firstPaymentDate)) ? derivedFirstPaymentDate(sim) : undefined} digits={sim.minorDigits} today={calendarToday} tracked={tracked ? { startDate: tracked.startDate, today: tracked.today, missingDueDates: tracked.missingDueDates, anchorDate: tracked.anchor.date, installmentsBefore: tracked.installmentsBefore, overdueFirstNo: tracked.overdue?.firstNo } : null}
                 />
               </div>
             </>
