@@ -16,6 +16,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { chartSeries, deltas, headline, withTracking } from "../../lib/results";
 import { formatAmount } from "../../lib/money";
+import { overdueNote } from "../../lib/overdueNote";
 import { downloadCsv } from "@/lib/csv";
 import { loanExportFilename, loanExportRows } from "../../lib/loanExport";
 import type { TrackedHistory } from "../../lib/trackedSchedule";
@@ -258,6 +259,9 @@ export function SimulatorView({ sim, onChange, saved = null, editorDirty = false
               <DateInput id="offset-observation-cutoff" value={offsetTracking.asOfDate} onValueChange={offsetTracking.onAsOfDateChange} className="h-7 w-40 text-xs" />
               <span className="text-muted-foreground">Observed balances are authoritative through this inclusive date; simulated events resume afterward.</span>
             </div>
+          ) : null}
+          {tracked?.overdue ? (
+            <p role="status" className="border-b bg-amber-50 px-4 py-2 text-sm dark:bg-amber-950/30">{overdueNote(tracked.overdue, sim.minorDigits, tracked.today)}</p>
           ) : null}
           <HeadlineMetrics
             headline={head}

@@ -40,7 +40,7 @@ const BOOKKEEPING = {
  * Loan tracking settings (v60): where tracking starts and how split lines are labelled. They decide how Bench reads and
  * writes Actual, not the calculation, so changing them never creates a revision (and adding them changed no hash).
  */
-export const TRACKING_FIELDS = ["trackingStartDueDate", "openingObservationId", "principalNoteSuffix", "interestNoteSuffix", "missingGraceDays"] as const;
+export const TRACKING_FIELDS = ["trackingStartDueDate", "openingObservationId", "principalNoteSuffix", "interestNoteSuffix", "missingGraceDays", "overdueCatchUp"] as const;
 
 /** The cosmetic whitelist (G1 D-13). Changing only these never creates a revision. */
 export const COSMETIC_FIELDS = {

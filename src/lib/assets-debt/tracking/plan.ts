@@ -1,5 +1,5 @@
 import type { SyncSourceTransaction } from "@/lib/actual/transport";
-import type { LedgerEvent, LoanModelSnapshot } from "@/lib/financial-models/loan/model";
+import type { AnchorArrears, LedgerEvent, LoanModelSnapshot } from "@/lib/financial-models/loan/model";
 import { createObservedRepaymentAllocator, type AllocatedRepayment, type ObservedRepaymentAllocator } from "@/lib/financial-models/loan/statementAllocation";
 import { alignPayments, type AlignPin } from "@/lib/financial-models/matching";
 import { ruleMatches, type ConditionSet } from "@/lib/transactions/conditions";
@@ -47,7 +47,14 @@ export type TrackingDebt = {
   interestNoteSuffix: string;
   toleranceMinor: number;
   missingGraceDays: number;
+  /**
+   * When the projection assumes a Missing instalment is paid: with the next instalment (the default, as lenders bill
+   * arrears) or right away. An instalment still within `missingGraceDays` is always assumed paid today.
+   */
+  overdueCatchUp?: OverdueCatchUp;
 };
+
+export type OverdueCatchUp = "next-installment" | "right-away";
 
 export type TrackingInput = {
   debt: TrackingDebt;
@@ -147,6 +154,8 @@ export type TrackingResult =
         unpaidInterestMinor?: number;
         /** Per-period loans: balance corrections after `restartDate` (an accepted balance, an adjustment), signed. */
         corrections?: { date: string; deltaMinor: number }[];
+        /** Instalments due by today with no payment, held beside the schedule and paid by the assumed collections. */
+        arrears?: AnchorArrears;
       };
       installments: Installment[];
       ledger: LedgerRow[];
@@ -157,6 +166,14 @@ export type TrackingResult =
         calculatedMinor: number;
         differenceMinor: number;
         nextPayment: { dueDate: string; no: number; amountMinor: number } | null;
+        /**
+         * Instalments due by today with no payment (Missing, or still within the grace days), or null. `amountMinor` is
+         * what they owe; `assumedPaidOn` is when the projection assumes it is paid, and `with` says why that date.
+         */
+        overdue: {
+          count: number; firstNo: number; missing: number; amountMinor: number; interestMinor: number; sinceDate: string; daysOverdue: number;
+          assumedPaidOn: string | null; with: "today" | "next-installment" | "right-away"; nextInstallmentNo: number | null;
+        } | null;
         counts: Record<InstallmentStatus, number>;
         /** Interest in the recorded and unrecorded installments since the tracking start, in minor units. */
         interestPaidMinor: number;
@@ -345,6 +362,14 @@ class PeriodicTracker {
     const exact = add(periodInterestAt(this.model.profile.rateQuote, rate, this.ppy, fromMinor(Math.max(0, this.balanceAt(start)), digits), WORKING_SCALE, "half-even"), this.remainder);
     return { exact, posted: toMinor(round(exact, digits, this.model.profile.rounding.interestPostingRounding), digits, "down") };
   }
+  /** The period's own posted interest, without interest carried in (minor units). */
+  periodInterestMinor(due: Due): number {
+    return this.periodInterest(due)?.posted ?? due.interestMinor;
+  }
+  /** Interest carried in now travels elsewhere (with overdue installments): the next installment no longer owes it. */
+  dropCarried(): void {
+    this.carriedInterestMinor = 0;
+  }
   /** The installment's interest on the tracked balance at the start of its period, plus interest carried in. */
   interestFor(due: Due): number {
     const interest = this.periodInterest(due);
@@ -420,6 +445,10 @@ class Allocator {
   changesAfter(date: string): { date: string; deltaMinor: number; kind: ChangeKind }[] { return this.periodic ? this.periodic.changesAfter(date) : []; }
   /** Per-period loans: interest the installment due on `date` left unpaid. */
   unpaidAfterDue(date: string): number { return this.periodic ? this.periodic.unpaidAfterDue(date) : 0; }
+  /** Per-period loans: the installment's own period interest (0 for daily loans, whose interest runs on dates). */
+  periodInterest(due: Due): number { return this.periodic ? this.periodic.periodInterestMinor(due) : 0; }
+  /** Per-period loans: forget interest carried into the next installment (it is collected with the arrears). */
+  dropCarriedInterest(): void { this.periodic?.dropCarried(); }
   private record(date: string) { this.dailyHistory.push({ date, balanceMinor: this.dailyBalanceMinor }); }
   /** Note the charges a repayment on `date` would pay, before anything happens on that day. */
   private settle(date: string) {
@@ -627,8 +656,11 @@ export function planTracking(input: TrackingInput): TrackingResult {
    */
   const chargesUnknown = !lenderCharged && model.profile.accrual !== "per-period" && model.profile.chargeFrequency !== "at-repayment";
   const CHARGES_UNKNOWN_NOTE = "Your lender charges interest on its own dates, and Bench can't see those charges, so it can't tell how much of this payment is interest. Record the split from your lender's statement in Actual. If the lender's interest rows are in the loan account, choose “Lender charges interest into the loan account” in Link to Actual.";
-  /** `sortDate` (default `date`) places the step; per-period installments never run before an earlier installment. */
-  type Step = { date: string; sortDate?: string; order: number; run: () => void };
+  /**
+   * `sortDate` (default `date`) places the step; per-period installments never run before an earlier installment.
+   * `unpaid` marks an installment due with no payment: nothing happened on its date, so it is never "the last real event".
+   */
+  type Step = { date: string; sortDate?: string; order: number; unpaid?: boolean; run: () => void };
   const steps: Step[] = [];
   const installments: Installment[] = [];
   const events: Extract<TrackingResult, { ok: true }>["events"] = [];
@@ -668,10 +700,29 @@ export function planTracking(input: TrackingInput): TrackingResult {
     const date = payment?.date ?? due.date;
     const sortDate = calc.daily || date >= installmentAfter ? date : installmentAfter;
     installmentAfter = sortDate;
-    steps.push({ date, sortDate, order: 2, run: () => installments.push(planInstallment(due, payment, pair?.reasons.some((r) => r.code === "another-candidate") ?? false)) });
+    steps.push({ date, sortDate, order: 2, unpaid: !payment, run: () => installments.push(planInstallment(due, payment, pair?.reasons.some((r) => r.code === "another-candidate") ?? false)) });
   }
   // Stable: installments placed on the same day keep their contractual order.
   steps.sort((a, b) => (a.sortDate ?? a.date).localeCompare(b.sortDate ?? b.date) || a.order - b.order);
+
+  /**
+   * Overdue: installments due by today with no payment, unless the next installment's payment covers them (a double
+   * payment). They stay owed beside the unchanged schedule; the projection collects them (`AnchorArrears`).
+   */
+  const coveredByNext = new Set(tracked.slice(0, -1).filter((d, i) => {
+    const next = pairOf.get(tracked[i + 1].date);
+    return !!next?.payment && next.reasons.some((r) => r.code === "covers-missed");
+  }).map((d) => d.date));
+  const overdueDues = tracked.filter((d) => d.date <= today && !pairOf.get(d.date)?.payment && !coveredByNext.has(d.date));
+  const lastOverdue = overdueDues.at(-1) ?? null;
+  const isMissing = (d: Due) => addDays(d.date, debt.missingGraceDays) < today;
+  /** Daily loans: the interest accrued up to the last overdue due date that is not already in the charged balance. */
+  let overdueInterestMinor = 0;
+  /** The arrears once known (after the last real event), and whether the planned installments have taken them. */
+  let arrearsAtRestart: AnchorArrears | null = null;
+  let arrearsPlanned = false;
+  /** Daily loans: overdue interest the next planned installment must not pay again (it is paid with the arrears). */
+  let overdueInterestToSkip = 0;
 
   /**
    * What an installment is expected to cost after what really happened (design 06 §1.3). A level payment stays the
@@ -708,17 +759,39 @@ export function planTracking(input: TrackingInput): TrackingResult {
     return basis ? progressivePrincipalFor(model, growth, { startNo: basis.startNo, first: dec(basis.firstPrincipalExact), source: "anchor" }, due.no) : contract;
   }
 
+  /**
+   * The calculator takes the assumed payment of the overdue installments before planning the next one, so that one's
+   * split is its own: daily loans pay the overdue interest then principal on the collection date; per-period loans lower
+   * the principal on that date (interest from the next period), the overdue interest being outside their periods.
+   */
+  function planArrears(arrears: AnchorArrears): void {
+    const at = arrears.collect[0]?.date;
+    if (!at) return;
+    // The overdue principal leaves the balance on the collection date; the overdue interest is not this installment's.
+    if (arrears.principalMinor > 0) calc.extra(at, arrears.principalMinor);
+    if (calc.daily) {
+      if (lenderCharged) lenderUnpaidMinor = Math.max(lenderUnpaidMinor - arrears.interestMinor, 0);
+      else overdueInterestToSkip = arrears.interestMinor;
+    } else if (carriedInArrears) calc.dropCarriedInterest();
+  }
+
   function planInstallment(due: Due, payment: Payment | null, competing: boolean): Installment {
     const base = { no: due.no, dueDate: due.date, scheduledMinor: expectedFor(due), payment, feesMinor: 0, proposal: null, note: null } as const;
     if (!payment) {
       const upcoming = due.date > today;
       const missing = !upcoming && addDays(due.date, debt.missingGraceDays) < today;
       if (upcoming) {
+        // Overdue installments are assumed paid first (on or before this one), so this one's split is its own.
+        if (arrearsAtRestart && !arrearsPlanned) { planArrears(arrearsAtRestart); arrearsPlanned = true; }
         // Planned as paid on its due date for the scheduled amount, after everything that really happened.
         // The planned split pays the same interest the expected amount holds.
         const charged = expectedParts(due).chargedInterestMinor;
+        // Daily interest since the last real payment still holds the overdue installments' interest, paid with the arrears.
+        const ownInterest = overdueInterestToSkip > 0 ? Math.max(calc.accruedTo(due.date) - overdueInterestToSkip, 0) : undefined;
+        overdueInterestToSkip = 0;
         const plannedInterest = charged !== null ? Math.min(charged, Math.max(base.scheduledMinor - due.feesMinor, 0))
-          : lenderCharged ? Math.min(lenderUnpaidMinor, Math.max(base.scheduledMinor - due.feesMinor, 0)) : undefined;
+          : lenderCharged ? Math.min(lenderUnpaidMinor, Math.max(base.scheduledMinor - due.feesMinor, 0))
+          : ownInterest !== undefined ? Math.min(ownInterest, Math.max(base.scheduledMinor - due.feesMinor, 0)) : undefined;
         const planned = calc.repayment(due, due.date, base.scheduledMinor, plannedInterest);
         if (plannedInterest !== undefined && planned && lenderCharged) { lenderUnpaidMinor = Math.max(lenderUnpaidMinor - plannedInterest, 0); lenderRows = 0; }
         return { ...base, status: "upcoming", principalMinor: planned?.principalMinor ?? due.principalMinor, interestMinor: planned?.interestMinor ?? due.interestMinor, calculatedInterestMinor: planned?.interestMinor ?? due.interestMinor, balanceAfterMinor: calc.balanceMinor, note: null };
@@ -804,13 +877,25 @@ export function planTracking(input: TrackingInput): TrackingResult {
   let restartAccruedMinor = 0;
   let restartUnpaidMinor = 0;
   let lenderUnpaidToday = 0;
+  let restartPrincipal = calculatedToday;
+  let replay: LedgerEvent[] = [];
+  let corrections: { date: string; deltaMinor: number }[] = [];
+  let settled = false;
+  /** Per-period loans: interest a short payment left unpaid before the overdue installments travels with them. */
+  let carriedInArrears = false;
   for (const step of steps) {
+    // The restart (and any arrears) is known once the last real event is: before a step after today plans an installment.
+    if (step.date > today && !settled) settleRestart();
     step.run();
     if (step.date <= today) {
       calculatedToday = calc.balanceMinor;
       lenderUnpaidToday = lenderUnpaidMinor;
-      if (step.date > anchorDate) anchorDate = step.date;
-      restartDate = coveredThrough !== null && coveredThrough > anchorDate ? coveredThrough : anchorDate;
+      if (step.date > anchorDate && !step.unpaid) anchorDate = step.date;
+      restartDate = [anchorDate, coveredThrough ?? "", lastOverdue?.date ?? ""].reduce((a, b) => (b > a ? b : a));
+      if (step.unpaid && step.date === lastOverdue?.date && calc.daily) {
+        const accrued = calc.accruedTo(step.date);
+        overdueInterestMinor = calc.separateCharges ? Math.max(accrued - Math.min(calc.chargedBy(step.date), accrued), 0) : accrued;
+      }
       if (calc.daily) {
         // Everything owed since the last repayment carries over: with interest charged on its own day, the part already
         // charged is owed by the next repayment, the rest is still accruing.
@@ -822,28 +907,77 @@ export function planTracking(input: TrackingInput): TrackingResult {
       }
     }
   }
+  if (!settled) settleRestart();
   installments.sort((a, b) => a.no - b.no);
 
-  // Per-period interest belongs to contractual periods, so a per-period projection restarts at the due date of the last
-  // settled installment, with the balance then, and replays what really happened after it on its own dates (an extra
-  // payment, a draw). The settled payment itself is inside that balance and is never replayed. Transaction dates stay
-  // as they are; only the calculation's starting point moves.
-  let restartPrincipal = calculatedToday;
-  let replay: LedgerEvent[] = [];
-  let corrections: { date: string; deltaMinor: number }[] = [];
-  if (!calc.daily) {
-    restartDate = coveredThrough ?? opening.date;
-    restartAccruedMinor = 0;
-    restartUnpaidMinor = calc.unpaidAfterDue(restartDate);
-    restartPrincipal = calc.balanceAt(restartDate);
-    const later = calc.changesAfter(restartDate).filter((c) => c.date <= today && c.deltaMinor !== 0);
-    // Extra principal and draws are replayed as what they are; an accepted or adjusted balance as a correction, which
-    // counts from the next period like an extra repayment (a draw between due dates stays refused).
-    corrections = later.filter((c) => c.kind === "correction" || (c.kind === "reset" && c.deltaMinor < 0)).map(({ date, deltaMinor }) => ({ date, deltaMinor }));
-    replay = later.filter((c) => c.kind === "extra" || (c.kind === "reset" && c.deltaMinor > 0)).map((c, i) => c.deltaMinor < 0
-      ? { kind: "extra-repayment" as const, date: c.date, amountMinor: -c.deltaMinor, ref: { source: "actual" as const, id: `tracked-${c.date}-${i}` } }
-      : { kind: "draw" as const, date: c.date, amountMinor: c.deltaMinor, ref: { source: "actual" as const, id: `tracked-${c.date}-${i}` } });
+  /**
+   * Where the projection restarts, read once at the last real event (before any installment after today is planned).
+   *
+   * Per-period interest belongs to contractual periods, so a per-period projection restarts at the due date of the last
+   * settled installment, with the balance then, and replays what really happened after it on its own dates (an extra
+   * payment, a draw). The settled payment itself is inside that balance and is never replayed. Transaction dates stay
+   * as they are; only the calculation's starting point moves. An overdue installment after it moves the restart to its
+   * due date, so the projection never schedules it again: it is collected as arrears instead.
+   */
+  function settleRestart(): void {
+    settled = true;
+    restartPrincipal = calculatedToday;
+    if (!calc.daily) {
+      const settledDue = coveredThrough ?? opening.date;
+      const carried = calc.unpaidAfterDue(settledDue);
+      carriedInArrears = overdueDues.some((d) => d.date > settledDue);
+      restartDate = lastOverdue && lastOverdue.date > settledDue ? lastOverdue.date : settledDue;
+      restartAccruedMinor = 0;
+      restartUnpaidMinor = carriedInArrears ? 0 : carried;
+      restartPrincipal = calc.balanceAt(restartDate);
+      const later = calc.changesAfter(restartDate).filter((c) => c.date <= today && c.deltaMinor !== 0);
+      // Extra principal and draws are replayed as what they are; an accepted or adjusted balance as a correction, which
+      // counts from the next period like an extra repayment (a draw between due dates stays refused).
+      corrections = later.filter((c) => c.kind === "correction" || (c.kind === "reset" && c.deltaMinor < 0)).map(({ date, deltaMinor }) => ({ date, deltaMinor }));
+      replay = later.filter((c) => c.kind === "extra" || (c.kind === "reset" && c.deltaMinor > 0)).map((c, i) => c.deltaMinor < 0
+        ? { kind: "extra-repayment" as const, date: c.date, amountMinor: -c.deltaMinor, ref: { source: "actual" as const, id: `tracked-${c.date}-${i}` } }
+        : { kind: "draw" as const, date: c.date, amountMinor: c.deltaMinor, ref: { source: "actual" as const, id: `tracked-${c.date}-${i}` } });
+      // Each overdue period's own interest, plus what a short payment before them left unpaid.
+      overdueInterestMinor = overdueDues.reduce((sum, d) => sum + calc.periodInterest(d), 0) + (carriedInArrears ? carried : 0);
+    }
+    arrearsAtRestart = overdueDues.length ? arrearsFor() : null;
   }
+
+  /**
+   * The overdue installments as arrears: what they owe (their expected amounts), split into the interest not already in
+   * the restart's balance and the principal, and when the projection assumes each is paid. An installment still within
+   * the grace days is assumed paid today; a Missing one with the next installment, or right away, per the loan's setting.
+   */
+  function arrearsFor(): AnchorArrears | null {
+    const rows = overdueDues.flatMap((d) => installments.find((i) => i.no === d.no) ?? []);
+    const total = rows.reduce((sum, r) => sum + r.scheduledMinor, 0);
+    if (total <= 0) return null;
+    let interestMinor: number;
+    if (calc.daily) {
+      // The overdue interest leaves what the next repayment owes: from the unpaid (lender-charged) part first, then the accrual.
+      const notInDebt = calc.separateCharges ? restartAccruedMinor : restartAccruedMinor + restartUnpaidMinor;
+      interestMinor = Math.max(0, Math.min(notInDebt, overdueInterestMinor, total));
+      if (calc.separateCharges) restartAccruedMinor -= interestMinor;
+      else {
+        const fromUnpaid = Math.min(restartUnpaidMinor, interestMinor);
+        restartUnpaidMinor -= fromUnpaid;
+        restartAccruedMinor = Math.max(0, restartAccruedMinor - (interestMinor - fromUnpaid));
+      }
+    } else {
+      interestMinor = Math.max(0, Math.min(overdueInterestMinor, total));
+    }
+    const principalMinor = Math.max(0, Math.min(total - interestMinor, restartPrincipal));
+    const owed = interestMinor + principalMinor;
+    const now = today > restartDate ? today : addDays(restartDate, 1);
+    const next = tracked.find((d) => d.date > today && !pairOf.get(d.date)?.payment) ?? null;
+    const mode: OverdueCatchUp = debt.overdueCatchUp ?? "next-installment";
+    const missingDate = mode === "next-installment" && next && next.date > restartDate ? next.date : now;
+    const missingAmount = Math.min(rows.filter((r) => r.status === "missing").reduce((sum, r) => sum + r.scheduledMinor, 0), owed);
+    const parts = [{ date: now, amountMinor: owed - missingAmount }, { date: missingDate, amountMinor: missingAmount }].filter((c) => c.amountMinor > 0);
+    const collect = parts.length === 2 && parts[0].date === parts[1].date ? [{ date: now, amountMinor: owed }] : parts.sort((a, b) => a.date.localeCompare(b.date));
+    return { interestMinor, principalMinor, sinceDate: overdueDues[0].date, instalments: overdueDues.length, collect };
+  }
+
   const restartBasis = trackedProgressiveBasis(model, dues, restartDate, (date) => calc.balanceAt(date));
 
   // A missed installment paid together with the next one is covered.
@@ -885,6 +1019,20 @@ export function planTracking(input: TrackingInput): TrackingResult {
   });
 
   // ── Figures ──
+  function overdueFigures(): Extract<TrackingResult, { ok: true }>["figures"]["overdue"] {
+    const a = arrearsAtRestart;
+    if (!a) return null;
+    const missing = overdueDues.filter(isMissing).length;
+    const paidOn = a.collect.at(-1)?.date ?? null;
+    const mode = debt.overdueCatchUp ?? "next-installment";
+    const nextNo = missing > 0 && mode === "next-installment" ? tracked.find((d) => d.date === paidOn)?.no ?? null : null;
+    return {
+      count: a.instalments, firstNo: overdueDues[0].no, missing, amountMinor: a.interestMinor + a.principalMinor, interestMinor: a.interestMinor, sinceDate: a.sinceDate,
+      daysOverdue: Math.max(0, daysBetween(a.sinceDate, today)), assumedPaidOn: paidOn,
+      with: missing === 0 ? "today" : nextNo !== null ? "next-installment" : "right-away", nextInstallmentNo: nextNo,
+    };
+  }
+
   const owed = -loanRows.filter((r) => r.date <= today).reduce((sum, r) => sum + r.amount, 0);
   const counts: Record<InstallmentStatus, number> = { recorded: 0, unrecorded: 0, check: 0, missing: 0, upcoming: 0 };
   for (const i of installments) counts[i.status]++;
@@ -896,7 +1044,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
     opening: { ...opening, source: statement ? "statement" : "calculated", actualMinor: actualAtStart, differenceMinor: openingDifference },
     before: { count: start.no - 1, firstDueDate: dues[0]?.date ?? null, lastDueDate: previous?.date ?? null },
     openingAdjustment,
-    anchor: { date: anchorDate, principalMinor: restartPrincipal, scheduledPaymentMinor: (next ?? tracked.at(-1) ?? start).scheduledMinor, restartDate, accruedInterestMinor: restartAccruedMinor, events: replay, ...(restartBasis ? { progressiveBasis: restartBasis } : {}), ...(restartUnpaidMinor > 0 ? { unpaidInterestMinor: restartUnpaidMinor } : {}), ...(corrections.length ? { corrections } : {}) },
+    anchor: { date: anchorDate, principalMinor: restartPrincipal, scheduledPaymentMinor: (next ?? tracked.at(-1) ?? start).scheduledMinor, restartDate, accruedInterestMinor: restartAccruedMinor, events: replay, ...(restartBasis ? { progressiveBasis: restartBasis } : {}), ...(restartUnpaidMinor > 0 ? { unpaidInterestMinor: restartUnpaidMinor } : {}), ...(corrections.length ? { corrections } : {}), ...(arrearsAtRestart ? { arrears: arrearsAtRestart } : {}) },
     installments,
     ledger,
     events,
@@ -906,6 +1054,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
       calculatedMinor: calculatedToday + lenderUnpaidToday,
       differenceMinor: owed - calculatedToday - lenderUnpaidToday,
       nextPayment: next ? { dueDate: next.date, no: next.no, amountMinor: installments.find((i) => i.no === next.no)?.scheduledMinor ?? next.scheduledMinor } : null,
+      overdue: overdueFigures(),
       counts,
       interestPaidMinor: installments.filter((i) => i.status === "recorded" || i.status === "unrecorded").reduce((sum, i) => sum + i.interestMinor, 0),
       interestThisYearMinor: installments.filter((i) => (i.status === "recorded" || i.status === "unrecorded") && (i.payment?.date ?? i.dueDate).startsWith(year)).reduce((sum, i) => sum + i.interestMinor, 0),

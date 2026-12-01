@@ -72,7 +72,7 @@ export function ScheduleTable({ events, profile, startDate, firstPaymentDate, di
       case "period":
         return schedulePeriodLabel(r.period, view, startDate, firstPaymentDate, profile.repaymentFrequency);
       case "event":
-        return scheduleEventLabel(r.eventType);
+        return r.overdue ? "Overdue installment" : scheduleEventLabel(r.eventType);
       case "payment":
         return money(r.paymentMinor);
       case "principal":

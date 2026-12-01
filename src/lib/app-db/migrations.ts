@@ -79,7 +79,7 @@ import {
 import { KDF_VERSION_META_KEY, SALT_META_KEY, VERIFIER_META_KEY } from "./vaultMetaKeys";
 import { AppDbUnavailableError } from "./errors";
 
-export const LATEST_SCHEMA_VERSION = 70;
+export const LATEST_SCHEMA_VERSION = 71;
 
 type Migration = {
   version: number;
@@ -732,7 +732,12 @@ const MIGRATIONS: readonly Migration[] = [
   // A sync mapping records whether the sync created its target transfer's other
   // leg, so deleting the source may remove both legs only for those.
   { version: 70, apply: (db) => { if (tableExists(db, "sync_mappings")) addColumnIfMissing(db, "sync_mappings", "owns_transfer_leg", "integer NOT NULL DEFAULT 0"); } },
+  // Loans: when the projection assumes a Missing installment is paid (with the next installment, or right away).
+  // Additive; existing loans keep the default.
+  { version: 71, apply: (db) => { if (tableExists(db, "debts")) addColumnIfMissing(db, "debts", "overdue_catch_up", OVERDUE_CATCH_UP_COLUMN); } },
 ];
+
+const OVERDUE_CATCH_UP_COLUMN = "text NOT NULL DEFAULT 'next-installment' CHECK (overdue_catch_up IN ('next-installment', 'right-away'))";
 
 function applyAccountClassAccess(db: SqliteDatabase): void {
   const now = new Date().toISOString();

@@ -1,0 +1,105 @@
+import type { Anchor, LoanModelSnapshot } from "./model";
+import { simulate } from "./projection";
+import { simulateDailyV9 } from "./daily-engine";
+import type { CalculationProfile } from "./profile";
+
+/**
+ * Overdue instalments at a tracked restart (loan-daily@10, loan-periodic@4): held beside the unchanged schedule,
+ * collected interest first, with no interest on the overdue interest and interest still running on the overdue principal.
+ */
+
+/** Daily simple interest charged with each repayment, level payment (the simulator's default loan). */
+const PROFILE: CalculationProfile = {
+  amortization: "level-payment", rateQuote: "nominal-simple-periodic", dayCount: "actual-365-fixed", accrual: "daily-simple", chargeFrequency: "at-repayment",
+  chargeDay: null, capitalization: "at-charge", repaymentFrequency: "monthly", repaymentDerivation: "annuity-at-payment-frequency", recast: "on-rate-change",
+  rateEffectiveTiming: "on-accrual-effective-date", repaymentEffectiveTiming: "transaction-date",
+  rounding: { paymentRounding: "half-up", interestPostingRounding: "half-up", intermediateScale: { mode: "full" }, intermediateRounding: "half-even", balancePrecision: "round-each-posting" },
+  eventOrder: { timing: "end-of-day" }, finalPayment: "true-up-to-zero", shortMonth: "clamp-to-last-calendar-day", negativeAmortizationAllowed: false,
+  interestOnlyRepayment: "charged-interest-outstanding", presetId: null,
+};
+
+/** SIB-style mortgage: 1,500,000 at 4.49%, Actual/360, daily simple interest charged with each repayment, 300 monthly instalments. */
+function daily(over: Partial<LoanModelSnapshot["profile"]> = {}): LoanModelSnapshot {
+  return {
+    debtId: "d", revision: 1, currency: { code: "AED", minorDigits: 2 }, behaviorClass: "term-loan", lenderPattern: "embedded-interest",
+    terms: { openingDate: "2026-07-03", openingPrincipalMinor: 1_500_000_00, maturityDate: null, contractualTermMonths: 300, amortizationTermMonths: 300, contractualPaymentMinor: null, creditLimitMinor: null, firstPaymentDate: "2026-07-27", firstInterestChargeDate: null },
+    profile: { ...PROFILE, dayCount: "actual-360", ...over },
+    rates: [{ accrualEffectiveFrom: "2026-07-03", annualRateDecimal: "0.0449" }],
+    phases: [], offsets: [], components: [], paymentRecasts: [], assumptions: [], revolving: null,
+  } as unknown as LoanModelSnapshot;
+}
+
+/** After instalment 4 (27 Oct) the loan owes 1,488,111.93; instalment 5 (27 Nov, 8,378.91) was not paid. */
+const restart = (arrears: Anchor["arrears"]): Anchor => ({ date: "2026-11-27", principalMinor: 1_488_111_93, accruedInterestMinor: 0, scheduledPaymentMinor: 8_378_91, arrears, source: "tracked" });
+const missed = (collect: { date: string; amountMinor: number }[]) => ({ interestMinor: 5_753_62, principalMinor: 2_625_29, sinceDate: "2026-11-27", instalments: 1, collect });
+
+const payments = (r: ReturnType<typeof simulate>) => {
+  if (!r.ok) throw new Error(r.blocked.map((b) => `${b.code}: ${b.message}`).join("; "));
+  return r.events.filter((e) => e.type === "repayment" || e.type === "final-payment");
+};
+
+describe("overdue instalments at the anchor", () => {
+  it("changes nothing for a loan with no arrears, apart from the version", () => {
+    const req = { model: daily(), anchor: restart(null), events: [], to: "2027-12-31" };
+    const now = simulate(req);
+    const before = simulateDailyV9(req);
+    if (!now.ok || !before.ok) throw new Error("blocked");
+    expect(now.versions.engine).toBe("loan-daily@10");
+    expect(now.events).toEqual(before.events);
+    expect(now.closing).toEqual(before.closing);
+  });
+
+  it("collects the overdue instalment with the next one: its own split, then the next instalment's month of interest", () => {
+    const [catchUp, next] = payments(simulate({ model: daily(), anchor: restart(missed([{ date: "2026-12-27", amountMinor: 8_378_91 }])), events: [], to: "2027-02-01" }));
+    expect(catchUp).toMatchObject({ date: "2026-12-27", certainty: "assumed", interestMinor: 5_753_62, principalMovementMinor: -2_625_29, cashMovementMinor: -8_378_91 });
+    expect(catchUp.diagnostics).toMatchObject({ overdueCollection: true, overdueSince: "2026-11-27", overdueLeftMinor: 0 });
+    // 30 days on 1,488,111.93: the overdue principal kept earning interest until it was paid.
+    expect(next).toMatchObject({ date: "2026-12-27", certainty: "scheduled", interestMinor: 5_568_02, principalMovementMinor: -2_810_89 });
+    expect(next.balanceAfterMinor).toBe(1_482_675_75);
+  });
+
+  it("no longer blocks the next instalment with a false negative-amortization error", () => {
+    // Without arrears the same restart owes 61 days of interest with one instalment, which the contract forbids.
+    const blocked = simulate({ model: daily(), anchor: { ...restart(null), accruedInterestMinor: 5_753_62 }, events: [], to: "2027-02-01" });
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.blocked[0].code).toBe("negative-amortization");
+    expect(payments(simulate({ model: daily(), anchor: restart(missed([{ date: "2026-12-27", amountMinor: 8_378_91 }])), events: [], to: "2027-02-01" }))).toHaveLength(3);
+  });
+
+  it("collects right away: the next instalment then pays slightly more interest for the days the principal was late", () => {
+    const [catchUp, next] = payments(simulate({ model: daily(), anchor: restart(missed([{ date: "2026-11-30", amountMinor: 8_378_91 }])), events: [], to: "2027-01-01" }));
+    expect(catchUp).toMatchObject({ date: "2026-11-30", interestMinor: 5_753_62, principalMovementMinor: -2_625_29 });
+    // 3 days on 1,488,111.93 and 27 days on 1,485,486.64.
+    expect(next.date).toBe("2026-12-27");
+    expect(next.interestMinor).toBe(5_559_18);
+  });
+
+  it("collects several overdue instalments oldest first, interest before principal", () => {
+    const arrears = { interestMinor: 11_321_64, principalMinor: 5_436_18, sinceDate: "2026-11-27", instalments: 2, collect: [{ date: "2027-01-10", amountMinor: 8_000_00 }, { date: "2027-01-27", amountMinor: 8_757_82 }] };
+    const rows = payments(simulate({ model: daily(), anchor: { ...restart(arrears), date: "2026-12-27", principalMinor: 1_488_111_93 }, events: [], to: "2027-02-01" }));
+    const collections = rows.filter((e) => e.diagnostics.overdueCollection === true);
+    expect(collections.map((e) => [e.interestMinor, -e.principalMovementMinor])).toEqual([[8_000_00, 0], [3_321_64, 5_436_18]]);
+    expect(collections.at(-1)!.diagnostics.overdueLeftMinor).toBe(0);
+  });
+
+  it("is refused by loan-daily@9 and validated before simulating", () => {
+    const old = simulateDailyV9({ model: daily(), anchor: restart(missed([{ date: "2026-12-27", amountMinor: 8_378_91 }])), events: [], to: "2027-02-01" });
+    expect(old.ok).toBe(false);
+    if (!old.ok) expect(old.blocked[0]).toMatchObject({ code: "unsupported-profile" });
+    const tooMuch = simulate({ model: daily(), anchor: restart(missed([{ date: "2026-12-27", amountMinor: 9_000_00 }])), events: [], to: "2027-02-01" });
+    expect(tooMuch.ok).toBe(false);
+    if (!tooMuch.ok) expect(tooMuch.blocked[0].message).toMatch(/more than is overdue/);
+  });
+
+  it("per-period loans: the overdue instalment is collected before the next one, whose interest runs on the unpaid principal", () => {
+    const model = daily({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" });
+    const base = { model, events: [], to: "2027-02-01" };
+    const noArrears = payments(simulate({ ...base, anchor: restart(null) }));
+    const withArrears = payments(simulate({ ...base, anchor: restart({ interestMinor: 5_568_02, principalMinor: 2_810_89, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2026-12-27", amountMinor: 8_378_91 }] }) }));
+    const [catchUp, next] = withArrears;
+    expect(catchUp).toMatchObject({ date: "2026-12-27", certainty: "assumed", interestMinor: 5_568_02, principalMovementMinor: -2_810_89 });
+    // The next instalment's own period interest is unchanged (it runs on the balance at the start of its period).
+    expect(next.interestMinor).toBe(noArrears[0].interestMinor);
+    expect(next.balanceAfterMinor).toBe(noArrears[0].balanceAfterMinor - 2_810_89);
+  });
+});

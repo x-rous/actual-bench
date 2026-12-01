@@ -365,6 +365,7 @@ export function validateDebtSave(
         ...(input.principalNoteSuffix !== undefined ? { principalNoteSuffix: input.principalNoteSuffix } : {}),
         ...(input.interestNoteSuffix !== undefined ? { interestNoteSuffix: input.interestNoteSuffix } : {}),
         ...(input.missingGraceDays !== undefined ? { missingGraceDays: input.missingGraceDays } : {}),
+        ...(input.overdueCatchUp !== undefined ? { overdueCatchUp: input.overdueCatchUp } : {}),
       },
       config,
       rates,

@@ -45,6 +45,8 @@ export type ScheduleRow = {
   offsetFundedMinor: number;
   otherFundsMinor: number;
   hasRepaymentFunding: boolean;
+  /** A tracked loan's assumed payment of an overdue installment (event view only). */
+  overdue?: boolean;
   offsetAppliedMinor: number | null;
   interestBearingMinor: number | null;
   /** The rates behind this row's interest, in order; more than one displays as "Multiple". */
@@ -83,6 +85,7 @@ export function eventRow(e: DebtProjectionEvent, index: number, paymentNumber: n
     offsetFundedMinor: num(e.diagnostics.offsetFundedMinor),
     otherFundsMinor: num(e.diagnostics.otherFundsMinor),
     hasRepaymentFunding: e.diagnostics.repaymentFundingMode === "simulated-offset",
+    ...(e.diagnostics.overdueCollection === true ? { overdue: true } : {}),
     offsetAppliedMinor: typeof e.diagnostics.offsetAppliedMinor === "number" ? e.diagnostics.offsetAppliedMinor : null,
     interestBearingMinor: typeof e.diagnostics.interestBearingMinor === "number" ? e.diagnostics.interestBearingMinor : null,
     rates: ratesOf(e),

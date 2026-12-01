@@ -604,6 +604,9 @@ export const SIGN_CONVENTIONS = ["negative-is-debt", "positive-is-debt"] as cons
 export type SignConvention = (typeof SIGN_CONVENTIONS)[number];
 export const DEBT_STATUSES = ["draft", "active", "archived"] as const;
 export type DebtStatus = (typeof DEBT_STATUSES)[number];
+/** When a tracked loan's projection assumes a Missing installment is paid. */
+export const OVERDUE_CATCH_UPS = ["next-installment", "right-away"] as const;
+export type OverdueCatchUp = (typeof OVERDUE_CATCH_UPS)[number];
 export const MODEL_REVISION_SUBJECT_KINDS = ["debt", "asset", "balance-link"] as const;
 export type ModelRevisionSubjectKind = (typeof MODEL_REVISION_SUBJECT_KINDS)[number];
 export const DEBT_ASSUMPTION_KINDS = ["extra-repayment", "draw", "fee", "payment-change", "offset-balance", "offset-deposit", "offset-withdrawal"] as const;
@@ -647,6 +650,8 @@ export type DebtRecord = {
   interestNoteSuffix: string;
   /** Days after a due date before an installment without a payment counts as missing. */
   missingGraceDays: number;
+  /** When the projection assumes a Missing installment is paid: with the next installment, or right away. */
+  overdueCatchUp: OverdueCatchUp;
   autoApplyEnabled: boolean;
   driftAcceptedRevision: number | null;
   driftAcceptedFingerprint: string | null;

@@ -19,6 +19,7 @@ import type { Proposal } from "@/lib/assets-debt/tracking/proposals";
 import { cn } from "@/lib/utils";
 import { downloadCsv } from "@/lib/csv";
 import { formatAmount } from "../../lib/money";
+import { overdueNote } from "../../lib/overdueNote";
 import type { LoanTracking } from "../../lib/useLoanTracking";
 import { LoanMenuContent, ENTRY_LABELS, StatusBadge, dt } from "./presentation";
 import { InstallmentInspector, type InspectorActions } from "./InstallmentInspector";
@@ -170,15 +171,18 @@ export function RepaymentsTab({ tracking, directory, digits, loanName, onLinkToA
   };
 
   const driftNeedsReview = tracking.result.installments.some((inst) => inst.checkKind === "drift" && inst.status === "check");
+  // A Missing installment the schedule collects with the next one: the next payment is both, as the lender bills it.
+  const overdueWithNext = !!f.overdue && !!f.nextPayment && f.overdue.with === "next-installment" && f.overdue.nextInstallmentNo === f.nextPayment.no;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <SummaryStrip label="Repayments summary" items={[
           { label: "Owed in Actual", value: money(f.owedInActualMinor), detail: tracking.reads?.complete === false ? "The loan account didn't read completely: refresh" : "Loan account today", wrap: true },
           { label: "Bench expects", value: money(f.calculatedMinor), detail: driftNeedsReview ? "By today · recorded splits need review" : trackingAgrees(tracking.result, tracking.debt?.toleranceMinor) ? "By today · agrees with Actual" : `By today · differs by ${money(Math.abs(f.differenceMinor))}${todo ? ` · ${todo} to apply` : ""}`, wrap: true },
-          { label: "Next payment", value: f.nextPayment ? money(f.nextPayment.amountMinor) : "-", detail: f.nextPayment ? `Due ${dt(f.nextPayment.dueDate)} · installment ${f.nextPayment.no}` : "No more installments", wrap: true },
+          { label: "Next payment", value: f.nextPayment ? money(f.nextPayment.amountMinor + (overdueWithNext ? f.overdue!.amountMinor : 0)) : "-", detail: f.nextPayment ? `Due ${dt(f.nextPayment.dueDate)} · installment ${f.nextPayment.no}${overdueWithNext ? ` + ${money(f.overdue!.amountMinor)} overdue` : ""}` : "No more installments", wrap: true },
           { label: "To do", value: <span className={todo + f.counts.check + f.counts.missing ? "text-amber-700 dark:text-amber-400" : undefined}>{todo} <span className="text-sm font-medium text-muted-foreground">Unrecorded</span></span>, detail: `${f.counts.check} Check · ${f.counts.missing} Missing`, wrap: true },
           { label: "Interest paid", value: money(f.interestPaidMinor), detail: `This year ${money(f.interestThisYearMinor)} · recorded and unrecorded installments`, wrap: true },
         ]} />
+        {f.overdue ? <p role="status" className="shrink-0 border-b bg-amber-50 px-4 py-2 text-sm dark:bg-amber-950/30">{overdueNote(f.overdue, digits, tracking.today)}</p> : null}
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
           <SearchInput size="sm" aria-label="Search repayments" className="w-48" value={search} onValueChange={setSearch} />
           <DateChip value={range} onChange={setRange} />

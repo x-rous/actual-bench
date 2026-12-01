@@ -31,6 +31,11 @@ import { AccountField, CategoryField, DateField, IntegerField, MoneyField, Selec
 
 const dt = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 const RECEIVABLE = "loan-receivable";
+/** When the schedule assumes a Missing installment is paid (an installment still within the grace days: today). */
+const OVERDUE_CATCH_UP_OPTIONS = [
+  { value: "next-installment", label: "With the next installment" },
+  { value: "right-away", label: "Right away" },
+];
 
 /** One step of the page. Every step after the first is set off by a thin line above it. */
 function Section({ n, done, title, lead, optional, children }: { n: string; done?: boolean; title: string; lead?: string; /** Shown as a small "Optional" tag beside the title. */ optional?: boolean; children: React.ReactNode }) {
@@ -321,6 +326,7 @@ export function LinkToActual({ sim, setSimulation, tracking, setTracking, direct
           <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
             <MoneyField label="Ignore differences up to" valueMinor={tolerance} minorDigits={digits} fixedDecimals onChange={(m) => set({ driftToleranceMinor: m })} hint="In a payment amount or the loan balance (rounding)." />
             <IntegerField label="Mark missing after" suffix="days late" value={tracking.missingGraceDays} onChange={(n) => set({ missingGraceDays: n ?? 5 })} hint="With no payment found. A later payment is still matched." />
+            <SelectField label="Assume a missing installment is paid" value={tracking.overdueCatchUp} options={OVERDUE_CATCH_UP_OPTIONS} onChange={(v) => set({ overdueCatchUp: v as TrackingState["overdueCatchUp"] })} hint="For the schedule and forecasts only. Until then it shows as overdue." />
           </div>
         </Section>
       </div>

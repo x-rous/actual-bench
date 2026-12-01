@@ -135,8 +135,12 @@ export function summaryOfTrackedLoan(loan: TrackedLoan, debt: DebtSummary, today
   if (debt.openingPrincipalMinor === null) return null;
   const composed = trackedLoanEvents(loan, today);
   if (!composed.ok) return null;
+  const overdue = loan.plan.figures.overdue;
   return {
     ok: true,
-    summary: summarizeLoanEvents(composed.events, { today, forecastFrom: loan.plan.anchor.restartDate, paidOffOn: debt.paidOffOn ?? null, startingPrincipalMinor: debt.openingPrincipalMinor }),
+    summary: {
+      ...summarizeLoanEvents(composed.events, { today, forecastFrom: loan.plan.anchor.restartDate, paidOffOn: debt.paidOffOn ?? null, startingPrincipalMinor: debt.openingPrincipalMinor }),
+      overdue: overdue ? { count: overdue.count, amountMinor: overdue.amountMinor } : null,
+    },
   };
 }

@@ -1,0 +1,116 @@
+import type { SyncSourceTransaction } from "@/lib/actual/transport";
+import type { LoanModelSnapshot } from "@/lib/financial-models/loan/model";
+import { simulate } from "@/lib/financial-models/loan/projection";
+import { SIMULATOR_DEFAULT_PROFILE } from "@/features/assets-debt/lib/simulatorModel";
+import { planTracking, type OverdueCatchUp, type TrackingInput } from "./plan";
+
+/**
+ * Overdue instalments on a tracked loan: held beside the unchanged schedule and collected by the projection, never
+ * dropped (the final payment absorbing them) and never treated as paid on their own past due date.
+ */
+
+/** SIB-style mortgage: 1,500,000 at 4.49%, Actual/360, daily simple interest, 300 instalments of 8,378.91 from 27 Jul 2026. */
+function model(profile: Partial<LoanModelSnapshot["profile"]> = {}): LoanModelSnapshot {
+  return {
+    debtId: "d", revision: 1, currency: { code: "AED", minorDigits: 2 }, behaviorClass: "term-loan", lenderPattern: "embedded-interest",
+    terms: { openingDate: "2026-07-03", openingPrincipalMinor: 1_500_000_00, maturityDate: null, contractualTermMonths: 300, amortizationTermMonths: 300, contractualPaymentMinor: 8_378_91, creditLimitMinor: null, firstPaymentDate: "2026-07-27", firstInterestChargeDate: null },
+    profile: { ...SIMULATOR_DEFAULT_PROFILE, dayCount: "actual-360", repaymentDerivation: "contractual-fixed", ...profile },
+    rates: [{ accrualEffectiveFrom: "2026-07-03", annualRateDecimal: "0.0449" }],
+    phases: [], offsets: [], components: [], paymentRecasts: [], assumptions: [], revolving: null,
+  } as unknown as LoanModelSnapshot;
+}
+
+let seq = 0;
+const tx = (t: Partial<SyncSourceTransaction> & Pick<SyncSourceTransaction, "accountId" | "date" | "amount">): SyncSourceTransaction => ({ id: `o${++seq}`, payeeId: null, payeeName: null, categoryId: null, categoryName: null, notes: null, cleared: true, reconciled: false, importedId: null, importedPayee: null, transferId: null, isParent: false, isChild: false, parentId: null, splitLines: [], ...t });
+function transfer(date: string, amount: number) {
+  const bank = tx({ accountId: "checking", date, amount: -amount, payeeId: "pl" });
+  const loan = tx({ accountId: "loan", date, amount, payeeId: "pc", transferId: bank.id });
+  bank.transferId = loan.id;
+  return { bank, loan };
+}
+
+const PAID = ["2026-07-27", "2026-08-27", "2026-09-27", "2026-10-27"];
+
+function plan(today: string, opts: { paid?: string[]; extra?: ReturnType<typeof transfer>[]; catchUp?: OverdueCatchUp; m?: LoanModelSnapshot } = {}) {
+  const m = opts.m ?? model();
+  const rows = [transfer(m.terms.openingDate, -1_500_000_00), ...(opts.paid ?? PAID).map((d) => transfer(d, 8_378_91)), ...(opts.extra ?? [])];
+  const input: TrackingInput = {
+    debt: { id: "d", budgetSyncId: "b", liabilityAccountId: "loan", trackingStartDueDate: "2026-07-27", representation: "split", loanPaymentCategoryId: "c", interestCategoryId: "ci", feeCategoryId: null, principalNoteSuffix: "", interestNoteSuffix: "#i", toleranceMinor: 100, missingGraceDays: 5, ...(opts.catchUp ? { overdueCatchUp: opts.catchUp } : {}) },
+    model: m, today, accounts: [{ id: "loan", name: "L", offBudget: true, closed: false }, { id: "checking", name: "C", offBudget: false, closed: false }],
+    transferPayeeByAccount: { loan: "pl", checking: "pc" }, loanRows: rows.map((r) => r.loan), bankRows: rows.map((r) => r.bank), entries: [], rules: [],
+  };
+  const result = planTracking(input);
+  if (!result.ok) throw new Error(result.message);
+  return { result, m };
+}
+
+/** The projection Terms & Schedule runs from the plan's restart. */
+function project({ result, m }: ReturnType<typeof plan>, to = "2027-03-01") {
+  const a = result.anchor;
+  const r = simulate({ model: m, anchor: { date: a.restartDate, principalMinor: a.principalMinor, accruedInterestMinor: a.accruedInterestMinor, unpaidInterestMinor: a.unpaidInterestMinor ?? null, corrections: a.corrections ?? null, progressiveBasis: a.progressiveBasis ?? null, scheduledPaymentMinor: a.scheduledPaymentMinor, arrears: a.arrears ?? null, source: "tracked" }, events: [...a.events], to });
+  if (!r.ok) throw new Error(r.blocked.map((b) => `${b.code} ${b.date}: ${b.message}`).join("; "));
+  return r.events.filter((e) => e.type === "repayment" || e.type === "final-payment");
+}
+
+describe("overdue instalments on a tracked loan", () => {
+  it("waiting (within the grace days): assumed paid today, and the projection calculates", () => {
+    const tracked = plan("2026-11-30");
+    expect(tracked.result.installments[4]).toMatchObject({ no: 5, status: "upcoming", note: "Due; waiting for the payment." });
+    expect(tracked.result.anchor).toMatchObject({ date: "2026-10-27", restartDate: "2026-11-27", accruedInterestMinor: 0 });
+    expect(tracked.result.anchor.arrears).toEqual({ interestMinor: 5_753_62, principalMinor: 2_625_29, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2026-11-30", amountMinor: 8_378_91 }] });
+    expect(tracked.result.figures.overdue).toMatchObject({ count: 1, missing: 0, amountMinor: 8_378_91, with: "today", assumedPaidOn: "2026-11-30", daysOverdue: 3 });
+    const [catchUp, sixth] = project(tracked);
+    expect(catchUp).toMatchObject({ date: "2026-11-30", certainty: "assumed", interestMinor: 5_753_62, principalMovementMinor: -2_625_29 });
+    expect(sixth).toMatchObject({ date: "2026-12-27", certainty: "scheduled", interestMinor: 5_559_18 });
+  });
+
+  it("missing: collected with the next instalment by default; the Repayments row for it shows its own split", () => {
+    const tracked = plan("2026-12-05");
+    expect(tracked.result.installments[4].status).toBe("missing");
+    expect(tracked.result.anchor.arrears!.collect).toEqual([{ date: "2026-12-27", amountMinor: 8_378_91 }]);
+    expect(tracked.result.figures.overdue).toMatchObject({ missing: 1, with: "next-installment", nextInstallmentNo: 6, assumedPaidOn: "2026-12-27" });
+    expect(tracked.result.installments[5]).toMatchObject({ no: 6, status: "upcoming", interestMinor: 5_568_02, principalMinor: 2_810_89 });
+    const [catchUp, sixth, seventh] = project(tracked);
+    expect(catchUp).toMatchObject({ date: "2026-12-27", interestMinor: 5_753_62, principalMovementMinor: -2_625_29 });
+    expect(sixth).toMatchObject({ date: "2026-12-27", interestMinor: 5_568_02, principalMovementMinor: -2_810_89, balanceAfterMinor: 1_482_675_75 });
+    expect(seventh.date).toBe("2027-01-27");
+    // Bench still expects what Actual holds: the assumed payment is not counted as made.
+    expect(tracked.result.figures.calculatedMinor).toBe(1_488_111_93);
+  });
+
+  it("missing with \"right away\": collected today", () => {
+    const tracked = plan("2026-12-05", { catchUp: "right-away" });
+    expect(tracked.result.anchor.arrears!.collect).toEqual([{ date: "2026-12-05", amountMinor: 8_378_91 }]);
+    expect(tracked.result.figures.overdue).toMatchObject({ with: "right-away", nextInstallmentNo: null });
+    expect(project(tracked)[0]).toMatchObject({ date: "2026-12-05", interestMinor: 5_753_62 });
+  });
+
+  it("a double payment on the next due date covers the missed instalment: nothing is overdue", () => {
+    const tracked = plan("2027-01-02", { extra: [transfer("2026-12-27", 16_757_82)] });
+    expect(tracked.result.figures.overdue).toBeNull();
+    expect(tracked.result.anchor.arrears).toBeUndefined();
+    expect(project(tracked)[0].date).toBe("2027-01-27");
+  });
+
+  it("no overdue instalment: the restart is exactly as before", () => {
+    const tracked = plan("2026-11-30", { paid: [...PAID, "2026-11-27"] });
+    expect(tracked.result.anchor).toMatchObject({ date: "2026-11-27", restartDate: "2026-11-27", accruedInterestMinor: 0 });
+    expect(tracked.result.anchor.arrears).toBeUndefined();
+    expect(tracked.result.figures.overdue).toBeNull();
+  });
+
+  it("per-period loans restart at the missed due date and collect it with the next instalment", () => {
+    // Per-period interest needs a regular first period: the loan starts one month before its first instalment.
+    const base = model({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" });
+    const m = { ...base, terms: { ...base.terms, openingDate: "2026-06-27" }, rates: [{ accrualEffectiveFrom: "2026-06-27", annualRateDecimal: "0.0449" }] } as LoanModelSnapshot;
+    const tracked = plan("2026-12-05", { m });
+    const a = tracked.result.anchor;
+    expect(a.restartDate).toBe("2026-11-27");
+    expect(a.arrears!.collect).toEqual([{ date: "2026-12-27", amountMinor: 8_378_91 }]);
+    expect(a.arrears!.interestMinor + a.arrears!.principalMinor).toBe(8_378_91);
+    const [catchUp, sixth] = project(tracked);
+    expect(catchUp).toMatchObject({ date: "2026-12-27", certainty: "assumed", interestMinor: a.arrears!.interestMinor });
+    expect(sixth).toMatchObject({ date: "2026-12-27", certainty: "scheduled" });
+    expect(tracked.result.installments[5].interestMinor).toBe(sixth.interestMinor);
+  });
+});

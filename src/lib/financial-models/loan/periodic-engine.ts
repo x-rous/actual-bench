@@ -2,6 +2,7 @@ import { addDays, addMonths, compareDates, type IsoDate } from "../calendar/date
 import { generateSchedule } from "../calendar/schedule";
 import { add, dec, decInt, div, fromMinor, round, sub, toDecString, toMinor, toPlainString, DEC_ZERO, WORKING_SCALE, type Dec } from "../money/kernel";
 import { allocate } from "./allocation";
+import { collectionEvent, collectionsByDate, splitCollection, validateArrears, type ArrearsState } from "./arrears";
 import { engineVersions, monthlySummaries, rateTable, repaymentScheduleSpec, validateModel, wholeMonthsBetween } from "./engineCommon";
 import { isOffsetStateEventKind, normalizeEvents, type EngineEvent } from "./events";
 import { capitalizedComponents, cashComponents } from "./fees";
@@ -32,7 +33,7 @@ import { annualRecastDates, applyPaymentCap, derivePaymentV1, paymentCount, paym
  * the payment is allocated with principal as the residual.
  */
 
-export const PERIODIC_ENGINE_VERSION = "loan-periodic@3";
+export const PERIODIC_ENGINE_VERSION = "loan-periodic@4";
 
 function periodBefore(date: IsoDate, frequency: string): IsoDate {
   switch (frequency) {
@@ -74,6 +75,10 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
   const all = generateSchedule(spec, { from: terms.firstPaymentDate, to: horizon });
   const lastContractual = end ? [...all].reverse().find((d) => compareDates(d, end) <= 0) ?? null : null;
   const origination = periodBefore(terms.firstPaymentDate, profile.repaymentFrequency);
+  if (anchor.arrears) {
+    const invalidArrears = validateArrears(anchor.arrears, anchor);
+    if (invalidArrears) return fail(invalidArrears);
+  }
   if (anchor.date !== origination && !all.includes(anchor.date)) {
     return block("irregular-first-period", `The anchor ${anchor.date} is not a payment date or the start of the first period (${origination}); an irregular first period needs bench-daily.`, anchor.date);
   }
@@ -169,8 +174,27 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
   };
   const firedRateRecasts = new Set<(typeof rates.changes)[number]>();
   let unpaidInterest = Math.max(anchor.unpaidInterestMinor ?? 0, 0);
+  /**
+   * Overdue instalments at the anchor (./arrears.ts): the interest is held apart and earns nothing; the principal is in
+   * `balance`, so the next period's interest still runs on it. Collections dated up to a due date are paid just before
+   * that date's scheduled payment, each on its own date: a principal change inside a period only counts from the next
+   * period, so this is the same as paying it on the day.
+   */
+  let arrears: ArrearsState = { interestMinor: anchor.arrears?.interestMinor ?? 0, principalMinor: anchor.arrears?.principalMinor ?? 0 };
+  const pendingCollections = [...collectionsByDate(anchor.arrears, anchor.date, req.to)].flatMap(([date, amounts]) => amounts.map((amountMinor) => ({ date, amountMinor })));
+  const collectArrears = (limit: IsoDate) => {
+    while (pendingCollections.length && compareDates(pendingCollections[0].date, limit) <= 0) {
+      const c = pendingCollections.shift()!;
+      const split = splitCollection(arrears, c.amountMinor, balance);
+      if (split.interestMinor + split.principalMinor === 0) continue;
+      arrears = split.left;
+      emit(collectionEvent(c.date, split, balance, anchor.arrears!));
+      balance -= split.principalMinor;
+    }
+  };
   for (const date of dates) {
     if (stopped) break;
+    collectArrears(date);
     // A contract recast date, or the day after an interest-only phase ends, in this period: the new series (and a
     // recast level payment) starts from the balance at the start of that day, before anything paid on or after it.
     const contractDate = model.paymentRecasts.map((r) => r.date).filter((d) => compareDates(d, periodStart) > 0 && compareDates(d, date) <= 0).sort().at(-1) ?? null;
@@ -350,6 +374,7 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
   if (!stopped) {
     const trailing = applyBetween(req.to, true);
     if (trailing) return trailing;
+    collectArrears(req.to);
   }
 
   return {
