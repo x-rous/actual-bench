@@ -22,5 +22,10 @@ export function overdueNote(overdue: OverdueFigures, minorDigits: number, today:
     return `${what} ${overdue.count === 1 ? "isn't" : "aren't"} in Actual yet (${amount}). The schedule assumes ${overdue.count === 1 ? "it is" : "they are"} paid ${when}.`;
   }
   const late = overdue.daysOverdue === 1 ? "1 day" : `${overdue.daysOverdue} days`;
+  // Some still within the grace days (assumed paid today), the Missing ones with the next installment.
+  const paidToday = overdue.amountMinor - overdue.withNextMinor;
+  if (overdue.with === "next-installment" && overdue.withNextMinor > 0 && paidToday > 0) {
+    return `${what} are overdue by ${late}: ${amount}. The schedule assumes you pay ${formatAmount(paidToday, minorDigits)} today and ${formatAmount(overdue.withNextMinor, minorDigits)} ${when}.`;
+  }
   return `${what} ${overdue.count === 1 ? "is" : "are"} overdue by ${late}: ${amount}. The schedule assumes you pay ${overdue.count === 1 ? "it" : "them"} ${when}.`;
 }

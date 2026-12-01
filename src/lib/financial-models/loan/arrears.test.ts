@@ -119,6 +119,32 @@ describe("overdue instalments at the anchor", () => {
     expect(last).toMatchObject({ date: "2027-01-27", interestMinor: 5_568_02, principalMovementMinor: 0, balanceAfterMinor: 0 });
   });
 
+  it("is not paid off while overdue interest is still to collect", () => {
+    // Paid off on the 27 Dec due date, right after that day's interest is charged; the overdue interest is due 27 Jan.
+    const anchor = restart(missed([{ date: "2027-01-27", amountMinor: 8_378_91 }]));
+    const plain = simulate({ model: daily(), anchor, events: [], to: "2026-12-28" });
+    if (!plain.ok) throw new Error("blocked");
+    const left = plain.events.find((e) => e.date === "2026-12-27" && e.certainty === "scheduled")!.balanceAfterMinor;
+    const payoff = { kind: "extra-repayment" as const, date: "2026-12-27", amountMinor: left, certainty: "observed" as const, ref: { source: "actual" as const, id: "x" } };
+    const before = simulate({ model: daily(), anchor, events: [payoff], to: "2027-01-10" });
+    if (!before.ok) throw new Error("blocked");
+    expect(before.closing).toMatchObject({ principalMinor: 0, paidOff: false });
+    const after = simulate({ model: daily(), anchor, events: [payoff], to: "2027-02-01" });
+    if (!after.ok) throw new Error("blocked");
+    expect(after.closing.paidOff).toBe(true);
+  });
+
+  it("per-period loans pay collections and extra repayments in date order", () => {
+    const model = daily({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" });
+    const arrears = { interestMinor: 5_568_02, principalMinor: 2_810_89, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2026-12-20", amountMinor: 8_378_91 }] };
+    // An extra repayment on 10 Dec leaves less than the collection on 20 Dec: paid first, it must not be refused.
+    const extra = { kind: "extra-repayment" as const, date: "2026-12-10", amountMinor: 1_488_111_93 - 1_000_00, certainty: "observed" as const, ref: { source: "actual" as const, id: "x" } };
+    const r = simulate({ model, anchor: restart(arrears), events: [extra], to: "2027-01-01" });
+    if (!r.ok) throw new Error(r.blocked.map((b) => b.message).join("; "));
+    const moves = r.events.filter((e) => e.date <= "2026-12-20" && e.cashMovementMinor < 0).map((e) => [e.date, e.diagnostics.overdueCollection === true]);
+    expect(moves).toEqual([["2026-12-10", false], ["2026-12-20", true]]);
+  });
+
   it("per-period loans: the overdue instalment is collected before the next one, whose interest runs on the unpaid principal", () => {
     const model = daily({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" });
     const base = { model, events: [], to: "2027-02-01" };

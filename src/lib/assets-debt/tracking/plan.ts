@@ -780,8 +780,9 @@ export function planTracking(input: TrackingInput): TrackingResult {
       if (principalPaid > 0) calc.extra(c.date, principalPaid);
     }
     if (calc.daily) {
+      // The next installment's expected amount and split leave out the overdue interest (paid with the arrears).
+      overdueInterestToSkip = arrears.interestMinor;
       if (lenderCharged) lenderUnpaidMinor = Math.max(lenderUnpaidMinor - arrears.interestMinor, 0);
-      else overdueInterestToSkip = arrears.interestMinor;
     } else if (carriedInArrears) calc.dropCarriedInterest();
   }
 
@@ -961,7 +962,10 @@ export function planTracking(input: TrackingInput): TrackingResult {
    */
   function arrearsFor(): AnchorArrears | null {
     const rows = overdueDues.flatMap((d) => installments.find((i) => i.no === d.no) ?? []);
-    const total = rows.reduce((sum, r) => sum + r.scheduledMinor, 0);
+    // A principal-based installment's expected amount holds the interest accrued since the last real payment, so a second
+    // overdue one holds the first one's again: their principal is their scheduled principal, their interest counted once.
+    const principalOwed = principalBased ? overdueDues.reduce((sum, d) => sum + scheduledPrincipal(d), 0) : null;
+    const total = principalOwed !== null ? principalOwed + overdueInterestMinor : rows.reduce((sum, r) => sum + r.scheduledMinor, 0);
     if (total <= 0) return null;
     let interestMinor: number;
     if (calc.daily) {
@@ -977,7 +981,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
     } else {
       interestMinor = Math.max(0, Math.min(overdueInterestMinor, total));
     }
-    const principalMinor = Math.max(0, Math.min(total - interestMinor, restartPrincipal));
+    const principalMinor = Math.max(0, Math.min(principalOwed ?? total - interestMinor, restartPrincipal));
     const owed = interestMinor + principalMinor;
     const now = today > restartDate ? today : addDays(restartDate, 1);
     const next = tracked.find((d) => d.date > today && !pairOf.get(d.date)?.payment) ?? null;

@@ -868,7 +868,8 @@ function simulateDailyImpl(req: SimulationRequest, behavior: DailyEngineBehavior
       accruedInterestExact: toDecString(accrued),
       carriedRemainder: toDecString(carry),
       scheduledPaymentMinor: payment,
-      paidOff,
+      // Not paid off while overdue interest is still owed (its collection falls after \`to\`).
+      paidOff: paidOff && arrears.interestMinor === 0,
     },
     versions,
   };

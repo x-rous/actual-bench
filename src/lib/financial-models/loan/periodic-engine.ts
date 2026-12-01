@@ -144,6 +144,26 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
    * payment dates lowers the balance on its own date but not the interest of the period it falls in.
    */
   let periodOpening = balance;
+  /**
+   * Overdue instalments at the anchor (./arrears.ts): the interest is held apart and earns nothing; the principal is in
+   * `balance`, so the next period's interest still runs on it. Collections dated up to a due date are paid just before
+   * that date's scheduled payment, each on its own date: a principal change inside a period only counts from the next
+   * period, so this is the same as paying it on the day. They are paid in date order with the extra repayments and
+   * corrections (`applyBetween`), each before a balance change on the same day.
+   */
+  let arrears: ArrearsState = { interestMinor: anchor.arrears?.interestMinor ?? 0, principalMinor: anchor.arrears?.principalMinor ?? 0 };
+  const pendingCollections = [...collectionsByDate(anchor.arrears, anchor.date, req.to)].flatMap(([date, amounts]) => amounts.map((amountMinor) => ({ date, amountMinor })));
+  const collectArrears = (limit: IsoDate, inclusive = true) => {
+    const due = (date: IsoDate) => { const order = compareDates(date, limit); return order < 0 || (order === 0 && inclusive); };
+    while (pendingCollections.length && due(pendingCollections[0].date)) {
+      const c = pendingCollections.shift()!;
+      const split = splitCollection(arrears, c.amountMinor, balance);
+      if (split.interestMinor + split.principalMinor === 0) continue;
+      arrears = split.left;
+      emit(collectionEvent(c.date, split, balance, anchor.arrears!));
+      balance -= split.principalMinor;
+    }
+  };
   let nextBetween = 0;
   let nextCorrection = 0;
   /**
@@ -156,6 +176,10 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
     while (!stopped) {
       const e = nextBetween < between.length && due(between[nextBetween].date) ? between[nextBetween] : null;
       const c = nextCorrection < corrections.length && due(corrections[nextCorrection].date) ? corrections[nextCorrection] : null;
+      // Overdue collections dated up to the next balance change are paid first, so every change sees the balance of its day.
+      const next = e && c ? (compareDates(e.date, c.date) <= 0 ? e.date : c.date) : e?.date ?? c?.date ?? null;
+      if (next) collectArrears(next);
+      else collectArrears(limit, inclusive);
       if (!e && !c) break;
       const b = balance;
       if (e && (!c || compareDates(e.date, c.date) <= 0)) {
@@ -174,25 +198,6 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
   };
   const firedRateRecasts = new Set<(typeof rates.changes)[number]>();
   let unpaidInterest = Math.max(anchor.unpaidInterestMinor ?? 0, 0);
-  /**
-   * Overdue instalments at the anchor (./arrears.ts): the interest is held apart and earns nothing; the principal is in
-   * `balance`, so the next period's interest still runs on it. Collections dated up to a due date are paid just before
-   * that date's scheduled payment, each on its own date: a principal change inside a period only counts from the next
-   * period, so this is the same as paying it on the day.
-   */
-  let arrears: ArrearsState = { interestMinor: anchor.arrears?.interestMinor ?? 0, principalMinor: anchor.arrears?.principalMinor ?? 0 };
-  const pendingCollections = [...collectionsByDate(anchor.arrears, anchor.date, req.to)].flatMap(([date, amounts]) => amounts.map((amountMinor) => ({ date, amountMinor })));
-  const collectArrears = (limit: IsoDate, inclusive = true) => {
-    const due = (date: IsoDate) => { const order = compareDates(date, limit); return order < 0 || (order === 0 && inclusive); };
-    while (pendingCollections.length && due(pendingCollections[0].date)) {
-      const c = pendingCollections.shift()!;
-      const split = splitCollection(arrears, c.amountMinor, balance);
-      if (split.interestMinor + split.principalMinor === 0) continue;
-      arrears = split.left;
-      emit(collectionEvent(c.date, split, balance, anchor.arrears!));
-      balance -= split.principalMinor;
-    }
-  };
   for (const date of dates) {
     if (stopped) break;
     // A contract recast date, or the day after an interest-only phase ends, in this period: the new series (and a
@@ -203,15 +208,14 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
     const phaseDay = phaseEnd ? addDays(phaseEnd, 1) : null;
     const basisDay = contractDate && phaseDay ? (compareDates(contractDate, phaseDay) >= 0 ? contractDate : phaseDay) : contractDate ?? phaseDay;
     if (basisDay) {
-      collectArrears(basisDay, false);
       const early = applyBetween(basisDay, false);
       if (early) return early;
     }
     const balanceAtBasisDay = balance;
-    // Collections on or after the basis day lower the balance after it, before this date's scheduled payment.
-    collectArrears(date);
     const betweenProblem = applyBetween(date, false);
     if (betweenProblem) return betweenProblem;
+    // Collections on the due date itself are paid just before its scheduled payment.
+    collectArrears(date);
     const rate = rates.rateOn(periodStart);
     if (!rate) return fail({ code: "rate-gap", classification: "blocked", date: periodStart, message: `No rate applies on ${periodStart}.` });
     const r = periodicRate(profile.rateQuote, rate, ppy);
@@ -386,7 +390,7 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
     events,
     offsetStates: [],
     periods: monthlySummaries(events, anchor.principalMinor),
-    closing: { date: req.to, principalMinor: balance, accruedInterestMinor: 0, accruedInterestExact: "0", carriedRemainder: toDecString(carry), scheduledPaymentMinor: payment, paidOff },
+    closing: { date: req.to, principalMinor: balance, accruedInterestMinor: 0, accruedInterestExact: "0", carriedRemainder: toDecString(carry), scheduledPaymentMinor: payment, paidOff: paidOff && arrears.interestMinor === 0 },
     versions,
   };
 }
