@@ -134,6 +134,18 @@ describe("overdue instalments at the anchor", () => {
     expect(after.closing.paidOff).toBe(true);
   });
 
+  it("per-period loans: a collection that clears a zero-rate loan between due dates pays it off", () => {
+    const model = { ...daily({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" }), rates: [{ accrualEffectiveFrom: "2026-07-03", annualRateDecimal: "0" }] } as LoanModelSnapshot;
+    const anchor = { date: "2026-11-27", principalMinor: 1_000_00, accruedInterestMinor: 0, scheduledPaymentMinor: 100_00, source: "tracked" as const, arrears: { interestMinor: 0, principalMinor: 1_000_00, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2026-12-10", amountMinor: 1_000_00 }] } };
+    const r = simulate({ model, anchor, events: [], to: "2026-12-11" });
+    if (!r.ok) throw new Error(r.blocked.map((b) => b.message).join("; "));
+    expect(r.closing).toMatchObject({ principalMinor: 0, paidOff: true });
+    // With interest, the period the collection falls in still owes its interest on the next due date.
+    const withRate = simulate({ model: daily({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" }), anchor, events: [], to: "2026-12-11" });
+    if (!withRate.ok) throw new Error("blocked");
+    expect(withRate.closing).toMatchObject({ principalMinor: 0, paidOff: false });
+  });
+
   it("per-period loans pay collections and extra repayments in date order", () => {
     const model = daily({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" });
     const arrears = { interestMinor: 5_568_02, principalMinor: 2_810_89, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2026-12-20", amountMinor: 8_378_91 }] };

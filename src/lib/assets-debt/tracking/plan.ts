@@ -174,6 +174,8 @@ export type TrackingResult =
         overdue: {
           count: number; firstNo: number; missing: number; amountMinor: number; interestMinor: number; sinceDate: string; daysOverdue: number;
           assumedPaidOn: string | null; with: "today" | "next-installment" | "right-away"; nextInstallmentNo: number | null; withNextMinor: number;
+          /** When the part not paid with the next installment is assumed paid (today, or the day after a later restart). */
+          restAssumedPaidOn: string | null;
         } | null;
         counts: Record<InstallmentStatus, number>;
         /** Interest in the recorded and unrecorded installments since the tracking start, in minor units. */
@@ -719,6 +721,8 @@ export function planTracking(input: TrackingInput): TrackingResult {
   const isMissing = (d: Due) => addDays(d.date, debt.missingGraceDays) < today;
   /** Daily loans: the interest accrued up to the last overdue due date that is not already in the charged balance. */
   let overdueInterestMinor = 0;
+  /** Daily loans: the overdue interest accrued up to each overdue due date, since the last real payment. */
+  const overdueInterestThrough = new Map<string, number>();
   /** The arrears once known (after the last real event), and whether the planned installments have taken them. */
   let arrearsAtRestart: AnchorArrears | null = null;
   let arrearsPlanned = false;
@@ -904,9 +908,11 @@ export function planTracking(input: TrackingInput): TrackingResult {
       lenderUnpaidToday = lenderUnpaidMinor;
       if (step.date > anchorDate && !step.unpaid) anchorDate = step.date;
       restartDate = [anchorDate, coveredThrough ?? "", lastOverdue?.date ?? ""].reduce((a, b) => (b > a ? b : a));
-      if (step.unpaid && step.date === lastOverdue?.date && calc.daily) {
+      if (step.unpaid && calc.daily) {
         const accrued = calc.accruedTo(step.date);
-        overdueInterestMinor = calc.separateCharges ? Math.max(accrued - Math.min(calc.chargedBy(step.date), accrued), 0) : accrued;
+        const notCharged = calc.separateCharges ? Math.max(accrued - Math.min(calc.chargedBy(step.date), accrued), 0) : accrued;
+        overdueInterestThrough.set(step.date, notCharged);
+        if (step.date === lastOverdue?.date) overdueInterestMinor = notCharged;
       }
       if (calc.daily) {
         // Everything owed since the last repayment carries over: with interest charged on its own day, the part already
@@ -987,10 +993,26 @@ export function planTracking(input: TrackingInput): TrackingResult {
     const next = tracked.find((d) => d.date > today && !pairOf.get(d.date)?.payment) ?? null;
     const mode: OverdueCatchUp = debt.overdueCatchUp ?? "next-installment";
     const missingDate = mode === "next-installment" && next && next.date > restartDate ? next.date : now;
-    const missingAmount = Math.min(rows.filter((r) => r.status === "missing").reduce((sum, r) => sum + r.scheduledMinor, 0), owed);
+    const missingAmount = Math.min(missingOwed(rows, interestMinor), owed);
     const parts = [{ date: now, amountMinor: owed - missingAmount }, { date: missingDate, amountMinor: missingAmount }].filter((c) => c.amountMinor > 0);
     const collect = parts.length === 2 && parts[0].date === parts[1].date ? [{ date: now, amountMinor: owed }] : parts.sort((a, b) => a.date.localeCompare(b.date));
     return { interestMinor, principalMinor, sinceDate: overdueDues[0].date, instalments: overdueDues.length, collect };
+  }
+
+  /**
+   * What the Missing installments owe, the oldest of the overdue ones. A level payment's expected amount is its own; a
+   * principal-based one holds the interest since the last real payment, so the Missing part is their scheduled
+   * principal plus the overdue interest up to the last of them, counted once (on per-period loans, all but the later
+   * installments' own period interest).
+   */
+  function missingOwed(rows: Installment[], interestMinor: number): number {
+    const missing = overdueDues.filter(isMissing);
+    if (!principalBased) return rows.filter((r) => r.status === "missing").reduce((sum, r) => sum + r.scheduledMinor, 0);
+    if (!missing.length) return 0;
+    const interest = calc.daily
+      ? overdueInterestThrough.get(missing[missing.length - 1].date) ?? 0
+      : overdueInterestMinor - overdueDues.filter((d) => !isMissing(d)).reduce((sum, d) => sum + calc.periodInterest(d), 0);
+    return missing.reduce((sum, d) => sum + scheduledPrincipal(d), 0) + Math.max(0, Math.min(interest, interestMinor));
   }
 
   const restartBasis = trackedProgressiveBasis(model, dues, restartDate, (date) => calc.balanceAt(date));
@@ -1046,6 +1068,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
       daysOverdue: Math.max(0, daysBetween(a.sinceDate, today)), assumedPaidOn: paidOn,
       with: missing === 0 ? "today" : nextNo !== null ? "next-installment" : "right-away", nextInstallmentNo: nextNo,
       withNextMinor: nextNo !== null ? a.collect.filter((c) => c.date === paidOn).reduce((sum, c) => sum + c.amountMinor, 0) : 0,
+      restAssumedPaidOn: a.collect[0]?.date ?? null,
     };
   }
 

@@ -384,6 +384,15 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
   }
   // Overdue amounts stay owed after a payoff: the overdue interest (and any principal left) is still collected.
   collectArrears(req.to);
+  // An overdue collection that cleared the balance after the last due date pays the loan off once nothing is owed: no
+  // overdue or carried interest, and no interest for the period it falls in (a zero-rate loan).
+  const periodInterestOwed = () => {
+    const rate = rates.rateOn(periodStart);
+    if (!rate) return 1;
+    const exact = add(periodInterestAt(profile.rateQuote, rate, ppy, fromMinor(periodOpening, digits), WORKING_SCALE, "half-even"), carry);
+    return toMinor(round(exact, digits, profile.rounding.interestPostingRounding), digits, "down");
+  };
+  if (anchor.arrears && !paidOff && balance === 0 && arrears.interestMinor === 0 && unpaidInterest === 0 && periodInterestOwed() === 0) paidOff = true;
 
   return {
     ok: true,

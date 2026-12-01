@@ -146,6 +146,17 @@ describe("overdue instalments on a tracked loan", () => {
     expect(tracked.result.figures.overdue!.amountMinor).toBe(a.principalMinor + a.interestMinor);
   });
 
+  it("principal-based loans, two Missing and one waiting: each part pays its own principal and interest, counted once", () => {
+    const { m, rows } = constantPrincipal();
+    // 27 Nov and 27 Dec are Missing on 30 Jan; 27 Jan is still within the grace days.
+    const tracked = plan("2027-01-30", { m, amounts: rows.slice(0, 4).map((e) => -e.cashMovementMinor) });
+    const a = tracked.result.anchor.arrears!;
+    const p = (i: number) => -rows[i].principalMovementMinor;
+    expect(a.instalments).toBe(3);
+    // Paid with installment 8: installments 5 and 6's principal and the 61 days of interest to 27 Dec.
+    expect(a.collect).toEqual([{ date: "2027-01-30", amountMinor: p(6) + a.interestMinor - 11_321_64 }, { date: "2027-02-27", amountMinor: p(4) + p(5) + 11_321_64 }]);
+  });
+
   it("lender-charged principal-based loans: the next installment's expected amount leaves out the overdue interest", () => {
     const { m, rows } = constantPrincipal();
     // The lender's own interest row in the loan account on each repayment date it was paid.
