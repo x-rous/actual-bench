@@ -3,7 +3,7 @@ import { adjustBusinessDay, adjustSchedule, isActiveConvention } from "../calend
 import { generateSchedule } from "../calendar/schedule";
 import { add, dec, decInt, div, fromMinor, max, min, sub, toDecString, toMinor, toPlainString, DEC_ZERO, WORKING_SCALE, type Dec } from "../money/kernel";
 import { dayInterest, intermediateScale, interestBase } from "./accrual";
-import { arrearsCharges, arrearsState, collectionEvent, collectionsByDate, splitCollection, validateArrears, type ArrearsState } from "./arrears";
+import { arrearsCharges, arrearsState, arrearsWithinBalance, collectionEvent, collectionsByDate, splitCollection, validateArrears, type ArrearsState } from "./arrears";
 import { chargeDates } from "./charge";
 import { eventRoundingScale, postCharge } from "./dailyPrecision";
 import { dayCountOf, engineVersions, monthlySummaries, rateTable, validateModel, wholeMonthsBetween } from "./engineCommon";
@@ -396,9 +396,11 @@ function simulateDailyImpl(req: SimulationRequest, behavior: DailyEngineBehavior
   const minor = (d: Dec) => toMinor(d, digits, "down");
   const revolving = model.behaviorClass === "revolving-credit" && model.revolving !== null;
 
-  // Every event records the same-day step it ran in, under the versioned order.
-  const emit = (e: Omit<ModelEvent, "diagnostics"> & { diagnostics?: ModelEvent["diagnostics"] }) =>
+  // Every event records the same-day step it ran in, under the versioned order, and keeps the overdue principal within its balance.
+  const emit = (e: Omit<ModelEvent, "diagnostics"> & { diagnostics?: ModelEvent["diagnostics"] }) => {
+    arrears = arrearsWithinBalance(arrears, e.balanceAfterMinor);
     events.push({ ...e, diagnostics: { sameDayStep: currentStep, eventOrder: behavior.eventOrderVersion, ...e.diagnostics } });
+  };
 
   const remainingPayments = () => (totalPayments === null ? 0 : Math.max(totalPayments - paymentsMade, 1));
   const remainingMonths = (date: IsoDate) => (amortMonths === null ? 0 : Math.max(amortMonths - wholeMonthsBetween(terms.openingDate, date), 1));

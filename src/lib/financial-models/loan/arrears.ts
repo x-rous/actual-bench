@@ -47,14 +47,23 @@ export function collectionsByDate(arrears: AnchorArrears | null | undefined, anc
 }
 
 /**
+ * The arrears after the balance changed to `balanceMinor`. The overdue principal is part of the balance, so a repayment
+ * or correction that takes the balance below it has paid the difference; a later draw does not make it overdue again.
+ * Both engines apply this on every event.
+ */
+export function arrearsWithinBalance(state: ArrearsState, balanceMinor: number): ArrearsState {
+  return state.principalMinor > balanceMinor ? { ...state, principalMinor: Math.max(0, balanceMinor) } : state;
+}
+
+/**
  * One assumed payment of overdue amounts: the overdue interest first, then the overdue fees, then the overdue principal
- * (capped at what the balance still holds: an extra repayment or a correction may already have paid part of it).
+ * still owed (never more than the balance: an extra repayment or a correction may already have paid part of it).
  * Returns the split and the arrears left.
  */
 export function splitCollection(state: ArrearsState, amountMinor: number, balanceMinor: number): { interestMinor: number; feesMinor: number; principalMinor: number; left: ArrearsState } {
   const interestMinor = Math.min(amountMinor, state.interestMinor);
   const feesMinor = Math.min(amountMinor - interestMinor, state.feesMinor);
-  const principalMinor = Math.max(0, Math.min(amountMinor - interestMinor - feesMinor, balanceMinor));
+  const principalMinor = Math.max(0, Math.min(amountMinor - interestMinor - feesMinor, state.principalMinor, balanceMinor));
   return {
     interestMinor,
     feesMinor,

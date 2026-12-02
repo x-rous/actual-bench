@@ -2,7 +2,7 @@ import { addDays, addMonths, compareDates, type IsoDate } from "../calendar/date
 import { generateSchedule } from "../calendar/schedule";
 import { add, dec, decInt, div, fromMinor, round, sub, toDecString, toMinor, toPlainString, DEC_ZERO, WORKING_SCALE, type Dec } from "../money/kernel";
 import { allocate } from "./allocation";
-import { arrearsCharges, arrearsState, collectionEvent, collectionsByDate, splitCollection, validateArrears, type ArrearsState } from "./arrears";
+import { arrearsCharges, arrearsState, arrearsWithinBalance, collectionEvent, collectionsByDate, splitCollection, validateArrears, type ArrearsState } from "./arrears";
 import { engineVersions, monthlySummaries, rateTable, repaymentScheduleSpec, validateModel, wholeMonthsBetween } from "./engineCommon";
 import { isOffsetStateEventKind, normalizeEvents, type EngineEvent } from "./events";
 import { capitalizedComponents, cashComponents } from "./fees";
@@ -126,7 +126,12 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
   let stopped = false;
   let paidOff = false;
   const events: ModelEvent[] = [];
-  const emit = (e: Omit<ModelEvent, "diagnostics"> & { diagnostics?: ModelEvent["diagnostics"] }) => events.push({ diagnostics: {}, ...e });
+  /** Overdue instalments at the anchor (./arrears.ts); every event keeps the overdue principal within its balance. */
+  let arrears: ArrearsState = arrearsState(anchor.arrears);
+  const emit = (e: Omit<ModelEvent, "diagnostics"> & { diagnostics?: ModelEvent["diagnostics"] }) => {
+    arrears = arrearsWithinBalance(arrears, e.balanceAfterMinor);
+    events.push({ diagnostics: {}, ...e });
+  };
   const constantInstallment =
     profile.amortization === "constant-principal" && totalPayments
       ? toMinor(div(decInt(terms.openingPrincipalMinor), decInt(totalPayments), WORKING_SCALE, "half-even"), 0, profile.rounding.paymentRounding)
@@ -151,7 +156,6 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
    * period, so this is the same as paying it on the day. They are paid in date order with the extra repayments and
    * corrections (`applyBetween`), each before a balance change on the same day.
    */
-  let arrears: ArrearsState = arrearsState(anchor.arrears);
   const pendingCollections = [...collectionsByDate(anchor.arrears, anchor.date, req.to)].flatMap(([date, amounts]) => amounts.map((amountMinor) => ({ date, amountMinor })));
   const collectArrears = (limit: IsoDate, inclusive = true) => {
     const due = (date: IsoDate) => { const order = compareDates(date, limit); return order < 0 || (order === 0 && inclusive); };

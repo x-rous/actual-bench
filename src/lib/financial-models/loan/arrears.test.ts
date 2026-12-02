@@ -1,7 +1,7 @@
 import type { Anchor, LoanModelSnapshot } from "./model";
 import { simulate } from "./projection";
 import { simulateDailyV9 } from "./daily-engine";
-import { arrearsState, splitCollection, validateArrears } from "./arrears";
+import { arrearsState, arrearsWithinBalance, splitCollection, validateArrears } from "./arrears";
 import type { CalculationProfile } from "./profile";
 
 /**
@@ -206,6 +206,29 @@ describe("overdue principal already paid by an extra repayment", () => {
     // 100 overdue principal; an extra repayment of 60 left a balance of 40: the catch-up pays 40 and nothing stays overdue.
     const split = splitCollection(arrearsState({ interestMinor: 0, principalMinor: 100_00, sinceDate: "2026-11-27", instalments: 1, collect: [] }), 100_00, 40_00);
     expect(split).toMatchObject({ principalMinor: 40_00, left: { interestMinor: 0, feesMinor: 0, principalMinor: 0 } });
+  });
+
+  it("is never collected beyond what is still overdue, so a later draw is not paid as overdue", () => {
+    // 30 still overdue and a balance of 90 after a draw: a collection of 90 pays only the 30.
+    const split = splitCollection({ interestMinor: 0, feesMinor: 0, principalMinor: 30_00 }, 90_00, 90_00);
+    expect(split).toMatchObject({ principalMinor: 30_00, left: { principalMinor: 0 } });
+    expect(arrearsWithinBalance({ interestMinor: 5_00, feesMinor: 0, principalMinor: 100_00 }, 40_00)).toEqual({ interestMinor: 5_00, feesMinor: 0, principalMinor: 40_00 });
+  });
+
+  it("stays paid when a draw raises the balance before the collection", () => {
+    // Zero rate: 1,000 owed, 100 of it overdue. An extra repayment of 960 leaves 40 (so 40 overdue); a draw of 60 then
+    // brings the balance back to 100. The collection pays the 40 still overdue and leaves the drawn 60 owed.
+    const model = { ...daily(), rates: [{ accrualEffectiveFrom: "2026-07-03", annualRateDecimal: "0" }] } as LoanModelSnapshot;
+    const anchor: Anchor = { date: "2026-11-27", principalMinor: 1_000_00, accruedInterestMinor: 0, scheduledPaymentMinor: 100_00, source: "tracked",
+      arrears: { interestMinor: 0, principalMinor: 100_00, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2026-12-20", amountMinor: 100_00 }] } };
+    const ref = { source: "actual" as const, id: "x" };
+    const events = [
+      { kind: "extra-repayment" as const, date: "2026-12-05", amountMinor: 960_00, certainty: "observed" as const, ref },
+      { kind: "draw" as const, date: "2026-12-10", amountMinor: 60_00, certainty: "observed" as const, ref },
+    ];
+    const r = simulate({ model, anchor, events, to: "2026-12-21" });
+    if (!r.ok) throw new Error(r.blocked.map((b) => `${b.code}: ${b.message}`).join("; "));
+    expect(r.events.find((e) => e.diagnostics.overdueCollection === true)).toMatchObject({ date: "2026-12-20", principalMovementMinor: -40_00, balanceAfterMinor: 60_00 });
   });
 });
 
