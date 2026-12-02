@@ -124,6 +124,8 @@ export type Anchor = {
 export type AnchorArrears = {
   interestMinor: number;
   principalMinor: number;
+  /** The overdue instalments' cash fees: paid after the overdue interest, never part of the balance. */
+  feesMinor?: number;
   /** The oldest missed due date. */
   sinceDate: IsoDate;
   /** How many instalments are overdue. */

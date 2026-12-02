@@ -3,7 +3,7 @@ import { adjustBusinessDay, adjustSchedule, isActiveConvention } from "../calend
 import { generateSchedule } from "../calendar/schedule";
 import { add, dec, decInt, div, fromMinor, max, min, sub, toDecString, toMinor, toPlainString, DEC_ZERO, WORKING_SCALE, type Dec } from "../money/kernel";
 import { dayInterest, intermediateScale, interestBase } from "./accrual";
-import { collectionEvent, collectionsByDate, splitCollection, validateArrears, type ArrearsState } from "./arrears";
+import { arrearsCharges, arrearsState, collectionEvent, collectionsByDate, splitCollection, validateArrears, type ArrearsState } from "./arrears";
 import { chargeDates } from "./charge";
 import { eventRoundingScale, postCharge } from "./dailyPrecision";
 import { dayCountOf, engineVersions, monthlySummaries, rateTable, validateModel, wholeMonthsBetween } from "./engineCommon";
@@ -351,7 +351,7 @@ function simulateDailyImpl(req: SimulationRequest, behavior: DailyEngineBehavior
   /** Interest charged since the last scheduled repayment (what an interest-only repayment owes). */
   let chargedSinceRepayment = unpaidCharged;
   /** Overdue instalments at the anchor: interest held apart (it earns nothing), principal still inside `debt`. */
-  let arrears: ArrearsState = { interestMinor: anchor.arrears?.interestMinor ?? 0, principalMinor: anchor.arrears?.principalMinor ?? 0 };
+  let arrears: ArrearsState = arrearsState(anchor.arrears);
   const collections = collectionsByDate(anchor.arrears, anchor.date, req.to);
   let currentStep = "";
   const offsetBalances = new Map<string, { balanceMinor: number; clearedBalanceMinor: number }>();
@@ -657,15 +657,15 @@ function simulateDailyImpl(req: SimulationRequest, behavior: DailyEngineBehavior
   /** The assumed payments of overdue instalments due on `date`: overdue interest first, then overdue principal. */
   function collectArrears(date: IsoDate): void {
     for (const amountMinor of collections.get(date) ?? []) {
-      // A payoff clears the principal (overdue principal included), never the overdue interest held apart from it.
-      if (paidOff && arrears.interestMinor === 0) return;
+      // A payoff clears the principal (overdue principal included), never the overdue interest and fees held apart from it.
+      if (paidOff && arrearsCharges(arrears) === 0) return;
       const before = minor(debt);
       const split = splitCollection(arrears, amountMinor, before);
-      if (split.interestMinor + split.principalMinor === 0) continue;
+      if (split.interestMinor + split.feesMinor + split.principalMinor === 0) continue;
       arrears = split.left;
       debt = sub(debt, fromMinor(split.principalMinor, digits));
       emit(collectionEvent(date, split, before, anchor.arrears!));
-      if (minor(debt) === 0 && arrears.interestMinor === 0) {
+      if (minor(debt) === 0 && arrearsCharges(arrears) === 0) {
         paidOff = accrued.int === BigInt(0) && carry.int === BigInt(0);
         if (paidOff) stopScheduling = true;
       }
@@ -869,7 +869,7 @@ function simulateDailyImpl(req: SimulationRequest, behavior: DailyEngineBehavior
       carriedRemainder: toDecString(carry),
       scheduledPaymentMinor: payment,
       // Not paid off while overdue interest is still owed (its collection falls after \`to\`).
-      paidOff: paidOff && arrears.interestMinor === 0,
+      paidOff: paidOff && arrearsCharges(arrears) === 0,
     },
     versions,
   };

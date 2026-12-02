@@ -10,13 +10,18 @@ import type { AnchorArrears, BlockReason, ModelEvent } from "./model";
  * overdue interest here, outside every balance that earns interest, and pay it off with the anchor's collections.
  */
 
-/** What is still overdue, in minor units. The principal part is also inside the engine's balance. */
-export type ArrearsState = { interestMinor: number; principalMinor: number };
+/** What is still overdue, in minor units. The principal part is also inside the engine's balance; the fees never are. */
+export type ArrearsState = { interestMinor: number; feesMinor: number; principalMinor: number };
+
+/** An anchor's arrears as the engine holds them. */
+export function arrearsState(arrears: AnchorArrears | null | undefined): ArrearsState {
+  return { interestMinor: arrears?.interestMinor ?? 0, feesMinor: arrears?.feesMinor ?? 0, principalMinor: arrears?.principalMinor ?? 0 };
+}
 
 export function validateArrears(arrears: AnchorArrears, anchor: { date: IsoDate; principalMinor: number }): BlockReason | null {
   const bad = (message: string): BlockReason => ({ code: "inconsistent-profile", classification: "blocked", date: anchor.date, message });
   const whole = (n: number) => Number.isSafeInteger(n) && n >= 0;
-  if (!whole(arrears.interestMinor) || !whole(arrears.principalMinor)) return bad("Overdue amounts must be whole, non-negative minor units.");
+  if (!whole(arrears.interestMinor) || !whole(arrears.principalMinor) || !whole(arrears.feesMinor ?? 0)) return bad("Overdue amounts must be whole, non-negative minor units.");
   if (arrears.principalMinor > anchor.principalMinor) return bad("The overdue principal cannot exceed the principal owed at the restart.");
   if (!Number.isSafeInteger(arrears.instalments) || arrears.instalments < 1) return bad("Arrears need at least one overdue instalment.");
   if (compareDates(arrears.sinceDate, anchor.date) > 0) return bad("An overdue instalment cannot fall due after the restart.");
@@ -26,7 +31,7 @@ export function validateArrears(arrears: AnchorArrears, anchor: { date: IsoDate;
     // A collection on or before the anchor is ignored (collectionsByDate), so it does not count towards the total.
     if (compareDates(c.date, anchor.date) > 0) collected += c.amountMinor;
   }
-  if (collected > arrears.interestMinor + arrears.principalMinor) return bad("The overdue payments add up to more than is overdue.");
+  if (collected > arrears.interestMinor + (arrears.feesMinor ?? 0) + arrears.principalMinor) return bad("The overdue payments add up to more than is overdue.");
   return null;
 }
 
@@ -42,23 +47,30 @@ export function collectionsByDate(arrears: AnchorArrears | null | undefined, anc
 }
 
 /**
- * One assumed payment of overdue amounts: the overdue interest first, then the overdue principal (capped at what the
- * balance still holds). Returns the split and the arrears left.
+ * One assumed payment of overdue amounts: the overdue interest first, then the overdue fees, then the overdue principal
+ * (capped at what the balance still holds). Returns the split and the arrears left.
  */
-export function splitCollection(state: ArrearsState, amountMinor: number, balanceMinor: number): { interestMinor: number; principalMinor: number; left: ArrearsState } {
+export function splitCollection(state: ArrearsState, amountMinor: number, balanceMinor: number): { interestMinor: number; feesMinor: number; principalMinor: number; left: ArrearsState } {
   const interestMinor = Math.min(amountMinor, state.interestMinor);
-  const principalMinor = Math.max(0, Math.min(amountMinor - interestMinor, balanceMinor));
+  const feesMinor = Math.min(amountMinor - interestMinor, state.feesMinor);
+  const principalMinor = Math.max(0, Math.min(amountMinor - interestMinor - feesMinor, balanceMinor));
   return {
     interestMinor,
+    feesMinor,
     principalMinor,
-    left: { interestMinor: state.interestMinor - interestMinor, principalMinor: Math.max(0, state.principalMinor - principalMinor) },
+    left: { interestMinor: state.interestMinor - interestMinor, feesMinor: state.feesMinor - feesMinor, principalMinor: Math.max(0, state.principalMinor - principalMinor) },
   };
+}
+
+/** Whether interest or fees are still overdue (they keep a loan owed after its balance reaches zero). */
+export function arrearsCharges(state: ArrearsState): number {
+  return state.interestMinor + state.feesMinor;
 }
 
 /** The repayment event of an assumed overdue payment, in the shape both engines emit. */
 export function collectionEvent(
   date: IsoDate,
-  split: { interestMinor: number; principalMinor: number; left: ArrearsState },
+  split: { interestMinor: number; feesMinor: number; principalMinor: number; left: ArrearsState },
   balanceBeforeMinor: number,
   arrears: AnchorArrears
 ): Omit<ModelEvent, "diagnostics"> & { diagnostics: ModelEvent["diagnostics"] } {
@@ -67,21 +79,22 @@ export function collectionEvent(
     type: "repayment",
     certainty: "assumed",
     ref: null,
-    cashMovementMinor: -(split.interestMinor + split.principalMinor),
+    cashMovementMinor: -(split.interestMinor + split.feesMinor + split.principalMinor),
     principalMovementMinor: split.principalMinor ? -split.principalMinor : 0,
     interestMinor: split.interestMinor,
-    feesMinor: 0,
+    feesMinor: split.feesMinor,
     balanceBeforeMinor,
     balanceAfterMinor: balanceBeforeMinor - split.principalMinor,
     lines: [
       ...(split.principalMinor > 0 ? [{ kind: "principal" as const, amountMinor: split.principalMinor }] : []),
       ...(split.interestMinor > 0 ? [{ kind: "interest" as const, amountMinor: split.interestMinor }] : []),
+      ...(split.feesMinor > 0 ? [{ kind: "fee" as const, amountMinor: split.feesMinor }] : []),
     ],
     diagnostics: {
       overdueCollection: true,
       overdueSince: arrears.sinceDate,
       overdueInstalments: arrears.instalments,
-      overdueLeftMinor: split.left.interestMinor + split.left.principalMinor,
+      overdueLeftMinor: split.left.interestMinor + split.left.feesMinor + split.left.principalMinor,
     },
   };
 }

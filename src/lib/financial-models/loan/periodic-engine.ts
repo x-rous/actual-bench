@@ -2,7 +2,7 @@ import { addDays, addMonths, compareDates, type IsoDate } from "../calendar/date
 import { generateSchedule } from "../calendar/schedule";
 import { add, dec, decInt, div, fromMinor, round, sub, toDecString, toMinor, toPlainString, DEC_ZERO, WORKING_SCALE, type Dec } from "../money/kernel";
 import { allocate } from "./allocation";
-import { collectionEvent, collectionsByDate, splitCollection, validateArrears, type ArrearsState } from "./arrears";
+import { arrearsCharges, arrearsState, collectionEvent, collectionsByDate, splitCollection, validateArrears, type ArrearsState } from "./arrears";
 import { engineVersions, monthlySummaries, rateTable, repaymentScheduleSpec, validateModel, wholeMonthsBetween } from "./engineCommon";
 import { isOffsetStateEventKind, normalizeEvents, type EngineEvent } from "./events";
 import { capitalizedComponents, cashComponents } from "./fees";
@@ -151,14 +151,14 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
    * period, so this is the same as paying it on the day. They are paid in date order with the extra repayments and
    * corrections (`applyBetween`), each before a balance change on the same day.
    */
-  let arrears: ArrearsState = { interestMinor: anchor.arrears?.interestMinor ?? 0, principalMinor: anchor.arrears?.principalMinor ?? 0 };
+  let arrears: ArrearsState = arrearsState(anchor.arrears);
   const pendingCollections = [...collectionsByDate(anchor.arrears, anchor.date, req.to)].flatMap(([date, amounts]) => amounts.map((amountMinor) => ({ date, amountMinor })));
   const collectArrears = (limit: IsoDate, inclusive = true) => {
     const due = (date: IsoDate) => { const order = compareDates(date, limit); return order < 0 || (order === 0 && inclusive); };
     while (pendingCollections.length && due(pendingCollections[0].date)) {
       const c = pendingCollections.shift()!;
       const split = splitCollection(arrears, c.amountMinor, balance);
-      if (split.interestMinor + split.principalMinor === 0) continue;
+      if (split.interestMinor + split.feesMinor + split.principalMinor === 0) continue;
       arrears = split.left;
       emit(collectionEvent(c.date, split, balance, anchor.arrears!));
       balance -= split.principalMinor;
@@ -392,14 +392,14 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
     const exact = add(periodInterestAt(profile.rateQuote, rate, ppy, fromMinor(periodOpening, digits), WORKING_SCALE, "half-even"), carry);
     return toMinor(round(exact, digits, profile.rounding.interestPostingRounding), digits, "down");
   };
-  if (anchor.arrears && !paidOff && balance === 0 && arrears.interestMinor === 0 && unpaidInterest === 0 && periodInterestOwed() === 0) paidOff = true;
+  if (anchor.arrears && !paidOff && balance === 0 && arrearsCharges(arrears) === 0 && unpaidInterest === 0 && periodInterestOwed() === 0) paidOff = true;
 
   return {
     ok: true,
     events,
     offsetStates: [],
     periods: monthlySummaries(events, anchor.principalMinor),
-    closing: { date: req.to, principalMinor: balance, accruedInterestMinor: 0, accruedInterestExact: "0", carriedRemainder: toDecString(carry), scheduledPaymentMinor: payment, paidOff: paidOff && arrears.interestMinor === 0 },
+    closing: { date: req.to, principalMinor: balance, accruedInterestMinor: 0, accruedInterestExact: "0", carriedRemainder: toDecString(carry), scheduledPaymentMinor: payment, paidOff: paidOff && arrearsCharges(arrears) === 0 },
     versions,
   };
 }

@@ -1,6 +1,7 @@
 import type { Anchor, LoanModelSnapshot } from "./model";
 import { simulate } from "./projection";
 import { simulateDailyV9 } from "./daily-engine";
+import { arrearsState, splitCollection, validateArrears } from "./arrears";
 import type { CalculationProfile } from "./profile";
 
 /**
@@ -184,3 +185,19 @@ describe("overdue instalments at the anchor", () => {
     expect(next.balanceAfterMinor).toBe(noArrears[0].balanceAfterMinor - 2_810_89);
   });
 });
+
+describe("overdue cash fees", () => {
+  it("are paid after the overdue interest and before the principal, and never touch the balance", () => {
+    const state = arrearsState({ interestMinor: 100_00, feesMinor: 50_00, principalMinor: 900_00, sinceDate: "2026-11-27", instalments: 1, collect: [] });
+    const first = splitCollection(state, 120_00, 10_000_00);
+    expect(first).toMatchObject({ interestMinor: 100_00, feesMinor: 20_00, principalMinor: 0, left: { interestMinor: 0, feesMinor: 30_00, principalMinor: 900_00 } });
+    expect(splitCollection(first.left, 930_00, 10_000_00)).toMatchObject({ interestMinor: 0, feesMinor: 30_00, principalMinor: 900_00 });
+  });
+
+  it("count towards what may be collected", () => {
+    const arrears = { interestMinor: 100_00, feesMinor: 50_00, principalMinor: 900_00, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2026-12-27", amountMinor: 1_050_00 }] };
+    expect(validateArrears(arrears, { date: "2026-11-27", principalMinor: 10_000_00 })).toBeNull();
+    expect(validateArrears({ ...arrears, feesMinor: 0 }, { date: "2026-11-27", principalMinor: 10_000_00 })).not.toBeNull();
+  });
+});
+
