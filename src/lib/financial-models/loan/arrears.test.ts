@@ -201,3 +201,11 @@ describe("overdue cash fees", () => {
   });
 });
 
+describe("overdue principal already paid by an extra repayment", () => {
+  it("is not left overdue once the balance no longer holds it", () => {
+    // 100 overdue principal; an extra repayment of 60 left a balance of 40: the catch-up pays 40 and nothing stays overdue.
+    const split = splitCollection(arrearsState({ interestMinor: 0, principalMinor: 100_00, sinceDate: "2026-11-27", instalments: 1, collect: [] }), 100_00, 40_00);
+    expect(split).toMatchObject({ principalMinor: 40_00, left: { interestMinor: 0, feesMinor: 0, principalMinor: 0 } });
+  });
+});
+
