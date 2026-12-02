@@ -31,13 +31,13 @@ function transfer(date: string, amount: number) {
 
 const PAID = ["2026-07-27", "2026-08-27", "2026-09-27", "2026-10-27"];
 
-function plan(today: string, opts: { paid?: string[]; amounts?: number[]; extra?: ReturnType<typeof transfer>[]; catchUp?: OverdueCatchUp; m?: LoanModelSnapshot; lenderCharged?: boolean } = {}) {
+function plan(today: string, opts: { paid?: string[]; amounts?: number[]; extra?: ReturnType<typeof transfer>[]; catchUp?: OverdueCatchUp; m?: LoanModelSnapshot; lenderCharged?: boolean; extraPrincipal?: string[] } = {}) {
   const m = opts.m ?? model();
   const rows = [transfer(m.terms.openingDate, -1_500_000_00), ...(opts.paid ?? PAID).map((d, i) => transfer(d, opts.amounts?.[i] ?? 8_378_91)), ...(opts.extra ?? [])];
   const input: TrackingInput = {
     debt: { id: "d", budgetSyncId: "b", liabilityAccountId: "loan", trackingStartDueDate: "2026-07-27", representation: opts.lenderCharged ? "lender-charged" : "split", loanPaymentCategoryId: "c", interestCategoryId: "ci", feeCategoryId: null, principalNoteSuffix: "", interestNoteSuffix: "#i", toleranceMinor: 100, missingGraceDays: 5, ...(opts.catchUp ? { overdueCatchUp: opts.catchUp } : {}) },
     model: m, today, accounts: [{ id: "loan", name: "L", offBudget: true, closed: false }, { id: "checking", name: "C", offBudget: false, closed: false }],
-    transferPayeeByAccount: { loan: "pl", checking: "pc" }, loanRows: rows.map((r) => r.loan), bankRows: rows.map((r) => r.bank), entries: [], rules: [],
+    transferPayeeByAccount: { loan: "pl", checking: "pc" }, loanRows: rows.map((r) => r.loan), bankRows: rows.map((r) => r.bank), entries: (opts.extraPrincipal ?? []).map((id) => ({ actualTransactionId: id, actualAccountId: "loan", entryType: "extra-principal" as const, installmentDueDate: null, revision: 1, updatedAt: "t" })), rules: [],
   };
   const result = planTracking(input);
   if (!result.ok) throw new Error(result.message);
@@ -185,9 +185,10 @@ describe("overdue instalments on a tracked loan", () => {
     const tracked = plan("2027-01-30", { m, paid: [...PAID, "2026-12-27"], amounts: [...rows.slice(0, 4), rows[5]].map((e) => -e.cashMovementMinor) });
     const a = tracked.result.anchor.arrears!;
     expect(a.instalments).toBe(2);
-    // The 27 Dec payment paid 8,378.91 of the 11,321.64 accrued since 27 Oct: installment 5 still owes its principal and
-    // the 2,942.73 of its interest left, collected with installment 8; the rest (installment 7) is assumed paid today.
-    const missingPart = -rows[4].principalMovementMinor + 11_321_64 - 8_378_91;
+    // The 27 Dec payment paid 8,378.91 of the 11,321.64 accrued since 27 Oct, the oldest first: all of installment 5's
+    // interest. It still owes its principal, collected with installment 8; the rest (installment 7 and the 2,942.73 of
+    // interest left) is assumed paid today.
+    const missingPart = -rows[4].principalMovementMinor;
     expect(a.collect).toEqual([{ date: "2027-01-30", amountMinor: a.interestMinor + a.principalMinor - missingPart }, { date: "2027-02-27", amountMinor: missingPart }]);
   });
 
@@ -204,5 +205,16 @@ describe("overdue instalments on a tracked loan", () => {
     expect(catchUp).toMatchObject({ date: "2026-12-27", certainty: "assumed", interestMinor: a.arrears!.interestMinor });
     expect(sixth).toMatchObject({ date: "2026-12-27", certainty: "scheduled" });
     expect(tracked.result.installments[5].interestMinor).toBe(sixth.interestMinor);
+  });
+  it("daily loans: a later payment that settles the overdue interest leaves none in the arrears, even when the restart moves on", () => {
+    const { m, rows } = constantPrincipal();
+    // 27 Nov is Missing; 27 Dec was paid (all of it interest, which clears installment 5's first); extra principal on 30 Dec.
+    const extra = transfer("2026-12-30", 10_000_00);
+    const tracked = plan("2027-01-03", { m, paid: [...PAID, "2026-12-27"], amounts: [...rows.slice(0, 4), rows[5]].map((e) => -e.cashMovementMinor), extra: [extra], extraPrincipal: [extra.loan.id] });
+    const a = tracked.result.anchor;
+    expect(a.restartDate).toBe("2026-12-30");
+    // The interest left after 27 Dec is installment 6's period and after; it stays with installment 7, not in the arrears.
+    expect(a.arrears).toEqual({ interestMinor: 0, principalMinor: -rows[4].principalMovementMinor, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2027-01-27", amountMinor: -rows[4].principalMovementMinor }] });
+    expect(a.accruedInterestMinor).toBe(3_499_53);
   });
 });

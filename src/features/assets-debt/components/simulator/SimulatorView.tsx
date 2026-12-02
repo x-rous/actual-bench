@@ -19,7 +19,7 @@ import { formatAmount } from "../../lib/money";
 import { overdueNote } from "../../lib/overdueNote";
 import { downloadCsv } from "@/lib/csv";
 import { loanExportFilename, loanExportRows } from "../../lib/loanExport";
-import type { TrackedHistory } from "../../lib/trackedSchedule";
+import { installmentProgress, type TrackedHistory } from "../../lib/trackedSchedule";
 import type { DebtProjection } from "@/lib/financial-models/loan/projection";
 import { dailyEngineReason, derivedFirstPaymentDate, newSimulation, switchToDayByDay, withoutExtraTransactions, type SimAssumption, type SimRate, type SimulationState } from "../../lib/simulatorModel";
 import { useEventSavings } from "../../lib/useEventSavings";
@@ -188,9 +188,7 @@ export function SimulatorView({ sim, onChange, saved = null, editorDirty = false
     const months = head.payoffDate ? Math.max(0, Math.round((Date.parse(`${head.payoffDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / (86_400_000 * 30.4375))) : null;
     const left = months === null || !head.payoffDate ? null : head.payoffDate <= today && !events.some((e) => e.diagnostics?.overdueCollection === true) ? "Paid off" : months === 0 ? "Less than a month left" : `${Math.floor(months / 12) ? `${Math.floor(months / 12)} ${Math.floor(months / 12) === 1 ? "yr" : "yrs"} ` : ""}${months % 12 ? `${months % 12} ${months % 12 === 1 ? "mo" : "mos"} ` : ""}left`.trim();
     // A tracked loan also says how far along it is: installments paid of all, and what has been repaid of the total.
-    const isRepayment = (e: { eventType: string }) => e.eventType === "repayment" || e.eventType === "final-payment";
-    const made = tracked ? happened.filter(isRepayment).length : 0;
-    const total = tracked ? events.filter(isRepayment).length : 0;
+    const { made, total } = installmentProgress(events, today, tracked.overdue?.count ?? 0);
     const repaidSoFar = tracked ? headline(happened).totalRepaidMinor : 0;
     return {
       interest: `Paid so far ${formatAmount(paid, sim.minorDigits)} · still to pay ${formatAmount(head.totalInterestMinor - paid, sim.minorDigits)}`,

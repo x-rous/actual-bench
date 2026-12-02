@@ -81,3 +81,13 @@ export function trackedHistory(result: Extract<TrackingResult, { ok: true }>, st
     ledgerEvents: result.events.map((e) => ({ ...e, payee: rows.get(e.rowId)?.payeeName ?? null, notes: rows.get(e.rowId)?.notes ?? null })),
   };
 }
+
+/**
+ * Installments paid by today, and all installments, for a tracked loan's "N of M installments paid".
+ * An assumed overdue collection can pay several installments at once (or only part of one), so collections are not
+ * counted as installments: the overdue installments (which have no event of their own) are added to the total instead.
+ */
+export function installmentProgress(events: readonly DebtProjectionEvent[], today: string, overdueCount: number): { made: number; total: number } {
+  const scheduled = events.filter((e) => (e.eventType === "repayment" || e.eventType === "final-payment") && e.diagnostics?.overdueCollection !== true);
+  return { made: scheduled.filter((e) => e.date <= today).length, total: scheduled.length + overdueCount };
+}

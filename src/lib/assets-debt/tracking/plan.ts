@@ -907,6 +907,8 @@ export function planTracking(input: TrackingInput): TrackingResult {
   for (const step of steps) {
     // The restart (and any arrears) is known once the last real event is: before a step after today plans an installment.
     if (step.date > today && !settled) settleRestart();
+    // Daily loans: the interest not yet in the charged balance just before a real step, to see what it settles.
+    const notChargedBefore = calc.daily && step.date <= today && !step.unpaid && overdueInterestThrough.size ? notChargedAt(step.date) : 0;
     step.run();
     if (step.date <= today) {
       calculatedToday = calc.balanceMinor;
@@ -914,14 +916,17 @@ export function planTracking(input: TrackingInput): TrackingResult {
       if (step.date > anchorDate && !step.unpaid) anchorDate = step.date;
       restartDate = [anchorDate, coveredThrough ?? "", lastOverdue?.date ?? ""].reduce((a, b) => (b > a ? b : a));
       if (calc.daily && (step.unpaid || overdueInterestThrough.size)) {
-        const accrued = calc.accruedTo(step.date);
-        const notCharged = calc.separateCharges ? Math.max(accrued - Math.min(calc.chargedBy(step.date), accrued), 0) : accrued;
+        const notCharged = notChargedAt(step.date);
         if (step.unpaid) {
           overdueInterestThrough.set(step.date, notCharged);
           if (step.date === lastOverdue?.date) overdueInterestMinor = notCharged;
         } else {
-          // A later real payment settles the interest accrued so far: an earlier overdue date keeps only what is left.
-          for (const [date, minor] of overdueInterestThrough) overdueInterestThrough.set(date, Math.min(minor, notCharged));
+          // A later real payment settles the oldest interest first: each earlier overdue date loses what it settled.
+          const settledMinor = Math.max(0, notChargedBefore - notCharged);
+          if (settledMinor > 0) {
+            for (const [date, minor] of overdueInterestThrough) overdueInterestThrough.set(date, Math.max(0, minor - settledMinor));
+            if (lastOverdue) overdueInterestMinor = overdueInterestThrough.get(lastOverdue.date) ?? overdueInterestMinor;
+          }
         }
       }
       if (calc.daily) {
@@ -937,6 +942,12 @@ export function planTracking(input: TrackingInput): TrackingResult {
   }
   if (!settled) settleRestart();
   installments.sort((a, b) => a.no - b.no);
+
+  /** Daily loans: the interest accrued since the last payment up to `date` that is not already in the charged balance. */
+  function notChargedAt(date: string): number {
+    const accrued = calc.accruedTo(date);
+    return calc.separateCharges ? Math.max(accrued - Math.min(calc.chargedBy(date), accrued), 0) : accrued;
+  }
 
   /**
    * Where the projection restarts, read once at the last real event (before any installment after today is planned).
