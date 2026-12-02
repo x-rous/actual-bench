@@ -206,15 +206,29 @@ describe("overdue instalments on a tracked loan", () => {
     expect(sixth).toMatchObject({ date: "2026-12-27", certainty: "scheduled" });
     expect(tracked.result.installments[5].interestMinor).toBe(sixth.interestMinor);
   });
-  it("daily loans: a later payment that settles the overdue interest leaves none in the arrears, even when the restart moves on", () => {
+  it("daily loans: interest a later payment left unpaid is overdue, interest after it is not, even when the restart moves on", () => {
     const { m, rows } = constantPrincipal();
     // 27 Nov is Missing; 27 Dec was paid (all of it interest, which clears installment 5's first); extra principal on 30 Dec.
     const extra = transfer("2026-12-30", 10_000_00);
     const tracked = plan("2027-01-03", { m, paid: [...PAID, "2026-12-27"], amounts: [...rows.slice(0, 4), rows[5]].map((e) => -e.cashMovementMinor), extra: [extra], extraPrincipal: [extra.loan.id] });
     const a = tracked.result.anchor;
     expect(a.restartDate).toBe("2026-12-30");
-    // The interest left after 27 Dec is installment 6's period and after; it stays with installment 7, not in the arrears.
-    expect(a.arrears).toEqual({ interestMinor: 0, principalMinor: -rows[4].principalMovementMinor, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2027-01-27", amountMinor: -rows[4].principalMovementMinor }] });
-    expect(a.accruedInterestMinor).toBe(3_499_53);
+    // The 2,942.73 the 27 Dec payment left unpaid travels with installment 5's principal, all of it Missing, so all with
+    // installment 7; the 556.80 accrued from 27 to 30 Dec stays with installment 7 itself.
+    const owed = -rows[4].principalMovementMinor + 2_942_73;
+    expect(a.arrears).toEqual({ interestMinor: 2_942_73, principalMinor: -rows[4].principalMovementMinor, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2027-01-27", amountMinor: owed }] });
+    expect(a.accruedInterestMinor).toBe(556_80);
+  });
+
+  it("daily level payments: a later installment paid while an earlier one is Missing still projects, one installment behind", () => {
+    // Installment 5 is Missing; the 27 Dec payment is installment 6's, and pays the oldest interest first.
+    const tracked = plan("2027-01-05", { extra: [transfer("2026-12-27", 8_378_91)] });
+    expect(tracked.result.installments[5]).toMatchObject({ no: 6, interestMinor: 8_378_91, principalMinor: 0 });
+    // What it left unpaid (2,942.73) is overdue interest, not principal: the arrears are still one installment.
+    expect(tracked.result.anchor.arrears).toEqual({ interestMinor: 2_942_73, principalMinor: 5_436_18, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2027-01-27", amountMinor: 8_378_91 }] });
+    const [catchUp, seventh] = project(tracked);
+    expect(catchUp).toMatchObject({ date: "2027-01-27", certainty: "assumed", interestMinor: 2_942_73, principalMovementMinor: -5_436_18 });
+    // Installment 7 pays its own interest; the balance after it is the contract's plus the interest of paying late.
+    expect(seventh).toMatchObject({ date: "2027-01-27", certainty: "scheduled", interestMinor: 5_753_62, balanceAfterMinor: 1_480_050_46 });
   });
 });

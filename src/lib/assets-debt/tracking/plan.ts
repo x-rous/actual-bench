@@ -921,11 +921,12 @@ export function planTracking(input: TrackingInput): TrackingResult {
           overdueInterestThrough.set(step.date, notCharged);
           if (step.date === lastOverdue?.date) overdueInterestMinor = notCharged;
         } else {
-          // A later real payment settles the oldest interest first: each earlier overdue date loses what it settled.
+          // A later real payment settles the oldest interest first: each earlier overdue date loses what it settled. What
+          // it leaves unpaid was owed by that payment, so it is overdue too; interest after it is the next installment's.
           const settledMinor = Math.max(0, notChargedBefore - notCharged);
           if (settledMinor > 0) {
             for (const [date, minor] of overdueInterestThrough) overdueInterestThrough.set(date, Math.max(0, minor - settledMinor));
-            if (lastOverdue) overdueInterestMinor = overdueInterestThrough.get(lastOverdue.date) ?? overdueInterestMinor;
+            overdueInterestMinor = notCharged;
           }
         }
       }
@@ -1014,7 +1015,8 @@ export function planTracking(input: TrackingInput): TrackingResult {
     const next = tracked.find((d) => d.date > today && !pairOf.get(d.date)?.payment) ?? null;
     const mode: OverdueCatchUp = debt.overdueCatchUp ?? "next-installment";
     const missingDate = mode === "next-installment" && next && next.date > restartDate ? next.date : now;
-    const missingAmount = Math.min(missingOwed(rows, interestMinor), owed);
+    // With none still within the grace days, everything overdue is the Missing installments'.
+    const missingAmount = overdueDues.every(isMissing) ? owed : Math.min(missingOwed(rows, interestMinor), owed);
     const parts = [{ date: now, amountMinor: owed - missingAmount }, { date: missingDate, amountMinor: missingAmount }].filter((c) => c.amountMinor > 0);
     const collect = parts.length === 2 && parts[0].date === parts[1].date ? [{ date: now, amountMinor: owed }] : parts.sort((a, b) => a.date.localeCompare(b.date));
     return { interestMinor, principalMinor, sinceDate: overdueDues[0].date, instalments: overdueDues.length, collect };
