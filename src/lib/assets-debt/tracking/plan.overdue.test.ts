@@ -31,13 +31,13 @@ function transfer(date: string, amount: number) {
 
 const PAID = ["2026-07-27", "2026-08-27", "2026-09-27", "2026-10-27"];
 
-function plan(today: string, opts: { paid?: string[]; amounts?: number[]; extra?: ReturnType<typeof transfer>[]; catchUp?: OverdueCatchUp; m?: LoanModelSnapshot; lenderCharged?: boolean; extraPrincipal?: string[] } = {}) {
+function plan(today: string, opts: { paid?: string[]; amounts?: number[]; extra?: ReturnType<typeof transfer>[]; catchUp?: OverdueCatchUp; m?: LoanModelSnapshot; lenderCharged?: boolean; extraPrincipal?: string[]; pinned?: { id: string; due: string }[]; feeCategoryId?: string } = {}) {
   const m = opts.m ?? model();
   const rows = [transfer(m.terms.openingDate, -1_500_000_00), ...(opts.paid ?? PAID).map((d, i) => transfer(d, opts.amounts?.[i] ?? 8_378_91)), ...(opts.extra ?? [])];
   const input: TrackingInput = {
-    debt: { id: "d", budgetSyncId: "b", liabilityAccountId: "loan", trackingStartDueDate: "2026-07-27", representation: opts.lenderCharged ? "lender-charged" : "split", loanPaymentCategoryId: "c", interestCategoryId: "ci", feeCategoryId: null, principalNoteSuffix: "", interestNoteSuffix: "#i", toleranceMinor: 100, missingGraceDays: 5, ...(opts.catchUp ? { overdueCatchUp: opts.catchUp } : {}) },
+    debt: { id: "d", budgetSyncId: "b", liabilityAccountId: "loan", trackingStartDueDate: "2026-07-27", representation: opts.lenderCharged ? "lender-charged" : "split", loanPaymentCategoryId: "c", interestCategoryId: "ci", feeCategoryId: opts.feeCategoryId ?? null, principalNoteSuffix: "", interestNoteSuffix: "#i", toleranceMinor: 100, missingGraceDays: 5, ...(opts.catchUp ? { overdueCatchUp: opts.catchUp } : {}) },
     model: m, today, accounts: [{ id: "loan", name: "L", offBudget: true, closed: false }, { id: "checking", name: "C", offBudget: false, closed: false }],
-    transferPayeeByAccount: { loan: "pl", checking: "pc" }, loanRows: rows.map((r) => r.loan), bankRows: rows.map((r) => r.bank), entries: (opts.extraPrincipal ?? []).map((id) => ({ actualTransactionId: id, actualAccountId: "loan", entryType: "extra-principal" as const, installmentDueDate: null, revision: 1, updatedAt: "t" })), rules: [],
+    transferPayeeByAccount: { loan: "pl", checking: "pc" }, loanRows: rows.map((r) => r.loan), bankRows: rows.map((r) => r.bank), entries: [...(opts.extraPrincipal ?? []).map((id) => ({ actualTransactionId: id, actualAccountId: "loan", entryType: "extra-principal" as const, installmentDueDate: null, revision: 1, updatedAt: "t" })), ...(opts.pinned ?? []).map((p) => ({ actualTransactionId: p.id, actualAccountId: "loan", entryType: "principal-repayment" as const, installmentDueDate: p.due, revision: 1, updatedAt: "t" }))], rules: [],
   };
   const result = planTracking(input);
   if (!result.ok) throw new Error(result.message);
@@ -230,5 +230,16 @@ describe("overdue instalments on a tracked loan", () => {
     expect(catchUp).toMatchObject({ date: "2027-01-27", certainty: "assumed", interestMinor: 2_942_73, principalMovementMinor: -5_436_18 });
     // Installment 7 pays its own interest; the balance after it is the contract's plus the interest of paying late.
     expect(seventh).toMatchObject({ date: "2027-01-27", certainty: "scheduled", interestMinor: 5_753_62, balanceAfterMinor: 1_480_050_46 });
+  });
+  it("daily loans: interest a later fee-only payment left unpaid is overdue too", () => {
+    const base = model();
+    const m = { ...base, components: [{ economicKind: "fee", label: "Fee", destination: "category", categoryId: "cf", amountRule: "fixed", fixedAmountMinor: 50_00, treatment: "cash", order: 0 }] } as unknown as LoanModelSnapshot;
+    // Installment 5 is Missing; the 27 Dec payment, pinned to installment 6, pays only its fee.
+    const fee = transfer("2026-12-27", 50_00);
+    const tracked = plan("2027-01-05", { m, amounts: PAID.map(() => 8_428_91), extra: [fee], pinned: [{ id: fee.loan.id, due: "2026-12-27" }], feeCategoryId: "cf" });
+    expect(tracked.result.installments[5]).toMatchObject({ no: 6, checkKind: "short" });
+    // All 11,321.64 accrued to 27 Dec is overdue: one installment of it travels as the arrears, the rest with installment 7.
+    expect(tracked.result.anchor.arrears).toMatchObject({ interestMinor: 8_428_91, principalMinor: 0, instalments: 1, collect: [{ date: "2027-01-27", amountMinor: 8_428_91 }] });
+    expect(tracked.result.anchor.accruedInterestMinor).toBe(11_321_64 - 8_428_91);
   });
 });

@@ -439,6 +439,8 @@ class Allocator {
   get daily() { return this.allocator !== null; }
   /** Daily interest charged on its own day: the engine's repayment pays the interest charged since the last one. */
   get separateCharges() { return this.charges !== null; }
+  /** Daily loans: the date of the last repayment applied (the opening date before any). */
+  get lastRepaidOn(): string { return this.lastRepaymentDate; }
   get balanceMinor(): number { return this.periodic ? this.periodic.balanceMinor : this.dailyBalanceMinor; }
   /** The calculated principal at the end of `date`. */
   balanceAt(date: string): number {
@@ -909,6 +911,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
     if (step.date > today && !settled) settleRestart();
     // Daily loans: the interest not yet in the charged balance just before a real step, to see what it settles.
     const notChargedBefore = calc.daily && step.date <= today && !step.unpaid && overdueInterestThrough.size ? notChargedAt(step.date) : 0;
+    const repaidBefore = calc.lastRepaidOn;
     step.run();
     if (step.date <= today) {
       calculatedToday = calc.balanceMinor;
@@ -922,12 +925,11 @@ export function planTracking(input: TrackingInput): TrackingResult {
           if (step.date === lastOverdue?.date) overdueInterestMinor = notCharged;
         } else {
           // A later real payment settles the oldest interest first: each earlier overdue date loses what it settled. What
-          // it leaves unpaid was owed by that payment, so it is overdue too; interest after it is the next installment's.
+          // a repayment leaves unpaid was owed by it (even one that paid only fees), so it is overdue too; interest after
+          // it is the next installment's. Extra principal or a correction moves it only when it settled some.
           const settledMinor = Math.max(0, notChargedBefore - notCharged);
-          if (settledMinor > 0) {
-            for (const [date, minor] of overdueInterestThrough) overdueInterestThrough.set(date, Math.max(0, minor - settledMinor));
-            overdueInterestMinor = notCharged;
-          }
+          if (settledMinor > 0) for (const [date, minor] of overdueInterestThrough) overdueInterestThrough.set(date, Math.max(0, minor - settledMinor));
+          if (settledMinor > 0 || calc.lastRepaidOn !== repaidBefore) overdueInterestMinor = notCharged;
         }
       }
       if (calc.daily) {
