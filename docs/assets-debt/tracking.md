@@ -87,8 +87,10 @@ than it, and the day a later draw or charge took it above that again. While the 
 installments in that time are left out, except the first, which the payoff may have paid early. One due by a clearing
 with no payment of its own is paid by the payoff, not overdue, and stays paid if the loan reopens later; it carries its
 own period's interest (on a daily loan, not the earlier unpaid installments' too), counted in the payoff's year. When the payoff
-is itself an installment's payment, its interest already holds theirs, so the interest totals count it there only (the
-same for an installment paid with a later one). An installment a payment is matched to by hand stays in, even while the loan is cleared, and however far ahead it is due;
+is itself an installment's payment (whatever due date it is matched to) and its interest already holds theirs (daily
+interest, the lender's charges, or a split recorded in Actual), the interest totals count it there only; the same for
+an installment paid with a later one. Bench's per-period allocation holds only its own period's interest, so there the
+earlier installment's interest still counts. An installment a payment is matched to by hand stays in, even while the loan is cleared, and however far ahead it is due;
 a match that would skip an unpaid upcoming installment pays that one instead, so it is never left unscheduled. When the last clearing still holds today (`figures.paidOffOn`), the Loans list and Terms &
 Schedule project nothing after it (the offset line ends there too, even on a later overpayment's chart point), and Repayments says when the loan was paid off.
 

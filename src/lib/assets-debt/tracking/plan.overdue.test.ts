@@ -95,6 +95,17 @@ describe("overdue instalments on a tracked loan", () => {
     expect(tracked.result.figures.interestPaidMinor).toBe(paidInterest);
   });
 
+  it("per-period loans: the missed installment's interest still counts, since the double payment's holds only its own period's", () => {
+    const base = model({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" });
+    const m = { ...base, terms: { ...base.terms, openingDate: "2026-06-27" }, rates: [{ accrualEffectiveFrom: "2026-06-27", annualRateDecimal: "0.0449" }] } as LoanModelSnapshot;
+    const { result } = plan("2027-01-02", { m, extra: [transfer("2026-12-27", 16_757_82)] });
+    const [november, december] = [result.installments[4], result.installments[5]];
+    expect(november.note).toBe("Paid with installment 6.");
+    const counted = result.installments.filter((i) => i.status !== "upcoming").reduce((sum, i) => sum + i.interestMinor, 0);
+    expect(december.interestMinor).toBeLessThan(november.interestMinor * 1.1);
+    expect(result.figures.interestPaidMinor).toBe(counted);
+  });
+
   it("a triple payment pinned to an installment covers both missed installments before it: nothing is overdue", () => {
     const triple = transfer("2027-01-27", 25_136_73);
     const tracked = plan("2027-02-02", { extra: [triple], pinned: [{ id: triple.loan.id, due: "2027-01-27" }] });
@@ -355,6 +366,18 @@ describe("a tracked loan paid off in Actual", () => {
     expect(result.installments[5]).toMatchObject({ no: 6, interestMinor: 11_150_00 });
     expect(result.figures.interestPaidMinor).toBe(charged);
     expect(result.figures.interestThisYearMinor).toBe(charged);
+  });
+
+  it("counts the interest once when the payoff is matched to an earlier installment than one it paid", () => {
+    // 27 Nov and 27 Dec unpaid; the payoff on 5 Jan is matched by hand to 27 Nov and pays the lender's charges to then.
+    const charges = [["2026-07-27", 4_500_00], ["2026-08-27", 5_700_00], ["2026-09-27", 5_700_00], ["2026-10-27", 5_500_00], ["2026-11-27", 5_600_00], ["2026-12-27", 5_550_00], ["2027-01-05", 1_600_00]] as const;
+    const extra = charges.map(([date, amount]) => ({ bank: tx({ accountId: "elsewhere", date, amount: 0 }), loan: tx({ accountId: "loan", date, amount: -amount, payeeName: "Interest" }) }));
+    const charged = charges.reduce((sum, [, amount]) => sum + amount, 0);
+    const payout = transfer("2027-01-05", 1_500_000_00 + charged - 4 * 8_378_91);
+    const { result } = plan("2027-01-20", { lenderCharged: true, extra: [...extra, payout], pinned: [{ id: payout.loan.id, due: "2026-11-27" }] });
+    expect(result.installments.find((i) => i.dueDate === "2026-11-27")?.payment).toMatchObject({ date: "2027-01-05" });
+    expect(result.installments.find((i) => i.dueDate === "2026-12-27")).toMatchObject({ status: "recorded", note: "Paid when the loan was paid off on 2027-01-05." });
+    expect(result.figures.interestPaidMinor).toBe(charged);
   });
 
   it("counts the interest of an installment the payoff paid in the year of the payoff", () => {

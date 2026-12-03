@@ -1110,8 +1110,11 @@ export function planTracking(input: TrackingInput): TrackingResult {
   // A missed installment paid together with a later one is covered.
   /** Daily loans: the interest accrued by the previous installment with no payment, since the last repayment. */
   let accruedBefore = 0;
-  /** Installments paid by a later installment's payment: that payment's interest already holds theirs. */
+  /** Installments paid by another installment's payment whose interest already holds theirs. */
   const paidInLaterInstallment = new Set<number>();
+  // A payment's interest holds earlier unpaid installments' when it is daily interest since the last repayment, the
+  // lender's charges since then, or a split recorded in Actual. Bench's per-period allocation is its own period's only.
+  const holdsEarlierInterest = (payer: Installment) => calc.daily || lenderCharged || payer.payment?.kind === "split";
   for (let i = 0; i < installments.length; i++) {
     const current = installments[i];
     // An unpaid installment's daily interest runs from the last repayment, so each one also holds the previous one's.
@@ -1121,10 +1124,12 @@ export function planTracking(input: TrackingInput): TrackingResult {
     const covering = by ? installments.find((x) => x.dueDate === by && x.payment) : undefined;
     if (current.status === "missing" && covering) {
       installments[i] = { ...current, status: covering.status === "recorded" ? "recorded" : covering.status, note: `Paid with installment ${covering.no}.` };
-      paidInLaterInstallment.add(current.no);
+      if (holdsEarlierInterest(covering)) paidInLaterInstallment.add(current.no);
     } else if (!current.payment && paidByPayoff({ date: current.dueDate })) {
       const clearedOn = clearingFor(current.dueDate);
-      if (installments.some((x) => x.dueDate > current.dueDate && x.payment?.date === clearedOn)) paidInLaterInstallment.add(current.no);
+      // The installment whose payment cleared the loan, whatever due date it is matched to.
+      const payer = installments.find((x) => x !== current && x.payment?.date === clearedOn);
+      if (payer && holdsEarlierInterest(payer)) paidInLaterInstallment.add(current.no);
       // Its own period's interest, so the installments one payoff paid count each day's interest once.
       installments[i] = { ...current, status: "recorded", interestMinor: ownInterest, calculatedInterestMinor: ownInterest, note: `Paid when the loan was paid off on ${clearingFor(current.dueDate)}.` };
     }
