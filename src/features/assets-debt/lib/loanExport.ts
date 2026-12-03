@@ -59,6 +59,15 @@ export function loanExportRows({ sim, events, name, today, generatedAt, revision
   if (tracked) {
     section("Tracking", ["Field", "Value"]);
     rows.push(["Tracked from", tracked.startDate], ["History through", tracked.anchor.date], ["Projection restart", tracked.anchor.restartDate], ["Missing due dates", tracked.missingDueDates.join(", ")]);
+    if (tracked.overdue) {
+      const o = tracked.overdue;
+      // Some still within the grace days and the Missing ones with the next installment: two dates, each with its part.
+      const rest = o.amountMinor - o.withNextMinor;
+      const assumed = o.with === "next-installment" && o.withNextMinor > 0 && rest > 0 && o.restAssumedPaidOn
+        ? `${amount(rest)} on ${o.restAssumedPaidOn}; ${amount(o.withNextMinor)} on ${o.assumedPaidOn ?? ""}`
+        : o.assumedPaidOn ?? "";
+      rows.push(["Overdue", amount(o.amountMinor)], ["Overdue since", o.sinceDate], ["Overdue installments", String(o.count)], ["Assumed paid on", assumed]);
+    }
     section("Events from Actual", ["Date", "Type", "Amount", "Payee", "Notes"]);
     for (const e of tracked.ledgerEvents) rows.push([e.date, label(e.kind), amount(e.amountMinor), e.payee, e.notes]);
   }

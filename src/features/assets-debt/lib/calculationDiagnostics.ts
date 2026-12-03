@@ -91,6 +91,7 @@ export function buildCalculationDiagnostics({ sim, projection, revision, unsaved
       trackedFrom: tracked.startDate, today: tracked.today, installmentsBeforeTracking: tracked.installmentsBefore, missingInstallments: tracked.missingDueDates.length,
       actualEvents: tracked.ledgerEvents.length,
       projectionRestart: { lastRealEvent: tracked.anchor.date, restartDate: tracked.anchor.restartDate, principalMinor: tracked.anchor.principalMinor, accruedInterestMinor: tracked.anchor.accruedInterestMinor, scheduledPaymentMinor: tracked.anchor.scheduledPaymentMinor },
+      overdue: tracked.anchor.arrears ? { interestMinor: tracked.anchor.arrears.interestMinor, principalMinor: tracked.anchor.arrears.principalMinor, ...(tracked.anchor.arrears.feesMinor ? { feesMinor: tracked.anchor.arrears.feesMinor } : {}), since: tracked.anchor.arrears.sinceDate, installments: tracked.anchor.arrears.instalments, collect: tracked.anchor.arrears.collect } : null,
     } : null,
   };
 }

@@ -184,6 +184,8 @@ export type TrackingState = {
   principalNoteSuffix: string;
   interestNoteSuffix: string;
   missingGraceDays: number;
+  /** When the projection assumes a Missing installment is paid. */
+  overdueCatchUp: "next-installment" | "right-away";
   status: "draft" | "active";
   changeSummary: string;
 };
@@ -283,6 +285,7 @@ export function newTracking(sim: SimulationState): TrackingState {
     principalNoteSuffix: "",
     interestNoteSuffix: "#interest",
     missingGraceDays: 5,
+    overdueCatchUp: "next-installment",
     status: "active",
     changeSummary: "",
   };
@@ -638,6 +641,7 @@ export function detailToStates(detail: DebtDetail): { simulation: SimulationStat
     principalNoteSuffix: d.principalNoteSuffix,
     interestNoteSuffix: d.interestNoteSuffix,
     missingGraceDays: d.missingGraceDays,
+    overdueCatchUp: d.overdueCatchUp ?? "next-installment",
     status: d.status === "draft" ? "draft" : "active",
     changeSummary: "",
   };
@@ -730,6 +734,7 @@ export function statesToSaveInput(sim: SimulationState, tracking: TrackingState,
       principalNoteSuffix: tracking.principalNoteSuffix,
       interestNoteSuffix: tracking.interestNoteSuffix,
       missingGraceDays: tracking.missingGraceDays,
+      overdueCatchUp: tracking.overdueCatchUp,
       status: tracking.status,
       config,
       rates: sim.rates

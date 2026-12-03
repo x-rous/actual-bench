@@ -53,6 +53,33 @@ the next period. Per-period installments are allocated in due-date order, so one
 gets its own period's interest. "Next payment" is the first installment after today that no
 payment covers.
 
+### Overdue installments
+
+An installment due by today with no payment (Missing, or still within `missingGraceDays`), unless the next
+installment's payment covers it, is overdue. A due date with no payment is not a real event: `anchor.date` stays at
+the last thing that happened, and `restartDate` moves to the last overdue due date so the engine never schedules it
+again. The plan reports it as `anchor.arrears` (`AnchorArrears`, `lib/financial-models/loan/model.ts`):
+
+- `interestMinor`: the overdue installments' interest not already in the restart's balance. On a daily loan it is
+  the interest accrued to the last overdue due date, taken out of what the next repayment owes; on a per-period
+  loan, each overdue period's own interest plus what a short payment before them left unpaid.
+- `feesMinor`: their cash fees (a cost component paid with each installment), when there are any. Fees are never part
+  of a balance, so they earn no interest.
+- `principalMinor`: the rest of their expected amounts. It stays in `principalMinor`, so interest keeps running on
+  it. An event that takes the balance below it (an extra repayment or a correction) lowers it on that day.
+- `collect`: when the projection assumes it is paid. Installments within the grace days: today, or the day after the
+  restart when the restart is on or after today. Missing ones: the next installment's due date
+  (`overdueCatchUp: "next-installment"`, the default) or that same grace-day date (`"right-away"`), set per loan in
+  Link to Actual (`debts.overdue_catch_up`, schema v71). With no unpaid installment after the restart, both use the
+  grace-day date.
+
+The engines (`loan-daily@10`, `loan-periodic@4`, `arrears.ts`) pay each collection overdue interest first, then
+overdue fees, then overdue principal (never more than is still overdue), as a `repayment` with `assumed` certainty
+and `diagnostics.overdueCollection`. Before planning
+the next installment, the plan takes the collection too, so that installment's split on Repayments is its own.
+`figures.overdue` feeds the note on Repayments and Terms & Schedule (`lib/overdueNote.ts`). The Loans list counts
+an assumed collection dated today as still to come, not as made.
+
 ## Offset accounts
 
 Each offset of a tracked loan is linked to its own Actual account; any of them can also be tracked

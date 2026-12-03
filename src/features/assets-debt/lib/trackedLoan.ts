@@ -11,7 +11,7 @@ import type { DebtSummary } from "@/lib/assets-debt/services/debtConfigService";
 import { summarizeLoanEvents, type LoanSummary } from "@/lib/assets-debt/services/loanSummaryEvents";
 import { getDebt } from "./debtsApi";
 import { detailToStates, type SimulationState } from "./simulatorModel";
-import { trackedHistory } from "./trackedSchedule";
+import { followsHistory, trackedHistory } from "./trackedSchedule";
 import { getTrackingBundle } from "./trackingApi";
 import { readTracking, ruleAccounts } from "./trackingReads";
 import { inputFor } from "./useLiveProjection";
@@ -113,7 +113,7 @@ export function trackedLoanEvents(loan: TrackedLoan, today: string): { ok: true;
     events: [
       ...contract.projection.events.filter((e) => e.date < history.startDate),
       ...history.events,
-      ...after.projection.events.filter((e) => e.date > history.anchor.date),
+      ...after.projection.events.filter((e) => followsHistory(e, history.anchor.date)),
     ],
   };
 }
@@ -135,8 +135,12 @@ export function summaryOfTrackedLoan(loan: TrackedLoan, debt: DebtSummary, today
   if (debt.openingPrincipalMinor === null) return null;
   const composed = trackedLoanEvents(loan, today);
   if (!composed.ok) return null;
+  const overdue = loan.plan.figures.overdue;
   return {
     ok: true,
-    summary: summarizeLoanEvents(composed.events, { today, forecastFrom: loan.plan.anchor.restartDate, paidOffOn: debt.paidOffOn ?? null, startingPrincipalMinor: debt.openingPrincipalMinor }),
+    summary: {
+      ...summarizeLoanEvents(composed.events, { today, forecastFrom: loan.plan.anchor.restartDate, paidOffOn: debt.paidOffOn ?? null, startingPrincipalMinor: debt.openingPrincipalMinor, overdueCount: overdue?.count ?? 0 }),
+      overdue: overdue ? { count: overdue.count, amountMinor: overdue.amountMinor } : null,
+    },
   };
 }

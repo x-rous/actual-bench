@@ -136,6 +136,7 @@ const DEBT_COLUMNS: Record<keyof DebtFields | "status" | "changeSummary", Home> 
   principalNoteSuffix: on("I", "tracking", "Added to the principal line"),
   interestNoteSuffix: on("I", "tracking", "Added to the interest line"),
   missingGraceDays: on("I", "tracking", "Mark missing after"),
+  overdueCatchUp: on("I", "tracking", "Assume a missing installment is paid"),
   status: on("I", "pages", "Save as draft"),
   changeSummary: on("D", "pages", "What changed (optional)"),
 };

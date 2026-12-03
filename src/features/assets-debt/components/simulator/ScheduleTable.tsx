@@ -38,7 +38,7 @@ export function scheduleSource(period: string, tracked: { startDate: string; tod
 
 export function ScheduleTable({ events, profile, startDate, firstPaymentDate, digits, tracked, today, onExport, exportDisabled }: { events: readonly DebtProjectionEvent[]; profile: Pick<CalculationProfile, "chargeFrequency" | "repaymentFrequency">; startDate: string; firstPaymentDate?: string; digits: number; onExport?: () => void; exportDisabled?: boolean;
   /** For Jump to today. */ today?: string;
-  /** A loan tracked in Actual: a Source column, and the table opens at today. */ tracked?: { startDate: string; today: string; missingDueDates: readonly string[]; anchorDate?: string; installmentsBefore?: number } | null }) {
+  /** A loan tracked in Actual: a Source column, and the table opens at today. */ tracked?: { startDate: string; today: string; missingDueDates: readonly string[]; anchorDate?: string; installmentsBefore?: number; /** The oldest overdue installment, for the catch-up row's label. */ overdueFirstNo?: number } | null }) {
   "use no memo";
   const [view, setView] = useState<ScheduleView>("month");
   const rows = useMemo(() => aggregateSchedule(events, view), [events, view]);
@@ -72,7 +72,7 @@ export function ScheduleTable({ events, profile, startDate, firstPaymentDate, di
       case "period":
         return schedulePeriodLabel(r.period, view, startDate, firstPaymentDate, profile.repaymentFrequency);
       case "event":
-        return scheduleEventLabel(r.eventType);
+        return r.overdue ? (tracked?.overdueFirstNo ? `Overdue from installment ${tracked.overdueFirstNo}` : "Overdue installment") : scheduleEventLabel(r.eventType);
       case "payment":
         return money(r.paymentMinor);
       case "principal":

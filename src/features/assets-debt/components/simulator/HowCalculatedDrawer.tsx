@@ -9,6 +9,7 @@ import { explainBlocks } from "@/lib/financial-models/loan/blockMessages";
 import type { DebtProjection } from "@/lib/financial-models/loan/projection";
 import { buildCalculationDiagnostics, describeEvents, diagnosticsText, engineVersionsOf, repaymentsOf } from "../../lib/calculationDiagnostics";
 import { fractionToPercent, formatAmount } from "../../lib/money";
+import { overdueNote } from "../../lib/overdueNote";
 import { headline, describeOutlook } from "../../lib/results";
 import type { TrackedHistory } from "../../lib/trackedSchedule";
 import { ADJUSTMENT_OPTIONS, ALLOCATION_OPTIONS, WEEKDAY_LABELS } from "./DueDateSettings";
@@ -158,6 +159,7 @@ export function HowCalculatedDrawer({ open, onClose, sim, projection, revision, 
                 <Row term="Projection starts">{tracked.anchor.restartDate}{tracked.anchor.restartDate > tracked.anchor.date ? `: that installment was paid early, so the projection continues from its due date with ${money(tracked.anchor.accruedInterestMinor)} of interest accrued since the payment` : tracked.anchor.restartDate < tracked.anchor.date ? ": interest is worked out per repayment period, so the projection continues from the due date of the last installment paid, and anything paid after it counts on its own date" : ""}</Row>
                 <Row term="Balance then">{money(tracked.anchor.principalMinor)}</Row>
                 <Row term="Not found in Actual">{tracked.missingDueDates.length ? `${tracked.missingDueDates.length} installment${tracked.missingDueDates.length === 1 ? "" : "s"}` : "None"}</Row>
+                <Row term="Overdue">{tracked.overdue ? `${overdueNote(tracked.overdue, sim.minorDigits, tracked.today)} Interest keeps running on its unpaid principal; none is charged on its unpaid interest.` : "None"}</Row>
                 <Row term="Extra principal, draws, fees">{tracked.ledgerEvents.length ? `${tracked.ledgerEvents.length} read from the Loan Ledger` : "None"}</Row>
               </dl>
             </section>

@@ -190,8 +190,9 @@ to Actual**:
 5. **Starting balance:** what was owed at the tracking start, from the calculation or a lender
    statement. If it differs from Actual, **Repayments** begins with one **Opening adjustment** you
    can apply or skip.
-6. **Advanced:** **Ignore differences up to** (for rounding) and **Mark missing after** (5 days late
-   by default).
+6. **Advanced:** **Ignore differences up to** (for rounding), **Mark missing after** (5 days late
+   by default) and **Assume a missing installment is paid** (with the next installment, or right
+   away). See [Overdue installments](#overdue-installments).
 
 If your loan account starts with an opening balance part-way through the loan, Bench suggests the
 first installment after it.
@@ -221,6 +222,24 @@ show **Owed in Actual**, what **Bench expects**, the **Next payment** and what i
 
 Select a row (or press `Enter`) to see the payment, the split Bench calculated, and the loan after
 **Apply**. Change the principal and the interest follows.
+
+### Overdue installments
+
+An installment that falls due with no payment in Actual stays owed beside the unchanged schedule,
+the way lenders treat a missed payment. Bench never drops it and never treats it as paid. A note on
+**Repayments** and **Terms & Schedule** says what is overdue, since when, and when the schedule
+assumes it is paid:
+
+- **Within the Mark missing after days** (a payment not imported yet, say), it is assumed paid today,
+  or the day after the schedule restarts when a payment made early moves that past today.
+- **Missing**, it is assumed paid with the next installment, which is then both payments (as the
+  lender bills it). Choose **Right away** in Link to Actual to assume it is paid today (or that day
+  after the restart) instead. With no installment left to pay it with, it is assumed paid then too.
+
+While it is unpaid, interest keeps running on its principal at the loan's rate; no interest is
+charged on its interest. So paying late costs a little more interest, and the schedule shows it.
+Late fees and penalty interest are not part of the calculation. Once the payment is in Actual, it
+is matched as usual (a double payment on the next due date covers both) and the note goes away.
 
 - **Apply** splits one payment. Tick several, or use **Apply all Unrecorded**: they run in date order
   and stop at the first that does not apply.

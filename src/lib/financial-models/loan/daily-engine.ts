@@ -3,6 +3,7 @@ import { adjustBusinessDay, adjustSchedule, isActiveConvention } from "../calend
 import { generateSchedule } from "../calendar/schedule";
 import { add, dec, decInt, div, fromMinor, max, min, sub, toDecString, toMinor, toPlainString, DEC_ZERO, WORKING_SCALE, type Dec } from "../money/kernel";
 import { dayInterest, intermediateScale, interestBase } from "./accrual";
+import { arrearsCharges, arrearsState, arrearsWithinBalance, collectionEvent, collectionsByDate, splitCollection, validateArrears, type ArrearsState } from "./arrears";
 import { chargeDates } from "./charge";
 import { eventRoundingScale, postCharge } from "./dailyPrecision";
 import { dayCountOf, engineVersions, monthlySummaries, rateTable, validateModel, wholeMonthsBetween } from "./engineCommon";
@@ -42,12 +43,13 @@ export const DAILY_ENGINE_VERSION_V5 = "loan-daily@5";
 export const DAILY_ENGINE_VERSION_V6 = "loan-daily@6";
 export const DAILY_ENGINE_VERSION_V7 = "loan-daily@7";
 export const DAILY_ENGINE_VERSION_V8 = "loan-daily@8";
-export const DAILY_ENGINE_VERSION = "loan-daily@9";
+export const DAILY_ENGINE_VERSION_V9 = "loan-daily@9";
+export const DAILY_ENGINE_VERSION = "loan-daily@10";
 
 type Day = { date: IsoDate; events: EngineEvent[] };
 
 type DailyEngineBehavior = {
-  engineVersion: "loan-daily@2" | "loan-daily@3" | "loan-daily@4" | "loan-daily@5" | "loan-daily@6" | "loan-daily@7" | "loan-daily@8" | "loan-daily@9";
+  engineVersion: "loan-daily@2" | "loan-daily@3" | "loan-daily@4" | "loan-daily@5" | "loan-daily@6" | "loan-daily@7" | "loan-daily@8" | "loan-daily@9" | "loan-daily@10";
   repaymentVersion: "repayment@1" | "repayment@2";
   recastVersion: "recast@1" | "recast@2";
   eventOrderVersion: "event-order@1" | "event-order@2" | "event-order@3";
@@ -62,6 +64,8 @@ type DailyEngineBehavior = {
   observedRepaymentsAtScheduledStep: boolean;
   /** Honour "A repayment counts: From the next day": repayments take effect after that day's accrual. */
   repaymentEffectiveTiming: boolean;
+  /** Hold an anchor's arrears apart from the interest-bearing state and pay them with its collections (./arrears.ts). */
+  collectsArrears: boolean;
 };
 
 const DAILY_V2: DailyEngineBehavior = {
@@ -79,6 +83,7 @@ const DAILY_V2: DailyEngineBehavior = {
   offsetFundingStart: false,
   observedRepaymentsAtScheduledStep: false,
   repaymentEffectiveTiming: false,
+  collectsArrears: false,
 };
 
 const DAILY_V3: DailyEngineBehavior = {
@@ -129,11 +134,22 @@ const DAILY_V8: DailyEngineBehavior = {
 
 const DAILY_V9: DailyEngineBehavior = {
   ...DAILY_V8,
-  engineVersion: DAILY_ENGINE_VERSION,
+  engineVersion: DAILY_ENGINE_VERSION_V9,
   repaymentEffectiveTiming: true,
 };
 
+const DAILY_V10: DailyEngineBehavior = {
+  ...DAILY_V9,
+  engineVersion: DAILY_ENGINE_VERSION,
+  collectsArrears: true,
+};
+
 export function simulateDaily(req: SimulationRequest): SimulationResult {
+  return simulateDailyImpl(req, DAILY_V10);
+}
+
+/** loan-daily@9, kept for historical reproduction: refuses an anchor that carries arrears. */
+export function simulateDailyV9(req: SimulationRequest): SimulationResult {
   return simulateDailyImpl(req, DAILY_V9);
 }
 
@@ -181,6 +197,7 @@ export function simulateDailyAtVersion(version: string, req: SimulationRequest):
   if (version === DAILY_ENGINE_VERSION_V6) return simulateDailyV6(req);
   if (version === DAILY_ENGINE_VERSION_V7) return simulateDailyV7(req);
   if (version === DAILY_ENGINE_VERSION_V8) return simulateDailyV8(req);
+  if (version === DAILY_ENGINE_VERSION_V9) return simulateDailyV9(req);
   if (version === DAILY_ENGINE_VERSION) return simulateDaily(req);
   throw new RangeError(`Unsupported daily engine version: ${version}`);
 }
@@ -227,6 +244,11 @@ function simulateDailyImpl(req: SimulationRequest, behavior: DailyEngineBehavior
   const dc = dayCountOf(model);
   const firstDay = addDays(anchor.date, 1);
   if (compareDates(req.to, anchor.date) <= 0) return fail({ code: "inconsistent-profile", classification: "blocked", date: req.to, message: "The simulation must end after its anchor." });
+  if (anchor.arrears) {
+    if (!behavior.collectsArrears) return fail({ code: "unsupported-profile", classification: "blocked", date: anchor.date, message: `${behavior.engineVersion} does not support overdue instalments at the anchor.` });
+    const invalidArrears = validateArrears(anchor.arrears, anchor);
+    if (invalidArrears) return fail(invalidArrears);
+  }
 
   const assumptions = req.options?.applyAssumptions === false ? [] : model.assumptions;
   if (!behavior.offsetDeltas && [...req.events, ...assumptions].some((event) => event.kind === "offset-deposit" || event.kind === "offset-withdrawal")) {
@@ -328,6 +350,9 @@ function simulateDailyImpl(req: SimulationRequest, behavior: DailyEngineBehavior
   let lastChargeMinor = 0;
   /** Interest charged since the last scheduled repayment (what an interest-only repayment owes). */
   let chargedSinceRepayment = unpaidCharged;
+  /** Overdue instalments at the anchor: interest held apart (it earns nothing), principal still inside `debt`. */
+  let arrears: ArrearsState = arrearsState(anchor.arrears);
+  const collections = collectionsByDate(anchor.arrears, anchor.date, req.to);
   let currentStep = "";
   const offsetBalances = new Map<string, { balanceMinor: number; clearedBalanceMinor: number }>();
   const offsetStates = [] as NonNullable<Extract<SimulationResult, { ok: true }>["offsetStates"]>;
@@ -371,9 +396,11 @@ function simulateDailyImpl(req: SimulationRequest, behavior: DailyEngineBehavior
   const minor = (d: Dec) => toMinor(d, digits, "down");
   const revolving = model.behaviorClass === "revolving-credit" && model.revolving !== null;
 
-  // Every event records the same-day step it ran in, under the versioned order.
-  const emit = (e: Omit<ModelEvent, "diagnostics"> & { diagnostics?: ModelEvent["diagnostics"] }) =>
+  // Every event records the same-day step it ran in, under the versioned order, and keeps the overdue principal within its balance.
+  const emit = (e: Omit<ModelEvent, "diagnostics"> & { diagnostics?: ModelEvent["diagnostics"] }) => {
+    arrears = arrearsWithinBalance(arrears, e.balanceAfterMinor);
     events.push({ ...e, diagnostics: { sameDayStep: currentStep, eventOrder: behavior.eventOrderVersion, ...e.diagnostics } });
+  };
 
   const remainingPayments = () => (totalPayments === null ? 0 : Math.max(totalPayments - paymentsMade, 1));
   const remainingMonths = (date: IsoDate) => (amortMonths === null ? 0 : Math.max(amortMonths - wholeMonthsBetween(terms.openingDate, date), 1));
@@ -629,6 +656,22 @@ function simulateDailyImpl(req: SimulationRequest, behavior: DailyEngineBehavior
     return null;
   }
 
+  /** The assumed payments of overdue instalments due on `date`: overdue interest first, then overdue principal. */
+  function collectArrears(date: IsoDate): void {
+    for (const amountMinor of collections.get(date) ?? []) {
+      // A payoff clears the principal (overdue principal included), never the overdue interest and fees held apart from it.
+      if (paidOff && arrearsCharges(arrears) === 0) return;
+      const before = minor(debt);
+      const split = splitCollection(arrears, amountMinor, before);
+      if (split.interestMinor + split.feesMinor + split.principalMinor === 0) continue;
+      arrears = split.left;
+      debt = sub(debt, fromMinor(split.principalMinor, digits));
+      emit(collectionEvent(date, split, before, anchor.arrears!));
+      // Paid off, without stopping the schedule for good: a later draw reopens the loan and its repayments resume.
+      if (minor(debt) === 0 && arrearsCharges(arrears) === 0) paidOff = accrued.int === BigInt(0) && carry.int === BigInt(0);
+    }
+  }
+
   function applyEvent(e: EngineEvent): BlockReason | null {
     const before = minor(debt);
     const base = { date: e.date, certainty: e.certainty === "observed" ? ("observed" as const) : ("assumed" as const), ref: e.ref, interestMinor: 0, feesMinor: 0 };
@@ -753,6 +796,8 @@ function simulateDailyImpl(req: SimulationRequest, behavior: DailyEngineBehavior
           for (const e of day.events.filter((x) => (x.kind === "extra-repayment" && !repaymentsNextDay) || x.kind === "draw" || (!behavior.observedRepaymentsAtScheduledStep && x.kind === "repayment"))) problem ??= applyEvent(e);
           break;
         case "scheduled-repayment":
+          // Overdue instalments are paid first (oldest due first), before anything else paid that day.
+          if (collections.size) collectArrears(date);
           if (repaymentsNextDay) {
             for (const e of day.events.filter((x) => x.kind === "extra-repayment")) problem ??= applyEvent(e);
           }
@@ -823,7 +868,8 @@ function simulateDailyImpl(req: SimulationRequest, behavior: DailyEngineBehavior
       accruedInterestExact: toDecString(accrued),
       carriedRemainder: toDecString(carry),
       scheduledPaymentMinor: payment,
-      paidOff,
+      // Not paid off while overdue interest is still owed (its collection falls after \`to\`).
+      paidOff: paidOff && arrearsCharges(arrears) === 0,
     },
     versions,
   };

@@ -27,6 +27,12 @@ describe("tracking settings on the debt", () => {
     updateDebt(db, "d1", { ...fields, name: "Renamed", status: "active", currentRevision: 1 });
     expect(getDebt(db, "d1")).toMatchObject({ name: "Renamed", trackingStartDueDate: "2026-01-01", missingGraceDays: 7 });
     expect(() => updateDebt(db, "d1", { ...fields, status: "active", currentRevision: 1, missingGraceDays: 99 })).toThrow(/0 to 60/);
+    expect(getDebt(db, "d1")!.overdueCatchUp).toBe("next-installment");
+    updateDebt(db, "d1", { ...fields, status: "active", currentRevision: 1, overdueCatchUp: "right-away" });
+    expect(getDebt(db, "d1")!.overdueCatchUp).toBe("right-away");
+    // Left out on an update, the stored value is kept.
+    updateDebt(db, "d1", { ...fields, status: "active", currentRevision: 1 });
+    expect(getDebt(db, "d1")!.overdueCatchUp).toBe("right-away");
   });
 });
 

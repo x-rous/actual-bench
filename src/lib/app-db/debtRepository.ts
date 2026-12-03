@@ -16,8 +16,10 @@ import {
   DEBT_TYPES,
   EXECUTION_STRATEGIES,
   LENDER_PATTERNS,
+  OVERDUE_CATCH_UPS,
   SIGN_CONVENTIONS,
   readStoredEnum,
+  type OverdueCatchUp,
   type BehaviorClass,
   type DebtRecord,
   type DebtStatus,
@@ -61,6 +63,7 @@ type DebtRow = {
   principal_note_suffix: string;
   interest_note_suffix: string;
   missing_grace_days: number;
+  overdue_catch_up: string;
   auto_apply_enabled: number;
   drift_accepted_revision: number | null;
   drift_accepted_fingerprint: string | null;
@@ -99,6 +102,7 @@ export type DebtFields = {
   principalNoteSuffix?: string;
   interestNoteSuffix?: string;
   missingGraceDays?: number;
+  overdueCatchUp?: OverdueCatchUp;
 };
 
 /** One major unit in minor units: 100 for two-decimal currencies, 1 for zero-decimal ones (FR-094). */
@@ -131,6 +135,8 @@ function rowToRecord(row: DebtRow): DebtRecord {
     principalNoteSuffix: row.principal_note_suffix,
     interestNoteSuffix: row.interest_note_suffix,
     missingGraceDays: row.missing_grace_days,
+    // An unknown stored value (a newer build's) reads as the default.
+    overdueCatchUp: (OVERDUE_CATCH_UPS as readonly string[]).includes(row.overdue_catch_up) ? (row.overdue_catch_up as OverdueCatchUp) : "next-installment",
     autoApplyEnabled: row.auto_apply_enabled === 1,
     driftAcceptedRevision: row.drift_accepted_revision,
     driftAcceptedFingerprint: row.drift_accepted_fingerprint,
@@ -182,7 +188,7 @@ function normalizeFields(input: DebtFields) {
   };
 }
 
-type TrackingColumns = { tracking_start_due_date: string | null; opening_observation_id: string | null; principal_note_suffix: string; interest_note_suffix: string; missing_grace_days: number };
+type TrackingColumns = { tracking_start_due_date: string | null; opening_observation_id: string | null; principal_note_suffix: string; interest_note_suffix: string; missing_grace_days: number; overdue_catch_up: OverdueCatchUp };
 
 function suffix(value: unknown, field: string): string {
   if (typeof value !== "string" || value.length > 100) throw new AppDbValidationError(`${field} must be text of at most 100 characters`);
@@ -199,6 +205,7 @@ function trackingColumns(input: DebtFields, existing: DebtRecord | null): Tracki
     principal_note_suffix: input.principalNoteSuffix === undefined ? existing?.principalNoteSuffix ?? "" : suffix(input.principalNoteSuffix, "principalNoteSuffix"),
     interest_note_suffix: input.interestNoteSuffix === undefined ? existing?.interestNoteSuffix ?? "#interest" : suffix(input.interestNoteSuffix, "interestNoteSuffix"),
     missing_grace_days: graceDays,
+    overdue_catch_up: requireOneOf(OVERDUE_CATCH_UPS, input.overdueCatchUp ?? existing?.overdueCatchUp ?? "next-installment", "overdueCatchUp"),
   };
 }
 
@@ -250,14 +257,14 @@ export function insertDebt(
         drift_tolerance_minor, lender_charge_grace_days, onboarding_date, loan_payment_category_id,
         draw_category_id, expected_observation_interval_days, auto_apply_enabled, drift_accepted_revision, drift_accepted_fingerprint,
         current_revision, current_config_json, status, created_at, updated_at, archived_at,
-        tracking_start_due_date, opening_observation_id, principal_note_suffix, interest_note_suffix, missing_grace_days
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
+        tracking_start_due_date, opening_observation_id, principal_note_suffix, interest_note_suffix, missing_grace_days, overdue_catch_up
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`
     ).run(
       id, f.budget_sync_id, f.name, f.debt_type, f.behavior_class, f.currency, f.currency_minor_digits,
       f.liability_account_id, f.payment_account_id, f.sign_convention, f.lender_pattern, f.execution_strategy,
       f.drift_tolerance_minor, f.lender_charge_grace_days, f.onboarding_date, f.loan_payment_category_id,
       f.draw_category_id, f.expected_observation_interval_days, revision, f.current_config_json, status, now, now,
-      t.tracking_start_due_date, t.opening_observation_id, t.principal_note_suffix, t.interest_note_suffix, t.missing_grace_days
+      t.tracking_start_due_date, t.opening_observation_id, t.principal_note_suffix, t.interest_note_suffix, t.missing_grace_days, t.overdue_catch_up
     );
   } catch (error) {
     rethrowConstraint(error, CONSTRAINTS);
@@ -288,7 +295,7 @@ export function updateDebt(
         execution_strategy = ?, drift_tolerance_minor = ?, lender_charge_grace_days = ?, onboarding_date = ?,
         loan_payment_category_id = ?, draw_category_id = ?, expected_observation_interval_days = ?,
         current_revision = ?, current_config_json = ?, status = ?, updated_at = ?,
-        tracking_start_due_date = ?, opening_observation_id = ?, principal_note_suffix = ?, interest_note_suffix = ?, missing_grace_days = ?
+        tracking_start_due_date = ?, opening_observation_id = ?, principal_note_suffix = ?, interest_note_suffix = ?, missing_grace_days = ?, overdue_catch_up = ?
       WHERE id = ?`
     ).run(
       f.name, f.debt_type, f.behavior_class, f.currency, f.currency_minor_digits,
@@ -296,7 +303,7 @@ export function updateDebt(
       f.execution_strategy, f.drift_tolerance_minor, f.lender_charge_grace_days, f.onboarding_date,
       f.loan_payment_category_id, f.draw_category_id, f.expected_observation_interval_days,
       revision, f.current_config_json, status, now,
-      t.tracking_start_due_date, t.opening_observation_id, t.principal_note_suffix, t.interest_note_suffix, t.missing_grace_days, id
+      t.tracking_start_due_date, t.opening_observation_id, t.principal_note_suffix, t.interest_note_suffix, t.missing_grace_days, t.overdue_catch_up, id
     );
   } catch (error) {
     rethrowConstraint(error, CONSTRAINTS);

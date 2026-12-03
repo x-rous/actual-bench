@@ -27,6 +27,7 @@ export function trackingDebtOf(detail: DebtDetail): TrackingDebt | null {
     representation: debt.lenderPattern === "separate-interest" ? "lender-charged" : "split",
     loanPaymentCategoryId: debt.loanPaymentCategoryId, interestCategoryId: componentCategory(detail, "interest"), feeCategoryId: componentCategory(detail, "fee"),
     principalNoteSuffix: debt.principalNoteSuffix, interestNoteSuffix: debt.interestNoteSuffix, toleranceMinor: debt.driftToleranceMinor, missingGraceDays: debt.missingGraceDays,
+    overdueCatchUp: debt.overdueCatchUp ?? "next-installment",
   };
 }
 

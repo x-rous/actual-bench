@@ -91,6 +91,7 @@ export const debtSaveSchema = z.strictObject({
   principalNoteSuffix: z.string().max(100).optional(),
   interestNoteSuffix: z.string().max(100).optional(),
   missingGraceDays: z.number().int().min(0).max(60).optional(),
+  overdueCatchUp: z.enum(["next-installment", "right-away"]).optional(),
   status: z.enum(["draft", "active"]),
   /** Validated strictly by the `rd084.debt-config` parser in the service. */
   config: z.unknown(),

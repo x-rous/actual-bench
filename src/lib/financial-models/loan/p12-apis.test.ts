@@ -105,7 +105,7 @@ describe("projection (T067)", () => {
       ["balanceAfterMinor", "balanceBeforeMinor", "cashMovementMinor", "categoryAllocations", "certainty", "date", "debtAccountId", "diagnostics", "engineVersions", "eventType", "feesMinor", "interestMinor", "lines", "modelRevision", "principalMovementMinor", "sourceAccountId"].sort()
     );
     expect(e.modelRevision).toBe(3);
-    expect(e.engineVersions).toMatchObject({ engine: "loan-daily@9", projection: "projection@2" });
+    expect(e.engineVersions).toMatchObject({ engine: "loan-daily@10", projection: "projection@2" });
     expect(p.events.every((x) => x.date >= "2024-03-01")).toBe(true);
     expect(JSON.stringify(p)).not.toMatch(/operations|transactionId|writeActual/);
   });

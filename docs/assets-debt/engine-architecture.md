@@ -11,15 +11,26 @@ posts, and it never reads Actual during a run.
 
 `projection.ts#simulate` picks the engine from the profile:
 
-- `accrual: per-period` → **bench-periodic** (`periodic-engine.ts`, `loan-periodic@3`). A period's
+- `accrual: per-period` → **bench-periodic** (`periodic-engine.ts`, `loan-periodic@4`). A period's
   interest is the balance at the start of the period × the periodic rate. From `loan-periodic@3`, an extra
   repayment dated between payment dates lowers the balance on its date and the interest from the next period
   (one that clears the principal still leaves that period's interest due on the next payment date); draws and
   fees between payment dates are still refused. A progressive series (or a recast level payment) that starts at
   a contract recast date or after an interest-only phase uses the balance at the start of that day;
-- `daily-simple` or `daily-compounded` → **bench-daily** (`daily-engine.ts`, `loan-daily@9`). From
+- `daily-simple` or `daily-compounded` → **bench-daily** (`daily-engine.ts`, `loan-daily@10`). From
   `loan-daily@9`, "A repayment counts: From the next day" runs repayments (scheduled, observed and extra)
   after that day's accrual and charge, the same economics as the observed-repayment allocator.
+
+**Overdue instalments (`loan-daily@10`, `loan-periodic@4`).** A tracked restart can carry `anchor.arrears`:
+instalments that fell due and were not paid (`arrears.ts`). The overdue interest is held apart from every
+balance that earns interest, so no interest is charged on it. The overdue principal stays in the balance,
+so interest keeps running on it at the contract rate. Each `arrears.collect` entry is an assumed payment that
+pays the overdue interest first, then the overdue principal, before anything else paid that day. It is
+emitted as a `repayment` with `assumed` certainty and `diagnostics.overdueCollection`. The per-period
+engine pays collections dated up to a due date just before that date's scheduled payment; a principal
+change inside a period only counts from the next period, so this is the same as paying it on the day.
+An anchor without arrears gives exactly the `loan-daily@9` / `loan-periodic@3` results; `loan-daily@9`
+refuses an anchor with arrears.
 
 `eligibility.ts#evaluateStrategyEligibility` gives the recommended strategy (FR-026). It walks the
 ladder Actual formula rule → bench-periodic → bench-daily, and gives a reason for every strategy

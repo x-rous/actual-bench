@@ -43,3 +43,14 @@ it("exports revolving payment terms and the same event names shown in the schedu
   expect(rows.some((row) => row[3] === "Interest charged")).toBe(true);
   expect(rows.some((row) => row[3] === "Unpaid interest added")).toBe(true);
 });
+
+it("exports each part of mixed overdue installments with the date it is assumed paid", () => {
+  const loan = sim({ termMonths: 12 });
+  const projection = project(loan);
+  if (!projection.ok) throw new Error("projection blocked");
+  const overdue = { count: 2, firstNo: 5, missing: 1, amountMinor: 200_00, interestMinor: 10_00, sinceDate: "2026-11-27", daysOverdue: 33, assumedPaidOn: "2027-01-27", with: "next-installment" as const, nextInstallmentNo: 7, withNextMinor: 100_00, restAssumedPaidOn: "2026-12-30" };
+  const tracked = { startDate: "2026-07-27", today: "2026-12-30", anchor: { date: "2026-10-27", principalMinor: 0, scheduledPaymentMinor: 0, restartDate: "2026-12-27", accruedInterestMinor: 0 }, events: [], actual: [], installmentsBefore: 0, missingDueDates: ["2026-11-27"], overdue, ledgerEvents: [] } as never;
+  const rows = loanExportRows({ sim: loan, events: projection.events, name: "Home loan", today: "2026-12-30", generatedAt: "now", revision: 1, unsaved: false, tracked });
+  expect(rows).toContainEqual(["Overdue", "200.00"]);
+  expect(rows).toContainEqual(["Assumed paid on", "100.00 on 2026-12-30; 100.00 on 2027-01-27"]);
+});

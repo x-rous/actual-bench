@@ -1,0 +1,268 @@
+import type { SyncSourceTransaction } from "@/lib/actual/transport";
+import type { LoanModelSnapshot } from "@/lib/financial-models/loan/model";
+import { simulate } from "@/lib/financial-models/loan/projection";
+import { SIMULATOR_DEFAULT_PROFILE } from "@/features/assets-debt/lib/simulatorModel";
+import { planTracking, type OverdueCatchUp, type TrackingInput } from "./plan";
+
+/**
+ * Overdue instalments on a tracked loan: held beside the unchanged schedule and collected by the projection, never
+ * dropped (the final payment absorbing them) and never treated as paid on their own past due date.
+ */
+
+/** SIB-style mortgage: 1,500,000 at 4.49%, Actual/360, daily simple interest, 300 instalments of 8,378.91 from 27 Jul 2026. */
+function model(profile: Partial<LoanModelSnapshot["profile"]> = {}): LoanModelSnapshot {
+  return {
+    debtId: "d", revision: 1, currency: { code: "AED", minorDigits: 2 }, behaviorClass: "term-loan", lenderPattern: "embedded-interest",
+    terms: { openingDate: "2026-07-03", openingPrincipalMinor: 1_500_000_00, maturityDate: null, contractualTermMonths: 300, amortizationTermMonths: 300, contractualPaymentMinor: 8_378_91, creditLimitMinor: null, firstPaymentDate: "2026-07-27", firstInterestChargeDate: null },
+    profile: { ...SIMULATOR_DEFAULT_PROFILE, dayCount: "actual-360", repaymentDerivation: "contractual-fixed", ...profile },
+    rates: [{ accrualEffectiveFrom: "2026-07-03", annualRateDecimal: "0.0449" }],
+    phases: [], offsets: [], components: [], paymentRecasts: [], assumptions: [], revolving: null,
+  } as unknown as LoanModelSnapshot;
+}
+
+let seq = 0;
+const tx = (t: Partial<SyncSourceTransaction> & Pick<SyncSourceTransaction, "accountId" | "date" | "amount">): SyncSourceTransaction => ({ id: `o${++seq}`, payeeId: null, payeeName: null, categoryId: null, categoryName: null, notes: null, cleared: true, reconciled: false, importedId: null, importedPayee: null, transferId: null, isParent: false, isChild: false, parentId: null, splitLines: [], ...t });
+function transfer(date: string, amount: number) {
+  const bank = tx({ accountId: "checking", date, amount: -amount, payeeId: "pl" });
+  const loan = tx({ accountId: "loan", date, amount, payeeId: "pc", transferId: bank.id });
+  bank.transferId = loan.id;
+  return { bank, loan };
+}
+
+const PAID = ["2026-07-27", "2026-08-27", "2026-09-27", "2026-10-27"];
+
+function plan(today: string, opts: { paid?: string[]; amounts?: number[]; extra?: ReturnType<typeof transfer>[]; catchUp?: OverdueCatchUp; m?: LoanModelSnapshot; lenderCharged?: boolean; extraPrincipal?: string[]; pinned?: { id: string; due: string }[]; feeCategoryId?: string } = {}) {
+  const m = opts.m ?? model();
+  const rows = [transfer(m.terms.openingDate, -1_500_000_00), ...(opts.paid ?? PAID).map((d, i) => transfer(d, opts.amounts?.[i] ?? 8_378_91)), ...(opts.extra ?? [])];
+  const input: TrackingInput = {
+    debt: { id: "d", budgetSyncId: "b", liabilityAccountId: "loan", trackingStartDueDate: "2026-07-27", representation: opts.lenderCharged ? "lender-charged" : "split", loanPaymentCategoryId: "c", interestCategoryId: "ci", feeCategoryId: opts.feeCategoryId ?? null, principalNoteSuffix: "", interestNoteSuffix: "#i", toleranceMinor: 100, missingGraceDays: 5, ...(opts.catchUp ? { overdueCatchUp: opts.catchUp } : {}) },
+    model: m, today, accounts: [{ id: "loan", name: "L", offBudget: true, closed: false }, { id: "checking", name: "C", offBudget: false, closed: false }],
+    transferPayeeByAccount: { loan: "pl", checking: "pc" }, loanRows: rows.map((r) => r.loan), bankRows: rows.map((r) => r.bank), entries: [...(opts.extraPrincipal ?? []).map((id) => ({ actualTransactionId: id, actualAccountId: "loan", entryType: "extra-principal" as const, installmentDueDate: null, revision: 1, updatedAt: "t" })), ...(opts.pinned ?? []).map((p) => ({ actualTransactionId: p.id, actualAccountId: "loan", entryType: "principal-repayment" as const, installmentDueDate: p.due, revision: 1, updatedAt: "t" }))], rules: [],
+  };
+  const result = planTracking(input);
+  if (!result.ok) throw new Error(result.message);
+  return { result, m };
+}
+
+/** The projection Terms & Schedule runs from the plan's restart. */
+function project({ result, m }: ReturnType<typeof plan>, to = "2027-03-01") {
+  const a = result.anchor;
+  const r = simulate({ model: m, anchor: { date: a.restartDate, principalMinor: a.principalMinor, accruedInterestMinor: a.accruedInterestMinor, unpaidInterestMinor: a.unpaidInterestMinor ?? null, corrections: a.corrections ?? null, progressiveBasis: a.progressiveBasis ?? null, scheduledPaymentMinor: a.scheduledPaymentMinor, arrears: a.arrears ?? null, source: "tracked" }, events: [...a.events], to });
+  if (!r.ok) throw new Error(r.blocked.map((b) => `${b.code} ${b.date}: ${b.message}`).join("; "));
+  return r.events.filter((e) => e.type === "repayment" || e.type === "final-payment");
+}
+
+describe("overdue instalments on a tracked loan", () => {
+  it("waiting (within the grace days): assumed paid today, and the projection calculates", () => {
+    const tracked = plan("2026-11-30");
+    expect(tracked.result.installments[4]).toMatchObject({ no: 5, status: "upcoming", note: "Due; waiting for the payment." });
+    expect(tracked.result.anchor).toMatchObject({ date: "2026-10-27", restartDate: "2026-11-27", accruedInterestMinor: 0 });
+    expect(tracked.result.anchor.arrears).toEqual({ interestMinor: 5_753_62, principalMinor: 2_625_29, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2026-11-30", amountMinor: 8_378_91 }] });
+    expect(tracked.result.figures.overdue).toMatchObject({ count: 1, missing: 0, amountMinor: 8_378_91, with: "today", assumedPaidOn: "2026-11-30", daysOverdue: 3 });
+    const [catchUp, sixth] = project(tracked);
+    expect(catchUp).toMatchObject({ date: "2026-11-30", certainty: "assumed", interestMinor: 5_753_62, principalMovementMinor: -2_625_29 });
+    expect(sixth).toMatchObject({ date: "2026-12-27", certainty: "scheduled", interestMinor: 5_559_18 });
+  });
+
+  it("missing: collected with the next instalment by default; the Repayments row for it shows its own split", () => {
+    const tracked = plan("2026-12-05");
+    expect(tracked.result.installments[4].status).toBe("missing");
+    expect(tracked.result.anchor.arrears!.collect).toEqual([{ date: "2026-12-27", amountMinor: 8_378_91 }]);
+    expect(tracked.result.figures.overdue).toMatchObject({ missing: 1, with: "next-installment", nextInstallmentNo: 6, assumedPaidOn: "2026-12-27" });
+    expect(tracked.result.installments[5]).toMatchObject({ no: 6, status: "upcoming", interestMinor: 5_568_02, principalMinor: 2_810_89 });
+    const [catchUp, sixth, seventh] = project(tracked);
+    expect(catchUp).toMatchObject({ date: "2026-12-27", interestMinor: 5_753_62, principalMovementMinor: -2_625_29 });
+    expect(sixth).toMatchObject({ date: "2026-12-27", interestMinor: 5_568_02, principalMovementMinor: -2_810_89, balanceAfterMinor: 1_482_675_75 });
+    expect(seventh.date).toBe("2027-01-27");
+    // Bench still expects what Actual holds: the assumed payment is not counted as made.
+    expect(tracked.result.figures.calculatedMinor).toBe(1_488_111_93);
+  });
+
+  it("missing with \"right away\": collected today", () => {
+    const tracked = plan("2026-12-05", { catchUp: "right-away" });
+    expect(tracked.result.anchor.arrears!.collect).toEqual([{ date: "2026-12-05", amountMinor: 8_378_91 }]);
+    expect(tracked.result.figures.overdue).toMatchObject({ with: "right-away", nextInstallmentNo: null });
+    expect(project(tracked)[0]).toMatchObject({ date: "2026-12-05", interestMinor: 5_753_62 });
+  });
+
+  it("a double payment on the next due date covers the missed instalment: nothing is overdue", () => {
+    const tracked = plan("2027-01-02", { extra: [transfer("2026-12-27", 16_757_82)] });
+    expect(tracked.result.figures.overdue).toBeNull();
+    expect(tracked.result.anchor.arrears).toBeUndefined();
+    expect(project(tracked)[0].date).toBe("2027-01-27");
+  });
+
+  it("a triple payment pinned to an installment covers both missed installments before it: nothing is overdue", () => {
+    const triple = transfer("2027-01-27", 25_136_73);
+    const tracked = plan("2027-02-02", { extra: [triple], pinned: [{ id: triple.loan.id, due: "2027-01-27" }] });
+    expect(tracked.result.figures.overdue).toBeNull();
+    expect(tracked.result.anchor.arrears).toBeUndefined();
+    expect(tracked.result.installments.filter((i) => i.no === 5 || i.no === 6).map((i) => i.note)).toEqual(["Paid with installment 7.", "Paid with installment 7."]);
+  });
+
+  it("no overdue instalment: the restart is exactly as before", () => {
+    const tracked = plan("2026-11-30", { paid: [...PAID, "2026-11-27"] });
+    expect(tracked.result.anchor).toMatchObject({ date: "2026-11-27", restartDate: "2026-11-27", accruedInterestMinor: 0 });
+    expect(tracked.result.anchor.arrears).toBeUndefined();
+    expect(tracked.result.figures.overdue).toBeNull();
+  });
+
+  it("one Missing and one waiting: two collections, each taking its principal on its own date", () => {
+    // 27 Nov is Missing, 27 Dec still within the grace days on 30 Dec.
+    const tracked = plan("2026-12-30");
+    const a = tracked.result.anchor.arrears!;
+    expect(a.instalments).toBe(2);
+    expect(a.collect).toEqual([{ date: "2026-12-30", amountMinor: 8_378_91 }, { date: "2027-01-27", amountMinor: 8_378_91 }]);
+    // Next payment adds only the part paid with installment 7, not the one assumed paid today.
+    expect(tracked.result.figures.overdue).toMatchObject({ count: 2, amountMinor: 16_757_82, with: "next-installment", nextInstallmentNo: 7, withNextMinor: 8_378_91 });
+    const rows = project(tracked);
+    const seventh = rows.find((e) => e.date === "2027-01-27" && e.certainty === "scheduled")!;
+    // The planned split of installment 7 is the projection's: the overdue principal left the balance on each collection's date.
+    expect(tracked.result.installments[6]).toMatchObject({ no: 7, interestMinor: seventh.interestMinor, principalMinor: -seventh.principalMovementMinor });
+  });
+
+  it("principal-based loans: the next installment's expected amount holds only its own interest", () => {
+    const cp = model({ amortization: "constant-principal", repaymentDerivation: "contractual-fixed" });
+    const contract = simulate({ model: cp, anchor: { date: cp.terms.openingDate, principalMinor: cp.terms.openingPrincipalMinor, accruedInterestMinor: 0, source: "opening" }, events: [], to: "2027-01-01" });
+    if (!contract.ok) throw new Error(contract.blocked.map((b) => b.message).join("; "));
+    const contractRows = contract.events.filter((e) => e.type === "repayment");
+    const tracked = plan("2026-12-05", { m: cp, amounts: contractRows.slice(0, 4).map((e) => -e.cashMovementMinor) });
+    expect(tracked.result.figures.overdue).toMatchObject({ count: 1, missing: 1 });
+    // Installment 6 pays its scheduled principal plus 30 days of interest on the unpaid balance. The overdue interest
+    // goes with the arrears; counted again in the expected amount, it would have been taken as extra principal.
+    const sixth = tracked.result.installments[5];
+    expect(sixth).toMatchObject({ no: 6, interestMinor: 5_568_02, principalMinor: -contractRows[5].principalMovementMinor });
+    expect(sixth.scheduledMinor).toBe(sixth.principalMinor + sixth.interestMinor);
+  });
+
+  /** The constant-principal contract and its repayments, for paying installments 1–4 as the contract does. */
+  function constantPrincipal() {
+    const m = model({ amortization: "constant-principal", repaymentDerivation: "contractual-fixed" });
+    const contract = simulate({ model: m, anchor: { date: m.terms.openingDate, principalMinor: m.terms.openingPrincipalMinor, accruedInterestMinor: 0, source: "opening" }, events: [], to: "2027-02-01" });
+    if (!contract.ok) throw new Error(contract.blocked.map((b) => b.message).join("; "));
+    return { m, rows: contract.events.filter((e) => e.type === "repayment") };
+  }
+
+  it("principal-based loans, two installments missed: the overdue principal is theirs, the interest counted once", () => {
+    const { m, rows } = constantPrincipal();
+    const tracked = plan("2027-01-05", { m, amounts: rows.slice(0, 4).map((e) => -e.cashMovementMinor) });
+    const a = tracked.result.anchor.arrears!;
+    expect(a.instalments).toBe(2);
+    // 61 days of interest on the unpaid balance from 27 Oct, and installments 5 and 6's own principal.
+    expect(a.principalMinor).toBe(-rows[4].principalMovementMinor - rows[5].principalMovementMinor);
+    expect(a.interestMinor).toBe(11_321_64);
+    expect(tracked.result.figures.overdue!.amountMinor).toBe(a.principalMinor + a.interestMinor);
+  });
+
+  it("principal-based loans, two Missing and one waiting: each part pays its own principal and interest, counted once", () => {
+    const { m, rows } = constantPrincipal();
+    // 27 Nov and 27 Dec are Missing on 30 Jan; 27 Jan is still within the grace days.
+    const tracked = plan("2027-01-30", { m, amounts: rows.slice(0, 4).map((e) => -e.cashMovementMinor) });
+    const a = tracked.result.anchor.arrears!;
+    const p = (i: number) => -rows[i].principalMovementMinor;
+    expect(a.instalments).toBe(3);
+    // Paid with installment 8: installments 5 and 6's principal and the 61 days of interest to 27 Dec.
+    expect(a.collect).toEqual([{ date: "2027-01-30", amountMinor: p(6) + a.interestMinor - 11_321_64 }, { date: "2027-02-27", amountMinor: p(4) + p(5) + 11_321_64 }]);
+  });
+
+  it("lender-charged principal-based loans: the next installment's expected amount leaves out the overdue interest", () => {
+    const { m, rows } = constantPrincipal();
+    // The lender's own interest row in the loan account on each repayment date it was paid.
+    const charges = rows.slice(0, 4).map((e) => ({ bank: tx({ accountId: "elsewhere", date: e.date, amount: 0 }), loan: tx({ accountId: "loan", date: e.date, amount: -e.interestMinor, payeeName: "Interest" }) }));
+    const tracked = plan("2026-12-05", { m, amounts: rows.slice(0, 4).map((e) => -e.cashMovementMinor), lenderCharged: true, extra: charges });
+    expect(tracked.result.figures.overdue).toMatchObject({ count: 1, missing: 1 });
+    const sixth = tracked.result.installments[5];
+    // Its scheduled principal plus 30 days on the unpaid balance; the 27 Nov interest is paid with the arrears.
+    expect(sixth.scheduledMinor).toBe(-rows[5].principalMovementMinor + 5_568_02);
+    // The planned split pays that interest (the lender charges it with the payment), not principal in its place.
+    const a = tracked.result.anchor;
+    expect(sixth).toMatchObject({ interestMinor: 5_568_02, principalMinor: -rows[5].principalMovementMinor, balanceAfterMinor: a.principalMinor - a.arrears!.principalMinor + rows[5].principalMovementMinor });
+  });
+
+  it("lender-charged loans with nothing overdue: the next installment pays the interest the lender will charge with it", () => {
+    const { m, rows } = constantPrincipal();
+    const charges = rows.slice(0, 5).map((e) => ({ bank: tx({ accountId: "elsewhere", date: e.date, amount: 0 }), loan: tx({ accountId: "loan", date: e.date, amount: -e.interestMinor, payeeName: "Interest" }) }));
+    const tracked = plan("2026-11-30", { m, paid: [...PAID, "2026-11-27"], amounts: rows.slice(0, 5).map((e) => -e.cashMovementMinor), lenderCharged: true, extra: charges });
+    expect(tracked.result.figures.overdue).toBeNull();
+    expect(tracked.result.installments[5]).toMatchObject({ no: 6, status: "upcoming", interestMinor: rows[5].interestMinor, principalMinor: -rows[5].principalMovementMinor });
+  });
+
+  it("principal-based loans: interest a later payment settled is not counted again for a Missing installment", () => {
+    const { m, rows } = constantPrincipal();
+    // 27 Nov is Missing; 27 Dec was paid (8,378.91, all of it interest); 27 Jan is still within the grace days on 30 Jan.
+    const tracked = plan("2027-01-30", { m, paid: [...PAID, "2026-12-27"], amounts: [...rows.slice(0, 4), rows[5]].map((e) => -e.cashMovementMinor) });
+    const a = tracked.result.anchor.arrears!;
+    expect(a.instalments).toBe(2);
+    // The 27 Dec payment paid 8,378.91 of the 11,321.64 accrued since 27 Oct, the oldest first: all of installment 5's
+    // interest. It still owes its principal, collected with installment 8; the rest (installment 7 and the 2,942.73 of
+    // interest left) is assumed paid today.
+    const missingPart = -rows[4].principalMovementMinor;
+    expect(a.collect).toEqual([{ date: "2027-01-30", amountMinor: a.interestMinor + a.principalMinor - missingPart }, { date: "2027-02-27", amountMinor: missingPart }]);
+  });
+
+  it("per-period loans restart at the missed due date and collect it with the next instalment", () => {
+    // Per-period interest needs a regular first period: the loan starts one month before its first instalment.
+    const base = model({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" });
+    const m = { ...base, terms: { ...base.terms, openingDate: "2026-06-27" }, rates: [{ accrualEffectiveFrom: "2026-06-27", annualRateDecimal: "0.0449" }] } as LoanModelSnapshot;
+    const tracked = plan("2026-12-05", { m });
+    const a = tracked.result.anchor;
+    expect(a.restartDate).toBe("2026-11-27");
+    expect(a.arrears!.collect).toEqual([{ date: "2026-12-27", amountMinor: 8_378_91 }]);
+    expect(a.arrears!.interestMinor + a.arrears!.principalMinor).toBe(8_378_91);
+    const [catchUp, sixth] = project(tracked);
+    expect(catchUp).toMatchObject({ date: "2026-12-27", certainty: "assumed", interestMinor: a.arrears!.interestMinor });
+    expect(sixth).toMatchObject({ date: "2026-12-27", certainty: "scheduled" });
+    expect(tracked.result.installments[5].interestMinor).toBe(sixth.interestMinor);
+  });
+  it("daily loans: interest a later payment left unpaid is overdue, interest after it is not, even when the restart moves on", () => {
+    const { m, rows } = constantPrincipal();
+    // 27 Nov is Missing; 27 Dec was paid (all of it interest, which clears installment 5's first); extra principal on 30 Dec.
+    const extra = transfer("2026-12-30", 10_000_00);
+    const tracked = plan("2027-01-03", { m, paid: [...PAID, "2026-12-27"], amounts: [...rows.slice(0, 4), rows[5]].map((e) => -e.cashMovementMinor), extra: [extra], extraPrincipal: [extra.loan.id] });
+    const a = tracked.result.anchor;
+    expect(a.restartDate).toBe("2026-12-30");
+    // The 2,942.73 the 27 Dec payment left unpaid travels with installment 5's principal, all of it Missing, so all with
+    // installment 7; the 556.80 accrued from 27 to 30 Dec stays with installment 7 itself.
+    const owed = -rows[4].principalMovementMinor + 2_942_73;
+    expect(a.arrears).toEqual({ interestMinor: 2_942_73, principalMinor: -rows[4].principalMovementMinor, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2027-01-27", amountMinor: owed }] });
+    expect(a.accruedInterestMinor).toBe(556_80);
+  });
+
+  it("daily level payments: a later installment paid while an earlier one is Missing still projects, one installment behind", () => {
+    // Installment 5 is Missing; the 27 Dec payment is installment 6's, and pays the oldest interest first.
+    const tracked = plan("2027-01-05", { extra: [transfer("2026-12-27", 8_378_91)] });
+    expect(tracked.result.installments[5]).toMatchObject({ no: 6, interestMinor: 8_378_91, principalMinor: 0 });
+    // What it left unpaid (2,942.73) is overdue interest, not principal: the arrears are still one installment.
+    expect(tracked.result.anchor.arrears).toEqual({ interestMinor: 2_942_73, principalMinor: 5_436_18, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: "2027-01-27", amountMinor: 8_378_91 }] });
+    const [catchUp, seventh] = project(tracked);
+    expect(catchUp).toMatchObject({ date: "2027-01-27", certainty: "assumed", interestMinor: 2_942_73, principalMovementMinor: -5_436_18 });
+    // Installment 7 pays its own interest; the balance after it is the contract's plus the interest of paying late.
+    expect(seventh).toMatchObject({ date: "2027-01-27", certainty: "scheduled", interestMinor: 5_753_62, balanceAfterMinor: 1_480_050_46 });
+  });
+  function withFee(): LoanModelSnapshot {
+    const base = model();
+    return { ...base, components: [{ economicKind: "fee", label: "Fee", destination: "category", categoryId: "cf", amountRule: "fixed", fixedAmountMinor: 50_00, treatment: "cash", order: 0 }] } as unknown as LoanModelSnapshot;
+  }
+
+  it("daily loans: interest a later fee-only payment left unpaid is overdue too", () => {
+    const m = withFee();
+    // Installment 5 is Missing; the 27 Dec payment, pinned to installment 6, pays only its fee.
+    const fee = transfer("2026-12-27", 50_00);
+    const tracked = plan("2027-01-05", { m, amounts: PAID.map(() => 8_428_91), extra: [fee], pinned: [{ id: fee.loan.id, due: "2026-12-27" }], feeCategoryId: "cf" });
+    expect(tracked.result.installments[5]).toMatchObject({ no: 6, checkKind: "short" });
+    // All 11,321.64 accrued to 27 Dec is overdue: one installment of it travels as the arrears (its fee kept apart), the
+    // rest with installment 7.
+    expect(tracked.result.anchor.arrears).toMatchObject({ interestMinor: 8_378_91, feesMinor: 50_00, principalMinor: 0, instalments: 1, collect: [{ date: "2027-01-27", amountMinor: 8_428_91 }] });
+    expect(tracked.result.anchor.accruedInterestMinor).toBe(11_321_64 - 8_378_91);
+  });
+
+  it("a missed installment's cash fee is collected as a fee, never taken off the balance", () => {
+    const tracked = plan("2026-12-05", { m: withFee(), amounts: PAID.map(() => 8_428_91), feeCategoryId: "cf" });
+    const a = tracked.result.anchor.arrears!;
+    expect(a).toMatchObject({ interestMinor: 5_753_62, feesMinor: 50_00, principalMinor: 2_625_29, collect: [{ date: "2026-12-27", amountMinor: 8_428_91 }] });
+    expect(tracked.result.figures.overdue).toMatchObject({ amountMinor: 8_428_91 });
+    const [catchUp] = project(tracked);
+    expect(catchUp).toMatchObject({ date: "2026-12-27", certainty: "assumed", interestMinor: 5_753_62, feesMinor: 50_00, principalMovementMinor: -2_625_29, cashMovementMinor: -8_428_91 });
+    expect(catchUp.balanceAfterMinor).toBe(catchUp.balanceBeforeMinor - 2_625_29);
+  });
+});

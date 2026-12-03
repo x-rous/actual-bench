@@ -16,9 +16,10 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { chartSeries, deltas, headline, withTracking } from "../../lib/results";
 import { formatAmount } from "../../lib/money";
+import { overdueNote } from "../../lib/overdueNote";
 import { downloadCsv } from "@/lib/csv";
 import { loanExportFilename, loanExportRows } from "../../lib/loanExport";
-import type { TrackedHistory } from "../../lib/trackedSchedule";
+import { followsHistory, installmentProgress, type TrackedHistory } from "../../lib/trackedSchedule";
 import type { DebtProjection } from "@/lib/financial-models/loan/projection";
 import { dailyEngineReason, derivedFirstPaymentDate, newSimulation, switchToDayByDay, withoutExtraTransactions, type SimAssumption, type SimRate, type SimulationState } from "../../lib/simulatorModel";
 import { useEventSavings } from "../../lib/useEventSavings";
@@ -108,7 +109,7 @@ function composeTracked(projection: DebtProjection | null, contract: DebtProject
     events: [
       ...contract.events.filter((e) => e.date < tracked.startDate).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "contract" } })),
       ...tracked.events.map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "actual" } })),
-      ...projection.events.filter((e) => e.date > tracked.anchor.date).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "projected" } })),
+      ...projection.events.filter((e) => followsHistory(e, tracked.anchor.date)).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "projected" } })),
     ],
     offsetStates: [...contract.offsetStates.filter((o) => o.date < tracked.startDate), ...projection.offsetStates],
   };
@@ -181,14 +182,14 @@ export function SimulatorView({ sim, onChange, saved = null, editorDirty = false
   const details = useMemo(() => {
     if (!tracked || !events || !head) return undefined;
     const today = calendarTodayForDetails;
-    const paid = events.filter((e) => e.date <= today).reduce((sum, e) => sum + e.interestMinor, 0);
+    // An overdue installment the schedule assumes paid is still to pay until Actual records it.
+    const happened = events.filter((e) => e.date <= today && e.diagnostics?.overdueCollection !== true);
+    const paid = happened.reduce((sum, e) => sum + e.interestMinor, 0);
     const months = head.payoffDate ? Math.max(0, Math.round((Date.parse(`${head.payoffDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / (86_400_000 * 30.4375))) : null;
-    const left = months === null || !head.payoffDate ? null : head.payoffDate <= today ? "Paid off" : months === 0 ? "Less than a month left" : `${Math.floor(months / 12) ? `${Math.floor(months / 12)} ${Math.floor(months / 12) === 1 ? "yr" : "yrs"} ` : ""}${months % 12 ? `${months % 12} ${months % 12 === 1 ? "mo" : "mos"} ` : ""}left`.trim();
+    const left = months === null || !head.payoffDate ? null : head.payoffDate <= today && !events.some((e) => e.diagnostics?.overdueCollection === true) ? "Paid off" : months === 0 ? "Less than a month left" : `${Math.floor(months / 12) ? `${Math.floor(months / 12)} ${Math.floor(months / 12) === 1 ? "yr" : "yrs"} ` : ""}${months % 12 ? `${months % 12} ${months % 12 === 1 ? "mo" : "mos"} ` : ""}left`.trim();
     // A tracked loan also says how far along it is: installments paid of all, and what has been repaid of the total.
-    const isRepayment = (e: { eventType: string }) => e.eventType === "repayment" || e.eventType === "final-payment";
-    const made = tracked ? events.filter((e) => isRepayment(e) && e.date <= today).length : 0;
-    const total = tracked ? events.filter(isRepayment).length : 0;
-    const repaidSoFar = tracked ? headline(events.filter((e) => e.date <= today)).totalRepaidMinor : 0;
+    const { made, total } = installmentProgress(events, today, tracked.overdue?.count ?? 0);
+    const repaidSoFar = tracked ? headline(happened).totalRepaidMinor : 0;
     return {
       interest: `Paid so far ${formatAmount(paid, sim.minorDigits)} · still to pay ${formatAmount(head.totalInterestMinor - paid, sim.minorDigits)}`,
       payoff: left,
@@ -259,6 +260,9 @@ export function SimulatorView({ sim, onChange, saved = null, editorDirty = false
               <span className="text-muted-foreground">Observed balances are authoritative through this inclusive date; simulated events resume afterward.</span>
             </div>
           ) : null}
+          {tracked?.overdue ? (
+            <p role="status" className="border-b bg-amber-50 px-4 py-2 text-sm dark:bg-amber-950/30">{overdueNote(tracked.overdue, sim.minorDigits, tracked.today)}</p>
+          ) : null}
           <HeadlineMetrics
             headline={head}
             deltas={delta}
@@ -296,7 +300,7 @@ export function SimulatorView({ sim, onChange, saved = null, editorDirty = false
                   onOpenLedger: tracked.onOpenLedger,
                 } : undefined} />
               <div data-testid="schedule-region" className="pt-3">
-                <ScheduleTable events={events} profile={sim.profile} startDate={sim.startDate} firstPaymentDate={isIsoDate(sim.startDate) && (!sim.firstPaymentDate || isIsoDate(sim.firstPaymentDate)) ? derivedFirstPaymentDate(sim) : undefined} digits={sim.minorDigits} today={calendarToday} tracked={tracked ? { startDate: tracked.startDate, today: tracked.today, missingDueDates: tracked.missingDueDates, anchorDate: tracked.anchor.date, installmentsBefore: tracked.installmentsBefore } : null}
+                <ScheduleTable events={events} profile={sim.profile} startDate={sim.startDate} firstPaymentDate={isIsoDate(sim.startDate) && (!sim.firstPaymentDate || isIsoDate(sim.firstPaymentDate)) ? derivedFirstPaymentDate(sim) : undefined} digits={sim.minorDigits} today={calendarToday} tracked={tracked ? { startDate: tracked.startDate, today: tracked.today, missingDueDates: tracked.missingDueDates, anchorDate: tracked.anchor.date, installmentsBefore: tracked.installmentsBefore, overdueFirstNo: tracked.overdue?.firstNo } : null}
                 />
               </div>
             </>

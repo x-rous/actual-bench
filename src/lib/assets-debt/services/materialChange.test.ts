@@ -27,7 +27,7 @@ function input(): DebtRevisionInput {
     id: "d1", budgetSyncId: "b1", name: "Home loan", debtType: "mortgage", behaviorClass: "term-loan", currency: "AUD", currencyMinorDigits: 2,
     liabilityAccountId: "acc-l", paymentAccountId: "acc-p", signConvention: "negative-is-debt", lenderPattern: "separate-interest",
     executionStrategy: "bench-periodic", driftToleranceMinor: 100, lenderChargeGraceDays: 3, onboardingDate: null, loanPaymentCategoryId: "cat-loan",
-    drawCategoryId: null, expectedObservationIntervalDays: 30, trackingStartDueDate: null, openingObservationId: null, principalNoteSuffix: "", interestNoteSuffix: "#interest", missingGraceDays: 5, autoApplyEnabled: false, driftAcceptedRevision: null, driftAcceptedFingerprint: null, currentRevision: 1,
+    drawCategoryId: null, expectedObservationIntervalDays: 30, trackingStartDueDate: null, openingObservationId: null, principalNoteSuffix: "", interestNoteSuffix: "#interest", missingGraceDays: 5, overdueCatchUp: "next-installment", autoApplyEnabled: false, driftAcceptedRevision: null, driftAcceptedFingerprint: null, currentRevision: 1,
     currentConfigJson: "{}", status: "active", createdAt: T, updatedAt: T, archivedAt: null, unknownValues: [],
   };
   const rates: DebtRatePeriodRecord[] = [
@@ -130,7 +130,7 @@ describe("rd084.debt-revision v2 snapshot", () => {
 describe("loan tracking settings", () => {
   it("never change the revision snapshot", () => {
     const base = input();
-    const tracked = { ...base, debt: { ...base.debt, trackingStartDueDate: "2026-01-01", openingObservationId: "obs", principalNoteSuffix: "#p", interestNoteSuffix: "#i", missingGraceDays: 9 } };
+    const tracked = { ...base, debt: { ...base.debt, trackingStartDueDate: "2026-01-01", openingObservationId: "obs", principalNoteSuffix: "#p", interestNoteSuffix: "#i", missingGraceDays: 9, overdueCatchUp: "right-away" as const } };
     expect(buildDebtRevisionSnapshot(tracked)).toEqual(buildDebtRevisionSnapshot(base));
   });
 });

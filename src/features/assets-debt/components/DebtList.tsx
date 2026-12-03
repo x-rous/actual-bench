@@ -312,7 +312,7 @@ function DebtRow({ debt, attention, href, index, start }: { debt: DebtSummary; a
       </Cell>
       <Cell>
         {debt.liabilityAccountId ? <Line title={`Loan account: ${accountName(debt.liabilityAccountId)}`}><span className="text-muted-foreground">Loan · </span>{accountName(debt.liabilityAccountId)}</Line> : null}
-        <Line className="text-muted-foreground">{debt.trackingStartDueDate ? `Tracked from ${shortDay(debt.trackingStartDueDate)}` : "Not tracked in Actual"}</Line>
+        <Line className="text-muted-foreground">{debt.trackingStartDueDate ? `Tracked from ${shortDay(debt.trackingStartDueDate)}` : "Not tracked in Actual"}{progress?.overdue ? <span className="text-amber-700 dark:text-amber-400"> · {progress.overdue.count} overdue</span> : null}</Line>
         {activeOffsets.length ? <Line title={`Active offsets: ${offsetNames}`}><span className="text-muted-foreground">Offset · </span>{offsetNames}</Line> : null}
       </Cell>
       <Cell>

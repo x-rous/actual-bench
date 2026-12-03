@@ -101,7 +101,36 @@ export type Anchor = {
    * Each changes the balance on its own date, with the interest from the next period, like an extra repayment.
    */
   corrections?: readonly { date: IsoDate; deltaMinor: number }[] | null;
+  /**
+   * Instalments due before the anchor and not paid (arrears), and when the projection assumes they are paid. Only a
+   * tracked restart sets it (loan-daily@10, loan-periodic@4 and later). See `AnchorArrears`.
+   */
+  arrears?: AnchorArrears | null;
   source: string;
+};
+
+/**
+ * Arrears at the anchor: what the missed instalments still owe, held beside the unchanged schedule.
+ *
+ * - `interestMinor` is the missed instalments' interest. It is not in `principalMinor` or `accruedInterestMinor`, and it
+ *   never earns interest (no interest on overdue interest).
+ * - `principalMinor` is the missed instalments' principal. It is part of `principalMinor`, so interest keeps running on
+ *   it at the contract rate; it is recorded here only so a collection can say what it repays.
+ * - `collect` lists the assumed payments, in date order. Each pays the overdue interest first, then the overdue
+ *   principal, before that day's scheduled repayment. A collection dated on or before the anchor is ignored.
+ *
+ * All amounts are positive minor units.
+ */
+export type AnchorArrears = {
+  interestMinor: number;
+  principalMinor: number;
+  /** The overdue instalments' cash fees: paid after the overdue interest, never part of the balance. */
+  feesMinor?: number;
+  /** The oldest missed due date. */
+  sinceDate: IsoDate;
+  /** How many instalments are overdue. */
+  instalments: number;
+  collect: readonly { date: IsoDate; amountMinor: number }[];
 };
 
 export type EventRef = { source: "actual" | "assumption" | "observation"; id: string };
