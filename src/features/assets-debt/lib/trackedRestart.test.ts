@@ -1,6 +1,6 @@
 import { projectDebt } from "@/lib/financial-models/loan/projection";
 import { inputFor } from "./useLiveProjection";
-import { withOffsetSeed } from "./offsetSeed";
+import { projectWithOffsetSeed } from "./offsetSeed";
 import { DAILY_MONTHLY_CHARGE, offsetOf, project, sim } from "./simulatorTestKit";
 
 /** A loan whose third installment (due 2024-04-01) was paid a week early, on 2024-03-25. */
@@ -68,7 +68,7 @@ describe("a tracked loan's projection with a simulated offset", () => {
     const third = contract.events.filter((e) => e.eventType === "repayment")[2];
     const input = inputFor(s, undefined, { mode: "projection", at: { startDate: "2024-02-01", anchor: { date: third.date, principalMinor: third.balanceAfterMinor, scheduledPaymentMinor: Math.abs(third.cashMovementMinor) } } });
     if (!input) throw new Error("no input");
-    const result = projectDebt(withOffsetSeed(input));
+    const result = projectWithOffsetSeed(input);
     if (!result.ok) throw new Error("blocked");
     return { contract, third, result };
   };
@@ -89,5 +89,19 @@ describe("a tracked loan's projection with a simulated offset", () => {
     // The first repayment after the restart is funded from what is left, as in the loan not tracked in Actual.
     const next = (events: typeof result.events) => events.find((e) => e.eventType === "repayment" && e.date > third.date)!;
     expect(next(result.events).diagnostics).toMatchObject({ offsetFundedMinor: next(contract.events).diagnostics.offsetFundedMinor });
+  });
+
+  it("is blocked, not run without that balance, when the calculation over the whole loan is blocked", () => {
+    const offset = offsetOf(1_000_000_00);
+    const s = sim({ profile: daily, offsets: [{ ...offset.offsets[0], fundScheduledRepayments: true }], assumptions: offset.assumptions });
+    const contract = project(s);
+    if (!contract.ok) throw new Error("the sample loan does not calculate");
+    const third = contract.events.filter((e) => e.eventType === "repayment")[2];
+    const input = inputFor(s, undefined, { mode: "projection", at: { startDate: "2024-02-01", anchor: { date: third.date, principalMinor: third.balanceAfterMinor, scheduledPaymentMinor: Math.abs(third.cashMovementMinor) } } });
+    if (!input?.offsetSeed) throw new Error("no seed");
+    // Two offsets funding the repayments: the engine refuses that.
+    const link = input.offsetSeed.input.model.offsets[0];
+    const broken = { ...input, offsetSeed: { ...input.offsetSeed, input: { ...input.offsetSeed.input, model: { ...input.offsetSeed.input.model, offsets: [link, { ...link, id: "second", accountId: "second" }] } } } };
+    expect(projectWithOffsetSeed(broken).ok).toBe(false);
   });
 });

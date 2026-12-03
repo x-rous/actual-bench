@@ -634,7 +634,9 @@ export function planTracking(input: TrackingInput): TrackingResult {
   for (const p of payments) { paymentOfRow.set(p.id, p.id); for (const r of p.loanRows) paymentOfRow.set(r.id, p.id); }
   // While the loan is cleared nothing is due, except the first installment after the clearing, which it may have paid early.
   const firstWhileCleared = new Set(cleared.map((c) => dues.find((d) => d.date > c.clearedOn)?.date ?? ""));
-  let tracked = dues.filter((d) => d.no >= start.no && (!whileCleared(d.date) || firstWhileCleared.has(d.date)));
+  // An installment a payment is explicitly matched to stays, so its match does too.
+  const pinnedDues = new Set(input.entries.flatMap((e) => (e.installmentDueDate && paymentOfRow.has(e.actualTransactionId) ? [e.installmentDueDate] : [])));
+  let tracked = dues.filter((d) => d.no >= start.no && (!whileCleared(d.date) || firstWhileCleared.has(d.date) || pinnedDues.has(d.date)));
   // One more upcoming installment is lined up than is shown: a payment made early may already cover the next one, and
   // then the one after it is the Upcoming row.
   const upcomingCandidates = tracked.filter((d) => d.date > today).slice(0, UPCOMING_SHOWN + 1).map((d) => d.date);
@@ -1096,14 +1098,20 @@ export function planTracking(input: TrackingInput): TrackingResult {
   const restartBasis = trackedProgressiveBasis(model, dues, restartDate, (date) => calc.balanceAt(date));
 
   // A missed installment paid together with a later one is covered.
+  /** Daily loans: the interest accrued by the previous installment with no payment, since the last repayment. */
+  let accruedBefore = 0;
   for (let i = 0; i < installments.length; i++) {
     const current = installments[i];
+    // An unpaid installment's daily interest runs from the last repayment, so each one also holds the previous one's.
+    const ownInterest = calc.daily && !current.payment ? Math.max(0, current.interestMinor - accruedBefore) : current.interestMinor;
+    accruedBefore = calc.daily && !current.payment ? current.interestMinor : 0;
     const by = coveredBy.get(current.dueDate);
     const covering = by ? installments.find((x) => x.dueDate === by && x.payment) : undefined;
     if (current.status === "missing" && covering) {
       installments[i] = { ...current, status: covering.status === "recorded" ? "recorded" : covering.status, note: `Paid with installment ${covering.no}.` };
     } else if (!current.payment && paidByPayoff({ date: current.dueDate })) {
-      installments[i] = { ...current, status: "recorded", note: `Paid when the loan was paid off on ${clearingFor(current.dueDate)}.` };
+      // Its own period's interest, so the installments one payoff paid count each day's interest once.
+      installments[i] = { ...current, status: "recorded", interestMinor: ownInterest, calculatedInterestMinor: ownInterest, note: `Paid when the loan was paid off on ${clearingFor(current.dueDate)}.` };
     }
   }
 

@@ -85,8 +85,9 @@ an assumed collection dated today as still to come, not as made.
 `clearedSpans` reads the loan account: each day its balance went from owing more than the tolerance to owing no more
 than it, and the day a later draw or charge took it above that again. While the loan is cleared nothing is due:
 installments in that time are left out, except the first, which the payoff may have paid early. One due by a clearing
-with no payment of its own is paid by the payoff, not overdue, and stays paid if the loan reopens later; its interest
-counts in the payoff's year. When the last clearing still holds today (`figures.paidOffOn`), the Loans list and Terms &
+with no payment of its own is paid by the payoff, not overdue, and stays paid if the loan reopens later; it carries its
+own period's interest (on a daily loan, not the earlier unpaid installments' too), counted in the payoff's year. An
+installment a payment is matched to by hand stays in, even while the loan is cleared. When the last clearing still holds today (`figures.paidOffOn`), the Loans list and Terms &
 Schedule project nothing after it (the offset line ends there too), and Repayments says when the loan was paid off.
 
 ## Offset accounts
@@ -99,9 +100,10 @@ Terms & Schedule reads the links being edited (`useOffsetHistory`). Reading offs
 writes to Actual, and an account whose history cannot be read blocks the projection instead of
 being left out. The tracked projection gets the whole history, so each offset starts at the restart with the balance
 it held then; Terms & Schedule's offset line up to the restart comes from the same history. A simulated offset keeps
-its deposits and withdrawals on their own dates (tracking never replaces them) and starts the restart with the balance
-it holds then in the calculation over the whole loan, which takes off the repayments it funded (`offsetSeed.ts`,
-worked out where the projection runs).
+its deposits and withdrawals on their own dates (tracking never replaces them), so the engine starts it at the restart
+from those. One that funds the scheduled repayments starts with its balance then in the calculation over the whole
+loan, which takes off the repayments it paid (`offsetSeed.ts`, worked out where the projection runs); if that
+calculation is blocked, so is the projection.
 
 ## Payment rules
 

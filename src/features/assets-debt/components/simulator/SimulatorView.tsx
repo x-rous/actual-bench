@@ -19,8 +19,7 @@ import { formatAmount } from "../../lib/money";
 import { overdueNote } from "../../lib/overdueNote";
 import { downloadCsv } from "@/lib/csv";
 import { loanExportFilename, loanExportRows } from "../../lib/loanExport";
-import { followsHistory, installmentProgress, type TrackedHistory } from "../../lib/trackedSchedule";
-import type { DebtProjection } from "@/lib/financial-models/loan/projection";
+import { composeTracked, installmentProgress, type TrackedHistory } from "../../lib/trackedSchedule";
 import { dailyEngineReason, derivedFirstPaymentDate, newSimulation, switchToDayByDay, withoutExtraTransactions, type SimAssumption, type SimRate, type SimulationState } from "../../lib/simulatorModel";
 import { useEventSavings } from "../../lib/useEventSavings";
 import { useLiveProjection } from "../../lib/useLiveProjection";
@@ -98,23 +97,6 @@ function readChartView(key: string | undefined): "month" | "year" | null {
 function writeChartView(key: string | undefined, view: "month" | "year"): void {
   if (!key) return;
   try { localStorage.setItem(key, view); } catch { /* storage unavailable: the choice lasts for this visit */ }
-}
-
-/** A tracked loan's calculation: the contract before the tracking start, what really happened, then the projection from today. */
-function composeTracked(projection: DebtProjection | null, contract: DebtProjection | null, tracked: TrackedHistory | null): DebtProjection | null {
-  if (!tracked) return projection;
-  if (!projection?.ok || !contract?.ok) return null;
-  return {
-    ...projection,
-    events: [
-      ...contract.events.filter((e) => e.date < tracked.startDate).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "contract" } })),
-      ...tracked.events.map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "actual" } })),
-      // A loan paid off in Actual has nothing still to come.
-      ...(tracked.paidOffOn ? [] : projection.events).filter((e) => followsHistory(e, tracked.anchor.date)).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "projected" } })),
-    ],
-    // The offsets up to the restart from the run over the whole history (Actual's balances when tracked from Actual).
-    offsetStates: [...contract.offsetStates.filter((o) => o.date < tracked.anchor.restartDate), ...projection.offsetStates.filter((o) => o.date >= tracked.anchor.restartDate && (!tracked.paidOffOn || o.date <= tracked.paidOffOn))],
-  };
 }
 
 export function SimulatorView({ sim, onChange, saved = null, editorDirty = false, title, loanName = "", badge, stepLabel, readOnly = false, revision, actions, offsetTracking, offsetAccounts, embedded = false, external, tracked = null, chartViewKey }: SimulatorViewProps) {

@@ -1,5 +1,5 @@
-import { projectDebt, type DebtProjection, type DebtProjectionInput } from "@/lib/financial-models/loan/projection";
-import { withOffsetSeed } from "./offsetSeed";
+import type { DebtProjection, DebtProjectionInput } from "@/lib/financial-models/loan/projection";
+import { projectWithOffsetSeed } from "./offsetSeed";
 
 /**
  * Where the simulator's projections run (P1.3b T203).
@@ -29,7 +29,7 @@ export function createSyncRunner(): ProjectionRunner {
   return {
     async run(primary, comparison, impactBaseline = null, contract = null, comparisonContract = null) {
       const started = performance.now();
-      const run = (input: DebtProjectionInput) => projectDebt(withOffsetSeed(input));
+      const run = (input: DebtProjectionInput) => projectWithOffsetSeed(input);
       return { projection: run(primary), comparison: comparison ? run(comparison) : null, impactBaseline: impactBaseline ? run(impactBaseline) : null, contract: contract ? run(contract) : null, comparisonContract: comparisonContract ? run(comparisonContract) : null, durationMs: performance.now() - started };
     },
     dispose() {},

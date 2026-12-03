@@ -1,5 +1,5 @@
-import type { DebtProjectionEvent } from "@/lib/financial-models/loan/projection";
-import { followsHistory, installmentProgress } from "./trackedSchedule";
+import type { DebtProjection, DebtProjectionEvent } from "@/lib/financial-models/loan/projection";
+import { composeTracked, followsHistory, installmentProgress, type TrackedHistory } from "./trackedSchedule";
 import { scheduleSource } from "../components/simulator/ScheduleTable";
 import { withTracking, type ChartData } from "./results";
 
@@ -70,5 +70,21 @@ describe("followsHistory", () => {
     expect(followsHistory(e("2026-12-01"), "2026-12-01")).toBe(false);
     expect(followsHistory(e("2026-12-01", true), "2026-12-01")).toBe(true);
     expect(followsHistory(e("2026-11-30", true), "2026-12-01")).toBe(false);
+  });
+});
+
+describe("composeTracked, for a loan paid off in Actual", () => {
+  const state = (date: string, balanceMinor: number) => ({ date, accountId: "o", balanceMinor, clearedBalanceMinor: balanceMinor, totalBalanceMinor: balanceMinor });
+  const run = (events: { date: string }[], offsetStates: ReturnType<typeof state>[]) => ({ ok: true, events, offsetStates }) as unknown as DebtProjection;
+  // Paid off on 10 Nov by a payment that also covers the 27 Nov installment, so the restart is 27 Nov.
+  const tracked = { startDate: "2026-07-27", paidOffOn: "2026-11-10", anchor: { date: "2026-11-10", restartDate: "2026-11-27" }, events: [] } as unknown as TrackedHistory;
+
+  it("ends the offset line at the payoff, from the contract run and the projection alike, and projects nothing", () => {
+    const contract = run([], [state("2026-10-01", 500), state("2026-11-15", 400)]);
+    const projection = run([{ date: "2026-12-27" }], [state("2026-11-27", 400), state("2026-12-27", 300)]);
+    const composed = composeTracked(projection, contract, tracked);
+    if (!composed?.ok) throw new Error("not composed");
+    expect(composed.offsetStates.map((o) => o.date)).toEqual(["2026-10-01"]);
+    expect(composed.events).toEqual([]);
   });
 });

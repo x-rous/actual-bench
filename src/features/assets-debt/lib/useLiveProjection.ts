@@ -71,11 +71,11 @@ export function inputFor(sim: SimulationState, histories?: readonly OffsetHistor
     // Actual's offset balances are all kept, those up to the restart too: the engine starts each offset from the last
     // one on or before it, so a balance already held at the restart keeps reducing the interest.
     const to = lastCollection > window.to ? lastCollection : window.to;
-    // Simulated offsets start with their balance at the restart in the calculation over the whole loan, which takes
-    // account of the repayments they funded (worked out where the projection runs: `withOffsetSeed`).
-    const simulated = model.offsets.filter((link) => link.useActualBalance !== true).map((link) => link.accountId);
-    const whole = simulated.length ? inputFor(sim, histories) : null;
-    return { ...(whole ? { offsetSeed: { input: whole, accounts: simulated } } : {}), model, anchor: { date: restart, principalMinor: anchor.principalMinor, accruedInterestMinor: anchor.accruedInterestMinor ?? 0, scheduledPaymentMinor: anchor.scheduledPaymentMinor, progressiveBasis: anchor.progressiveBasis ?? null, unpaidInterestMinor: anchor.unpaidInterestMinor ?? null, corrections: anchor.corrections ?? null, arrears: anchor.arrears ?? null, source: "tracked" }, events: [...merged.events, ...(anchor.events ?? []).filter((e) => e.date > restart)], from: restart, to };
+    // A simulated offset that funds the repayments starts with its balance at the restart in the calculation over the
+    // whole loan, which takes off the repayments it paid (worked out where the projection runs: `projectWithOffsetSeed`).
+    const funding = model.offsets.filter((link) => link.useActualBalance !== true && link.fundScheduledRepayments === true).map((link) => link.accountId);
+    const whole = funding.length ? inputFor(sim, histories) : null;
+    return { ...(whole ? { offsetSeed: { input: whole, accounts: funding } } : {}), model, anchor: { date: restart, principalMinor: anchor.principalMinor, accruedInterestMinor: anchor.accruedInterestMinor ?? 0, scheduledPaymentMinor: anchor.scheduledPaymentMinor, progressiveBasis: anchor.progressiveBasis ?? null, unpaidInterestMinor: anchor.unpaidInterestMinor ?? null, corrections: anchor.corrections ?? null, arrears: anchor.arrears ?? null, source: "tracked" }, events: [...merged.events, ...(anchor.events ?? []).filter((e) => e.date > restart)], from: restart, to };
   }
   return { model, anchor: { date: model.terms.openingDate, principalMinor: model.terms.openingPrincipalMinor, accruedInterestMinor: 0, source: "opening" }, events: merged.events, from: window.from, to: window.to };
 }

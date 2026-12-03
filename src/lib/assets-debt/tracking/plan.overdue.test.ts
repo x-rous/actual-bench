@@ -307,6 +307,24 @@ describe("a tracked loan paid off in Actual", () => {
     expect(result.figures.overdue).toMatchObject({ count: 1, firstNo: 5 });
   });
 
+  it("keeps a payment matched by hand to an installment after the payoff", () => {
+    const early = transfer("2026-09-20", 8_378_91);
+    const payout = transfer("2026-09-22", 1_500_000_00 - 3 * 8_378_91);
+    const { result } = plan("2026-12-05", { paid: PAID.slice(0, 2), extra: [early, payout], extraPrincipal: [payout.loan.id], pinned: [{ id: early.loan.id, due: "2026-10-27" }] });
+    expect(result.figures.paidOffOn).toBe("2026-09-22");
+    expect(result.installments.find((i) => i.dueDate === "2026-10-27")?.payment).toMatchObject({ date: "2026-09-20" });
+  });
+
+  it("gives each installment one payoff paid its own interest, so each day's interest counts once", () => {
+    const payout = transfer("2026-11-10", 1_500_000_00 - 2 * 8_378_91);
+    const { result } = plan("2026-12-05", { paid: PAID.slice(0, 2), extra: [payout], extraPrincipal: [payout.loan.id] });
+    const [september, october] = [result.installments[2], result.installments[3]];
+    expect([september.status, october.status]).toEqual(["recorded", "recorded"]);
+    // About a month each (31 and 30 days), not October holding September's too.
+    expect(october.interestMinor).toBeGreaterThan(september.interestMinor * 0.9);
+    expect(october.interestMinor).toBeLessThan(september.interestMinor * 1.1);
+  });
+
   it("counts the interest of an installment the payoff paid in the year of the payoff", () => {
     const payout = transfer("2027-01-05", 1_500_000_00 - 5 * 8_378_91);
     const { result } = plan("2027-01-20", { paid: [...PAID, "2026-11-27"], extra: [payout], extraPrincipal: [payout.loan.id] });
