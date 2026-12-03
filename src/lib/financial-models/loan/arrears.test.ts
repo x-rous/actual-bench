@@ -210,6 +210,14 @@ describe("a draw after a collection clears the loan", () => {
     if (!plain.ok) throw new Error("blocked");
     expect(plain.closing).toMatchObject({ principalMinor: 0, paidOff: true });
   });
+
+  it("per-period loans: an upward balance correction on the collection's due date stays owed too", () => {
+    const model = zero({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" });
+    const r = simulate({ model, anchor: { ...anchor("2026-12-27"), corrections: [{ date: "2026-12-27", deltaMinor: 600_00 }] }, events: [], to: "2026-12-28" });
+    if (!r.ok) throw new Error(r.blocked.map((b) => b.message).join("; "));
+    expect(r.events.find((e) => e.diagnostics?.balanceCorrection)).toMatchObject({ date: "2026-12-27", balanceAfterMinor: 600_00 });
+    expect(r.closing).toMatchObject({ principalMinor: 600_00, paidOff: false });
+  });
 });
 
 describe("overdue cash fees", () => {

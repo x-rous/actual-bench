@@ -308,10 +308,11 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
     carry = profile.rounding.balancePrecision === "carry-full-precision" ? sub(exact, posted) : DEC_ZERO;
 
     if (balance === 0 && interest === 0) {
-      // Cleared before this due date with nothing left to pay for the period. A draw on the day reopens the loan: it
-      // stays owed, and the repayments go on from the next period.
+      // Cleared before this due date with nothing left to pay for the period. A draw, capitalized fee or upward
+      // balance correction on the day reopens the loan: it stays owed, and the repayments go on from the next period.
       const dueDay = byDate.get(date) ?? [];
-      if (!dueDay.some((e) => e.kind === "draw" || (e.kind === "fee" && e.capitalized))) {
+      const raisedOnDay = corrections.slice(nextCorrection).some((c) => c.date === date && c.deltaMinor > 0);
+      if (!raisedOnDay && !dueDay.some((e) => e.kind === "draw" || (e.kind === "fee" && e.capitalized))) {
         paidOff = true;
         stopped = true;
         break;
