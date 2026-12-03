@@ -97,4 +97,16 @@ describe("composeTracked, for a loan paid off in Actual", () => {
     expect(points.find((p) => p.period === "2024-02")?.offsetBalance).toBe(500);
     expect(points.find((p) => p.period === "2024-03")?.offsetBalance).toBeUndefined();
   });
+
+  it("keeps the payoff month's offset when an overpayment falls in the same month, and carries it no further", () => {
+    const s = sim();
+    const ev = (date: string, eventType: string) => ({ date, eventType, cashMovementMinor: -100, interestMinor: 0, principalMovementMinor: -100, balanceAfterMinor: 0, feesMinor: 0, diagnostics: {} });
+    const projection = { ok: true, events: [ev("2024-02-01", "repayment"), ev("2024-02-20", "extra-repayment"), ev("2024-04-10", "extra-repayment")], offsetStates: [state("2024-02-01", 500)] } as unknown as DebtProjection;
+    const data = chartSeries(projection, s, { view: "month", paidOffOn: "2024-02-01" });
+    const merged = withTracking(data, { startDate: "2024-01-01", today: "2024-05-01", actual: [{ date: "2024-02-20", owedMinor: 0 }, { date: "2024-04-10", owedMinor: 0 }] }, "month");
+    for (const points of [data.points, merged.points]) {
+      expect(points.find((p) => p.period === "2024-02")?.offsetBalance).toBe(500);
+      expect(points.find((p) => p.period === "2024-04")?.offsetBalance).toBeUndefined();
+    }
+  });
 });

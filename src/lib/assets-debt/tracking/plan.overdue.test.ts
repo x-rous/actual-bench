@@ -106,6 +106,16 @@ describe("overdue instalments on a tracked loan", () => {
     expect(result.figures.interestPaidMinor).toBe(counted);
   });
 
+  it("per-period loans: a missed installment's interest counts in the year of the payment that covered it", () => {
+    const base = model({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" });
+    const m = { ...base, terms: { ...base.terms, openingDate: "2026-06-27" }, rates: [{ accrualEffectiveFrom: "2026-06-27", annualRateDecimal: "0.0449" }] } as LoanModelSnapshot;
+    // 27 Dec missed; the 27 Jan double payment covers it.
+    const { result } = plan("2027-02-02", { m, paid: [...PAID, "2026-11-27"], extra: [transfer("2027-01-27", 16_757_82)] });
+    const [december, january] = [result.installments[5], result.installments[6]];
+    expect(december.note).toBe("Paid with installment 7.");
+    expect(result.figures.interestThisYearMinor).toBe(december.interestMinor + january.interestMinor);
+  });
+
   it("a triple payment pinned to an installment covers both missed installments before it: nothing is overdue", () => {
     const triple = transfer("2027-01-27", 25_136_73);
     const tracked = plan("2027-02-02", { extra: [triple], pinned: [{ id: triple.loan.id, due: "2027-01-27" }] });
@@ -343,6 +353,14 @@ describe("a tracked loan paid off in Actual", () => {
     expect(result.installments.map((i) => [i.dueDate, i.payment?.date ?? null])).toEqual([["2026-07-27", "2026-07-10"], ["2026-08-27", null]]);
     expect(result.anchor.restartDate).toBe("2026-07-27");
     expect(result.figures.nextPayment?.dueDate).toBe("2026-08-27");
+  });
+
+  it("a match past an unpaid installment further ahead than those shown pays that one", () => {
+    const [a, b, c] = [transfer("2026-07-10", 8_378_91), transfer("2026-07-11", 8_378_91), transfer("2026-07-12", 8_378_91)];
+    const { result } = plan("2026-07-15", { paid: [], extra: [a, b, c], pinned: [{ id: a.loan.id, due: "2026-07-27" }, { id: b.loan.id, due: "2026-08-27" }, { id: c.loan.id, due: "2026-10-27" }] });
+    expect(result.installments.map((i) => [i.dueDate, i.payment?.date ?? null])).toEqual([["2026-07-27", "2026-07-10"], ["2026-08-27", "2026-07-11"], ["2026-09-27", "2026-07-12"]]);
+    expect(result.anchor.restartDate).toBe("2026-09-27");
+    expect(result.figures.nextPayment?.dueDate).toBe("2026-10-27");
   });
 
   it("gives each installment one payoff paid its own interest, so each day's interest counts once", () => {
