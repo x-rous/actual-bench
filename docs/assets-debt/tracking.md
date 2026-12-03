@@ -82,11 +82,12 @@ an assumed collection dated today as still to come, not as made.
 
 ### Paid off in Actual
 
-`paidOffDate` reads the loan account: the last day its balance went from owing more than the tolerance to owing no
-more than it, while it still owes no more than that today (a later draw or charge reopens the loan). From that day
-(`figures.paidOffOn`) nothing more is due: installments after it are left out, except one the payoff paid early, and
-one due by then with no payment of its own is paid by the payoff, not overdue. The Loans list and Terms & Schedule
-project nothing after it, and Repayments says when the loan was paid off.
+`clearedSpans` reads the loan account: each day its balance went from owing more than the tolerance to owing no more
+than it, and the day a later draw or charge took it above that again. While the loan is cleared nothing is due:
+installments in that time are left out, except the first, which the payoff may have paid early. One due by a clearing
+with no payment of its own is paid by the payoff, not overdue, and stays paid if the loan reopens later; its interest
+counts in the payoff's year. When the last clearing still holds today (`figures.paidOffOn`), the Loans list and Terms &
+Schedule project nothing after it (the offset line ends there too), and Repayments says when the loan was paid off.
 
 ## Offset accounts
 
@@ -97,7 +98,10 @@ loans list and the tracked projection read the saved links (`trackedLoan.ts`, `D
 Terms & Schedule reads the links being edited (`useOffsetHistory`). Reading offset balances never
 writes to Actual, and an account whose history cannot be read blocks the projection instead of
 being left out. The tracked projection gets the whole history, so each offset starts at the restart with the balance
-it held then; Terms & Schedule's offset line up to the restart comes from the same history.
+it held then; Terms & Schedule's offset line up to the restart comes from the same history. A simulated offset keeps
+its deposits and withdrawals on their own dates (tracking never replaces them) and starts the restart with the balance
+it holds then in the calculation over the whole loan, which takes off the repayments it funded (`offsetSeed.ts`,
+worked out where the projection runs).
 
 ## Payment rules
 

@@ -6,7 +6,8 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import type { AnchorArrears, BlockReason, LedgerEvent } from "@/lib/financial-models/loan/model";
 import type { DebtProjection, DebtProjectionInput } from "@/lib/financial-models/loan/projection";
 import { createDefaultRunner, SupersededError, type ProjectionRunner } from "./projectionRunner";
-import { missingInputs, projectionWindow, simulationToModel, type SimulationState } from "./simulatorModel";
+import { isOffsetAssumptionKind, missingInputs, projectionWindow, simulationToModel, type SimulationState } from "./simulatorModel";
+import type { ProjectionInput } from "./offsetSeed";
 import { mergeOffsetHistories, type OffsetHistorySnapshot } from "@/lib/assets-debt/services/offsetHistoryService";
 
 /**
@@ -48,12 +49,15 @@ export type TrackedProjection = {
  * One projection's input. A tracked loan's projection starts at its anchor (the last thing that really happened) with
  * only the events after it; its contract runs from the opening with only the events before the tracking start.
  */
-export function inputFor(sim: SimulationState, histories?: readonly OffsetHistorySnapshot[], tracked?: { mode: "projection" | "contract"; at: TrackedProjection } | null): DebtProjectionInput | null {
+export function inputFor(sim: SimulationState, histories?: readonly OffsetHistorySnapshot[], tracked?: { mode: "projection" | "contract"; at: TrackedProjection } | null): ProjectionInput | null {
   const restartDate = tracked?.at.anchor.restartDate ?? tracked?.at.anchor.date;
+  // Offset deposits and withdrawals are not the loan's own events, so tracking never replaces them: a projection keeps
+  // them on their own dates, and the engine starts each offset from those up to the restart.
+  const offsetKept = (a: SimulationState["assumptions"][number]) => tracked?.mode === "projection" && isOffsetAssumptionKind(a.kind);
   const scoped = !tracked ? sim : { ...sim, assumptions: sim.assumptions
-    .filter((a) => (tracked.mode === "contract" ? a.effectiveFrom < tracked.at.startDate : a.effectiveFrom > tracked.at.anchor.date))
+    .filter((a) => offsetKept(a) || (tracked.mode === "contract" ? a.effectiveFrom < tracked.at.startDate : a.effectiveFrom > tracked.at.anchor.date))
     // The engine ignores anything dated up to its restart; a what-if in that gap counts from the next day instead of vanishing.
-    .map((a) => (tracked.mode === "projection" && restartDate && a.effectiveFrom <= restartDate ? { ...a, effectiveFrom: addDays(restartDate, 1) } : a)) };
+    .map((a) => (tracked.mode === "projection" && !offsetKept(a) && restartDate && a.effectiveFrom <= restartDate ? { ...a, effectiveFrom: addDays(restartDate, 1) } : a)) };
   const built = simulationToModel(scoped);
   if (!built.ok) return null;
   const merged = histories ? mergeOffsetHistories(built.model, histories) : { model: built.model, events: [] };
@@ -67,7 +71,11 @@ export function inputFor(sim: SimulationState, histories?: readonly OffsetHistor
     // Actual's offset balances are all kept, those up to the restart too: the engine starts each offset from the last
     // one on or before it, so a balance already held at the restart keeps reducing the interest.
     const to = lastCollection > window.to ? lastCollection : window.to;
-    return { model, anchor: { date: restart, principalMinor: anchor.principalMinor, accruedInterestMinor: anchor.accruedInterestMinor ?? 0, scheduledPaymentMinor: anchor.scheduledPaymentMinor, progressiveBasis: anchor.progressiveBasis ?? null, unpaidInterestMinor: anchor.unpaidInterestMinor ?? null, corrections: anchor.corrections ?? null, arrears: anchor.arrears ?? null, source: "tracked" }, events: [...merged.events, ...(anchor.events ?? []).filter((e) => e.date > restart)], from: restart, to };
+    // Simulated offsets start with their balance at the restart in the calculation over the whole loan, which takes
+    // account of the repayments they funded (worked out where the projection runs: `withOffsetSeed`).
+    const simulated = model.offsets.filter((link) => link.useActualBalance !== true).map((link) => link.accountId);
+    const whole = simulated.length ? inputFor(sim, histories) : null;
+    return { ...(whole ? { offsetSeed: { input: whole, accounts: simulated } } : {}), model, anchor: { date: restart, principalMinor: anchor.principalMinor, accruedInterestMinor: anchor.accruedInterestMinor ?? 0, scheduledPaymentMinor: anchor.scheduledPaymentMinor, progressiveBasis: anchor.progressiveBasis ?? null, unpaidInterestMinor: anchor.unpaidInterestMinor ?? null, corrections: anchor.corrections ?? null, arrears: anchor.arrears ?? null, source: "tracked" }, events: [...merged.events, ...(anchor.events ?? []).filter((e) => e.date > restart)], from: restart, to };
   }
   return { model, anchor: { date: model.terms.openingDate, principalMinor: model.terms.openingPrincipalMinor, accruedInterestMinor: 0, source: "opening" }, events: merged.events, from: window.from, to: window.to };
 }

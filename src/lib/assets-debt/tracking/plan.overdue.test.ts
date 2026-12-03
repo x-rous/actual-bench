@@ -2,7 +2,7 @@ import type { SyncSourceTransaction } from "@/lib/actual/transport";
 import type { LoanModelSnapshot } from "@/lib/financial-models/loan/model";
 import { simulate } from "@/lib/financial-models/loan/projection";
 import { SIMULATOR_DEFAULT_PROFILE } from "@/features/assets-debt/lib/simulatorModel";
-import { paidOffDate, planTracking, type OverdueCatchUp, type TrackingInput } from "./plan";
+import { clearedSpans, paidOffDate, planTracking, type OverdueCatchUp, type TrackingInput } from "./plan";
 
 /**
  * Overdue instalments on a tracked loan: held beside the unchanged schedule and collected by the projection, never
@@ -298,9 +298,26 @@ describe("a tracked loan paid off in Actual", () => {
     expect(result.figures.paidOffOn).toBeNull();
     expect(result.figures.nextPayment).not.toBeNull();
   });
+
+  it("after a later draw, an installment the payoff paid stays paid; only the ones due after the draw are expected", () => {
+    const payout = transfer("2026-11-10", left + 8_378_91);
+    const { result } = plan("2026-12-05", { paid: PAID.slice(0, 3), extra: [payout, transfer("2026-11-15", -10_000_00)], extraPrincipal: [payout.loan.id] });
+    expect(result.installments[3]).toMatchObject({ no: 4, status: "recorded", note: "Paid when the loan was paid off on 2026-11-10." });
+    expect(result.installments[4]).toMatchObject({ no: 5, dueDate: "2026-11-27", status: "missing" });
+    expect(result.figures.overdue).toMatchObject({ count: 1, firstNo: 5 });
+  });
+
+  it("counts the interest of an installment the payoff paid in the year of the payoff", () => {
+    const payout = transfer("2027-01-05", 1_500_000_00 - 5 * 8_378_91);
+    const { result } = plan("2027-01-20", { paid: [...PAID, "2026-11-27"], extra: [payout], extraPrincipal: [payout.loan.id] });
+    const december = result.installments[5];
+    expect(december).toMatchObject({ dueDate: "2026-12-27", status: "recorded", note: "Paid when the loan was paid off on 2027-01-05." });
+    expect(december.interestMinor).toBeGreaterThan(0);
+    expect(result.figures.interestThisYearMinor).toBe(december.interestMinor);
+  });
 });
 
-describe("paidOffDate", () => {
+describe("clearedSpans and paidOffDate", () => {
   const row = (date: string, amount: number) => tx({ accountId: "loan", date, amount });
   it("is the day the account was cleared to within the tolerance, while it stays cleared", () => {
     expect(paidOffDate([row("2026-01-01", -1_000_00), row("2026-02-01", 600_00), row("2026-03-01", 399_50)], "2026-04-01", 100)).toBe("2026-03-01");
@@ -309,5 +326,6 @@ describe("paidOffDate", () => {
     expect(paidOffDate([row("2026-01-01", -1_000_00), row("2026-02-01", 1_000_00), row("2026-02-10", -500_00), row("2026-03-01", 500_00)], "2026-04-01", 100)).toBe("2026-03-01");
     // Only what happened by today counts.
     expect(paidOffDate([row("2026-01-01", -1_000_00), row("2026-05-01", 1_000_00)], "2026-04-01", 100)).toBeNull();
+    expect(clearedSpans([row("2026-01-01", -1_000_00), row("2026-02-01", 1_000_00), row("2026-02-10", -500_00)], "2026-04-01", 100)).toEqual([{ clearedOn: "2026-02-01", reopenedOn: "2026-02-10" }]);
   });
 });

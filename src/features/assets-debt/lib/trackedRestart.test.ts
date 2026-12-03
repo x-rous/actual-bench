@@ -1,5 +1,6 @@
 import { projectDebt } from "@/lib/financial-models/loan/projection";
 import { inputFor } from "./useLiveProjection";
+import { withOffsetSeed } from "./offsetSeed";
 import { DAILY_MONTHLY_CHARGE, offsetOf, project, sim } from "./simulatorTestKit";
 
 /** A loan whose third installment (due 2024-04-01) was paid a week early, on 2024-03-25. */
@@ -55,5 +56,38 @@ describe("a tracked loan's projection with an offset tracked from Actual", () =>
     if (!result.ok) throw new Error("blocked");
     expect(result.offsetStates.find((o) => o.date === third.date)).toMatchObject({ totalBalanceMinor: 50_000_000 });
     expect(result.events.filter((e) => e.date <= "2024-12-31").reduce((sum, e) => sum + e.interestMinor, 0)).toBe(0);
+  });
+});
+
+describe("a tracked loan's projection with a simulated offset", () => {
+  const daily = { ...sim().profile, ...DAILY_MONTHLY_CHARGE };
+  const interestIn2024After = (events: readonly { date: string; interestMinor: number }[], date: string) => events.filter((e) => e.date > date && e.date <= "2024-12-31").reduce((sum, e) => sum + e.interestMinor, 0);
+  const tracked = (s: ReturnType<typeof sim>) => {
+    const contract = project(s);
+    if (!contract.ok) throw new Error("the sample loan does not calculate");
+    const third = contract.events.filter((e) => e.eventType === "repayment")[2];
+    const input = inputFor(s, undefined, { mode: "projection", at: { startDate: "2024-02-01", anchor: { date: third.date, principalMinor: third.balanceAfterMinor, scheduledPaymentMinor: Math.abs(third.cashMovementMinor) } } });
+    if (!input) throw new Error("no input");
+    const result = projectDebt(withOffsetSeed(input));
+    if (!result.ok) throw new Error("blocked");
+    return { contract, third, result };
+  };
+
+  it("keeps the simulated balance at the restart, as the loan not tracked in Actual does", () => {
+    const { contract, third, result } = tracked(sim({ profile: daily, ...offsetOf(50_000_000) }));
+    expect(interestIn2024After(contract.events, third.date)).toBe(0);
+    expect(interestIn2024After(result.events, third.date)).toBe(0);
+  });
+
+  it("an offset that funds the repayments starts the restart without the repayments it already paid", () => {
+    const offset = offsetOf(1_000_000_00);
+    const s = sim({ profile: daily, offsets: [{ ...offset.offsets[0], fundScheduledRepayments: true }], assumptions: offset.assumptions });
+    const { contract, third, result } = tracked(s);
+    const held = contract.offsetStates.filter((o) => o.date <= third.date).at(-1)!.balanceMinor;
+    expect(held).toBeLessThan(1_000_000_00);
+    expect(result.offsetStates.find((o) => o.date === third.date)).toMatchObject({ balanceMinor: held });
+    // The first repayment after the restart is funded from what is left, as in the loan not tracked in Actual.
+    const next = (events: typeof result.events) => events.find((e) => e.eventType === "repayment" && e.date > third.date)!;
+    expect(next(result.events).diagnostics).toMatchObject({ offsetFundedMinor: next(contract.events).diagnostics.offsetFundedMinor });
   });
 });

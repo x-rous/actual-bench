@@ -113,7 +113,7 @@ function composeTracked(projection: DebtProjection | null, contract: DebtProject
       ...(tracked.paidOffOn ? [] : projection.events).filter((e) => followsHistory(e, tracked.anchor.date)).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "projected" } })),
     ],
     // The offsets up to the restart from the run over the whole history (Actual's balances when tracked from Actual).
-    offsetStates: [...contract.offsetStates.filter((o) => o.date < tracked.anchor.restartDate), ...projection.offsetStates.filter((o) => o.date >= tracked.anchor.restartDate)],
+    offsetStates: [...contract.offsetStates.filter((o) => o.date < tracked.anchor.restartDate), ...projection.offsetStates.filter((o) => o.date >= tracked.anchor.restartDate && (!tracked.paidOffOn || o.date <= tracked.paidOffOn))],
   };
 }
 
