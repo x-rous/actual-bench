@@ -2,7 +2,7 @@ import type { SyncSourceTransaction } from "@/lib/actual/transport";
 import type { LoanModelSnapshot } from "@/lib/financial-models/loan/model";
 import { simulate } from "@/lib/financial-models/loan/projection";
 import { SIMULATOR_DEFAULT_PROFILE } from "@/features/assets-debt/lib/simulatorModel";
-import { planTracking, type OverdueCatchUp, type TrackingInput } from "./plan";
+import { clearedSpans, paidOffDate, planTracking, type OverdueCatchUp, type TrackingInput } from "./plan";
 
 /**
  * Overdue instalments on a tracked loan: held beside the unchanged schedule and collected by the projection, never
@@ -90,6 +90,30 @@ describe("overdue instalments on a tracked loan", () => {
     expect(tracked.result.figures.overdue).toBeNull();
     expect(tracked.result.anchor.arrears).toBeUndefined();
     expect(project(tracked)[0].date).toBe("2027-01-27");
+    // The double payment's interest holds the missed one's: counted once.
+    const paidInterest = tracked.result.installments.filter((i) => i.payment).reduce((sum, i) => sum + i.interestMinor, 0);
+    expect(tracked.result.figures.interestPaidMinor).toBe(paidInterest);
+  });
+
+  it("per-period loans: the missed installment's interest still counts, since the double payment's holds only its own period's", () => {
+    const base = model({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" });
+    const m = { ...base, terms: { ...base.terms, openingDate: "2026-06-27" }, rates: [{ accrualEffectiveFrom: "2026-06-27", annualRateDecimal: "0.0449" }] } as LoanModelSnapshot;
+    const { result } = plan("2027-01-02", { m, extra: [transfer("2026-12-27", 16_757_82)] });
+    const [november, december] = [result.installments[4], result.installments[5]];
+    expect(november.note).toBe("Paid with installment 6.");
+    const counted = result.installments.filter((i) => i.status !== "upcoming").reduce((sum, i) => sum + i.interestMinor, 0);
+    expect(december.interestMinor).toBeLessThan(november.interestMinor * 1.1);
+    expect(result.figures.interestPaidMinor).toBe(counted);
+  });
+
+  it("per-period loans: a missed installment's interest counts in the year of the payment that covered it", () => {
+    const base = model({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" });
+    const m = { ...base, terms: { ...base.terms, openingDate: "2026-06-27" }, rates: [{ accrualEffectiveFrom: "2026-06-27", annualRateDecimal: "0.0449" }] } as LoanModelSnapshot;
+    // 27 Dec missed; the 27 Jan double payment covers it.
+    const { result } = plan("2027-02-02", { m, paid: [...PAID, "2026-11-27"], extra: [transfer("2027-01-27", 16_757_82)] });
+    const [december, january] = [result.installments[5], result.installments[6]];
+    expect(december.note).toBe("Paid with installment 7.");
+    expect(result.figures.interestThisYearMinor).toBe(december.interestMinor + january.interestMinor);
   });
 
   it("a triple payment pinned to an installment covers both missed installments before it: nothing is overdue", () => {
@@ -264,5 +288,150 @@ describe("overdue instalments on a tracked loan", () => {
     const [catchUp] = project(tracked);
     expect(catchUp).toMatchObject({ date: "2026-12-27", certainty: "assumed", interestMinor: 5_753_62, feesMinor: 50_00, principalMovementMinor: -2_625_29, cashMovementMinor: -8_428_91 });
     expect(catchUp.balanceAfterMinor).toBe(catchUp.balanceBeforeMinor - 2_625_29);
+  });
+});
+
+describe("a tracked loan paid off in Actual", () => {
+  // Four installments paid, then the rest of the loan account's balance paid on 10 Nov.
+  const left = 1_500_000_00 - 4 * 8_378_91;
+
+  it("expects nothing after the payoff: no Missing or waiting installment, no next payment, no overdue", () => {
+    const payout = transfer("2026-11-10", left);
+    const { result } = plan("2026-12-05", { extra: [payout], extraPrincipal: [payout.loan.id] });
+    expect(result.figures).toMatchObject({ paidOffOn: "2026-11-10", nextPayment: null, overdue: null, counts: { missing: 0, upcoming: 0 } });
+    expect(result.installments.map((i) => i.no)).toEqual([1, 2, 3, 4]);
+    expect(result.anchor).toMatchObject({ date: "2026-11-10", restartDate: "2026-11-10" });
+    expect(result.anchor.arrears).toBeUndefined();
+  });
+
+  it("does the same when the payout is not marked as extra principal", () => {
+    const { result } = plan("2026-12-05", { extra: [transfer("2026-11-10", left)] });
+    expect(result.figures).toMatchObject({ paidOffOn: "2026-11-10", nextPayment: null, overdue: null, counts: { missing: 0 } });
+  });
+
+  it("an installment missed before the payoff is paid by it, and is not overdue", () => {
+    const payout = transfer("2026-11-10", left + 8_378_91);
+    const { result } = plan("2026-12-05", { paid: PAID.slice(0, 3), extra: [payout], extraPrincipal: [payout.loan.id] });
+    expect(result.installments[3]).toMatchObject({ no: 4, status: "recorded", note: "Paid when the loan was paid off on 2026-11-10." });
+    expect(result.figures).toMatchObject({ overdue: null, nextPayment: null, counts: { missing: 0 } });
+  });
+
+  it("a draw after the payoff reopens the loan, and the installments are expected again", () => {
+    const payout = transfer("2026-11-10", left);
+    const { result } = plan("2026-12-05", { extra: [payout, transfer("2026-11-15", -10_000_00)], extraPrincipal: [payout.loan.id] });
+    expect(result.figures.paidOffOn).toBeNull();
+    expect(result.figures.nextPayment).not.toBeNull();
+  });
+
+  it("after a later draw, an installment the payoff paid stays paid; only the ones due after the draw are expected", () => {
+    const payout = transfer("2026-11-10", left + 8_378_91);
+    const { result } = plan("2026-12-05", { paid: PAID.slice(0, 3), extra: [payout, transfer("2026-11-15", -10_000_00)], extraPrincipal: [payout.loan.id] });
+    expect(result.installments[3]).toMatchObject({ no: 4, status: "recorded", note: "Paid when the loan was paid off on 2026-11-10." });
+    expect(result.installments[4]).toMatchObject({ no: 5, dueDate: "2026-11-27", status: "missing" });
+    expect(result.figures.overdue).toMatchObject({ count: 1, firstNo: 5 });
+  });
+
+  it("keeps a payment matched by hand to an installment after the payoff", () => {
+    const early = transfer("2026-09-20", 8_378_91);
+    const payout = transfer("2026-09-22", 1_500_000_00 - 3 * 8_378_91);
+    const { result } = plan("2026-12-05", { paid: PAID.slice(0, 2), extra: [early, payout], extraPrincipal: [payout.loan.id], pinned: [{ id: early.loan.id, due: "2026-10-27" }] });
+    expect(result.figures.paidOffOn).toBe("2026-09-22");
+    expect(result.installments.find((i) => i.dueDate === "2026-10-27")?.payment).toMatchObject({ date: "2026-09-20" });
+  });
+
+  it("keeps payments matched by hand to installments not yet due, however far ahead", () => {
+    const [a, b, c] = [transfer("2026-07-10", 8_378_91), transfer("2026-07-11", 8_378_91), transfer("2026-07-12", 8_378_91)];
+    const { result } = plan("2026-07-15", { paid: [], extra: [a, b, c], pinned: [{ id: a.loan.id, due: "2026-07-27" }, { id: b.loan.id, due: "2026-08-27" }, { id: c.loan.id, due: "2026-09-27" }] });
+    expect(result.installments.map((i) => [i.dueDate, i.payment?.date])).toEqual([["2026-07-27", "2026-07-10"], ["2026-08-27", "2026-07-11"], ["2026-09-27", "2026-07-12"]]);
+    expect(result.anchor.restartDate).toBe("2026-09-27");
+    expect(result.figures.nextPayment?.dueDate).toBe("2026-10-27");
+  });
+
+  it("a payment matched by hand past an unpaid upcoming installment pays that one, so it is never left unscheduled", () => {
+    const early = transfer("2026-07-10", 8_378_91);
+    const { result } = plan("2026-07-15", { paid: [], extra: [early], pinned: [{ id: early.loan.id, due: "2026-08-27" }] });
+    expect(result.installments.map((i) => [i.dueDate, i.payment?.date ?? null])).toEqual([["2026-07-27", "2026-07-10"], ["2026-08-27", null]]);
+    expect(result.anchor.restartDate).toBe("2026-07-27");
+    expect(result.figures.nextPayment?.dueDate).toBe("2026-08-27");
+  });
+
+  it("a match past an unpaid installment further ahead than those shown pays that one", () => {
+    const [a, b, c] = [transfer("2026-07-10", 8_378_91), transfer("2026-07-11", 8_378_91), transfer("2026-07-12", 8_378_91)];
+    const { result } = plan("2026-07-15", { paid: [], extra: [a, b, c], pinned: [{ id: a.loan.id, due: "2026-07-27" }, { id: b.loan.id, due: "2026-08-27" }, { id: c.loan.id, due: "2026-10-27" }] });
+    expect(result.installments.map((i) => [i.dueDate, i.payment?.date ?? null])).toEqual([["2026-07-27", "2026-07-10"], ["2026-08-27", "2026-07-11"], ["2026-09-27", "2026-07-12"]]);
+    expect(result.anchor.restartDate).toBe("2026-09-27");
+    expect(result.figures.nextPayment?.dueDate).toBe("2026-10-27");
+  });
+
+  it("a match recorded twice for one installment does not push a later match past an unpaid one", () => {
+    const [a, c] = [transfer("2026-07-10", 8_378_91), transfer("2026-07-12", 8_378_91)];
+    const { result } = plan("2026-07-15", { paid: [], extra: [a, c], pinned: [{ id: a.loan.id, due: "2026-07-27" }, { id: a.bank.id, due: "2026-07-27" }, { id: c.loan.id, due: "2026-10-27" }] });
+    expect(result.installments.map((i) => [i.dueDate, i.payment?.date ?? null])).toEqual([["2026-07-27", "2026-07-10"], ["2026-08-27", "2026-07-12"]]);
+    expect(result.figures.nextPayment?.dueDate).toBe("2026-09-27");
+  });
+
+  it("a match left on a payment's other row by an earlier choice pays nothing: each payment pays one installment", () => {
+    const a = transfer("2026-07-10", 8_378_91);
+    const { result } = plan("2026-07-15", { paid: [], extra: [a], pinned: [{ id: a.loan.id, due: "2026-07-27" }, { id: a.bank.id, due: "2026-09-27" }] });
+    expect(result.installments.filter((i) => i.payment).map((i) => i.dueDate)).toEqual(["2026-07-27"]);
+    expect(result.installments.some((i) => i.dueDate === "2026-09-27")).toBe(false);
+    expect(result.figures.nextPayment?.dueDate).toBe("2026-08-27");
+  });
+
+  it("gives each installment one payoff paid its own interest, so each day's interest counts once", () => {
+    const payout = transfer("2026-11-10", 1_500_000_00 - 2 * 8_378_91);
+    const { result } = plan("2026-12-05", { paid: PAID.slice(0, 2), extra: [payout], extraPrincipal: [payout.loan.id] });
+    const [september, october] = [result.installments[2], result.installments[3]];
+    expect([september.status, october.status]).toEqual(["recorded", "recorded"]);
+    // About a month each (31 and 30 days), not October holding September's too.
+    expect(october.interestMinor).toBeGreaterThan(september.interestMinor * 0.9);
+    expect(october.interestMinor).toBeLessThan(september.interestMinor * 1.1);
+  });
+
+  it("counts the interest once when the payoff is an installment's payment: the lender's charges it paid", () => {
+    // The lender charges interest on each due date; 27 Nov is missed and the payoff, matched to 27 Dec, pays both charges.
+    const charges = [["2026-07-27", 4_500_00], ["2026-08-27", 5_700_00], ["2026-09-27", 5_700_00], ["2026-10-27", 5_500_00], ["2026-11-27", 5_600_00], ["2026-12-27", 5_550_00]] as const;
+    const extra = charges.map(([date, amount]) => ({ bank: tx({ accountId: "elsewhere", date, amount: 0 }), loan: tx({ accountId: "loan", date, amount: -amount, payeeName: "Interest" }) }));
+    const charged = charges.reduce((sum, [, amount]) => sum + amount, 0);
+    const payout = transfer("2026-12-27", 1_500_000_00 + charged - 4 * 8_378_91);
+    const { result } = plan("2026-12-31", { lenderCharged: true, extra: [...extra, payout], pinned: [{ id: payout.loan.id, due: "2026-12-27" }] });
+    expect(result.installments[4]).toMatchObject({ no: 5, status: "recorded", note: "Paid when the loan was paid off on 2026-12-27." });
+    expect(result.installments[5]).toMatchObject({ no: 6, interestMinor: 11_150_00 });
+    expect(result.figures.interestPaidMinor).toBe(charged);
+    expect(result.figures.interestThisYearMinor).toBe(charged);
+  });
+
+  it("counts the interest once when the payoff is matched to an earlier installment than one it paid", () => {
+    // 27 Nov and 27 Dec unpaid; the payoff on 5 Jan is matched by hand to 27 Nov and pays the lender's charges to then.
+    const charges = [["2026-07-27", 4_500_00], ["2026-08-27", 5_700_00], ["2026-09-27", 5_700_00], ["2026-10-27", 5_500_00], ["2026-11-27", 5_600_00], ["2026-12-27", 5_550_00], ["2027-01-05", 1_600_00]] as const;
+    const extra = charges.map(([date, amount]) => ({ bank: tx({ accountId: "elsewhere", date, amount: 0 }), loan: tx({ accountId: "loan", date, amount: -amount, payeeName: "Interest" }) }));
+    const charged = charges.reduce((sum, [, amount]) => sum + amount, 0);
+    const payout = transfer("2027-01-05", 1_500_000_00 + charged - 4 * 8_378_91);
+    const { result } = plan("2027-01-20", { lenderCharged: true, extra: [...extra, payout], pinned: [{ id: payout.loan.id, due: "2026-11-27" }] });
+    expect(result.installments.find((i) => i.dueDate === "2026-11-27")?.payment).toMatchObject({ date: "2027-01-05" });
+    expect(result.installments.find((i) => i.dueDate === "2026-12-27")).toMatchObject({ status: "recorded", note: "Paid when the loan was paid off on 2027-01-05." });
+    expect(result.figures.interestPaidMinor).toBe(charged);
+  });
+
+  it("counts the interest of an installment the payoff paid in the year of the payoff", () => {
+    const payout = transfer("2027-01-05", 1_500_000_00 - 5 * 8_378_91);
+    const { result } = plan("2027-01-20", { paid: [...PAID, "2026-11-27"], extra: [payout], extraPrincipal: [payout.loan.id] });
+    const december = result.installments[5];
+    expect(december).toMatchObject({ dueDate: "2026-12-27", status: "recorded", note: "Paid when the loan was paid off on 2027-01-05." });
+    expect(december.interestMinor).toBeGreaterThan(0);
+    expect(result.figures.interestThisYearMinor).toBe(december.interestMinor);
+  });
+});
+
+describe("clearedSpans and paidOffDate", () => {
+  const row = (date: string, amount: number) => tx({ accountId: "loan", date, amount });
+  it("is the day the account was cleared to within the tolerance, while it stays cleared", () => {
+    expect(paidOffDate([row("2026-01-01", -1_000_00), row("2026-02-01", 600_00), row("2026-03-01", 399_50)], "2026-04-01", 100)).toBe("2026-03-01");
+    expect(paidOffDate([row("2026-01-01", -1_000_00), row("2026-02-01", 600_00)], "2026-04-01", 100)).toBeNull();
+    // Cleared, drawn again, cleared again: the last clearing.
+    expect(paidOffDate([row("2026-01-01", -1_000_00), row("2026-02-01", 1_000_00), row("2026-02-10", -500_00), row("2026-03-01", 500_00)], "2026-04-01", 100)).toBe("2026-03-01");
+    // Only what happened by today counts.
+    expect(paidOffDate([row("2026-01-01", -1_000_00), row("2026-05-01", 1_000_00)], "2026-04-01", 100)).toBeNull();
+    expect(clearedSpans([row("2026-01-01", -1_000_00), row("2026-02-01", 1_000_00), row("2026-02-10", -500_00)], "2026-04-01", 100)).toEqual([{ clearedOn: "2026-02-01", reopenedOn: "2026-02-10" }]);
   });
 });

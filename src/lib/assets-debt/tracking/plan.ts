@@ -166,6 +166,8 @@ export type TrackingResult =
         calculatedMinor: number;
         differenceMinor: number;
         nextPayment: { dueDate: string; no: number; amountMinor: number } | null;
+        /** The day the loan account in Actual was cleared (and stays cleared through today), or null: nothing is due after it. */
+        paidOffOn: string | null;
         /**
          * Instalments due by today with no payment (Missing, or still within the grace days), or null. `amountMinor` is
          * what they owe; `assumedPaidOn` is when the projection assumes it is paid, and `with` says why that date.
@@ -193,6 +195,32 @@ const UPCOMING_SHOWN = 1;
 
 function fmt(minor: number, digits: number): string {
   return (minor / 10 ** digits).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+/**
+ * Each time the loan account was cleared: the day its balance went from owing more than the tolerance to owing no more
+ * than it, and the day a later draw or charge took it above that again (null while it is still cleared). Only what
+ * happened by today counts.
+ */
+export function clearedSpans(loanRows: readonly SyncSourceTransaction[], today: string, toleranceMinor: number): { clearedOn: string; reopenedOn: string | null }[] {
+  const byDate = new Map<string, number>();
+  for (const r of loanRows) if (!r.isChild && r.date <= today) byDate.set(r.date, (byDate.get(r.date) ?? 0) + r.amount);
+  const spans: { clearedOn: string; reopenedOn: string | null }[] = [];
+  let owed = 0;
+  for (const [date, amount] of [...byDate].sort(([a], [b]) => a.localeCompare(b))) {
+    const before = owed;
+    owed -= amount;
+    const last = spans.at(-1);
+    if (before > toleranceMinor && owed <= toleranceMinor) spans.push({ clearedOn: date, reopenedOn: null });
+    else if (before <= toleranceMinor && owed > toleranceMinor && last && last.reopenedOn === null) last.reopenedOn = date;
+  }
+  return spans;
+}
+
+/** The day the loan account was cleared, while it is still cleared today; null while something is owed. */
+export function paidOffDate(loanRows: readonly SyncSourceTransaction[], today: string, toleranceMinor: number): string | null {
+  const last = clearedSpans(loanRows, today, toleranceMinor).at(-1);
+  return last && last.reopenedOn === null ? last.clearedOn : null;
 }
 
 /** A transport row as the shared conditions read it. */
@@ -595,28 +623,67 @@ export function planTracking(input: TrackingInput): TrackingResult {
 
   // ── Payments, lined up against the installments ──
   const payments = findPayments(input, windowFrom);
+  const cleared = clearedSpans(loanRows, today, debt.toleranceMinor);
+  const paidOffOn = cleared.at(-1)?.reopenedOn === null ? cleared.at(-1)!.clearedOn : null;
+  /** Nothing was owed on `date`: it falls after a clearing, up to the draw or charge that reopened the loan. */
+  const whileCleared = (date: string) => cleared.some((c) => date > c.clearedOn && (c.reopenedOn === null || date <= c.reopenedOn));
+  /** The clearing that paid an installment due on `date` (the first on or after it), even if the loan reopened later. */
+  const clearingFor = (date: string) => cleared.find((c) => c.clearedOn >= date)?.clearedOn ?? null;
   const byId = new Map(payments.map((p) => [p.id, p]));
   const paymentOfRow = new Map<string, string>();
   for (const p of payments) { paymentOfRow.set(p.id, p.id); for (const r of p.loanRows) paymentOfRow.set(r.id, p.id); }
-  const tracked = dues.filter((d) => d.no >= start.no);
+  // While the loan is cleared nothing is due, except the first installment after the clearing, which it may have paid early.
+  const firstWhileCleared = new Set(cleared.map((c) => dues.find((d) => d.date > c.clearedOn)?.date ?? ""));
+  // A payment's match by hand is the one saved on the row choosing a payment writes (its loan-side row, else its own
+  // row): one per payment, so a match left on a sibling row by an earlier choice never takes effect too.
+  const pinnedPaymentOf = (e: (typeof input.entries)[number]): string | null => {
+    const paymentId = e.installmentDueDate ? paymentOfRow.get(e.actualTransactionId) : undefined;
+    const payment = paymentId ? byId.get(paymentId) : undefined;
+    return payment && (payment.loanRows[0] ?? payment.row).id === e.actualTransactionId ? payment.id : null;
+  };
+  // An installment a payment is explicitly matched to stays, so its match does too.
+  const pinnedDues = new Set(input.entries.flatMap((e) => (pinnedPaymentOf(e) ? [e.installmentDueDate!] : [])));
+  let tracked = dues.filter((d) => d.no >= start.no && (!whileCleared(d.date) || firstWhileCleared.has(d.date) || pinnedDues.has(d.date)));
   // One more upcoming installment is lined up than is shown: a payment made early may already cover the next one, and
   // then the one after it is the Upcoming row.
   const upcomingCandidates = tracked.filter((d) => d.date > today).slice(0, UPCOMING_SHOWN + 1).map((d) => d.date);
-  const aligned = tracked.filter((d) => d.date <= today || upcomingCandidates.includes(d.date));
+  // A later installment a payment is matched to by hand is lined up too, however far ahead.
+  let aligned = tracked.filter((d) => d.date <= today || upcomingCandidates.includes(d.date) || pinnedDues.has(d.date));
   // A payment the user marked "Extra principal" is extra principal, whatever installment it is near.
   const markedExtra = new Set(payments.filter((p) => !p.mixed && p.loanRows.some((r) => entries.get(r.id)?.entryType === "extra-principal")).map((p) => p.id));
   const pins: AlignPin[] = input.entries.flatMap((e) => {
-    const paymentId = e.installmentDueDate ? paymentOfRow.get(e.actualTransactionId) : undefined;
+    const paymentId = pinnedPaymentOf(e);
     return paymentId && !markedExtra.has(paymentId) && aligned.some((d) => d.date === e.installmentDueDate) ? [{ key: e.installmentDueDate!, paymentId }] : [];
   });
-  const alignment = alignPayments(
-    { dues: aligned.map((d) => ({ key: d.date, date: d.date, expectedMinor: d.scheduledMinor, upcoming: d.date > today })), payments: payments.filter((p) => !markedExtra.has(p.id)).map((p) => ({ id: p.id, date: p.date, amountMinor: p.amountMinor })), pins },
+  const align = (withPins: AlignPin[]) => alignPayments(
+    { dues: aligned.map((d) => ({ key: d.date, date: d.date, expectedMinor: d.scheduledMinor, upcoming: d.date > today })), payments: payments.filter((p) => !markedExtra.has(p.id)).map((p) => ({ id: p.id, date: p.date, amountMinor: p.amountMinor })), pins: withPins },
     { toleranceMinor: debt.toleranceMinor, formatMinor: money },
   );
+  let alignment = align(pins);
+  // A payment matched by hand to an upcoming installment while an earlier upcoming one is unpaid would leave that one
+  // never scheduled (the projection restarts after the last paid installment): in due-date order, each such payment
+  // pays the earliest upcoming installment nothing else has paid, anywhere in the schedule.
+  // One pin per installment, the last as alignPayments keeps it (a payment's rows can each carry the same match).
+  const futurePins = [...new Map(pins.filter((p) => p.key > today).map((p) => [p.key, p] as const)).values()].sort((a, b) => a.key.localeCompare(b.key));
+  const pinnedPayments = new Set(futurePins.map((p) => p.paymentId));
+  const paidOtherwise = new Set(alignment.dues.filter((d) => d.key > today && d.payment && !pinnedPayments.has(d.payment.id)).map((d) => d.key));
+  const open = tracked.filter((d) => d.date > today && !paidOtherwise.has(d.date)).map((d) => d.date);
+  const repinned = futurePins.map((p, i) => (open[i] && open[i] < p.key ? { ...p, key: open[i] } : p));
+  if (repinned.some((p, i) => p !== futurePins[i])) {
+    const keys = new Set(repinned.map((p) => p.key));
+    aligned = tracked.filter((d) => aligned.includes(d) || keys.has(d.date));
+    alignment = align([...pins.filter((p) => p.key <= today), ...repinned]);
+  }
   const pairOf = new Map(alignment.dues.map((d) => [d.key, d]));
-  // Shown: the covered upcoming installments, and the first one nothing has paid.
+  if (cleared.length) tracked = tracked.filter((d) => !whileCleared(d.date) || !!pairOf.get(d.date)?.payment);
+  /** An installment due by a clearing with no payment of its own: the payoff paid it. */
+  const paidByPayoff = (d: { date: string }) => !pairOf.get(d.date)?.payment && clearingFor(d.date) !== null;
+  // Shown: the covered upcoming installments, the first one nothing has paid, and any later one a payment already paid.
   const firstOpenUpcoming = upcomingCandidates.findIndex((date) => !pairOf.get(date)?.payment);
-  const shownUpcoming = new Set(firstOpenUpcoming === -1 ? upcomingCandidates : upcomingCandidates.slice(0, firstOpenUpcoming + 1));
+  const shownUpcoming = new Set([
+    ...(firstOpenUpcoming === -1 ? upcomingCandidates : upcomingCandidates.slice(0, firstOpenUpcoming + 1)),
+    ...aligned.filter((d) => d.date > today && pairOf.get(d.date)?.payment).map((d) => d.date),
+  ]);
   const paidBy = new Map(alignment.dues.flatMap((d) => (d.payment ? [[d.payment.id, d.key] as const] : [])));
   // Only money that reached the loan account is extra principal; a payment a rule found but no installment took is
   // just something the rule matched (it never touched this loan).
@@ -699,7 +766,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
   // there an installment paid before an earlier one waits for it: each period's interest sees the principal before it.
   let installmentAfter = "";
   for (const due of tracked) {
-    if (due.date > today && !shownUpcoming.has(due.date)) break;
+    if (due.date > today && !shownUpcoming.has(due.date)) continue;
     const pair = pairOf.get(due.date);
     const payment = pair?.payment ? byId.get(pair.payment.id) ?? null : null;
     const date = payment?.date ?? due.date;
@@ -725,7 +792,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
    * Overdue: installments due by today with no payment, unless a later payment covers them (a double payment). They
    * stay owed beside the unchanged schedule; the projection collects them (`AnchorArrears`).
    */
-  const overdueDues = tracked.filter((d) => d.date <= today && !pairOf.get(d.date)?.payment && !coveredBy.has(d.date));
+  const overdueDues = tracked.filter((d) => d.date <= today && !pairOf.get(d.date)?.payment && !coveredBy.has(d.date) && !paidByPayoff(d));
   const lastOverdue = overdueDues.at(-1) ?? null;
   const isMissing = (d: Due) => addDays(d.date, debt.missingGraceDays) < today;
   /** Daily loans: the interest accrued up to the last overdue due date that is not already in the charged balance. */
@@ -1057,12 +1124,34 @@ export function planTracking(input: TrackingInput): TrackingResult {
   const restartBasis = trackedProgressiveBasis(model, dues, restartDate, (date) => calc.balanceAt(date));
 
   // A missed installment paid together with a later one is covered.
+  /** Daily loans: the interest accrued by the previous installment with no payment, since the last repayment. */
+  let accruedBefore = 0;
+  /** Installments paid by another installment's payment whose interest already holds theirs. */
+  const paidInLaterInstallment = new Set<number>();
+  /** When an installment with no payment of its own was paid: the covering payment's date, or the payoff's. */
+  const settledOn = new Map<number, string>();
+  // A payment's interest holds earlier unpaid installments' when it is daily interest since the last repayment, the
+  // lender's charges since then, or a split recorded in Actual. Bench's per-period allocation is its own period's only.
+  const holdsEarlierInterest = (payer: Installment) => calc.daily || lenderCharged || payer.payment?.kind === "split";
   for (let i = 0; i < installments.length; i++) {
     const current = installments[i];
+    // An unpaid installment's daily interest runs from the last repayment, so each one also holds the previous one's.
+    const ownInterest = calc.daily && !current.payment ? Math.max(0, current.interestMinor - accruedBefore) : current.interestMinor;
+    accruedBefore = calc.daily && !current.payment ? current.interestMinor : 0;
     const by = coveredBy.get(current.dueDate);
     const covering = by ? installments.find((x) => x.dueDate === by && x.payment) : undefined;
     if (current.status === "missing" && covering) {
       installments[i] = { ...current, status: covering.status === "recorded" ? "recorded" : covering.status, note: `Paid with installment ${covering.no}.` };
+      if (holdsEarlierInterest(covering)) paidInLaterInstallment.add(current.no);
+      if (covering.payment) settledOn.set(current.no, covering.payment.date);
+    } else if (!current.payment && paidByPayoff({ date: current.dueDate })) {
+      const clearedOn = clearingFor(current.dueDate);
+      // The installment whose payment cleared the loan, whatever due date it is matched to.
+      const payer = installments.find((x) => x !== current && x.payment?.date === clearedOn);
+      if (payer && holdsEarlierInterest(payer)) paidInLaterInstallment.add(current.no);
+      if (clearedOn) settledOn.set(current.no, clearedOn);
+      // Its own period's interest, so the installments one payoff paid count each day's interest once.
+      installments[i] = { ...current, status: "recorded", interestMinor: ownInterest, calculatedInterestMinor: ownInterest, note: `Paid when the loan was paid off on ${clearedOn}.` };
     }
   }
 
@@ -1132,11 +1221,13 @@ export function planTracking(input: TrackingInput): TrackingResult {
       // With the lender's interest rows, the loan account also holds the interest charged and not yet repaid.
       calculatedMinor: calculatedToday + lenderUnpaidToday,
       differenceMinor: owed - calculatedToday - lenderUnpaidToday,
+      paidOffOn,
       nextPayment: next ? { dueDate: next.date, no: next.no, amountMinor: installments.find((i) => i.no === next.no)?.scheduledMinor ?? next.scheduledMinor } : null,
       overdue: overdueFigures(),
       counts,
-      interestPaidMinor: installments.filter((i) => i.status === "recorded" || i.status === "unrecorded").reduce((sum, i) => sum + i.interestMinor, 0),
-      interestThisYearMinor: installments.filter((i) => (i.status === "recorded" || i.status === "unrecorded") && (i.payment?.date ?? i.dueDate).startsWith(year)).reduce((sum, i) => sum + i.interestMinor, 0),
+      // Each payment's interest counted once: an installment a later installment's payment paid is in that payment's.
+      interestPaidMinor: installments.filter((i) => (i.status === "recorded" || i.status === "unrecorded") && !paidInLaterInstallment.has(i.no)).reduce((sum, i) => sum + i.interestMinor, 0),
+      interestThisYearMinor: installments.filter((i) => (i.status === "recorded" || i.status === "unrecorded") && !paidInLaterInstallment.has(i.no) && (i.payment?.date ?? settledOn.get(i.no) ?? i.dueDate).startsWith(year)).reduce((sum, i) => sum + i.interestMinor, 0),
     },
   };
 }

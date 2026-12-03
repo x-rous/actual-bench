@@ -1,7 +1,8 @@
-import type { DebtProjectionEvent } from "@/lib/financial-models/loan/projection";
-import { followsHistory, installmentProgress } from "./trackedSchedule";
+import type { DebtProjection, DebtProjectionEvent } from "@/lib/financial-models/loan/projection";
+import { composeTracked, followsHistory, installmentProgress, type TrackedHistory } from "./trackedSchedule";
 import { scheduleSource } from "../components/simulator/ScheduleTable";
-import { withTracking, type ChartData } from "./results";
+import { chartSeries, withTracking, type ChartData } from "./results";
+import { sim } from "./simulatorTestKit";
 
 describe("the Source column of a tracked loan", () => {
   const tracked = { startDate: "2023-12-01", today: "2026-10-29", missingDueDates: [] as string[], anchorDate: "2026-09-25" };
@@ -70,5 +71,42 @@ describe("followsHistory", () => {
     expect(followsHistory(e("2026-12-01"), "2026-12-01")).toBe(false);
     expect(followsHistory(e("2026-12-01", true), "2026-12-01")).toBe(true);
     expect(followsHistory(e("2026-11-30", true), "2026-12-01")).toBe(false);
+  });
+});
+
+describe("composeTracked, for a loan paid off in Actual", () => {
+  const state = (date: string, balanceMinor: number) => ({ date, accountId: "o", balanceMinor, clearedBalanceMinor: balanceMinor, totalBalanceMinor: balanceMinor });
+  const run = (events: { date: string }[], offsetStates: ReturnType<typeof state>[]) => ({ ok: true, events, offsetStates }) as unknown as DebtProjection;
+  // Paid off on 10 Nov by a payment that also covers the 27 Nov installment, so the restart is 27 Nov.
+  const tracked = { startDate: "2026-07-27", paidOffOn: "2026-11-10", anchor: { date: "2026-11-10", restartDate: "2026-11-27" }, events: [] } as unknown as TrackedHistory;
+
+  it("ends the offset line at the payoff, from the contract run and the projection alike, and projects nothing", () => {
+    const contract = run([], [state("2026-10-01", 500), state("2026-11-15", 400)]);
+    const projection = run([{ date: "2026-12-27" }], [state("2026-11-27", 400), state("2026-12-27", 300)]);
+    const composed = composeTracked(projection, contract, tracked);
+    if (!composed?.ok) throw new Error("not composed");
+    expect(composed.offsetStates.map((o) => o.date)).toEqual(["2026-10-01"]);
+    expect(composed.events).toEqual([]);
+  });
+
+  it("does not carry the offset line onto a chart point after the payoff, such as an overpayment's", () => {
+    const s = sim();
+    const ev = (date: string, eventType: string) => ({ date, eventType, cashMovementMinor: -100, interestMinor: 0, principalMovementMinor: -100, balanceAfterMinor: 0, feesMinor: 0, diagnostics: {} });
+    const projection = { ok: true, events: [ev("2024-02-01", "repayment"), ev("2024-03-15", "extra-repayment")], offsetStates: [state("2024-02-01", 500)] } as unknown as DebtProjection;
+    const points = chartSeries(projection, s, { view: "month", paidOffOn: "2024-02-01" }).points;
+    expect(points.find((p) => p.period === "2024-02")?.offsetBalance).toBe(500);
+    expect(points.find((p) => p.period === "2024-03")?.offsetBalance).toBeUndefined();
+  });
+
+  it("keeps the payoff month's offset when an overpayment falls in the same month, and carries it no further", () => {
+    const s = sim();
+    const ev = (date: string, eventType: string) => ({ date, eventType, cashMovementMinor: -100, interestMinor: 0, principalMovementMinor: -100, balanceAfterMinor: 0, feesMinor: 0, diagnostics: {} });
+    const projection = { ok: true, events: [ev("2024-02-01", "repayment"), ev("2024-02-20", "extra-repayment"), ev("2024-04-10", "extra-repayment")], offsetStates: [state("2024-02-01", 500)] } as unknown as DebtProjection;
+    const data = chartSeries(projection, s, { view: "month", paidOffOn: "2024-02-01" });
+    const merged = withTracking(data, { startDate: "2024-01-01", today: "2024-05-01", actual: [{ date: "2024-02-20", owedMinor: 0 }, { date: "2024-04-10", owedMinor: 0 }] }, "month");
+    for (const points of [data.points, merged.points]) {
+      expect(points.find((p) => p.period === "2024-02")?.offsetBalance).toBe(500);
+      expect(points.find((p) => p.period === "2024-04")?.offsetBalance).toBeUndefined();
+    }
   });
 });

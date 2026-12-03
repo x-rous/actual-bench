@@ -1,4 +1,4 @@
-import type { DebtProjectionEvent } from "@/lib/financial-models/loan/projection";
+import type { DebtProjection, DebtProjectionEvent } from "@/lib/financial-models/loan/projection";
 import type { TrackingResult } from "@/lib/assets-debt/tracking/plan";
 import type { AnchorArrears, LedgerEvent } from "@/lib/financial-models/loan/model";
 
@@ -23,6 +23,8 @@ export type TrackedHistory = {
   installmentsBefore: number;
   /** Installments due by today with no payment found. */
   missingDueDates: string[];
+  /** The day the loan account in Actual was cleared, or null: nothing is projected after it. */
+  paidOffOn?: string | null;
   /** Installments due by today with no payment (Missing or within the grace days), held beside the schedule; null when none. */
   overdue: Extract<TrackingResult, { ok: true }>["figures"]["overdue"];
   /** Ledger rows that are events (extra principal, draws, fees), for the Events list. */
@@ -77,6 +79,7 @@ export function trackedHistory(result: Extract<TrackingResult, { ok: true }>, st
     startDate, today, anchor: result.anchor, events, actual,
     installmentsBefore: result.before.count,
     missingDueDates: result.installments.filter((i) => i.status === "missing").map((i) => i.dueDate),
+    paidOffOn: result.figures.paidOffOn,
     overdue: result.figures.overdue,
     ledgerEvents: result.events.map((e) => ({ ...e, payee: rows.get(e.rowId)?.payeeName ?? null, notes: rows.get(e.rowId)?.notes ?? null })),
   };
@@ -99,4 +102,24 @@ export function followsHistory(event: DebtProjectionEvent, anchorDate: string): 
 export function installmentProgress(events: readonly DebtProjectionEvent[], today: string, overdueCount: number): { made: number; total: number } {
   const scheduled = events.filter((e) => (e.eventType === "repayment" || e.eventType === "final-payment") && e.diagnostics?.overdueCollection !== true);
   return { made: scheduled.filter((e) => e.date <= today).length, total: scheduled.length + overdueCount };
+}
+
+/**
+ * A tracked loan's calculation: the contract before the tracking start, what really happened, then the projection from
+ * the restart. A loan paid off in Actual has nothing still to come, and its offset line ends at the payoff.
+ */
+export function composeTracked(projection: DebtProjection | null, contract: DebtProjection | null, tracked: TrackedHistory | null): DebtProjection | null {
+  if (!tracked) return projection;
+  if (!projection?.ok || !contract?.ok) return null;
+  const byPayoff = (date: string) => !tracked.paidOffOn || date <= tracked.paidOffOn;
+  return {
+    ...projection,
+    events: [
+      ...contract.events.filter((e) => e.date < tracked.startDate).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "contract" } })),
+      ...tracked.events.map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "actual" } })),
+      ...(tracked.paidOffOn ? [] : projection.events).filter((e) => followsHistory(e, tracked.anchor.date)).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "projected" } })),
+    ],
+    // The offsets up to the restart from the run over the whole history (Actual's balances when tracked from Actual).
+    offsetStates: [...contract.offsetStates.filter((o) => o.date < tracked.anchor.restartDate && byPayoff(o.date)), ...projection.offsetStates.filter((o) => o.date >= tracked.anchor.restartDate && byPayoff(o.date))],
+  };
 }

@@ -80,6 +80,21 @@ the next installment, the plan takes the collection too, so that installment's s
 `figures.overdue` feeds the note on Repayments and Terms & Schedule (`lib/overdueNote.ts`). The Loans list counts
 an assumed collection dated today as still to come, not as made.
 
+### Paid off in Actual
+
+`clearedSpans` reads the loan account: each day its balance went from owing more than the tolerance to owing no more
+than it, and the day a later draw or charge took it above that again. While the loan is cleared nothing is due:
+installments in that time are left out, except the first, which the payoff may have paid early. One due by a clearing
+with no payment of its own is paid by the payoff, not overdue, and stays paid if the loan reopens later; it carries its
+own period's interest (on a daily loan, not the earlier unpaid installments' too), counted in the payoff's year. When the payoff
+is itself an installment's payment (whatever due date it is matched to) and its interest already holds theirs (daily
+interest, the lender's charges, or a split recorded in Actual), the interest totals count it there only; the same for
+an installment paid with a later one. Bench's per-period allocation holds only its own period's interest, so there the
+earlier installment's interest still counts, in the year of the payment that covered it. An installment a payment is matched to by hand stays in, even while the loan is cleared, and however far ahead it is due;
+a match that would skip an unpaid upcoming installment (anywhere in the schedule) pays the earliest such one instead,
+so it is never left unscheduled. When the last clearing still holds today (`figures.paidOffOn`), the Loans list and Terms &
+Schedule project nothing after it (the offset line ends there too, even on a later overpayment's chart point), and Repayments says when the loan was paid off.
+
 ## Offset accounts
 
 Each offset of a tracked loan is linked to its own Actual account; any of them can also be tracked
@@ -88,7 +103,12 @@ through the cutoff date, and its future simulated deposits and withdrawals apply
 loans list and the tracked projection read the saved links (`trackedLoan.ts`, `DebtList.tsx`);
 Terms & Schedule reads the links being edited (`useOffsetHistory`). Reading offset balances never
 writes to Actual, and an account whose history cannot be read blocks the projection instead of
-being left out.
+being left out. The tracked projection gets the whole history, so each offset starts at the restart with the balance
+it held then; Terms & Schedule's offset line up to the restart comes from the same history. A simulated offset keeps
+its deposits and withdrawals on their own dates (tracking never replaces them), so the engine starts it at the restart
+from those. One that funds the scheduled repayments starts with its balance then in the calculation over the whole
+loan, which takes off the repayments it paid (`offsetSeed.ts`, worked out where the projection runs); if that
+calculation is blocked, so is the projection.
 
 ## Payment rules
 

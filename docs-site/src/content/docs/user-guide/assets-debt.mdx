@@ -64,7 +64,8 @@ drawn from.
 You link each offset to its Actual account on **Link to Actual**, where **Add offset accounts** adds
 several at once. An offset tracked from Actual uses its real balance up to today, and your future
 deposits and withdrawals after that, so Terms & Schedule shows its Actual balance instead of a
-starting balance. Several accounts with the same terms can also be simulated as one combined
+starting balance. On a loan tracked in Actual, every offset (tracked from Actual or simulated) carries
+the balance it held on the last real payment into the rest of the schedule. Several accounts with the same terms can also be simulated as one combined
 balance.
 
 Removing an offset deletes it with its deposits and withdrawals, as if it had never existed. If you
@@ -240,6 +241,11 @@ While it is unpaid, interest keeps running on its principal at the loan's rate; 
 charged on its interest. So paying late costs a little more interest, and the schedule shows it.
 Late fees and penalty interest are not part of the calculation. Once the payment is in Actual, it
 is matched as usual (a double payment on the next due date covers both) and the note goes away.
+
+Once the loan account in Actual is cleared, the loan is paid off: nothing is due after that day,
+**Repayments** says when it was paid off, and an installment that fell due before it with no payment
+of its own shows as paid by the payoff. A later draw reopens the loan: installments due after it are
+expected again, and the ones the payoff paid stay paid.
 
 - **Apply** splits one payment. Tick several, or use **Apply all Unrecorded**: they run in date order
   and stop at the first that does not apply.

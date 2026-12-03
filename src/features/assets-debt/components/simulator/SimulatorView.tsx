@@ -19,8 +19,7 @@ import { formatAmount } from "../../lib/money";
 import { overdueNote } from "../../lib/overdueNote";
 import { downloadCsv } from "@/lib/csv";
 import { loanExportFilename, loanExportRows } from "../../lib/loanExport";
-import { followsHistory, installmentProgress, type TrackedHistory } from "../../lib/trackedSchedule";
-import type { DebtProjection } from "@/lib/financial-models/loan/projection";
+import { composeTracked, installmentProgress, type TrackedHistory } from "../../lib/trackedSchedule";
 import { dailyEngineReason, derivedFirstPaymentDate, newSimulation, switchToDayByDay, withoutExtraTransactions, type SimAssumption, type SimRate, type SimulationState } from "../../lib/simulatorModel";
 import { useEventSavings } from "../../lib/useEventSavings";
 import { useLiveProjection } from "../../lib/useLiveProjection";
@@ -100,21 +99,6 @@ function writeChartView(key: string | undefined, view: "month" | "year"): void {
   try { localStorage.setItem(key, view); } catch { /* storage unavailable: the choice lasts for this visit */ }
 }
 
-/** A tracked loan's calculation: the contract before the tracking start, what really happened, then the projection from today. */
-function composeTracked(projection: DebtProjection | null, contract: DebtProjection | null, tracked: TrackedHistory | null): DebtProjection | null {
-  if (!tracked) return projection;
-  if (!projection?.ok || !contract?.ok) return null;
-  return {
-    ...projection,
-    events: [
-      ...contract.events.filter((e) => e.date < tracked.startDate).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "contract" } })),
-      ...tracked.events.map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "actual" } })),
-      ...projection.events.filter((e) => followsHistory(e, tracked.anchor.date)).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "projected" } })),
-    ],
-    offsetStates: [...contract.offsetStates.filter((o) => o.date < tracked.startDate), ...projection.offsetStates],
-  };
-}
-
 export function SimulatorView({ sim, onChange, saved = null, editorDirty = false, title, loanName = "", badge, stepLabel, readOnly = false, revision, actions, offsetTracking, offsetAccounts, embedded = false, external, tracked = null, chartViewKey }: SimulatorViewProps) {
   const [comparingLocal, setComparing] = useState(false);
   const comparing = external ? external.comparing : comparingLocal;
@@ -174,7 +158,7 @@ export function SimulatorView({ sim, onChange, saved = null, editorDirty = false
   const frequency = labelOf(REPAYMENT_FREQUENCY_OPTIONS, sim.profile.repaymentFrequency).toLowerCase();
   const chart = useMemo(() => {
     if (!projection?.ok) return null;
-    const data = chartSeries(projection, sim, { view: chartView, comparison: comparisonProjection, baseline: hasExtras ? baseProjection : null, trackedAnchor: tracked?.anchor });
+    const data = chartSeries(projection, sim, { view: chartView, comparison: comparisonProjection, baseline: hasExtras ? baseProjection : null, trackedAnchor: tracked?.anchor, paidOffOn: tracked?.paidOffOn });
     return tracked ? withTracking(data, tracked, chartView) : data;
   }, [projection, comparisonProjection, sim, chartView, tracked, hasExtras, baseProjection]);
   const calendarToday = useLocalToday();

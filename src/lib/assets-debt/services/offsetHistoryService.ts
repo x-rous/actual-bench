@@ -72,9 +72,12 @@ function afterCutoff(assumption: FutureAssumption, cutoff: string): FutureAssump
  * assumptions remain persisted but only occurrences strictly after it enter
  * this projection. The engine continues to own ordering and offset math.
  */
-export function mergeOffsetHistories(model: LoanModelSnapshot, snapshots: readonly OffsetHistorySnapshot[]): { model: LoanModelSnapshot; events: LedgerEvent[]; supersededAssumptions: number } {
+export function mergeOffsetHistories(model: LoanModelSnapshot, snapshots: readonly OffsetHistorySnapshot[], options: { accounts?: ReadonlySet<string> } = {}): { model: LoanModelSnapshot; events: LedgerEvent[]; supersededAssumptions: number } {
   const byAccount = new Map(snapshots.map((snapshot) => [snapshot.accountId, snapshot]));
-  const tracked = new Set(model.offsets.filter((link) => link.useActualBalance === true).map((link) => link.accountId));
+  // `accounts`: the offsets these snapshots stand for, instead of those tracked from Actual (a simulated offset's balance
+  // at a tracked loan's restart, say).
+  const tracked = options.accounts ?? new Set(model.offsets.filter((link) => link.useActualBalance === true).map((link) => link.accountId));
+  const governs = (link: { accountId: string; useActualBalance?: boolean }) => (options.accounts ? options.accounts.has(link.accountId) : link.useActualBalance === true);
   const events: LedgerEvent[] = [];
   for (const accountId of tracked) {
     const snapshot = byAccount.get(accountId);
@@ -91,7 +94,7 @@ export function mergeOffsetHistories(model: LoanModelSnapshot, snapshots: readon
     return next ? [next] : [];
   });
   const offsets = model.offsets.map((link) => {
-    const cutoff = link.useActualBalance === true ? byAccount.get(link.accountId)?.asOfDate : undefined;
+    const cutoff = governs(link) ? byAccount.get(link.accountId)?.asOfDate : undefined;
     if (!cutoff || link.fundScheduledRepayments !== true) return link;
     const resume = addDays(cutoff, 1);
     const current = link.fundScheduledRepaymentsFrom;

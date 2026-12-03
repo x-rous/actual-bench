@@ -3,10 +3,11 @@ import type { ConnectionInstance } from "@/store/connection";
 import { readAccountDirectory, type AccountDirectory } from "@/lib/assets-debt/actual/ledgerPort";
 import { modelFromDetail } from "@/lib/assets-debt/model/buildModel";
 import type { DebtDetail } from "@/lib/assets-debt/services/debtConfigService";
+import { projectWithOffsetSeed } from "./offsetSeed";
 import { readOffsetHistories, type OffsetHistorySnapshot } from "@/lib/assets-debt/services/offsetHistoryService";
 import { planTracking, trackingAgrees, type TrackingDebt, type TrackingResult } from "@/lib/assets-debt/tracking/plan";
 import { explainBlocks } from "@/lib/financial-models/loan/blockMessages";
-import { projectDebt, type DebtProjection, type DebtProjectionEvent } from "@/lib/financial-models/loan/projection";
+import type { DebtProjection, DebtProjectionEvent } from "@/lib/financial-models/loan/projection";
 import type { DebtSummary } from "@/lib/assets-debt/services/debtConfigService";
 import { summarizeLoanEvents, type LoanSummary } from "@/lib/assets-debt/services/loanSummaryEvents";
 import { getDebt } from "./debtsApi";
@@ -91,7 +92,7 @@ type Projected = { ok: true; projection: Extract<DebtProjection, { ok: true }> }
 function project(loan: Pick<TrackedLoan, "simulation" | "histories" | "debt" | "plan">, mode: "projection" | "contract", to?: string): Projected {
   const input = inputFor(loan.simulation, loan.histories, { mode, at: { startDate: loan.debt.trackingStartDueDate, anchor: loan.plan.anchor } });
   if (!input) return { ok: false, reason: "The loan's terms could not be calculated" };
-  const result = projectDebt(to ? { ...input, to } : input);
+  const result = projectWithOffsetSeed(to ? { ...input, to } : input);
   return result.ok ? { ok: true, projection: result } : { ok: false, reason: explainBlocks(result.blocked).texts.join(" ") };
 }
 
@@ -113,7 +114,8 @@ export function trackedLoanEvents(loan: TrackedLoan, today: string): { ok: true;
     events: [
       ...contract.projection.events.filter((e) => e.date < history.startDate),
       ...history.events,
-      ...after.projection.events.filter((e) => followsHistory(e, history.anchor.date)),
+      // A loan paid off in Actual has nothing still to come.
+      ...(history.paidOffOn ? [] : after.projection.events).filter((e) => followsHistory(e, history.anchor.date)),
     ],
   };
 }
@@ -139,7 +141,7 @@ export function summaryOfTrackedLoan(loan: TrackedLoan, debt: DebtSummary, today
   return {
     ok: true,
     summary: {
-      ...summarizeLoanEvents(composed.events, { today, forecastFrom: loan.plan.anchor.restartDate, paidOffOn: debt.paidOffOn ?? null, startingPrincipalMinor: debt.openingPrincipalMinor, overdueCount: overdue?.count ?? 0 }),
+      ...summarizeLoanEvents(composed.events, { today, forecastFrom: loan.plan.anchor.restartDate, paidOffOn: debt.paidOffOn ?? loan.plan.figures.paidOffOn ?? null, startingPrincipalMinor: debt.openingPrincipalMinor, overdueCount: overdue?.count ?? 0 }),
       overdue: overdue ? { count: overdue.count, amountMinor: overdue.amountMinor } : null,
     },
   };

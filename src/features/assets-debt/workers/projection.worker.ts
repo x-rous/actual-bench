@@ -1,5 +1,9 @@
 /// <reference lib="webworker" />
-import { projectDebt, type DebtProjectionInput } from "@/lib/financial-models/loan/projection";
+import type { DebtProjectionInput } from "@/lib/financial-models/loan/projection";
+import { projectWithOffsetSeed } from "../lib/offsetSeed";
+
+/** A tracked loan's simulated offsets that fund the repayments get their balance at the restart here, off the main thread. */
+const projectDebt = (input: DebtProjectionInput) => projectWithOffsetSeed(input);
 
 /**
  * Runs the pure RD-084 projection off the main thread (P1.3b T203). A day-by-day
