@@ -186,6 +186,32 @@ describe("overdue instalments at the anchor", () => {
   });
 });
 
+describe("a draw after a collection clears the loan", () => {
+  const ref = { source: "actual" as const, id: "x" };
+  const draw = (date: string) => ({ kind: "draw" as const, date, amountMinor: 600_00, certainty: "observed" as const, ref });
+  const zero = (over: Partial<LoanModelSnapshot["profile"]> = {}) => ({ ...daily(over), rates: [{ accrualEffectiveFrom: "2026-07-03", annualRateDecimal: "0" }] }) as LoanModelSnapshot;
+  const anchor = (collectOn: string): Anchor => ({ date: "2026-11-27", principalMinor: 1_000_00, accruedInterestMinor: 0, scheduledPaymentMinor: 100_00, source: "tracked",
+    arrears: { interestMinor: 0, principalMinor: 1_000_00, sinceDate: "2026-11-27", instalments: 1, collect: [{ date: collectOn, amountMinor: 1_000_00 }] } });
+
+  it("daily loans: reopens it, and the scheduled repayments resume", () => {
+    const r = simulate({ model: zero(), anchor: anchor("2026-12-10"), events: [draw("2026-12-11")], to: "2027-01-28" });
+    if (!r.ok) throw new Error(r.blocked.map((b) => b.message).join("; "));
+    expect(payments(r).filter((e) => e.certainty === "scheduled").map((e) => [e.date, e.balanceAfterMinor])).toEqual([["2026-12-27", 500_00], ["2027-01-27", 400_00]]);
+    expect(r.closing).toMatchObject({ principalMinor: 400_00, paidOff: false });
+  });
+
+  it("per-period loans: a draw on the collection's due date stays owed; without it the loan is paid off", () => {
+    const model = zero({ accrual: "per-period", dayCount: "actual-365-fixed", rateEffectiveTiming: "from-next-charge-period", recast: "never" });
+    const withDraw = simulate({ model, anchor: anchor("2026-12-27"), events: [draw("2026-12-27")], to: "2026-12-28" });
+    if (!withDraw.ok) throw new Error(withDraw.blocked.map((b) => b.message).join("; "));
+    expect(withDraw.events.find((e) => e.type === "draw")).toMatchObject({ date: "2026-12-27", balanceAfterMinor: 600_00 });
+    expect(withDraw.closing).toMatchObject({ principalMinor: 600_00, paidOff: false });
+    const plain = simulate({ model, anchor: anchor("2026-12-27"), events: [], to: "2026-12-28" });
+    if (!plain.ok) throw new Error("blocked");
+    expect(plain.closing).toMatchObject({ principalMinor: 0, paidOff: true });
+  });
+});
+
 describe("overdue cash fees", () => {
   it("are paid after the overdue interest and before the principal, and never touch the balance", () => {
     const state = arrearsState({ interestMinor: 100_00, feesMinor: 50_00, principalMinor: 900_00, sinceDate: "2026-11-27", instalments: 1, collect: [] });

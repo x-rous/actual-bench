@@ -230,9 +230,11 @@ the way lenders treat a missed payment. Bench never drops it and never treats it
 **Repayments** and **Terms & Schedule** says what is overdue, since when, and when the schedule
 assumes it is paid:
 
-- **Within the Mark missing after days** (a payment not imported yet, say), it is assumed paid today.
+- **Within the Mark missing after days** (a payment not imported yet, say), it is assumed paid today,
+  or the day after the schedule restarts when a payment made early moves that past today.
 - **Missing**, it is assumed paid with the next installment, which is then both payments (as the
-  lender bills it). Choose **Right away** in Link to Actual to assume it is paid today instead.
+  lender bills it). Choose **Right away** in Link to Actual to assume it is paid today (or that day
+  after the restart) instead. With no installment left to pay it with, it is assumed paid then too.
 
 While it is unpaid, interest keeps running on its principal at the loan's rate; no interest is
 charged on its interest. So paying late costs a little more interest, and the schedule shows it.

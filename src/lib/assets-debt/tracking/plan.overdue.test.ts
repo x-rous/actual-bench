@@ -92,6 +92,14 @@ describe("overdue instalments on a tracked loan", () => {
     expect(project(tracked)[0].date).toBe("2027-01-27");
   });
 
+  it("a triple payment pinned to an installment covers both missed installments before it: nothing is overdue", () => {
+    const triple = transfer("2027-01-27", 25_136_73);
+    const tracked = plan("2027-02-02", { extra: [triple], pinned: [{ id: triple.loan.id, due: "2027-01-27" }] });
+    expect(tracked.result.figures.overdue).toBeNull();
+    expect(tracked.result.anchor.arrears).toBeUndefined();
+    expect(tracked.result.installments.filter((i) => i.no === 5 || i.no === 6).map((i) => i.note)).toEqual(["Paid with installment 7.", "Paid with installment 7."]);
+  });
+
   it("no overdue instalment: the restart is exactly as before", () => {
     const tracked = plan("2026-11-30", { paid: [...PAID, "2026-11-27"] });
     expect(tracked.result.anchor).toMatchObject({ date: "2026-11-27", restartDate: "2026-11-27", accruedInterestMinor: 0 });

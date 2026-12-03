@@ -200,6 +200,25 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
     }
     return null;
   };
+  /** Observed or assumed events on a payment date, after its scheduled payment (if any). */
+  const applyDueDayEvents = (date: IsoDate, dayEvents: readonly EngineEvent[]): SimulationResult | null => {
+    for (const e of dayEvents) {
+      const b = balance;
+      if (e.kind === "extra-repayment" || e.kind === "repayment") {
+        if (e.amountMinor > balance) return fail({ code: "credit-balance", classification: "review", date, message: `An extra repayment of ${e.amountMinor} exceeds the ${balance} owed.` });
+        balance -= e.amountMinor;
+        emit({ date, type: "extra-repayment", certainty: e.certainty, ref: e.ref, cashMovementMinor: -e.amountMinor, principalMovementMinor: -e.amountMinor, interestMinor: 0, feesMinor: 0, balanceBeforeMinor: b, balanceAfterMinor: balance, lines: [{ kind: "principal", amountMinor: e.amountMinor }], diagnostics: {} });
+        if (balance === 0) { paidOff = true; stopped = true; }
+      } else if (e.kind === "draw") {
+        balance += e.amountMinor;
+        emit({ date, type: "draw", certainty: e.certainty, ref: e.ref, cashMovementMinor: e.amountMinor, principalMovementMinor: e.amountMinor, interestMinor: 0, feesMinor: 0, balanceBeforeMinor: b, balanceAfterMinor: balance, lines: [{ kind: "draw", amountMinor: e.amountMinor }], diagnostics: {} });
+      } else if (e.kind === "fee") {
+        if (e.capitalized) balance += e.amountMinor;
+        emit({ date, type: "fee", certainty: e.certainty, ref: e.ref, cashMovementMinor: e.capitalized ? 0 : -e.amountMinor, principalMovementMinor: e.capitalized ? e.amountMinor : 0, interestMinor: 0, feesMinor: e.amountMinor, balanceBeforeMinor: b, balanceAfterMinor: balance, lines: [{ kind: "fee", amountMinor: e.amountMinor }], diagnostics: { treatment: e.capitalized ? "capitalized" : "cash-paid", sameDayStep: "external-cash" } });
+      }
+    }
+    return null;
+  };
   const firedRateRecasts = new Set<(typeof rates.changes)[number]>();
   let unpaidInterest = Math.max(anchor.unpaidInterestMinor ?? 0, 0);
   for (const date of dates) {
@@ -289,10 +308,19 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
     carry = profile.rounding.balancePrecision === "carry-full-precision" ? sub(exact, posted) : DEC_ZERO;
 
     if (balance === 0 && interest === 0) {
-      // Cleared between due dates with nothing left to pay for the period.
-      paidOff = true;
-      stopped = true;
-      break;
+      // Cleared before this due date with nothing left to pay for the period. A draw on the day reopens the loan: it
+      // stays owed, and the repayments go on from the next period.
+      const dueDay = byDate.get(date) ?? [];
+      if (!dueDay.some((e) => e.kind === "draw" || (e.kind === "fee" && e.capitalized))) {
+        paidOff = true;
+        stopped = true;
+        break;
+      }
+      const reopened = applyDueDayEvents(date, dueDay) ?? applyBetween(date, true);
+      if (reopened) return reopened;
+      periodStart = date;
+      periodOpening = balance;
+      continue;
     }
     const scheduledPrincipal = growth && basis && !inPhase ? Math.min(progressivePrincipalFor(model, growth, basis, all.indexOf(date) + 1), balance) : null;
     const level = inPhase ? interest : scheduledPrincipal !== null ? scheduledPrincipal + interest : profile.amortization === "constant-principal" ? (constantInstallment ?? 0) + interest : payment!;
@@ -359,21 +387,8 @@ export function simulatePeriodic(req: SimulationRequest): SimulationResult {
     }
 
     // Observed or assumed events on this payment date, after the scheduled payment.
-    for (const e of byDate.get(date) ?? []) {
-      const b = balance;
-      if (e.kind === "extra-repayment" || e.kind === "repayment") {
-        if (e.amountMinor > balance) return fail({ code: "credit-balance", classification: "review", date, message: `An extra repayment of ${e.amountMinor} exceeds the ${balance} owed.` });
-        balance -= e.amountMinor;
-        emit({ date, type: "extra-repayment", certainty: e.certainty, ref: e.ref, cashMovementMinor: -e.amountMinor, principalMovementMinor: -e.amountMinor, interestMinor: 0, feesMinor: 0, balanceBeforeMinor: b, balanceAfterMinor: balance, lines: [{ kind: "principal", amountMinor: e.amountMinor }], diagnostics: {} });
-        if (balance === 0) { paidOff = true; stopped = true; }
-      } else if (e.kind === "draw") {
-        balance += e.amountMinor;
-        emit({ date, type: "draw", certainty: e.certainty, ref: e.ref, cashMovementMinor: e.amountMinor, principalMovementMinor: e.amountMinor, interestMinor: 0, feesMinor: 0, balanceBeforeMinor: b, balanceAfterMinor: balance, lines: [{ kind: "draw", amountMinor: e.amountMinor }], diagnostics: {} });
-      } else if (e.kind === "fee") {
-        if (e.capitalized) balance += e.amountMinor;
-        emit({ date, type: "fee", certainty: e.certainty, ref: e.ref, cashMovementMinor: e.capitalized ? 0 : -e.amountMinor, principalMovementMinor: e.capitalized ? e.amountMinor : 0, interestMinor: 0, feesMinor: e.amountMinor, balanceBeforeMinor: b, balanceAfterMinor: balance, lines: [{ kind: "fee", amountMinor: e.amountMinor }], diagnostics: { treatment: e.capitalized ? "capitalized" : "cash-paid", sameDayStep: "external-cash" } });
-      }
-    }
+    const dueDayProblem = applyDueDayEvents(date, byDate.get(date) ?? []);
+    if (dueDayProblem) return dueDayProblem;
     // Corrections dated on the due date itself, after its payment: they count from the next period.
     if (!stopped) {
       const onDue = applyBetween(date, true);

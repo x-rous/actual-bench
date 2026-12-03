@@ -41,7 +41,7 @@ const isOverdueCollection = (event: DebtProjectionEvent) => event.diagnostics?.o
 
 export function summarizeLoanEvents(
   events: readonly DebtProjectionEvent[],
-  input: { today: string; forecastFrom: string; paidOffOn: string | null; startingPrincipalMinor: number }
+  input: { today: string; forecastFrom: string; paidOffOn: string | null; startingPrincipalMinor: number; overdueCount?: number }
 ): LoanSummary {
   const { today } = input;
   const paidOff = input.paidOffOn && input.paidOffOn <= today ? input.paidOffOn : null;
@@ -56,16 +56,22 @@ export function summarizeLoanEvents(
   const due = payments.filter((payment) => payment.date <= soon);
   const forecastInterest = remaining.reduce((sum, event) => sum + event.interestMinor, 0);
   const interestNext12Months = remaining.filter((event) => event.date <= next12Months).reduce((sum, event) => sum + event.interestMinor, 0);
+  // An assumed overdue payment can pay several installments at once, so the overdue installments are counted, not it.
+  const installmentsLeft = payments.filter((p) => !isOverdueCollection(p)).length + (paidOff ? 0 : input.overdueCount ?? 0);
+  // The balance today, before an assumed overdue payment dated by today (still to come, like the payment itself), even
+  // when a later event that day already reflects it.
+  const lastToday = events.filter((event) => event.date <= today).at(-1);
+  const assumedByToday = events.filter((event) => event.date <= today && isOverdueCollection(event)).reduce((sum, event) => sum - event.principalMovementMinor, 0);
   return {
     forecastFrom: input.forecastFrom,
     paymentsMade: made,
-    totalPayments: made + payments.length,
+    totalPayments: made + installmentsLeft,
     // Overdue installments collected with the next one make that one payment, as the lender bills it.
     next: payments[0] ? { date: payments[0].date, amountMinor: payments.filter((p) => p.date === payments[0].date).reduce((sum, p) => sum - p.cashMovementMinor, 0) } : null,
     interestToDateMinor: interest,
     interestNext12MonthsMinor: interestNext12Months,
     totalInterestMinor: interest + forecastInterest,
-    calculatedBalanceMinor: paidOff ? 0 : past.at(-1)?.balanceAfterMinor ?? input.startingPrincipalMinor,
+    calculatedBalanceMinor: paidOff ? 0 : lastToday ? lastToday.balanceAfterMinor + assumedByToday : input.startingPrincipalMinor,
     payoffDate: paidOff ?? lastPayoff(events),
     regularRepaymentMinor: (() => { const regular = payments.find((p) => !isOverdueCollection(p)); return regular ? -regular.cashMovementMinor : null; })(),
     dueSoonMinor: due.reduce((sum, event) => sum - event.cashMovementMinor, 0),

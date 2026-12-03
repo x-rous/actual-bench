@@ -26,3 +26,22 @@ describe("a paid-off loan's past figures", () => {
     expect(summary.paymentsMade).toBe(2);
   });
 });
+
+describe("a tracked loan with overdue installments", () => {
+  const collection = (date: string, before: number, after: number) => ({ ...(event(date, before, after) as object), diagnostics: { overdueCollection: true } }) as never;
+  const summarize = (events: never[], overdueCount: number) => summarizeLoanEvents(events, { today: "2026-06-15", forecastFrom: "2026-06-01", paidOffOn: null, startingPrincipalMinor: 100_000, overdueCount });
+
+  it("counts the overdue installments left, not the assumed payment that collects them", () => {
+    // One assumed payment collects two overdue installments with the next one; one more installment follows.
+    const events = [event("2026-05-01", 100_000, 90_000), collection("2026-07-01", 90_000, 70_000), event("2026-07-01", 70_000, 60_000), event("2026-08-01", 60_000, 50_000)];
+    const summary = summarize(events, 2);
+    expect(summary.totalPayments - summary.paymentsMade).toBe(4);
+    expect(summary.next).toEqual({ date: "2026-07-01", amountMinor: 30_000 });
+  });
+
+  it("shows today's balance before an assumed payment dated today, even when a later event that day reflects it", () => {
+    const events = [event("2026-05-01", 100_000, 90_000), collection("2026-06-15", 90_000, 80_000), event("2026-06-15", 80_000, 70_000)];
+    expect(summarize(events, 1).calculatedBalanceMinor).toBe(80_000);
+    expect(summarize(events.slice(0, 2), 1).calculatedBalanceMinor).toBe(90_000);
+  });
+});

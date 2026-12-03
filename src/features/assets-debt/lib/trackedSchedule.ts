@@ -83,6 +83,15 @@ export function trackedHistory(result: Extract<TrackingResult, { ok: true }>, st
 }
 
 /**
+ * Whether a projection event follows the real history that ends at `anchorDate`. The projection may restart before that
+ * date (a per-period loan replays later principal changes), so its own events up to it repeat the history and are left
+ * out; an assumed overdue payment is never in the history, so one dated on that day stays.
+ */
+export function followsHistory(event: DebtProjectionEvent, anchorDate: string): boolean {
+  return event.date > anchorDate || (event.date === anchorDate && event.diagnostics?.overdueCollection === true);
+}
+
+/**
  * Installments paid by today, and all installments, for a tracked loan's "N of M installments paid".
  * An assumed overdue collection can pay several installments at once (or only part of one), so collections are not
  * counted as installments: the overdue installments (which have no event of their own) are added to the total instead.

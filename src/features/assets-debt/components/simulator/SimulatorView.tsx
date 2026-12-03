@@ -19,7 +19,7 @@ import { formatAmount } from "../../lib/money";
 import { overdueNote } from "../../lib/overdueNote";
 import { downloadCsv } from "@/lib/csv";
 import { loanExportFilename, loanExportRows } from "../../lib/loanExport";
-import { installmentProgress, type TrackedHistory } from "../../lib/trackedSchedule";
+import { followsHistory, installmentProgress, type TrackedHistory } from "../../lib/trackedSchedule";
 import type { DebtProjection } from "@/lib/financial-models/loan/projection";
 import { dailyEngineReason, derivedFirstPaymentDate, newSimulation, switchToDayByDay, withoutExtraTransactions, type SimAssumption, type SimRate, type SimulationState } from "../../lib/simulatorModel";
 import { useEventSavings } from "../../lib/useEventSavings";
@@ -109,7 +109,7 @@ function composeTracked(projection: DebtProjection | null, contract: DebtProject
     events: [
       ...contract.events.filter((e) => e.date < tracked.startDate).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "contract" } })),
       ...tracked.events.map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "actual" } })),
-      ...projection.events.filter((e) => e.date > tracked.anchor.date).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "projected" } })),
+      ...projection.events.filter((e) => followsHistory(e, tracked.anchor.date)).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "projected" } })),
     ],
     offsetStates: [...contract.offsetStates.filter((o) => o.date < tracked.startDate), ...projection.offsetStates],
   };

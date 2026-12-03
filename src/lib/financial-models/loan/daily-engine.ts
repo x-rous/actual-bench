@@ -667,10 +667,8 @@ function simulateDailyImpl(req: SimulationRequest, behavior: DailyEngineBehavior
       arrears = split.left;
       debt = sub(debt, fromMinor(split.principalMinor, digits));
       emit(collectionEvent(date, split, before, anchor.arrears!));
-      if (minor(debt) === 0 && arrearsCharges(arrears) === 0) {
-        paidOff = accrued.int === BigInt(0) && carry.int === BigInt(0);
-        if (paidOff) stopScheduling = true;
-      }
+      // Paid off, without stopping the schedule for good: a later draw reopens the loan and its repayments resume.
+      if (minor(debt) === 0 && arrearsCharges(arrears) === 0) paidOff = accrued.int === BigInt(0) && carry.int === BigInt(0);
     }
   }
 

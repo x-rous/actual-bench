@@ -711,14 +711,21 @@ export function planTracking(input: TrackingInput): TrackingResult {
   steps.sort((a, b) => (a.sortDate ?? a.date).localeCompare(b.sortDate ?? b.date) || a.order - b.order);
 
   /**
-   * Overdue: installments due by today with no payment, unless the next installment's payment covers them (a double
-   * payment). They stay owed beside the unchanged schedule; the projection collects them (`AnchorArrears`).
+   * Missed installments a later payment covers: one that pays about N installments (`covers-missed`) covers the N - 1
+   * unpaid ones right before it. Keyed by the missed due date, with the covering installment's due date.
    */
-  const coveredByNext = new Set(tracked.slice(0, -1).filter((d, i) => {
-    const next = pairOf.get(tracked[i + 1].date);
-    return !!next?.payment && next.reasons.some((r) => r.code === "covers-missed");
-  }).map((d) => d.date));
-  const overdueDues = tracked.filter((d) => d.date <= today && !pairOf.get(d.date)?.payment && !coveredByNext.has(d.date));
+  const coveredBy = new Map<string, string>();
+  tracked.forEach((d, i) => {
+    const pair = pairOf.get(d.date);
+    if (!pair?.payment || !pair.reasons.some((r) => r.code === "covers-missed")) return;
+    let left = Math.round(pair.payment.amountMinor / Math.max(1, pair.expectedMinor)) - 1;
+    for (let j = i - 1; j >= 0 && left > 0 && !pairOf.get(tracked[j].date)?.payment; j--, left--) coveredBy.set(tracked[j].date, d.date);
+  });
+  /**
+   * Overdue: installments due by today with no payment, unless a later payment covers them (a double payment). They
+   * stay owed beside the unchanged schedule; the projection collects them (`AnchorArrears`).
+   */
+  const overdueDues = tracked.filter((d) => d.date <= today && !pairOf.get(d.date)?.payment && !coveredBy.has(d.date));
   const lastOverdue = overdueDues.at(-1) ?? null;
   const isMissing = (d: Due) => addDays(d.date, debt.missingGraceDays) < today;
   /** Daily loans: the interest accrued up to the last overdue due date that is not already in the charged balance. */
@@ -1049,12 +1056,13 @@ export function planTracking(input: TrackingInput): TrackingResult {
 
   const restartBasis = trackedProgressiveBasis(model, dues, restartDate, (date) => calc.balanceAt(date));
 
-  // A missed installment paid together with the next one is covered.
-  for (let i = 0; i < installments.length - 1; i++) {
+  // A missed installment paid together with a later one is covered.
+  for (let i = 0; i < installments.length; i++) {
     const current = installments[i];
-    const next = installments[i + 1];
-    if (current.status === "missing" && next.payment && pairOf.get(next.dueDate)?.reasons.some((r) => r.code === "covers-missed")) {
-      installments[i] = { ...current, status: next.status === "recorded" ? "recorded" : next.status, note: `Paid with installment ${next.no}.` };
+    const by = coveredBy.get(current.dueDate);
+    const covering = by ? installments.find((x) => x.dueDate === by && x.payment) : undefined;
+    if (current.status === "missing" && covering) {
+      installments[i] = { ...current, status: covering.status === "recorded" ? "recorded" : covering.status, note: `Paid with installment ${covering.no}.` };
     }
   }
 

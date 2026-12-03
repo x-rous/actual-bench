@@ -1,5 +1,5 @@
 import type { DebtProjectionEvent } from "@/lib/financial-models/loan/projection";
-import { installmentProgress } from "./trackedSchedule";
+import { followsHistory, installmentProgress } from "./trackedSchedule";
 import { scheduleSource } from "../components/simulator/ScheduleTable";
 import { withTracking, type ChartData } from "./results";
 
@@ -60,5 +60,15 @@ describe("installments paid on a tracked loan", () => {
     // Installments 1-4 paid, 5 and 6 overdue and collected together with installment 7, then 8 to 10.
     const events = [...["2026-07-27", "2026-08-27", "2026-09-27", "2026-10-27"].map((d) => ev(d)), ev("2027-01-27", true), ...["2027-01-27", "2027-02-27", "2027-03-27", "2027-04-27"].map((d) => ev(d))];
     expect(installmentProgress(events, "2027-01-05", 2)).toEqual({ made: 4, total: 10 });
+  });
+});
+
+describe("followsHistory", () => {
+  const e = (date: string, overdueCollection = false) => ({ date, diagnostics: overdueCollection ? { overdueCollection: true } : {} }) as never;
+  it("keeps projection events after the history, and an assumed overdue payment on its last day", () => {
+    expect(followsHistory(e("2026-12-02"), "2026-12-01")).toBe(true);
+    expect(followsHistory(e("2026-12-01"), "2026-12-01")).toBe(false);
+    expect(followsHistory(e("2026-12-01", true), "2026-12-01")).toBe(true);
+    expect(followsHistory(e("2026-11-30", true), "2026-12-01")).toBe(false);
   });
 });
