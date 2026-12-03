@@ -656,7 +656,8 @@ export function planTracking(input: TrackingInput): TrackingResult {
   // A payment matched by hand to an upcoming installment while an earlier upcoming one is unpaid would leave that one
   // never scheduled (the projection restarts after the last paid installment): in due-date order, each such payment
   // pays the earliest upcoming installment nothing else has paid, anywhere in the schedule.
-  const futurePins = pins.filter((p) => p.key > today).sort((a, b) => a.key.localeCompare(b.key));
+  // One pin per installment, the last as alignPayments keeps it (a payment's rows can each carry the same match).
+  const futurePins = [...new Map(pins.filter((p) => p.key > today).map((p) => [p.key, p] as const)).values()].sort((a, b) => a.key.localeCompare(b.key));
   const pinnedPayments = new Set(futurePins.map((p) => p.paymentId));
   const paidOtherwise = new Set(alignment.dues.filter((d) => d.key > today && d.payment && !pinnedPayments.has(d.payment.id)).map((d) => d.key));
   const open = tracked.filter((d) => d.date > today && !paidOtherwise.has(d.date)).map((d) => d.date);

@@ -363,6 +363,13 @@ describe("a tracked loan paid off in Actual", () => {
     expect(result.figures.nextPayment?.dueDate).toBe("2026-10-27");
   });
 
+  it("a match recorded twice for one installment does not push a later match past an unpaid one", () => {
+    const [a, c] = [transfer("2026-07-10", 8_378_91), transfer("2026-07-12", 8_378_91)];
+    const { result } = plan("2026-07-15", { paid: [], extra: [a, c], pinned: [{ id: a.loan.id, due: "2026-07-27" }, { id: a.bank.id, due: "2026-07-27" }, { id: c.loan.id, due: "2026-10-27" }] });
+    expect(result.installments.map((i) => [i.dueDate, i.payment?.date ?? null])).toEqual([["2026-07-27", "2026-07-10"], ["2026-08-27", "2026-07-12"]]);
+    expect(result.figures.nextPayment?.dueDate).toBe("2026-09-27");
+  });
+
   it("gives each installment one payoff paid its own interest, so each day's interest counts once", () => {
     const payout = transfer("2026-11-10", 1_500_000_00 - 2 * 8_378_91);
     const { result } = plan("2026-12-05", { paid: PAID.slice(0, 2), extra: [payout], extraPrincipal: [payout.loan.id] });
