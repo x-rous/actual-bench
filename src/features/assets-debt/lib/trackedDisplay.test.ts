@@ -1,7 +1,8 @@
 import type { DebtProjection, DebtProjectionEvent } from "@/lib/financial-models/loan/projection";
 import { composeTracked, followsHistory, installmentProgress, type TrackedHistory } from "./trackedSchedule";
 import { scheduleSource } from "../components/simulator/ScheduleTable";
-import { withTracking, type ChartData } from "./results";
+import { chartSeries, withTracking, type ChartData } from "./results";
+import { sim } from "./simulatorTestKit";
 
 describe("the Source column of a tracked loan", () => {
   const tracked = { startDate: "2023-12-01", today: "2026-10-29", missingDueDates: [] as string[], anchorDate: "2026-09-25" };
@@ -86,5 +87,14 @@ describe("composeTracked, for a loan paid off in Actual", () => {
     if (!composed?.ok) throw new Error("not composed");
     expect(composed.offsetStates.map((o) => o.date)).toEqual(["2026-10-01"]);
     expect(composed.events).toEqual([]);
+  });
+
+  it("does not carry the offset line onto a chart point after the payoff, such as an overpayment's", () => {
+    const s = sim();
+    const ev = (date: string, eventType: string) => ({ date, eventType, cashMovementMinor: -100, interestMinor: 0, principalMovementMinor: -100, balanceAfterMinor: 0, feesMinor: 0, diagnostics: {} });
+    const projection = { ok: true, events: [ev("2024-02-01", "repayment"), ev("2024-03-15", "extra-repayment")], offsetStates: [state("2024-02-01", 500)] } as unknown as DebtProjection;
+    const points = chartSeries(projection, s, { view: "month", paidOffOn: "2024-02-01" }).points;
+    expect(points.find((p) => p.period === "2024-02")?.offsetBalance).toBe(500);
+    expect(points.find((p) => p.period === "2024-03")?.offsetBalance).toBeUndefined();
   });
 });

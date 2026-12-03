@@ -318,6 +318,22 @@ describe("a tracked loan paid off in Actual", () => {
     expect(result.installments.find((i) => i.dueDate === "2026-10-27")?.payment).toMatchObject({ date: "2026-09-20" });
   });
 
+  it("keeps payments matched by hand to installments not yet due, however far ahead", () => {
+    const [a, b, c] = [transfer("2026-07-10", 8_378_91), transfer("2026-07-11", 8_378_91), transfer("2026-07-12", 8_378_91)];
+    const { result } = plan("2026-07-15", { paid: [], extra: [a, b, c], pinned: [{ id: a.loan.id, due: "2026-07-27" }, { id: b.loan.id, due: "2026-08-27" }, { id: c.loan.id, due: "2026-09-27" }] });
+    expect(result.installments.map((i) => [i.dueDate, i.payment?.date])).toEqual([["2026-07-27", "2026-07-10"], ["2026-08-27", "2026-07-11"], ["2026-09-27", "2026-07-12"]]);
+    expect(result.anchor.restartDate).toBe("2026-09-27");
+    expect(result.figures.nextPayment?.dueDate).toBe("2026-10-27");
+  });
+
+  it("a payment matched by hand past an unpaid upcoming installment pays that one, so it is never left unscheduled", () => {
+    const early = transfer("2026-07-10", 8_378_91);
+    const { result } = plan("2026-07-15", { paid: [], extra: [early], pinned: [{ id: early.loan.id, due: "2026-08-27" }] });
+    expect(result.installments.map((i) => [i.dueDate, i.payment?.date ?? null])).toEqual([["2026-07-27", "2026-07-10"], ["2026-08-27", null]]);
+    expect(result.anchor.restartDate).toBe("2026-07-27");
+    expect(result.figures.nextPayment?.dueDate).toBe("2026-08-27");
+  });
+
   it("gives each installment one payoff paid its own interest, so each day's interest counts once", () => {
     const payout = transfer("2026-11-10", 1_500_000_00 - 2 * 8_378_91);
     const { result } = plan("2026-12-05", { paid: PAID.slice(0, 2), extra: [payout], extraPrincipal: [payout.loan.id] });

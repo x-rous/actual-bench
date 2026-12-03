@@ -88,8 +88,9 @@ installments in that time are left out, except the first, which the payoff may h
 with no payment of its own is paid by the payoff, not overdue, and stays paid if the loan reopens later; it carries its
 own period's interest (on a daily loan, not the earlier unpaid installments' too), counted in the payoff's year. When the payoff
 is itself an installment's payment, its interest already holds theirs, so the interest totals count it there only (the
-same for an installment paid with a later one). An installment a payment is matched to by hand stays in, even while the loan is cleared. When the last clearing still holds today (`figures.paidOffOn`), the Loans list and Terms &
-Schedule project nothing after it (the offset line ends there too), and Repayments says when the loan was paid off.
+same for an installment paid with a later one). An installment a payment is matched to by hand stays in, even while the loan is cleared, and however far ahead it is due;
+a match that would skip an unpaid upcoming installment pays that one instead, so it is never left unscheduled. When the last clearing still holds today (`figures.paidOffOn`), the Loans list and Terms &
+Schedule project nothing after it (the offset line ends there too, even on a later overpayment's chart point), and Repayments says when the loan was paid off.
 
 ## Offset accounts
 

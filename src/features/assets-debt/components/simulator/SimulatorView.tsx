@@ -158,7 +158,7 @@ export function SimulatorView({ sim, onChange, saved = null, editorDirty = false
   const frequency = labelOf(REPAYMENT_FREQUENCY_OPTIONS, sim.profile.repaymentFrequency).toLowerCase();
   const chart = useMemo(() => {
     if (!projection?.ok) return null;
-    const data = chartSeries(projection, sim, { view: chartView, comparison: comparisonProjection, baseline: hasExtras ? baseProjection : null, trackedAnchor: tracked?.anchor });
+    const data = chartSeries(projection, sim, { view: chartView, comparison: comparisonProjection, baseline: hasExtras ? baseProjection : null, trackedAnchor: tracked?.anchor, paidOffOn: tracked?.paidOffOn });
     return tracked ? withTracking(data, tracked, chartView) : data;
   }, [projection, comparisonProjection, sim, chartView, tracked, hasExtras, baseProjection]);
   const calendarToday = useLocalToday();

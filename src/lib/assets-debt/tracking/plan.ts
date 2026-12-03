@@ -640,24 +640,34 @@ export function planTracking(input: TrackingInput): TrackingResult {
   // One more upcoming installment is lined up than is shown: a payment made early may already cover the next one, and
   // then the one after it is the Upcoming row.
   const upcomingCandidates = tracked.filter((d) => d.date > today).slice(0, UPCOMING_SHOWN + 1).map((d) => d.date);
-  const aligned = tracked.filter((d) => d.date <= today || upcomingCandidates.includes(d.date));
+  // A later installment a payment is matched to by hand is lined up too, however far ahead.
+  const aligned = tracked.filter((d) => d.date <= today || upcomingCandidates.includes(d.date) || pinnedDues.has(d.date));
   // A payment the user marked "Extra principal" is extra principal, whatever installment it is near.
   const markedExtra = new Set(payments.filter((p) => !p.mixed && p.loanRows.some((r) => entries.get(r.id)?.entryType === "extra-principal")).map((p) => p.id));
   const pins: AlignPin[] = input.entries.flatMap((e) => {
     const paymentId = e.installmentDueDate ? paymentOfRow.get(e.actualTransactionId) : undefined;
     return paymentId && !markedExtra.has(paymentId) && aligned.some((d) => d.date === e.installmentDueDate) ? [{ key: e.installmentDueDate!, paymentId }] : [];
   });
-  const alignment = alignPayments(
-    { dues: aligned.map((d) => ({ key: d.date, date: d.date, expectedMinor: d.scheduledMinor, upcoming: d.date > today })), payments: payments.filter((p) => !markedExtra.has(p.id)).map((p) => ({ id: p.id, date: p.date, amountMinor: p.amountMinor })), pins },
+  const align = (withPins: AlignPin[]) => alignPayments(
+    { dues: aligned.map((d) => ({ key: d.date, date: d.date, expectedMinor: d.scheduledMinor, upcoming: d.date > today })), payments: payments.filter((p) => !markedExtra.has(p.id)).map((p) => ({ id: p.id, date: p.date, amountMinor: p.amountMinor })), pins: withPins },
     { toleranceMinor: debt.toleranceMinor, formatMinor: money },
   );
+  let alignment = align(pins);
+  // A payment matched by hand to an upcoming installment while an earlier upcoming one is unpaid would leave that one
+  // never scheduled (the projection restarts after the last paid installment): it pays the next one instead.
+  const firstOpenDue = aligned.find((d) => d.date > today && !alignment.dues.find((x) => x.key === d.date)?.payment)?.date;
+  const skipping = firstOpenDue ? pins.filter((p) => p.key > firstOpenDue) : [];
+  if (skipping.length) alignment = align(pins.filter((p) => !skipping.includes(p)));
   const pairOf = new Map(alignment.dues.map((d) => [d.key, d]));
   if (cleared.length) tracked = tracked.filter((d) => !whileCleared(d.date) || !!pairOf.get(d.date)?.payment);
   /** An installment due by a clearing with no payment of its own: the payoff paid it. */
   const paidByPayoff = (d: { date: string }) => !pairOf.get(d.date)?.payment && clearingFor(d.date) !== null;
-  // Shown: the covered upcoming installments, and the first one nothing has paid.
+  // Shown: the covered upcoming installments, the first one nothing has paid, and any later one a payment already paid.
   const firstOpenUpcoming = upcomingCandidates.findIndex((date) => !pairOf.get(date)?.payment);
-  const shownUpcoming = new Set(firstOpenUpcoming === -1 ? upcomingCandidates : upcomingCandidates.slice(0, firstOpenUpcoming + 1));
+  const shownUpcoming = new Set([
+    ...(firstOpenUpcoming === -1 ? upcomingCandidates : upcomingCandidates.slice(0, firstOpenUpcoming + 1)),
+    ...aligned.filter((d) => d.date > today && pairOf.get(d.date)?.payment).map((d) => d.date),
+  ]);
   const paidBy = new Map(alignment.dues.flatMap((d) => (d.payment ? [[d.payment.id, d.key] as const] : [])));
   // Only money that reached the loan account is extra principal; a payment a rule found but no installment took is
   // just something the rule matched (it never touched this loan).
@@ -740,7 +750,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
   // there an installment paid before an earlier one waits for it: each period's interest sees the principal before it.
   let installmentAfter = "";
   for (const due of tracked) {
-    if (due.date > today && !shownUpcoming.has(due.date)) break;
+    if (due.date > today && !shownUpcoming.has(due.date)) continue;
     const pair = pairOf.get(due.date);
     const payment = pair?.payment ? byId.get(pair.payment.id) ?? null : null;
     const date = payment?.date ?? due.date;

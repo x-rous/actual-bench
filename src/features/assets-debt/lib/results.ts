@@ -193,7 +193,7 @@ export function withTracking(data: ChartData, tracked: { startDate: string; toda
  * balance from projection v2's authoritative state points. A series whose
  * values are all zero is dropped.
  */
-export function chartSeries(projection: DebtProjection, sim: SimulationState, options: { view: "month" | "year"; comparison?: DebtProjection | null; baseline?: DebtProjection | null; trackedAnchor?: { date: string; restartDate: string } }): ChartData {
+export function chartSeries(projection: DebtProjection, sim: SimulationState, options: { view: "month" | "year"; comparison?: DebtProjection | null; baseline?: DebtProjection | null; trackedAnchor?: { date: string; restartDate: string }; paidOffOn?: string | null }): ChartData {
   if (!projection.ok) return { points: [], series: [], rateChanges: [], payoff: null };
   const keyOf = (date: string) => (options.view === "month" ? date.slice(0, 7) : date.slice(0, 4));
   const byPeriod = new Map<string, ChartPoint>();
@@ -312,6 +312,8 @@ export function chartSeries(projection: DebtProjection, sim: SimulationState, op
   if (opening && opening > 0) for (const point of points) if (point.balance !== undefined) point.repaidPercent = Math.round((1 - point.balance / opening) * 1000) / 10;
   let offsetBalance: number | undefined;
   for (const point of points) {
+    // A loan paid off in Actual has no offset after the payoff, even where a later event (an overpayment) has a point.
+    if (options.paidOffOn && (point.date ?? point.period) > options.paidOffOn) break;
     if (point.offsetBalance !== undefined) offsetBalance = point.offsetBalance;
     else if (offsetBalance !== undefined) point.offsetBalance = offsetBalance;
   }
