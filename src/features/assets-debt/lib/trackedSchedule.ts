@@ -23,6 +23,8 @@ export type TrackedHistory = {
   installmentsBefore: number;
   /** Installments due by today with no payment found. */
   missingDueDates: string[];
+  /** The day the loan account in Actual was cleared, or null: nothing is projected after it. */
+  paidOffOn?: string | null;
   /** Installments due by today with no payment (Missing or within the grace days), held beside the schedule; null when none. */
   overdue: Extract<TrackingResult, { ok: true }>["figures"]["overdue"];
   /** Ledger rows that are events (extra principal, draws, fees), for the Events list. */
@@ -77,6 +79,7 @@ export function trackedHistory(result: Extract<TrackingResult, { ok: true }>, st
     startDate, today, anchor: result.anchor, events, actual,
     installmentsBefore: result.before.count,
     missingDueDates: result.installments.filter((i) => i.status === "missing").map((i) => i.dueDate),
+    paidOffOn: result.figures.paidOffOn,
     overdue: result.figures.overdue,
     ledgerEvents: result.events.map((e) => ({ ...e, payee: rows.get(e.rowId)?.payeeName ?? null, notes: rows.get(e.rowId)?.notes ?? null })),
   };

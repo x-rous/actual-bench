@@ -241,6 +241,10 @@ charged on its interest. So paying late costs a little more interest, and the sc
 Late fees and penalty interest are not part of the calculation. Once the payment is in Actual, it
 is matched as usual (a double payment on the next due date covers both) and the note goes away.
 
+Once the loan account in Actual is cleared, the loan is paid off: nothing is due after that day,
+**Repayments** says when it was paid off, and an installment that fell due before it with no payment
+of its own shows as paid by the payoff. A later draw reopens the loan.
+
 - **Apply** splits one payment. Tick several, or use **Apply all Unrecorded**: they run in date order
   and stop at the first that does not apply.
 - **Undo split** puts a payment back exactly as it was; **Edit split** changes a split already in

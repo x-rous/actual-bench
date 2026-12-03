@@ -2,7 +2,7 @@ import type { SyncSourceTransaction } from "@/lib/actual/transport";
 import type { LoanModelSnapshot } from "@/lib/financial-models/loan/model";
 import { simulate } from "@/lib/financial-models/loan/projection";
 import { SIMULATOR_DEFAULT_PROFILE } from "@/features/assets-debt/lib/simulatorModel";
-import { planTracking, type OverdueCatchUp, type TrackingInput } from "./plan";
+import { paidOffDate, planTracking, type OverdueCatchUp, type TrackingInput } from "./plan";
 
 /**
  * Overdue instalments on a tracked loan: held beside the unchanged schedule and collected by the projection, never
@@ -264,5 +264,50 @@ describe("overdue instalments on a tracked loan", () => {
     const [catchUp] = project(tracked);
     expect(catchUp).toMatchObject({ date: "2026-12-27", certainty: "assumed", interestMinor: 5_753_62, feesMinor: 50_00, principalMovementMinor: -2_625_29, cashMovementMinor: -8_428_91 });
     expect(catchUp.balanceAfterMinor).toBe(catchUp.balanceBeforeMinor - 2_625_29);
+  });
+});
+
+describe("a tracked loan paid off in Actual", () => {
+  // Four installments paid, then the rest of the loan account's balance paid on 10 Nov.
+  const left = 1_500_000_00 - 4 * 8_378_91;
+
+  it("expects nothing after the payoff: no Missing or waiting installment, no next payment, no overdue", () => {
+    const payout = transfer("2026-11-10", left);
+    const { result } = plan("2026-12-05", { extra: [payout], extraPrincipal: [payout.loan.id] });
+    expect(result.figures).toMatchObject({ paidOffOn: "2026-11-10", nextPayment: null, overdue: null, counts: { missing: 0, upcoming: 0 } });
+    expect(result.installments.map((i) => i.no)).toEqual([1, 2, 3, 4]);
+    expect(result.anchor).toMatchObject({ date: "2026-11-10", restartDate: "2026-11-10" });
+    expect(result.anchor.arrears).toBeUndefined();
+  });
+
+  it("does the same when the payout is not marked as extra principal", () => {
+    const { result } = plan("2026-12-05", { extra: [transfer("2026-11-10", left)] });
+    expect(result.figures).toMatchObject({ paidOffOn: "2026-11-10", nextPayment: null, overdue: null, counts: { missing: 0 } });
+  });
+
+  it("an installment missed before the payoff is paid by it, and is not overdue", () => {
+    const payout = transfer("2026-11-10", left + 8_378_91);
+    const { result } = plan("2026-12-05", { paid: PAID.slice(0, 3), extra: [payout], extraPrincipal: [payout.loan.id] });
+    expect(result.installments[3]).toMatchObject({ no: 4, status: "recorded", note: "Paid when the loan was paid off on 2026-11-10." });
+    expect(result.figures).toMatchObject({ overdue: null, nextPayment: null, counts: { missing: 0 } });
+  });
+
+  it("a draw after the payoff reopens the loan, and the installments are expected again", () => {
+    const payout = transfer("2026-11-10", left);
+    const { result } = plan("2026-12-05", { extra: [payout, transfer("2026-11-15", -10_000_00)], extraPrincipal: [payout.loan.id] });
+    expect(result.figures.paidOffOn).toBeNull();
+    expect(result.figures.nextPayment).not.toBeNull();
+  });
+});
+
+describe("paidOffDate", () => {
+  const row = (date: string, amount: number) => tx({ accountId: "loan", date, amount });
+  it("is the day the account was cleared to within the tolerance, while it stays cleared", () => {
+    expect(paidOffDate([row("2026-01-01", -1_000_00), row("2026-02-01", 600_00), row("2026-03-01", 399_50)], "2026-04-01", 100)).toBe("2026-03-01");
+    expect(paidOffDate([row("2026-01-01", -1_000_00), row("2026-02-01", 600_00)], "2026-04-01", 100)).toBeNull();
+    // Cleared, drawn again, cleared again: the last clearing.
+    expect(paidOffDate([row("2026-01-01", -1_000_00), row("2026-02-01", 1_000_00), row("2026-02-10", -500_00), row("2026-03-01", 500_00)], "2026-04-01", 100)).toBe("2026-03-01");
+    // Only what happened by today counts.
+    expect(paidOffDate([row("2026-01-01", -1_000_00), row("2026-05-01", 1_000_00)], "2026-04-01", 100)).toBeNull();
   });
 });

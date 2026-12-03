@@ -25,7 +25,7 @@ const tx = (fields: Partial<SyncSourceTransaction> & Pick<SyncSourceTransaction,
 });
 
 /** Installments 1..count recorded as Bench records them: a principal transfer into the loan account and an interest line. */
-function plan(count: number, paidOn: (index: number) => string, today: string, skip: number[] = [], interestOf: Record<number, number> = {}) {
+function plan(count: number, paidOn: (index: number) => string, today: string, skip: number[] = [], interestOf: Record<number, number> = {}, extra: SyncSourceTransaction[] = []) {
   const loanRows = [tx({ id: "opening", accountId: "loan", date: model.terms.openingDate, amount: -model.terms.openingPrincipalMinor, payeeName: "Starting Balance" })];
   const bankRows: SyncSourceTransaction[] = [];
   dues.slice(0, count).forEach((due, i) => {
@@ -42,7 +42,7 @@ function plan(count: number, paidOn: (index: number) => string, today: string, s
   });
   const input: TrackingInput = {
     debt: { id: "d", budgetSyncId: "b", liabilityAccountId: "loan", trackingStartDueDate: dues[0].date, representation: "split", loanPaymentCategoryId: null, interestCategoryId: "interest", feeCategoryId: null, principalNoteSuffix: "", interestNoteSuffix: "", toleranceMinor: 100, missingGraceDays: 5 },
-    model, today, accounts: [], transferPayeeByAccount: {}, loanRows, bankRows, entries: [], rules: [],
+    model, today, accounts: [], transferPayeeByAccount: {}, loanRows: [...loanRows, ...extra.filter((r) => r.accountId === "loan")], bankRows: [...bankRows, ...extra.filter((r) => r.accountId === "bank")], entries: [], rules: [],
   };
   const result = planTracking(input);
   if (!result.ok) throw new Error(result.message);
@@ -200,5 +200,25 @@ describe("the cost rows of a loan whose lender charges interest as its own trans
   it("carry their kind and are marked as charged by the lender, unlike the split lines of a repayment", () => {
     const tags = recordedCostRows(plan, "loan");
     expect(tags.map((t) => [t.id, t.loanAccountId, t.kind, t.charged])).toEqual([["interest-1", "loan", "interest", true], ["fee-1", "loan", "fee", true]]);
+  });
+});
+
+describe("a tracked loan paid off in Actual, from the real loan engine", () => {
+  // 36 installments paid, then the balance left paid off three days after the 36th; two more installments have fallen due since.
+  const paidOffOn = addDays(dues[35].date, 3);
+  const today = addDays(dues[37].date, 10);
+  const payout = [
+    tx({ id: "payout-loan", accountId: "loan", date: paidOffOn, amount: dues[35].balanceAfterMinor, transferId: "payout-bank" }),
+    tx({ id: "payout-bank", accountId: "bank", date: paidOffOn, amount: -dues[35].balanceAfterMinor, transferId: "payout-loan" }),
+  ];
+  const tracked = plan(36, (i) => dues[i].date, today, [], {}, payout);
+
+  it("projects nothing after the payoff, and the Loans list reads it as paid off", () => {
+    expect(tracked.plan.figures).toMatchObject({ paidOffOn, nextPayment: null, overdue: null });
+    const composed = trackedLoanEvents(tracked, today);
+    if (!composed.ok) throw new Error(composed.reason);
+    expect(composed.events.at(-1)).toMatchObject({ date: paidOffOn, balanceAfterMinor: 0 });
+    const summary = summarizeLoanEvents(composed.events, { today, forecastFrom: tracked.plan.anchor.restartDate, paidOffOn: tracked.plan.figures.paidOffOn, startingPrincipalMinor: model.terms.openingPrincipalMinor });
+    expect(summary).toMatchObject({ calculatedBalanceMinor: 0, payoffDate: paidOffOn, next: null, paymentsMade: 36, totalPayments: 36 });
   });
 });

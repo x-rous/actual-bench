@@ -109,9 +109,11 @@ function composeTracked(projection: DebtProjection | null, contract: DebtProject
     events: [
       ...contract.events.filter((e) => e.date < tracked.startDate).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "contract" } })),
       ...tracked.events.map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "actual" } })),
-      ...projection.events.filter((e) => followsHistory(e, tracked.anchor.date)).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "projected" } })),
+      // A loan paid off in Actual has nothing still to come.
+      ...(tracked.paidOffOn ? [] : projection.events).filter((e) => followsHistory(e, tracked.anchor.date)).map((e) => ({ ...e, diagnostics: { ...e.diagnostics, chartSource: "projected" } })),
     ],
-    offsetStates: [...contract.offsetStates.filter((o) => o.date < tracked.startDate), ...projection.offsetStates],
+    // The offsets up to the restart from the run over the whole history (Actual's balances when tracked from Actual).
+    offsetStates: [...contract.offsetStates.filter((o) => o.date < tracked.anchor.restartDate), ...projection.offsetStates.filter((o) => o.date >= tracked.anchor.restartDate)],
   };
 }
 

@@ -64,8 +64,10 @@ export function inputFor(sim: SimulationState, histories?: readonly OffsetHistor
     const restart = anchor.restartDate ?? anchor.date;
     // An overdue installment assumed paid after the window (the loan's last one, paid today) still needs its payment.
     const lastCollection = anchor.arrears?.collect.reduce((last, c) => (c.date > last ? c.date : last), "") ?? "";
+    // Actual's offset balances are all kept, those up to the restart too: the engine starts each offset from the last
+    // one on or before it, so a balance already held at the restart keeps reducing the interest.
     const to = lastCollection > window.to ? lastCollection : window.to;
-    return { model, anchor: { date: restart, principalMinor: anchor.principalMinor, accruedInterestMinor: anchor.accruedInterestMinor ?? 0, scheduledPaymentMinor: anchor.scheduledPaymentMinor, progressiveBasis: anchor.progressiveBasis ?? null, unpaidInterestMinor: anchor.unpaidInterestMinor ?? null, corrections: anchor.corrections ?? null, arrears: anchor.arrears ?? null, source: "tracked" }, events: [...merged.events.filter((e) => e.date > restart), ...(anchor.events ?? []).filter((e) => e.date > restart)], from: restart, to };
+    return { model, anchor: { date: restart, principalMinor: anchor.principalMinor, accruedInterestMinor: anchor.accruedInterestMinor ?? 0, scheduledPaymentMinor: anchor.scheduledPaymentMinor, progressiveBasis: anchor.progressiveBasis ?? null, unpaidInterestMinor: anchor.unpaidInterestMinor ?? null, corrections: anchor.corrections ?? null, arrears: anchor.arrears ?? null, source: "tracked" }, events: [...merged.events, ...(anchor.events ?? []).filter((e) => e.date > restart)], from: restart, to };
   }
   return { model, anchor: { date: model.terms.openingDate, principalMinor: model.terms.openingPrincipalMinor, accruedInterestMinor: 0, source: "opening" }, events: merged.events, from: window.from, to: window.to };
 }

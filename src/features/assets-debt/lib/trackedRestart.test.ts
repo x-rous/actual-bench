@@ -1,6 +1,6 @@
 import { projectDebt } from "@/lib/financial-models/loan/projection";
 import { inputFor } from "./useLiveProjection";
-import { project, sim } from "./simulatorTestKit";
+import { DAILY_MONTHLY_CHARGE, offsetOf, project, sim } from "./simulatorTestKit";
 
 /** A loan whose third installment (due 2024-04-01) was paid a week early, on 2024-03-25. */
 describe("a tracked loan's projection after an installment paid before its due date", () => {
@@ -35,5 +35,25 @@ describe("a tracked loan's projection after an installment paid before its due d
 
   it("without the restart, the engine would schedule the covered due date again (the bug this guards against)", () => {
     expect(run({})[0].date).toBe("2024-04-01");
+  });
+});
+
+describe("a tracked loan's projection with an offset tracked from Actual", () => {
+  const offset = offsetOf(0);
+  const s = sim({ profile: { ...sim().profile, ...DAILY_MONTHLY_CHARGE }, offsets: [{ ...offset.offsets[0], useActualBalance: true }], assumptions: [] });
+  const contract = project(s);
+  if (!contract.ok) throw new Error("the sample loan does not calculate");
+  const third = contract.events.filter((e) => e.eventType === "repayment")[2];
+  const account = s.offsets[0].placeholderAccountId;
+  // The offset has held the whole debt since the loan began; Actual is read on 2024-04-20, after the 2024-04-01 restart.
+  const histories = [{ accountId: account, asOfDate: "2024-04-20", transactionCount: 1, points: [{ date: "2024-01-01", totalBalanceMinor: 50_000_000, clearedBalanceMinor: 50_000_000 }, { date: "2024-04-20", totalBalanceMinor: 50_000_000, clearedBalanceMinor: 50_000_000 }] }];
+
+  it("keeps the offset balance held at the restart, so a fully offset loan projects no interest", () => {
+    const input = inputFor(s, histories, { mode: "projection", at: { startDate: "2024-02-01", anchor: { date: third.date, principalMinor: third.balanceAfterMinor, scheduledPaymentMinor: Math.abs(third.cashMovementMinor) } } });
+    if (!input) throw new Error("no input");
+    const result = projectDebt(input);
+    if (!result.ok) throw new Error("blocked");
+    expect(result.offsetStates.find((o) => o.date === third.date)).toMatchObject({ totalBalanceMinor: 50_000_000 });
+    expect(result.events.filter((e) => e.date <= "2024-12-31").reduce((sum, e) => sum + e.interestMinor, 0)).toBe(0);
   });
 });

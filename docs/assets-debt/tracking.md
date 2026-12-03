@@ -80,6 +80,14 @@ the next installment, the plan takes the collection too, so that installment's s
 `figures.overdue` feeds the note on Repayments and Terms & Schedule (`lib/overdueNote.ts`). The Loans list counts
 an assumed collection dated today as still to come, not as made.
 
+### Paid off in Actual
+
+`paidOffDate` reads the loan account: the last day its balance went from owing more than the tolerance to owing no
+more than it, while it still owes no more than that today (a later draw or charge reopens the loan). From that day
+(`figures.paidOffOn`) nothing more is due: installments after it are left out, except one the payoff paid early, and
+one due by then with no payment of its own is paid by the payoff, not overdue. The Loans list and Terms & Schedule
+project nothing after it, and Repayments says when the loan was paid off.
+
 ## Offset accounts
 
 Each offset of a tracked loan is linked to its own Actual account; any of them can also be tracked
@@ -88,7 +96,8 @@ through the cutoff date, and its future simulated deposits and withdrawals apply
 loans list and the tracked projection read the saved links (`trackedLoan.ts`, `DebtList.tsx`);
 Terms & Schedule reads the links being edited (`useOffsetHistory`). Reading offset balances never
 writes to Actual, and an account whose history cannot be read blocks the projection instead of
-being left out.
+being left out. The tracked projection gets the whole history, so each offset starts at the restart with the balance
+it held then; Terms & Schedule's offset line up to the restart comes from the same history.
 
 ## Payment rules
 
