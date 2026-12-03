@@ -90,6 +90,9 @@ describe("overdue instalments on a tracked loan", () => {
     expect(tracked.result.figures.overdue).toBeNull();
     expect(tracked.result.anchor.arrears).toBeUndefined();
     expect(project(tracked)[0].date).toBe("2027-01-27");
+    // The double payment's interest holds the missed one's: counted once.
+    const paidInterest = tracked.result.installments.filter((i) => i.payment).reduce((sum, i) => sum + i.interestMinor, 0);
+    expect(tracked.result.figures.interestPaidMinor).toBe(paidInterest);
   });
 
   it("a triple payment pinned to an installment covers both missed installments before it: nothing is overdue", () => {
@@ -323,6 +326,19 @@ describe("a tracked loan paid off in Actual", () => {
     // About a month each (31 and 30 days), not October holding September's too.
     expect(october.interestMinor).toBeGreaterThan(september.interestMinor * 0.9);
     expect(october.interestMinor).toBeLessThan(september.interestMinor * 1.1);
+  });
+
+  it("counts the interest once when the payoff is an installment's payment: the lender's charges it paid", () => {
+    // The lender charges interest on each due date; 27 Nov is missed and the payoff, matched to 27 Dec, pays both charges.
+    const charges = [["2026-07-27", 4_500_00], ["2026-08-27", 5_700_00], ["2026-09-27", 5_700_00], ["2026-10-27", 5_500_00], ["2026-11-27", 5_600_00], ["2026-12-27", 5_550_00]] as const;
+    const extra = charges.map(([date, amount]) => ({ bank: tx({ accountId: "elsewhere", date, amount: 0 }), loan: tx({ accountId: "loan", date, amount: -amount, payeeName: "Interest" }) }));
+    const charged = charges.reduce((sum, [, amount]) => sum + amount, 0);
+    const payout = transfer("2026-12-27", 1_500_000_00 + charged - 4 * 8_378_91);
+    const { result } = plan("2026-12-31", { lenderCharged: true, extra: [...extra, payout], pinned: [{ id: payout.loan.id, due: "2026-12-27" }] });
+    expect(result.installments[4]).toMatchObject({ no: 5, status: "recorded", note: "Paid when the loan was paid off on 2026-12-27." });
+    expect(result.installments[5]).toMatchObject({ no: 6, interestMinor: 11_150_00 });
+    expect(result.figures.interestPaidMinor).toBe(charged);
+    expect(result.figures.interestThisYearMinor).toBe(charged);
   });
 
   it("counts the interest of an installment the payoff paid in the year of the payoff", () => {

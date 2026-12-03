@@ -1100,6 +1100,8 @@ export function planTracking(input: TrackingInput): TrackingResult {
   // A missed installment paid together with a later one is covered.
   /** Daily loans: the interest accrued by the previous installment with no payment, since the last repayment. */
   let accruedBefore = 0;
+  /** Installments paid by a later installment's payment: that payment's interest already holds theirs. */
+  const paidInLaterInstallment = new Set<number>();
   for (let i = 0; i < installments.length; i++) {
     const current = installments[i];
     // An unpaid installment's daily interest runs from the last repayment, so each one also holds the previous one's.
@@ -1109,7 +1111,10 @@ export function planTracking(input: TrackingInput): TrackingResult {
     const covering = by ? installments.find((x) => x.dueDate === by && x.payment) : undefined;
     if (current.status === "missing" && covering) {
       installments[i] = { ...current, status: covering.status === "recorded" ? "recorded" : covering.status, note: `Paid with installment ${covering.no}.` };
+      paidInLaterInstallment.add(current.no);
     } else if (!current.payment && paidByPayoff({ date: current.dueDate })) {
+      const clearedOn = clearingFor(current.dueDate);
+      if (installments.some((x) => x.dueDate > current.dueDate && x.payment?.date === clearedOn)) paidInLaterInstallment.add(current.no);
       // Its own period's interest, so the installments one payoff paid count each day's interest once.
       installments[i] = { ...current, status: "recorded", interestMinor: ownInterest, calculatedInterestMinor: ownInterest, note: `Paid when the loan was paid off on ${clearingFor(current.dueDate)}.` };
     }
@@ -1185,8 +1190,9 @@ export function planTracking(input: TrackingInput): TrackingResult {
       nextPayment: next ? { dueDate: next.date, no: next.no, amountMinor: installments.find((i) => i.no === next.no)?.scheduledMinor ?? next.scheduledMinor } : null,
       overdue: overdueFigures(),
       counts,
-      interestPaidMinor: installments.filter((i) => i.status === "recorded" || i.status === "unrecorded").reduce((sum, i) => sum + i.interestMinor, 0),
-      interestThisYearMinor: installments.filter((i) => (i.status === "recorded" || i.status === "unrecorded") && (i.payment?.date ?? (paidByPayoff({ date: i.dueDate }) ? clearingFor(i.dueDate) : null) ?? i.dueDate).startsWith(year)).reduce((sum, i) => sum + i.interestMinor, 0),
+      // Each payment's interest counted once: an installment a later installment's payment paid is in that payment's.
+      interestPaidMinor: installments.filter((i) => (i.status === "recorded" || i.status === "unrecorded") && !paidInLaterInstallment.has(i.no)).reduce((sum, i) => sum + i.interestMinor, 0),
+      interestThisYearMinor: installments.filter((i) => (i.status === "recorded" || i.status === "unrecorded") && !paidInLaterInstallment.has(i.no) && (i.payment?.date ?? (paidByPayoff({ date: i.dueDate }) ? clearingFor(i.dueDate) : null) ?? i.dueDate).startsWith(year)).reduce((sum, i) => sum + i.interestMinor, 0),
     },
   };
 }
