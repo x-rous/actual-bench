@@ -634,8 +634,15 @@ export function planTracking(input: TrackingInput): TrackingResult {
   for (const p of payments) { paymentOfRow.set(p.id, p.id); for (const r of p.loanRows) paymentOfRow.set(r.id, p.id); }
   // While the loan is cleared nothing is due, except the first installment after the clearing, which it may have paid early.
   const firstWhileCleared = new Set(cleared.map((c) => dues.find((d) => d.date > c.clearedOn)?.date ?? ""));
+  // A payment's match by hand is the one saved on the row choosing a payment writes (its loan-side row, else its own
+  // row): one per payment, so a match left on a sibling row by an earlier choice never takes effect too.
+  const pinnedPaymentOf = (e: (typeof input.entries)[number]): string | null => {
+    const paymentId = e.installmentDueDate ? paymentOfRow.get(e.actualTransactionId) : undefined;
+    const payment = paymentId ? byId.get(paymentId) : undefined;
+    return payment && (payment.loanRows[0] ?? payment.row).id === e.actualTransactionId ? payment.id : null;
+  };
   // An installment a payment is explicitly matched to stays, so its match does too.
-  const pinnedDues = new Set(input.entries.flatMap((e) => (e.installmentDueDate && paymentOfRow.has(e.actualTransactionId) ? [e.installmentDueDate] : [])));
+  const pinnedDues = new Set(input.entries.flatMap((e) => (pinnedPaymentOf(e) ? [e.installmentDueDate!] : [])));
   let tracked = dues.filter((d) => d.no >= start.no && (!whileCleared(d.date) || firstWhileCleared.has(d.date) || pinnedDues.has(d.date)));
   // One more upcoming installment is lined up than is shown: a payment made early may already cover the next one, and
   // then the one after it is the Upcoming row.
@@ -645,7 +652,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
   // A payment the user marked "Extra principal" is extra principal, whatever installment it is near.
   const markedExtra = new Set(payments.filter((p) => !p.mixed && p.loanRows.some((r) => entries.get(r.id)?.entryType === "extra-principal")).map((p) => p.id));
   const pins: AlignPin[] = input.entries.flatMap((e) => {
-    const paymentId = e.installmentDueDate ? paymentOfRow.get(e.actualTransactionId) : undefined;
+    const paymentId = pinnedPaymentOf(e);
     return paymentId && !markedExtra.has(paymentId) && aligned.some((d) => d.date === e.installmentDueDate) ? [{ key: e.installmentDueDate!, paymentId }] : [];
   });
   const align = (withPins: AlignPin[]) => alignPayments(
