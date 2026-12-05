@@ -1,5 +1,5 @@
 # Demo image. Build from the repository root.
-FROM node:24.22.3-alpine3.24 AS bench-build
+FROM node:24.23.0-alpine3.24 AS bench-build
 WORKDIR /app
 RUN apk add --no-cache python3 make g++
 COPY package*.json ./
