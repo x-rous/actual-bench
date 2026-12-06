@@ -78,10 +78,10 @@ describe("proxy", () => {
     expect(await response.json()).toEqual({ error: "Cross-site request refused." });
   });
 
-  it("passes same-origin API writes without the page isolation headers", () => {
+  it("passes same-origin API writes without the page hardening headers", () => {
     const response = proxy(request("/api/connection-vault/lock", "POST", { "sec-fetch-site": "same-origin" }));
     expect(response.status).toBe(200);
-    expect(response.headers.get("cross-origin-embedder-policy")).toBeNull();
+    expect(response.headers.get("cross-origin-opener-policy")).toBeNull();
   });
 
   it("sends pages a Content-Security-Policy with a fresh nonce, and hands Next the same one", () => {
@@ -103,10 +103,10 @@ describe("proxy", () => {
     expect(proxy(request("/api/health", "GET")).headers.get(CSP_HEADER)).toBeNull();
   });
 
-  it("keeps Direct mode's cross-origin isolation headers on pages", () => {
+  it("sends pages COOP and CORP but no longer requires cross-origin isolation (COEP)", () => {
     const response = proxy(request("/connect", "GET"));
     expect(response.headers.get("cross-origin-opener-policy")).toBe("same-origin");
-    expect(response.headers.get("cross-origin-embedder-policy")).toBe("require-corp");
+    expect(response.headers.get("cross-origin-embedder-policy")).toBeNull();
     expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
   });
 });
@@ -149,11 +149,11 @@ describe("sign-in gate (RD-096)", () => {
     expect(proxy(request("/api/connection-vault/unlock", "POST", { "sec-fetch-site": "same-origin" })).status).toBe(200);
   });
 
-  it("lets a signed-in browser through, pages keeping their isolation headers", () => {
+  it("lets a signed-in browser through, pages keeping their hardening headers", () => {
     expect(proxy(signedIn("/api/backups")).status).toBe(200);
     const page = proxy(signedIn("/connect"));
     expect(page.status).toBe(200);
-    expect(page.headers.get("cross-origin-embedder-policy")).toBe("require-corp");
+    expect(page.headers.get("cross-origin-opener-policy")).toBe("same-origin");
   });
 
   it("sends a signed-in visitor on from the sign-in page", () => {

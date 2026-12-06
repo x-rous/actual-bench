@@ -344,7 +344,7 @@ export function ConnectForm({
       {heldCredential && heldCredential.mode === connectionMode ? (
         // Never the secret itself: only that one is held, and where it came from.
         <SavedSecretLine
-          label={connectionMode === "http-api" ? "API Key" : "Server password"}
+          label={connectionMode === "http-api" ? "API Key" : "Server password or API key"}
           text={heldCredentialText(heldCredential.source, connectionMode)}
           action={connectionMode === "http-api" ? "Use a different key" : "Use a different password"}
           onChange={chooseDifferentCredential}
@@ -375,7 +375,7 @@ export function ConnectForm({
         ) : (
           <div className="flex flex-col gap-2">
             <Label htmlFor="serverPassword" className="text-sm text-muted-foreground">
-              Server password
+              Server password or API key
             </Label>
             <Input size="lg"
               id="serverPassword"

@@ -91,7 +91,9 @@ export const DEFAULT_APPLY_CONFIG: ApplyConfig = {
   payeeStrategy: "imported-payee",
   notesFromMemo: true,
   notesIncludePayee: false,
-  clearedTarget: "none",
+  // Reconciling a statement confirms its transactions, so they are marked cleared unless the user picks otherwise
+  // (GitHub #507). A session that saved its own choice keeps it.
+  clearedTarget: "reconciled",
   enrichImportedPayee: true,
 };
 

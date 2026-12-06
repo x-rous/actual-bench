@@ -53,6 +53,12 @@ Redact secrets before you share a log with anyone.
   pages. Set `ACTUAL_BENCH_HTTPS=true` (see [Built-in HTTPS](../../administration/configuration/#built-in-https))
   or put Bench behind an HTTPS reverse proxy, then open it with `https://`. Unencrypted budgets work
   over plain HTTP.
+- **"This budget couldn't be stored by the browser"** - the budget is too large for what a browser
+  lets a plain-HTTP page store at once. Open Bench over HTTPS (see [Built-in HTTPS](../../administration/configuration/#built-in-https))
+  and connect again; over HTTPS (or `localhost`) any size works.
+- **"This budget is already open in another Actual Bench or Actual tab"** - only one tab of this browser
+  can hold a budget at a time. Close it in the other tab, then try again.
+- **"This browser's storage for Actual Bench is full"** - free some disk space, then reload the page.
 - **CORS errors** - allow CORS on the Actual Server, or serve it same-origin through your proxy.
 - **An encrypted budget will not open** - check the **Encryption password**. It is not the server
   password.
@@ -101,24 +107,21 @@ Slowness is nearly always size:
 <details>
 <summary>Loan Apply or Undo split is slow on a Direct connection</summary>
 
-To see where the time goes, turn on the console timing flags, reload, reconnect and repeat the action. Paste
+To see where the time goes, turn on the console timing flag, reload, reconnect and repeat the action. Paste
 this in the browser console:
 
 ```js
 localStorage.setItem("ab:debug-timing", "1");
-localStorage.setItem("ab:debug-sqlite-files", "1");
 ```
 
 The console then reports how long the budget open, each read, the write and the checks after it take. It
 logs no paths, account or transaction identifiers, credentials or amounts. Logging adds overhead, so treat
-a traced run as an investigation, not a benchmark. If the console says tracing is unavailable, your Actual
-API build is not one the trace supports; the timings still work.
+a traced run as an investigation, not a benchmark.
 
-To turn it off, remove both flags, reload and reconnect:
+To turn it off, remove the flag, reload and reconnect:
 
 ```js
 localStorage.removeItem("ab:debug-timing");
-localStorage.removeItem("ab:debug-sqlite-files");
 ```
 
 </details>

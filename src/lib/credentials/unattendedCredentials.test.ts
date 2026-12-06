@@ -191,11 +191,48 @@ describe("syncCredentialRepository (RD-058 / PR-024a)", () => {
     it("refuses a secret that does not match the connection's mode, storing nothing", () => {
       expect(() =>
         upsertSyncCredential(db, { ...direct("fp-wrong"), secret: { apiKey: "not-a-password" } })
-      ).toThrow("A Direct connection is enrolled with its server password.");
+      ).toThrow("A Direct connection is enrolled with its server password or API key.");
       expect(() => upsertSyncCredential(db, { ...input("fp-wrong-2"), secret: { serverPassword: "pw" } })).toThrow(
         "An HTTP API connection is enrolled with its API key."
       );
       expect(listSyncCredentialMeta(db)).toEqual([]);
+    });
+  });
+
+  describe("Direct connections enrolled with an Actual API key (26.12.0)", () => {
+    const onDirect = (fp: string, budgetSyncId: string, serverPassword: string) => ({
+      connectionFingerprint: fp,
+      mode: "browser-api",
+      baseUrl: "https://actual.example.com",
+      budgetSyncId,
+      label: "Direct",
+      secret: { serverPassword },
+    });
+    const serverFp = serverFingerprint({ mode: "browser-api", baseUrl: "https://actual.example.com" });
+
+    it("keeps a budget's key for that budget, never replacing the password the server's other budgets use", () => {
+      upsertSyncCredential(db, onDirect("fp-pw", "budget-a", "server-pw"));
+      upsertSyncCredential(db, onDirect("fp-key", "budget-b", "actual_fake-key-for-b"));
+
+      expect(resolveUnattendedSecret(db, "fp-pw")?.server).toEqual({ kind: "direct", serverPassword: "server-pw" });
+      expect(resolveUnattendedSecret(db, "fp-key")?.server).toEqual({ kind: "direct", serverPassword: "actual_fake-key-for-b" });
+      expect(getSecret(db, { domain: "operator" }, secretRefs.server(serverFp))?.plaintext).toContain("server-pw");
+    });
+
+    it("needs no server password at all, and removes the key with its enrolment", () => {
+      upsertSyncCredential(db, onDirect("fp-key", "budget-b", "actual_fake-key-for-b"));
+      expect(hasSecret(db, "operator", secretRefs.server(serverFp))).toBe(false);
+      expect(hasSyncCredential(db, "fp-key")).toBe(true);
+
+      deleteSyncCredential(db, "fp-key");
+      expect(hasSecret(db, "operator", secretRefs.budgetLogin(serverFp, "budget-b"))).toBe(false);
+    });
+
+    it("drops the budget's key when it is enrolled with the server password again", () => {
+      upsertSyncCredential(db, onDirect("fp-b", "budget-b", "actual_fake-key-for-b"));
+      upsertSyncCredential(db, onDirect("fp-b", "budget-b", "server-pw"));
+      expect(resolveUnattendedSecret(db, "fp-b")?.server).toEqual({ kind: "direct", serverPassword: "server-pw" });
+      expect(hasSecret(db, "operator", secretRefs.budgetLogin(serverFp, "budget-b"))).toBe(false);
     });
   });
 

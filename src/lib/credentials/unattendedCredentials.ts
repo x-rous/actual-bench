@@ -9,6 +9,7 @@ import { serverFingerprint } from "@/lib/sync/connectionRef";
 import { repointConnectionReferences } from "@/lib/app-db/connectionReferences";
 import type { ConnectionMode } from "@/store/connection";
 import { getVaultSummary } from "./vaultState";
+import { isActualApiKey } from "@/lib/actual/serverAuth";
 import {
   deleteSecret,
   getSecret,
@@ -48,7 +49,11 @@ const OPERATOR: SecretAccess = { domain: "operator" };
  * The server half of an unattended credential: an actual-http-api key, or the
  * Actual server's own password for a Direct connection (RD-095). Direct stores
  * the password rather than a session token: every password-login client shares
- * one token, and it survives a password change (M0, Appendix B).
+ * one token, and it survives a password change (M0, Appendix B). A Direct
+ * connection may instead be enrolled with an Actual API key (26.12.0+), held
+ * in `serverPassword` like the password (`serverAuth.ts` tells them apart).
+ * A key opens one budget only, so it is saved for that budget alone and never
+ * shared with the server's other budgets.
  */
 export type UnattendedServerSecret =
   | { kind: "http-api"; apiKey: string }
@@ -97,7 +102,7 @@ function serverSecretFor(input: SyncCredentialInput): UnattendedServerSecret {
   }
   throw new Error(
     input.mode === "browser-api"
-      ? "A Direct connection is enrolled with its server password."
+      ? "A Direct connection is enrolled with its server password or API key."
       : "An HTTP API connection is enrolled with its API key."
   );
 }
@@ -135,12 +140,20 @@ export function upsertSyncCredential(db: SqliteDatabase, input: SyncCredentialIn
         now
       );
 
-    putSecret(db, OPERATOR, {
-      ref: secretRefs.server(serverFp),
-      kind: "server-login",
-      plaintext: JSON.stringify(server),
-      label,
-    });
+    const budgetLoginRef = secretRefs.budgetLogin(serverFp, input.budgetSyncId);
+    if (server.kind === "direct" && isActualApiKey(server.serverPassword)) {
+      // This budget's own key; the server's saved password (if any) stays for its other budgets.
+      putSecret(db, OPERATOR, { ref: budgetLoginRef, kind: "server-login", plaintext: JSON.stringify(server), label });
+    } else {
+      putSecret(db, OPERATOR, {
+        ref: secretRefs.server(serverFp),
+        kind: "server-login",
+        plaintext: JSON.stringify(server),
+        label,
+      });
+      // Enrolled with the password now: a key saved for this budget before is superseded.
+      deleteSecret(db, "operator", budgetLoginRef);
+    }
 
     const budgetRef = secretRefs.budget(serverFp, input.budgetSyncId);
     if (input.secret.encryptionPassword) {
@@ -188,7 +201,9 @@ export function resolveUnattendedSecret(db: SqliteDatabase, connectionFingerprin
     upgradeLegacyRows(db, legacyRowsOfServer(db, row.server_fingerprint), { throwOnFailure: true });
   }
 
-  const server = getSecret(db, OPERATOR, secretRefs.server(row.server_fingerprint));
+  const server =
+    getSecret(db, OPERATOR, secretRefs.budgetLogin(row.server_fingerprint, row.budget_sync_id)) ??
+    getSecret(db, OPERATOR, secretRefs.server(row.server_fingerprint));
   if (!server) return null;
   const encryptionPassword = getSecret(db, OPERATOR, secretRefs.budget(row.server_fingerprint, row.budget_sync_id))
     ?.plaintext;
@@ -251,6 +266,7 @@ export function hasSyncCredential(db: SqliteDatabase, connectionFingerprint: str
   const row = getConnectionRow(db, connectionFingerprint);
   if (!row) return false;
   return (
+    hasSecret(db, "operator", secretRefs.budgetLogin(row.server_fingerprint, row.budget_sync_id)) ||
     hasSecret(db, "operator", secretRefs.server(row.server_fingerprint)) ||
     hasSecret(db, "operator", secretRefs.legacyConnection(connectionFingerprint))
   );
@@ -324,6 +340,7 @@ export function deleteSyncCredential(db: SqliteDatabase, connectionFingerprint: 
     if (!row) return;
 
     deleteSecret(db, "operator", secretRefs.budget(row.server_fingerprint, row.budget_sync_id));
+    deleteSecret(db, "operator", secretRefs.budgetLogin(row.server_fingerprint, row.budget_sync_id));
     const stillEnrolled = db
       .prepare("SELECT 1 AS ok FROM unattended_connections WHERE server_fingerprint = ? LIMIT 1")
       .get<{ ok: number }>(row.server_fingerprint);

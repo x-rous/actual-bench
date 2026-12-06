@@ -18,7 +18,7 @@ function wasDismissed(): boolean {
 
 /**
  * Direct mode works on a plain-HTTP page (Bench opened by IP address, no
- * HTTPS), in Actual's fallback storage mode. This notice says what that costs
+ * HTTPS), with Actual's engine keeping the budget in IndexedDB rather than OPFS. This notice says what that costs
  * and how to fix it, without blocking anything.
  */
 export function PlainHttpBanner() {
@@ -41,7 +41,7 @@ export function PlainHttpBanner() {
     <div role="status" className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
       <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       <span>
-        Actual Bench is open over plain HTTP, so your Actual server password crosses your network unencrypted, and encrypted budgets can&apos;t open.{" "}
+        Actual Bench is open over plain HTTP, so your Actual server password crosses your network unencrypted, encrypted budgets can&apos;t open, and very large budgets may not fit in this browser&apos;s storage.{" "}
         <a href={BUILT_IN_HTTPS_DOCS} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-2">
           Turn on built-in HTTPS
         </a>

@@ -169,7 +169,9 @@ works without any setup. Over plain HTTP, though:
 - your Actual server password crosses your network unencrypted;
 - **encrypted budgets can't open** in Direct mode: browsers only provide the decryption Actual uses
   on secure pages (HTTPS, or `localhost`);
-- Actual's engine runs in its fallback storage mode, which keeps one tab per budget safe.
+- Actual's engine can't use the browser's private file system (OPFS), so it keeps each budget as one
+  IndexedDB entry, which browsers cap (about 133 MB in Chrome and Edge): a **very large budget fails to
+  open** with a message telling you to use HTTPS.
 
 Bench shows a notice when you use Direct mode over plain HTTP. If you already have a reverse proxy
 with HTTPS, keep using it. If you don't, turn on Bench's own:

@@ -102,7 +102,9 @@ export type ActualApi = {
   init(config: {
     dataDir?: string;
     serverURL: string;
-    password: string;
+    /** The server password, or, as `sessionToken`, an Actual API key (see `serverAuth.ts`). */
+    password?: string;
+    sessionToken?: string;
     verbose?: boolean;
   }): Promise<ActualApiInitResult>;
   getBudgets(): Promise<unknown[]>;

@@ -5,6 +5,7 @@ import type { SyncCredentialSecret } from "@/lib/app-db/types";
 import { classifyActualError, type ActualErrorCode } from "./runtime/errors";
 import { closeNodeRuntime, getNodeRuntime } from "./runtime/nodeHost";
 import { connectionFromEnrolment, openServerTransport } from "./serverTransport";
+import { apiKeyRefusedMessage, isActualApiKey } from "./serverAuth";
 
 /**
  * Check an enrolment against the Actual server before it is stored (RD-095 M4).
@@ -52,13 +53,23 @@ const MESSAGES: Record<Exclude<ActualErrorCode, "AUTH_FAILED">, string> = {
 function failure(
   mode: VerifyConnectionInput["mode"],
   code: ActualErrorCode | null,
-  fallback: string
+  fallback: string,
+  /** A Direct connection signed in with an Actual API key, which opens one budget only. */
+  directKey = false
 ): VerifyConnectionResult {
   if (code === "AUTH_FAILED") {
+    if (directKey) return { ok: false, code, message: apiKeyRefusedMessage() };
     return {
       ok: false,
       code,
       message: `The server did not accept the ${mode === "http-api" ? "API key" : "password"}.`,
+    };
+  }
+  if (code === "BUDGET_NOT_FOUND" && directKey) {
+    return {
+      ok: false,
+      code,
+      message: "This API key doesn't open this budget: an Actual API key opens only the budget it was made for. Make a key in this budget, or use the server password.",
     };
   }
   return { ok: false, code, message: code ? MESSAGES[code] : fallback };
@@ -96,8 +107,9 @@ export async function verifyConnection(input: VerifyConnectionInput): Promise<Ve
   const known = [secret.apiKey, secret.serverPassword, secret.encryptionPassword].filter(
     (value): value is string => !!value
   );
+  const directKey = input.mode === "browser-api" && isActualApiKey(secret.serverPassword);
   const fail = (code: ActualErrorCode | null, error: unknown) =>
-    failure(input.mode, code, redactSecrets(describe(error), known));
+    failure(input.mode, code, redactSecrets(describe(error), known), directKey);
 
   const now = new Date().toISOString();
   let connection;

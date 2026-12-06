@@ -94,7 +94,7 @@ Never claim "nothing writes until Save" in code comments or docs; the exceptions
 - Each secret has one fixed key domain: `passphrase` (remembered, user unlock) or `operator` (unattended/backup, vault key). Never move a secret between domains; unattended enrolment makes the user re-enter it. Resetting one domain never touches the other. Migrations copy ciphertext and never decrypt.
 
 **Unattended-sync vault**
-- HTTP API enrols its API key. Direct enrols the server **password**, never a session token. One secret per server; encryption passwords per budget.
+- HTTP API enrols its API key. Direct enrols the server **password** (one per server) or an Actual **API key** (26.12.0+, recognised by its `actual_` prefix in `src/lib/actual/serverAuth.ts`), which is stored for its one budget (`secretRefs.budgetLogin`) and never shared with the server's other budgets. Never a session token. Encryption passwords per budget.
 - Verify every enrolment against the Actual server, in a worker, before storing (`src/lib/credentials/enrolments.ts`).
 - The key resolves only in `src/lib/credentials/vaultKey.ts`: `ACTUAL_BENCH_VAULT_KEY` → `SYNC_VAULT_KEY` (deprecated) → `secrets/vault.key`. A key is generated only when no operator secret exists (`src/lib/credentials/vaultState.ts`). Never regenerate or overwrite a key file.
 - Missing or wrong key = **locked**: fail closed, show it in App Health, seal nothing new.

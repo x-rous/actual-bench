@@ -11,6 +11,7 @@ import { connectionFingerprint } from "@/lib/sync/connectionRef";
 import { isHttpApiConnection } from "@/store/connection";
 import { enrollCredential, getVaultStatus } from "@/features/sync/lib/syncApi";
 import type { ConnectionInstance } from "@/store/connection";
+import { isActualApiKey } from "@/lib/actual/serverAuth";
 
 /**
  * Enrolling a budget for unattended access (RD-058, relocated).
@@ -165,7 +166,9 @@ export function EnrolConnection({
 
   const notSetUp = <span className="font-medium">{connection.label} is not set up for scheduled runs.</span>;
 
-  const secret = direct ? "password" : "API key";
+  // A Direct connection signed in with an Actual API key (26.12.0+) saves that key, for this budget only.
+  const directKey = direct && connection.mode === "browser-api" && isActualApiKey(connection.serverPassword);
+  const secret = direct && !directKey ? "password" : "API key";
   const removeWhere = onConnectionsPage ? "on this page" : "in Automations \u2192 Connections";
 
   return (
@@ -203,7 +206,7 @@ export function EnrolConnection({
       {showDetail && (
         <ul className="mt-1 space-y-0.5 pl-4">
           <li className="list-disc">
-            {direct ? "Your Actual server password" : "This budget\u2019s API key"} is encrypted with Bench&rsquo;s vault key
+            {direct && !directKey ? "Your Actual server password" : "This budget\u2019s API key"} is encrypted with Bench&rsquo;s vault key
             and saved on this server.
           </li>
           <li className="list-disc">
@@ -218,8 +221,10 @@ export function EnrolConnection({
             If your budget has an encryption password, it is saved the same way. No budget data is saved.
           </li>
           <li className="list-disc">
-            If you change {direct ? "your Actual server password" : "the API key"}, automations for budgets on that
-            server stop running. Enrol one of those budgets again to save the new {secret} for all of them.
+            {directKey
+              ? "If you revoke this API key in Actual, automations for this budget stop running. Enrol it again with a new key."
+              : <>If you change {direct ? "your Actual server password" : "the API key"}, automations for budgets on that
+            server stop running. Enrol one of those budgets again to save the new {secret} for all of them.</>}
           </li>
           <li className="list-disc">
             You can remove it {removeWhere} at any time. Automations that use it will stop running until you enrol

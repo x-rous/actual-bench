@@ -7,17 +7,14 @@ import type { VaultUnlockDuration } from "@/lib/connectionVault/unlockDuration";
 import { CSP_NONCE_HEADER, contentSecurityPolicy, createNonce } from "@/lib/security/contentSecurityPolicy";
 
 /**
- * Cross-origin isolation headers Direct Actual Server mode needs
- * (`window.crossOriginIsolated`). Applied to every page unconditionally: Bench
- * never loads a cross-origin subresource itself, so this doesn't break
- * anything for an operator who only uses HTTP API Server mode. If a
- * reverse proxy strips these and Direct mode genuinely can't work in a given
- * environment, `assertDirectBrowserApiEnvironment` reports that clearly at
- * the point of use instead.
+ * Hardening headers on every page: other sites' windows can't hold a reference
+ * to Bench's (COOP), and other sites can't embed Bench's resources (CORP).
+ * Direct mode no longer needs cross-origin isolation (API 26.12.0 uses no
+ * SharedArrayBuffer), so `Cross-Origin-Embedder-Policy` is not sent: it only
+ * enabled isolation and is the header most likely to break proxied resources.
  */
-const DIRECT_MODE_HEADERS = {
+const ISOLATION_HARDENING_HEADERS = {
   "Cross-Origin-Opener-Policy": "same-origin",
-  "Cross-Origin-Embedder-Policy": "require-corp",
   "Cross-Origin-Resource-Policy": "same-origin",
 } as const;
 
@@ -151,7 +148,7 @@ export function proxy(request: NextRequest) {
     ? NextResponse.next()
     : withContentSecurityPolicy(request);
 
-  for (const [key, value] of Object.entries(DIRECT_MODE_HEADERS)) {
+  for (const [key, value] of Object.entries(ISOLATION_HARDENING_HEADERS)) {
     response.headers.set(key, value);
   }
 

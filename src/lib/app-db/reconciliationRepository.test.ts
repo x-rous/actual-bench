@@ -583,7 +583,7 @@ describe("finishing without writes", () => {
     const expected = decisionSignature(listReconciliationItems(db, session.id), DEFAULT_APPLY_CONFIG);
     if (change === "decision") updateReconciliationItem(db, "i1", { disposition: "create" });
     if (change === "patch") updateReconciliationItem(db, "i1", { stagedChanges: { notes: { original: null, staged: "New edit", source: "manual" } } });
-    if (change === "config") updateReconciliationSession(db, session.id, { applyConfig: { ...DEFAULT_APPLY_CONFIG, clearedTarget: "reconciled" } });
+    if (change === "config") updateReconciliationSession(db, session.id, { applyConfig: { ...DEFAULT_APPLY_CONFIG, clearedTarget: "none" } });
     expect(() => completeReconciliationWithoutWrites(db, session.id, expected)).toThrow("saved decisions changed");
     expect(getReconciliationSession(db, session.id)?.status).toBe("draft");
     if (change === "decision") expect(listReconciliationItems(db, session.id)[0].disposition).toBe("create");

@@ -545,7 +545,7 @@ describe("useConnectForm connection activation", () => {
     act(() => {
       result.current.handleValidate();
     });
-    expect(result.current.validateStatus).toMatchObject({ kind: "error", message: "Actual Server password is required." });
+    expect(result.current.validateStatus).toMatchObject({ kind: "error", message: "Actual Server password or API key is required." });
   });
 
   it("drops a budget list that arrives after the vault was locked", async () => {

@@ -47,8 +47,13 @@ const nextConfig: NextConfig = {
   // `dist/` reads `migrations/` and `default-db.sqlite` from beside itself, and
   // tracing keeps them in the standalone image. The browser build is unaffected.
   serverExternalPackages: ["@actual-app/api"],
-  outputFileTracingIncludes: {
-    "/api/actual-runtime-diagnostics/worker": ["./node_modules/@actual-app/api/dist/browser.js"],
+  experimental: {
+    // `src/proxy.ts` runs on every request, and Next buffers a request's body
+    // for it up to this size, passing on only that much: past the 10 MB default
+    // an upload reached its route cut short. Matches the largest upload a route
+    // accepts (a budget archive or a Bench data export, 500 MB, plus the form
+    // around it); each route still enforces its own limit.
+    proxyClientMaxBodySize: "501mb",
   },
   // The public UI and analytics run on Vercel, but the demo API and SQLite
   // metadata live in the stateful Hugging Face Space.
@@ -115,8 +120,8 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_ACTUAL_API_VERSION: actualApiPkg.version ?? "0.0.0",
   },
   poweredByHeader: false,
-  // On every response, API included. The cross-origin isolation headers Direct
-  // mode needs are set on pages by `src/proxy.ts`. No `X-XSS-Protection`: the
+  // On every response, API included. Pages also get COOP and CORP from
+  // `src/proxy.ts`. No `X-XSS-Protection`: the
   // browser filter it controlled is obsolete, and omitting it is the advice.
   headers() {
     return [{ source: "/:path*", headers: SECURITY_HEADERS }];

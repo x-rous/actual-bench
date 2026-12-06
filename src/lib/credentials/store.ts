@@ -61,6 +61,11 @@ export const CURRENT_KEY_ID = "v1";
 export const secretRefs = {
   server: (serverFingerprint: string) => `server:${serverFingerprint}`,
   budget: (serverFingerprint: string, budgetSyncId: string) => `budget:${serverFingerprint}:${budgetSyncId}`,
+  /**
+   * A Direct sign-in that opens one budget only: an Actual API key (26.12.0+). Kept per budget, so it never
+   * replaces the server password other budgets there use. Not under `budgetsOfServer`: deleted explicitly.
+   */
+  budgetLogin: (serverFingerprint: string, budgetSyncId: string) => `budget-login:${serverFingerprint}:${budgetSyncId}`,
   /** Every budget secret under one server, for cascades. */
   budgetsOfServer: (serverFingerprint: string) => `budget:${serverFingerprint}:`,
   legacyConnection: (connectionFingerprint: string) => `legacy:${connectionFingerprint}`,

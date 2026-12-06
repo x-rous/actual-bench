@@ -4,6 +4,7 @@ import { getLastSnapshotAt, recordSnapshotUploaded } from "@/lib/app-db/budgetRu
 import { logger } from "@/lib/logger";
 import { serverFingerprint } from "@/lib/sync/connectionRef";
 import type { BrowserApiConnection } from "@/store/connection";
+import { actualSignIn } from "../serverAuth";
 import { exportRuntimeBudget } from "./archive";
 import { toActualRuntimeError } from "./errors";
 import { SHUTDOWN_STEP_TIMEOUT_MS, normalizeUrl, withTimeout } from "./timeouts";
@@ -202,7 +203,7 @@ export async function getNodeRuntime(connection: BrowserApiConnection): Promise<
         actual.init({
           dataDir,
           serverURL: normalizeUrl(connection.baseUrl),
-          password: connection.serverPassword,
+          ...actualSignIn(connection.serverPassword),
           verbose: false,
         }),
         "Signing in to the Actual server"
@@ -244,7 +245,7 @@ export async function listNodeServerBudgets(connection: BrowserApiConnection): P
   try {
     const actual = await withTimeout(state.loadApi(), "Loading @actual-app/api");
     await withTimeout(
-      actual.init({ dataDir, serverURL: normalizeUrl(connection.baseUrl), password: connection.serverPassword, verbose: false }),
+      actual.init({ dataDir, serverURL: normalizeUrl(connection.baseUrl), ...actualSignIn(connection.serverPassword), verbose: false }),
       "Signing in to the Actual server"
     );
     try {

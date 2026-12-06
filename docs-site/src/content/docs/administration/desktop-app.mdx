@@ -111,6 +111,34 @@ automation credentials.
 
 Uninstalling Actual Bench leaves this folder in place, so reinstalling picks up where you left off.
 
+## Move from a Docker install
+
+Your saved connections, enrolled automations, sync flows, plans and the rest live in Actual Bench's
+own data. Move them in one file:
+
+1. In Actual Bench in Docker, open **App Health** and choose **Export data** under **Move to another
+   Actual Bench**. Choose a passphrase for the file, enter your Actual Bench password, and save the
+   `.benchdata` file.
+2. In the desktop app, choose **Import its data** under the connect form (or **Import data** on
+   **App Health**). Pick the file and enter its passphrase.
+3. Sign in again with the **password you used in Docker**: it comes across with the data.
+4. Stop Actual Bench in Docker (`docker compose stop actual-bench`), then switch your automations
+   back on in **Automations**. They arrive switched off, so the two installs never run them at once.
+
+The import replaces what the desktop app had, and keeps a copy of it in the data folder
+(**Help → Open Data Folder**). The same file works in the other direction, and between any two
+installs, desktop or Docker.
+
+After the import, Actual Bench lists the settings that may only have worked in Docker:
+
+- **Server addresses that only worked inside Docker**, like `http://actual-server:5006`. Connect
+  again with the address your computer reaches Actual at (for example `http://localhost:5006`).
+- **Backup destinations that were folders inside the container.** Point them at folders on this
+  computer.
+
+Keep the file and its passphrase safe until you are happy with the move: together they open every
+secret Actual Bench holds.
+
 ## Troubleshooting
 
 - **"Actual Bench could not start".** The message names the log file. **Help → Open Logs Folder**

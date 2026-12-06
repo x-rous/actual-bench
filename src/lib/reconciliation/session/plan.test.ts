@@ -722,11 +722,22 @@ describe("marking transactions cleared", () => {
     enrichImportedPayee: false,
   });
 
-  it("leaves the cleared flag alone by default", () => {
+  it("clears a matched transaction that is not cleared yet by default (GitHub #507)", () => {
     const result = plan(
       [item({ id: "i1", disposition: "matched", actualTransactionIds: ["t1"] })],
       [],
       [txn({ id: "t1", cleared: false })]
+    );
+    expect(result.operations).toHaveLength(1);
+    expect(result.noWriteMatches).toBe(0);
+  });
+
+  it("leaves the cleared flag alone when asked", () => {
+    const result = plan(
+      [item({ id: "i1", disposition: "matched", actualTransactionIds: ["t1"] })],
+      [],
+      [txn({ id: "t1", cleared: false })],
+      cleared("none")
     );
     expect(result.operations).toHaveLength(0);
     expect(result.noWriteMatches).toBe(1);

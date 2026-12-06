@@ -576,7 +576,7 @@ export function useConnectForm({
     }
 
     if (mode === "browser-api" && !password) {
-      setValidateStatus({ kind: "error", message: "Actual Server password is required." });
+      setValidateStatus({ kind: "error", message: "Actual Server password or API key is required." });
       return;
     }
 
