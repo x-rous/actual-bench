@@ -137,8 +137,10 @@ After the import, Actual Bench lists the settings that may only have worked in D
   backups themselves, and a destination that holds backups keeps the folder it was set up with. To
   keep using it, copy everything in the old folder, including its marker file, to the same path on
   this computer. Where that path can't exist here (a container path on Windows or macOS), add a new
-  destination for future backups instead; the old copies stay in the folder you copied, and any of
-  them can still be imported into Actual from there. Keep the originals until backups work on the desktop.
+  destination for future backups instead, then edit each backup rule that used the old one and
+  choose the new destination, or those rules keep trying the old folder. The old copies stay in the
+  folder you copied; the budget copies (under `actual-budget/`) can still be imported into Actual
+  from there. Keep the originals until backups work on the desktop.
 
 Keep the file and its passphrase safe until you are happy with the move: together they open every
 secret Actual Bench holds.
