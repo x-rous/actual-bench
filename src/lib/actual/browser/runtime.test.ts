@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import { useConnectionStore, type BrowserApiConnection } from "@/store/connection";
-import { BudgetNotOpenError, clearBrowserApiRuntimeCache, ensureBrowserApiBudgetOpen, getBrowserApiRuntime } from "./runtime";
+import { BudgetNotOpenError, DAMAGED_COPY_EVENT, clearBrowserApiRuntimeCache, ensureBrowserApiBudgetOpen, getBrowserApiRuntime } from "./runtime";
 
 jest.mock("./environment", () => ({ assertDirectBrowserApiEnvironment: jest.fn(), assertCanOpenEncryptedBudget: jest.fn(), isPlainHttpPage: () => false }));
 
@@ -121,7 +121,12 @@ describe("the tab's one Direct runtime", () => {
     const outOfSync = Object.assign(new Error('The local copy of budget "local-A" is out of sync with the server.'), { code: "out-of-sync" });
     actual.sync.mockRejectedValueOnce(outOfSync);
     activate(A);
+    const damaged = jest.fn();
+    window.addEventListener(DAMAGED_COPY_EVENT, damaged);
     await ensureBrowserApiBudgetOpen(A);
+    window.removeEventListener(DAMAGED_COPY_EVENT, damaged);
+    // Repaired by the fresh download, so nothing tells the user it is damaged.
+    expect(damaged).not.toHaveBeenCalled();
 
     expect(send).toHaveBeenCalledWith("delete-budget", { id: "local-A" });
     // Never the server's file: given a cloudFileId Actual would delete the budget on the server too.
@@ -132,7 +137,11 @@ describe("the tab's one Direct runtime", () => {
   it("explains a copy that stays out of sync after one fresh download", async () => {
     const outOfSync = new Error('The local copy of budget "local-A" is out of sync with the server.');
     actual.sync.mockRejectedValueOnce(outOfSync).mockRejectedValueOnce(outOfSync);
+    const damaged = jest.fn();
+    window.addEventListener(DAMAGED_COPY_EVENT, damaged);
     await expect(ensureBrowserApiBudgetOpen(A)).rejects.toThrow(/out of step with the server, and downloading a fresh copy didn't fix it/);
+    window.removeEventListener(DAMAGED_COPY_EVENT, damaged);
+    expect(damaged).toHaveBeenCalledTimes(1);
   });
 
   it("stops the next open when the engine can't save its last changes to a full storage", async () => {

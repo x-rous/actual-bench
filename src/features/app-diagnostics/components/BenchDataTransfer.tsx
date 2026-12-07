@@ -21,7 +21,7 @@ type ImportSummary = {
   rememberedServers: number;
   enrolledBudgets: number;
   checks: ImportCheck[];
-  safetyCopyPath: string | null;
+  safetyCopyPath: string;
   passwordFromEnv: boolean;
 };
 
@@ -161,6 +161,9 @@ function ImportResult({ summary }: { summary: ImportSummary }) {
       {summary.checks.length > 0 && (
         <div className="space-y-1.5">
           <p className="font-medium">Check these settings, which may only work on the old install:</p>
+          {summary.checks.some((check) => check.kind === "backup-folder") && (
+            <p>The backups in those folders weren&apos;t in the file: copy each folder, including its marker file, before pointing it here.</p>
+          )}
           <ul className="list-disc space-y-1 pl-5">
             {summary.checks.map((check) => (
               <li key={`${check.kind}:${check.label}:${check.value}`}>

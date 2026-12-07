@@ -100,9 +100,15 @@ async function listFiles(serverUrl: string, token: string): Promise<RemoteFile[]
     headers: { "X-ACTUAL-TOKEN": token },
   });
   if (body?.status === "ok" && Array.isArray(body.data)) return body.data;
-  if (isActualApiKey(token) && (status === 401 || status === 403)) throw plainError(apiKeyRefusedMessage());
+  if (isActualApiKey(token) && (status === 401 || status === 403)) {
+    throw Object.assign(plainError(apiKeyRefusedMessage()), { keyRefused: true });
+  }
   const reason = body?.status === "error" ? body.reason : undefined;
   throw plainError(`The Actual Server did not list its budgets${reason ? ` (${reason})` : ""}.`);
+}
+
+function isKeyRefusal(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { keyRefused?: unknown }).keyRefused === true;
 }
 
 async function readVersion(serverUrl: string): Promise<string | null> {
@@ -146,9 +152,19 @@ export async function loadBrowserApiBudgetList(
   assertDirectBrowserApiEnvironment();
 
   try {
-    // An API key lists the one budget it was made for, with no sign-in.
-    const token = isActualApiKey(input.serverPassword) ? input.serverPassword.trim() : await signIn(serverUrl, input.serverPassword);
-    const [files, serverVersion] = await Promise.all([listFiles(serverUrl, token), readVersion(serverUrl)]);
+    // An API key lists the one budget it was made for, with no sign-in. A secret that only looks like one is a
+    // password starting with `actual_`: refused as a key, it signs in as a password instead.
+    const looksLikeKey = isActualApiKey(input.serverPassword);
+    const [files, serverVersion] = await Promise.all([
+      looksLikeKey
+        ? listFiles(serverUrl, input.serverPassword.trim()).catch(async (error: unknown) => {
+            if (!isKeyRefusal(error)) throw error;
+            const token = await signIn(serverUrl, input.serverPassword).catch(() => { throw error; });
+            return listFiles(serverUrl, token);
+          })
+        : signIn(serverUrl, input.serverPassword).then((token) => listFiles(serverUrl, token)),
+      readVersion(serverUrl),
+    ]);
     return { budgets: toBudgets(files), serverVersion };
   } catch (error) {
     if (error instanceof ServerUnreachableError) {

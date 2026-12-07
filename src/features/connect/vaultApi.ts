@@ -129,6 +129,8 @@ export type RememberServerInput = {
   baseUrl: string;
   label?: string;
   secret: ServerCredentialSecret;
+  /** The budget this sign-in opened: a Direct API key is kept for it alone. */
+  budgetSyncId?: string;
 };
 
 /** Remember (seal + store) a server. Requires an unlocked session. */

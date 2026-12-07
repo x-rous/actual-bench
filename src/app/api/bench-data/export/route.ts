@@ -1,11 +1,37 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getAppDb } from "@/lib/app-db/connection";
-import { appDbErrorResponse, readJsonBody } from "@/lib/app-db/routeResponses";
+import { AppDbValidationError } from "@/lib/app-db/errors";
+import { appDbErrorResponse } from "@/lib/app-db/routeResponses";
+import { BodyTooLargeError, MissingBodyError, declaredLengthExceeds, readBoundedBody } from "@/lib/http/boundedBody";
 import { confirmOwner } from "@/lib/benchData/confirmOwner";
 import { exportBenchData } from "@/lib/benchData/transfer";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+
+/** Two short strings: anything larger is refused before it is parsed, and before the password check. */
+const MAX_BODY_BYTES = 64 * 1024;
+
+async function readBody(request: NextRequest): Promise<{ passphrase?: unknown; password?: unknown } | null> {
+  if (declaredLengthExceeds(request, MAX_BODY_BYTES)) {
+    throw new AppDbValidationError(new BodyTooLargeError(MAX_BODY_BYTES).message);
+  }
+  let text: string;
+  try {
+    text = new TextDecoder().decode(await readBoundedBody(request, MAX_BODY_BYTES));
+  } catch (error) {
+    if (error instanceof BodyTooLargeError || error instanceof MissingBodyError) {
+      throw new AppDbValidationError(error.message);
+    }
+    throw error;
+  }
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as { passphrase?: unknown; password?: unknown }) : null;
+  } catch {
+    throw new AppDbValidationError("Invalid JSON body");
+  }
+}
 
 /**
  * Download everything this install holds as one encrypted file, to import into
@@ -14,7 +40,7 @@ export const runtime = "nodejs";
  */
 export async function POST(request: NextRequest) {
   try {
-    const body = (await readJsonBody(request)) as { passphrase?: unknown; password?: unknown } | null;
+    const body = await readBody(request);
     const db = getAppDb();
     const refused = confirmOwner(db, request.headers, body?.password);
     if (refused) return refused;

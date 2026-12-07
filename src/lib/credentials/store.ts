@@ -1,4 +1,4 @@
-import { openSecret, openWithKey, sealSecret, sealWithKey, type SealedSecret } from "@/lib/sync/vault";
+import { deriveOperatorKey, openSecret, openWithKey, sealSecret, sealWithKey, type SealedSecret } from "@/lib/sync/vault";
 import { AppDbValidationError } from "@/lib/app-db/errors";
 import type { SqliteDatabase } from "@/lib/app-db/types";
 import { requireReadyVault } from "./vaultState";
@@ -66,6 +66,8 @@ export const secretRefs = {
    * replaces the server password other budgets there use. Not under `budgetsOfServer`: deleted explicitly.
    */
   budgetLogin: (serverFingerprint: string, budgetSyncId: string) => `budget-login:${serverFingerprint}:${budgetSyncId}`,
+  /** Every per-budget sign-in under one server, for cascades. */
+  budgetLoginsOfServer: (serverFingerprint: string) => `budget-login:${serverFingerprint}:`,
   /** Every budget secret under one server, for cascades. */
   budgetsOfServer: (serverFingerprint: string) => `budget:${serverFingerprint}:`,
   legacyConnection: (connectionFingerprint: string) => `legacy:${connectionFingerprint}`,
@@ -260,4 +262,46 @@ export function resealPassphraseDomain(db: SqliteDatabase, oldKey: Buffer, newKe
     return rows.length;
   });
   return reseal() as number;
+}
+
+/** Thrown by {@link resealOperatorDomain} when a secret does not open with the vault key it was said to use. */
+export class OperatorSecretsUnreadableError extends Error {
+  constructor() {
+    super("Saved secrets don't open with the vault key given for them.");
+    this.name = "OperatorSecretsUnreadableError";
+  }
+}
+
+/**
+ * Re-seal every operator-domain secret in `db` from one vault key to another, in one transaction: bringing in
+ * another install's data (#513), whose secrets were sealed with that install's key. Rolls back, leaving every
+ * row as it was, if any secret fails to open under `fromVaultKey`. Returns how many were re-sealed.
+ */
+export function resealOperatorDomain(db: SqliteDatabase, fromVaultKey: string, toVaultKey: string): number {
+  const rows = db.prepare("SELECT * FROM credentials WHERE domain = 'operator'").all<SecretRow>();
+  if (rows.length === 0) return 0;
+  const from = deriveOperatorKey(fromVaultKey);
+  const to = deriveOperatorKey(toVaultKey);
+  const reseal = db.transaction(() => {
+    const update = db.prepare(
+      "UPDATE credentials SET ciphertext = ?, iv = ?, auth_tag = ?, key_id = ?, updated_at = ? WHERE domain = 'operator' AND ref = ?"
+    );
+    for (const row of rows) {
+      let plaintext: string;
+      try {
+        plaintext = openWithKey({ ciphertext: row.ciphertext, iv: row.iv, authTag: row.auth_tag }, from);
+      } catch {
+        throw new OperatorSecretsUnreadableError();
+      }
+      const sealed = sealWithKey(plaintext, to);
+      update.run(sealed.ciphertext, sealed.iv, sealed.authTag, CURRENT_KEY_ID, new Date().toISOString(), row.ref);
+    }
+    return rows.length;
+  });
+  return reseal() as number;
+}
+
+/** True when `db` holds any operator-domain secret. */
+export function hasOperatorSecrets(db: SqliteDatabase): boolean {
+  return !!db.prepare("SELECT 1 FROM credentials WHERE domain = 'operator' LIMIT 1").get();
 }

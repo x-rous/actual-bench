@@ -58,7 +58,7 @@ import {
   buildApplyPlan,
   createLegacyMarker,
   createMarker,
-  normalizeApplyConfig,
+  sessionApplyConfig,
   type ApplyConfig,
 } from "@/lib/reconciliation/session/plan";
 import { prospectiveTransaction } from "@/lib/reconciliation/session/prospective";
@@ -456,8 +456,9 @@ function ReconciliationSessionView() {
   setVerification(null);
   setDriftReport(null);
   // Read through the normaliser: a session saved before the notes model
-  // changed still carries the old three-way `notesStrategy`.
-  setApplyConfig(normalizeApplyConfig(data.session.applyConfig));
+  // changed still carries the old three-way `notesStrategy`, and one that
+  // started applying before #507 keeps the default it started with.
+  setApplyConfig(sessionApplyConfig(data.session));
   setLoadedSessionId(data.session.id);
   }
 

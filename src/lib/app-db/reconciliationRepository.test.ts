@@ -548,6 +548,8 @@ describe("atomic work and Apply ownership", () => {
     updateReconciliationItem(db, "i1", { disposition: "ignored" });
     expect(() => claimReconciliationApply(db, session.id, stale)).toThrow("saved decisions changed");
     claimReconciliationApply(db, session.id, signature());
+    // The settings the Apply uses are kept with it, so recovery plans with the same ones.
+    expect(getReconciliationSession(db, session.id)?.applyConfig).toEqual(DEFAULT_APPLY_CONFIG);
     expect(() => claimReconciliationApply(db, session.id, signature())).toThrow("applying");
     expect(() => updateReconciliationItem(db, "i1", { disposition: "create" })).toThrow("applying");
     expect(() => replaceStatementRows(db, session.id, [ROW])).toThrow("applying");
@@ -593,7 +595,8 @@ describe("finishing without writes", () => {
     const db = tempDb(); const session = newSession(db);
     replaceReconciliationItems(db, session.id, [{ id: "i1", disposition: "ignored" }]);
     const history = [{ operationId: "update:old", status: "applied" }];
-    updateReconciliationSession(db, session.id, { status: "partial", appliedAt: "2026-10-18", applyResults: [...history, { operationId: "update:ignored", status: "failed" }] });
+    // An Apply saves the settings it used when it starts.
+    updateReconciliationSession(db, session.id, { status: "partial", appliedAt: "2026-10-18", applyConfig: DEFAULT_APPLY_CONFIG, applyResults: [...history, { operationId: "update:ignored", status: "failed" }] });
     const expected = decisionSignature(listReconciliationItems(db, session.id), DEFAULT_APPLY_CONFIG);
     const result = completeReconciliationWithoutWrites(db, session.id, expected);
     expect(result).toMatchObject({ status: "completed", applyResults: history, appliedAt: "2026-10-18" });

@@ -61,6 +61,7 @@ export async function POST(request: NextRequest) {
       baseUrl?: unknown;
       label?: unknown;
       secret?: ServerCredentialSecret;
+      budgetSyncId?: unknown;
     };
     if ((body.mode !== "http-api" && body.mode !== "browser-api") || typeof body.baseUrl !== "string") {
       return NextResponse.json({ error: "mode and baseUrl are required." }, { status: 400 });
@@ -77,6 +78,7 @@ export async function POST(request: NextRequest) {
         baseUrl: body.baseUrl,
         label: typeof body.label === "string" ? body.label : "",
         secret,
+        ...(typeof body.budgetSyncId === "string" && body.budgetSyncId ? { budgetSyncId: body.budgetSyncId } : {}),
       },
       key
     );

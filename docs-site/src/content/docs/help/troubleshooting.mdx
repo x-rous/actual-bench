@@ -53,9 +53,14 @@ Redact secrets before you share a log with anyone.
   pages. Set `ACTUAL_BENCH_HTTPS=true` (see [Built-in HTTPS](../../administration/configuration/#built-in-https))
   or put Bench behind an HTTPS reverse proxy, then open it with `https://`. Unencrypted budgets work
   over plain HTTP.
-- **"This budget couldn't be stored by the browser"** - the budget is too large for what a browser
-  lets a plain-HTTP page store at once. Open Bench over HTTPS (see [Built-in HTTPS](../../administration/configuration/#built-in-https))
-  and connect again; over HTTPS (or `localhost`) any size works.
+- **"This budget couldn't be downloaded into the browser"** - on a plain-HTTP page, a large budget
+  most likely went over what a browser lets such a page store at once. Open Bench over HTTPS (see
+  [Built-in HTTPS](../../administration/configuration/#built-in-https)) and connect again. If your
+  Actual Server's address is not `localhost`, serve it over HTTPS too: the browser connects to it
+  directly and blocks plain-HTTP requests from an HTTPS page. Over HTTPS the browser still limits
+  how much a site can store, by its own rules and your free disk space, but that limit is far
+  higher. For a small budget the cause is something else: try again, and the message shows what
+  Actual reported.
 - **"This budget is already open in another Actual Bench or Actual tab"** - only one tab of this browser
   can hold a budget at a time. Close it in the other tab, then try again.
 - **"This browser's storage for Actual Bench is full"** - free some disk space, then reload the page.

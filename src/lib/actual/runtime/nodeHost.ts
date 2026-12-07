@@ -4,7 +4,7 @@ import { getLastSnapshotAt, recordSnapshotUploaded } from "@/lib/app-db/budgetRu
 import { logger } from "@/lib/logger";
 import { serverFingerprint } from "@/lib/sync/connectionRef";
 import type { BrowserApiConnection } from "@/store/connection";
-import { actualSignIn } from "../serverAuth";
+import { resolveActualSignIn } from "../serverAuth";
 import { exportRuntimeBudget } from "./archive";
 import { toActualRuntimeError } from "./errors";
 import { SHUTDOWN_STEP_TIMEOUT_MS, normalizeUrl, withTimeout } from "./timeouts";
@@ -199,11 +199,12 @@ export async function getNodeRuntime(connection: BrowserApiConnection): Promise<
       // Actual's own client makes the requests from here on (F-194).
       assertAllowedOutbound(connection.baseUrl);
       const actual = await withTimeout(state.loadApi(), "Loading @actual-app/api");
+      const signIn = await resolveActualSignIn(normalizeUrl(connection.baseUrl), connection.serverPassword);
       const initResult = await withTimeout(
         actual.init({
           dataDir,
           serverURL: normalizeUrl(connection.baseUrl),
-          ...actualSignIn(connection.serverPassword),
+          ...signIn,
           verbose: false,
         }),
         "Signing in to the Actual server"
@@ -244,8 +245,9 @@ export async function listNodeServerBudgets(connection: BrowserApiConnection): P
   const dataDir = workspace();
   try {
     const actual = await withTimeout(state.loadApi(), "Loading @actual-app/api");
+    const signIn = await resolveActualSignIn(normalizeUrl(connection.baseUrl), connection.serverPassword);
     await withTimeout(
-      actual.init({ dataDir, serverURL: normalizeUrl(connection.baseUrl), ...actualSignIn(connection.serverPassword), verbose: false }),
+      actual.init({ dataDir, serverURL: normalizeUrl(connection.baseUrl), ...signIn, verbose: false }),
       "Signing in to the Actual server"
     );
     try {

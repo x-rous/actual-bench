@@ -4,7 +4,7 @@ import { useConnectionStore, type BrowserApiConnection } from "@/store/connectio
 import type { ActualApi, ActualApiRuntime } from "../runtime/types";
 import { exportRuntimeBudget } from "../runtime/archive";
 import { assertCanOpenEncryptedBudget, assertDirectBrowserApiEnvironment } from "./environment";
-import { actualSignIn } from "../serverAuth";
+import { resolveActualSignIn } from "../serverAuth";
 import { discardLocalCopy, isStorageFlushFailure, needsFreshCopy, translateEngineError } from "./engineErrors";
 import { runtimeTiming } from "../runtime/diagnostics";
 import {
@@ -211,33 +211,41 @@ export async function getBrowserApiRuntime(
       const initResult = await initializeActualApi(actual, {
         dataDir: "/documents",
         serverURL: serverUrl,
-        ...actualSignIn(connection.serverPassword),
+        ...(await resolveActualSignIn(serverUrl, connection.serverPassword)),
         verbose: false,
       }).catch((error: unknown) => { throw translateEngineError(error); });
       timing.step("initialize worker");
       stillWanted();
       const runtime: ActualApiRuntime = reportingDamagedCopy({ ...actual, send: initResult.send });
+      // The open goes through the unwatched API: an out-of-sync copy is replaced below, so it is reported as
+      // damaged only if that fails too.
       const openBudget = async () => {
         await withTimeout(
-          runtime.downloadBudget(connection.budgetSyncId, { password: encryptionPassword }),
+          actual.downloadBudget(connection.budgetSyncId, { password: encryptionPassword }),
           "Opening budget",
           BROWSER_DOWNLOAD_STEP_TIMEOUT_MS
         );
         timing.step("download/open budget");
         stillWanted();
-        await withTimeout(runtime.sync(), "Syncing budget");
+        await withTimeout(actual.sync(), "Syncing budget");
         timing.step("initial sync");
+      };
+      const failed = (error: unknown): Error => {
+        reportIfDamaged(error);
+        return translateEngineError(error);
       };
       try {
         await openBudget();
       } catch (error) {
-        if (!needsFreshCopy(error)) throw translateEngineError(error);
-        // The browser's copy is only a working copy of the server's budget: replace it once.
+        if (!needsFreshCopy(error)) throw failed(error);
+        // The browser's copy is only a working copy of the server's budget: replace it once. Bounded like every
+        // other step; a failure stops here, and the next open still waits for this runtime to shut down.
         stillWanted();
-        await discardLocalCopy(initResult.send, connection.budgetSyncId);
+        await withTimeout(discardLocalCopy(initResult.send, connection.budgetSyncId), "Replacing this browser's copy of the budget")
+          .catch((discardError: unknown) => { throw failed(discardError); });
         timing.step("discard out-of-sync copy");
         stillWanted();
-        await openBudget().catch((retryError: unknown) => { throw translateEngineError(retryError); });
+        await openBudget().catch((retryError: unknown) => { throw failed(retryError); });
       }
       return runtime;
     } finally { timing.end(); }

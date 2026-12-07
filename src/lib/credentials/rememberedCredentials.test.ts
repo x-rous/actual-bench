@@ -100,6 +100,28 @@ describe("serverCredentialRepository (RD-063 / PR-028a)", () => {
     expect(getBudgetEncryptionPassword(db, s.serverFingerprint, "b1", k)).toBeNull();
   });
 
+  it("keeps a Direct API key for its own budget, so saving another budget's key never replaces it", () => {
+    const k = key(db);
+    const keyFor = (budgetSyncId: string, apiKey: string) =>
+      upsertServerCredential(db, { ...directServer, secret: { serverPassword: apiKey }, budgetSyncId }, k);
+    const s = keyFor("b1", "actual_key-one");
+    keyFor("b2", "actual_key-two");
+
+    expect(getServerCredential(db, s.serverFingerprint, k, "b1")?.secret).toEqual({ serverPassword: "actual_key-one" });
+    expect(getServerCredential(db, s.serverFingerprint, k, "b2")?.secret).toEqual({ serverPassword: "actual_key-two" });
+    // The server's own slot keeps the first sign-in, for listing; a password saved later takes it over.
+    expect(getServerCredential(db, s.serverFingerprint, k)?.secret).toEqual({ serverPassword: "actual_key-one" });
+    upsertServerCredential(db, { ...directServer, budgetSyncId: "b3" }, k);
+    expect(getServerCredential(db, s.serverFingerprint, k)?.secret).toEqual({ serverPassword: "pw" });
+    expect(getServerCredential(db, s.serverFingerprint, k, "b3")?.secret).toEqual({ serverPassword: "pw" });
+    expect(getServerCredential(db, s.serverFingerprint, k, "b1")?.secret).toEqual({ serverPassword: "actual_key-one" });
+
+    deleteRememberedBudget(db, s.serverFingerprint, "b1");
+    expect(getServerCredential(db, s.serverFingerprint, k, "b1")?.secret).toEqual({ serverPassword: "pw" });
+    deleteServerCredential(db, s.serverFingerprint);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM credentials WHERE ref LIKE 'budget-login:%'").get()).toEqual({ n: 0 });
+  });
+
   it("stores + reveals per-budget encryption passwords, and deletes them", () => {
     const k = key(db);
     const s = upsertServerCredential(db, httpServer, k);

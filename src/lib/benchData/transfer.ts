@@ -10,10 +10,10 @@ import type { SqliteDatabase } from "@/lib/app-db/types";
 import { exportAppDbSnapshot } from "@/lib/backup/sources/appDbExport";
 import { BackupDecryptionError, decryptArchive, encryptArchive, isEncryptedArchive } from "@/lib/backup/encryption";
 import { UnsafeArchiveError, unzipBounded } from "@/lib/backup/verify";
+import { hasOperatorSecrets, OperatorSecretsUnreadableError, resealOperatorDomain } from "@/lib/credentials/store";
 import { createVaultKeyFile, findVaultKey } from "@/lib/credentials/vaultKey";
 import { getVaultState } from "@/lib/credentials/vaultState";
 import { clearAllSessions } from "@/lib/connectionVault/session";
-import { deriveOperatorKey, openWithKey, sealWithKey } from "@/lib/sync/vault";
 import { logger } from "@/lib/logger";
 import { passwordFromEnv } from "@/lib/auth/authMode";
 
@@ -78,7 +78,7 @@ export type BenchDataImportSummary = {
   rememberedServers: number;
   enrolledBudgets: number;
   checks: BenchDataCheck[];
-  safetyCopyPath: string | null;
+  safetyCopyPath: string;
   /** `ACTUAL_BENCH_PASSWORD` is set here: at the next restart it replaces the imported password. */
   passwordFromEnv: boolean;
 };
@@ -219,32 +219,18 @@ function targetVaultKey(env: NodeJS.ProcessEnv): string {
   return createVaultKeyFile(env);
 }
 
-type SealedRow = { domain: string; ref: string; ciphertext: string; iv: string; auth_tag: string };
-
 /** Open the file's operator secrets with its key and seal them with this install's. */
 function resealOperatorSecrets(staged: SqliteDatabase, sourceKey: string | null, targetKey: string): void {
-  const rows = staged
-    .prepare("SELECT domain, ref, ciphertext, iv, auth_tag FROM credentials WHERE domain = 'operator'")
-    .all<SealedRow>();
-  if (rows.length === 0) return;
+  if (!hasOperatorSecrets(staged)) return;
   if (!sourceKey) throw new AppDbValidationError("This export holds saved secrets but not the key that opens them.");
-
-  const from = deriveOperatorKey(sourceKey);
-  const to = deriveOperatorKey(targetKey);
-  const update = staged.prepare("UPDATE credentials SET ciphertext = ?, iv = ?, auth_tag = ? WHERE domain = ? AND ref = ?");
-  const reseal = staged.transaction(() => {
-    for (const row of rows) {
-      let plaintext: string;
-      try {
-        plaintext = openWithKey({ ciphertext: row.ciphertext, iv: row.iv, authTag: row.auth_tag }, from);
-      } catch {
-        throw new AppDbValidationError("This export's saved secrets don't open with its own key. The file is damaged.");
-      }
-      const sealed = sealWithKey(plaintext, to);
-      update.run(sealed.ciphertext, sealed.iv, sealed.authTag, row.domain, row.ref);
+  try {
+    resealOperatorDomain(staged, sourceKey, targetKey);
+  } catch (error) {
+    if (error instanceof OperatorSecretsUnreadableError) {
+      throw new AppDbValidationError("This export's saved secrets don't open with its own key. The file is damaged.");
     }
-  });
-  reseal();
+    throw error;
+  }
 }
 
 function tableNames(db: SqliteDatabase, schema: "main" | "incoming"): string[] {
@@ -272,7 +258,7 @@ const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
  * All deletes come before all inserts, because deleting a debt also deletes
  * its revisions by trigger.
  */
-function replaceAllRows(db: SqliteDatabase, stagedPath: string): void {
+function replaceAllRows(db: SqliteDatabase, stagedPath: string, refuseWhileBusy: () => void): void {
   db.prepare("ATTACH DATABASE ? AS incoming").run(stagedPath);
   try {
     db.pragma("foreign_keys = OFF");
@@ -280,6 +266,7 @@ function replaceAllRows(db: SqliteDatabase, stagedPath: string): void {
       const incoming = new Set(tableNames(db, "incoming"));
       const tables = tableNames(db, "main");
       const copy = db.transaction(() => {
+        refuseWhileBusy();
         for (const table of tables) {
           if (table === "app_meta") {
             db.prepare(`DELETE FROM app_meta WHERE key NOT IN (${LOCAL_META_KEYS.map(() => "?").join(", ")})`).run(...LOCAL_META_KEYS);
@@ -369,17 +356,28 @@ export function importBenchData(
     env?: NodeJS.ProcessEnv;
     now?: Date;
     safetyCopyDir?: string;
+    /**
+     * True while an enrolment is still being checked here: it would write its credential into the replaced data
+     * when the check passes. Asked again just before the rows are replaced.
+     */
+    enrolmentInProgress?: () => boolean;
   }
 ): BenchDataImportSummary {
   const env = options.env ?? process.env;
   const { manifest, database, vaultKey } = readBenchDataFile(options.bytes, options.passphrase);
 
-  const running = db
-    .prepare("SELECT name FROM automation_definitions WHERE running_since IS NOT NULL LIMIT 1")
-    .get<{ name: string }>();
-  if (running) {
-    throw new AppDbConflictError(`"${running.name}" is running. Wait for it to finish, then import again.`);
-  }
+  const refuseWhileBusy = () => {
+    const running = db
+      .prepare("SELECT name FROM automation_definitions WHERE running_since IS NOT NULL LIMIT 1")
+      .get<{ name: string }>();
+    if (running) {
+      throw new AppDbConflictError(`"${running.name}" is running. Wait for it to finish, then import again.`);
+    }
+    if (options.enrolmentInProgress?.()) {
+      throw new AppDbConflictError("A budget is being enrolled for automations. Wait for it to finish, then import again.");
+    }
+  };
+  refuseWhileBusy();
 
   const scratch = mkdtempSync(join(tmpdir(), "bench-data-import-"));
   try {
@@ -407,18 +405,21 @@ export function importBenchData(
 
     const now = options.now ?? new Date();
     const safetyDir = options.safetyCopyDir ?? dirname(resolveAppDbPath(env));
-    let safetyCopyPath: string | null = join(
-      safetyDir,
-      `actual-bench.before-import-${now.toISOString().replace(/[:.]/g, "-")}.sqlite`
-    );
+    const safetyCopyPath = join(safetyDir, `actual-bench.before-import-${now.toISOString().replace(/[:.]/g, "-")}.sqlite`);
     try {
       db.prepare("VACUUM INTO ?").run(safetyCopyPath);
     } catch (error) {
+      // Nothing is replaced without a copy to go back to.
       logger.warn(`[bench-data] could not keep a copy of the data being replaced: ${errorMessage(error)}`);
-      safetyCopyPath = null;
+      throw new AppDbValidationError(
+        `Couldn't keep a copy of this install's data before replacing it (${errorMessage(error)}), so nothing was imported. ` +
+          "Check there is free space beside the database, then try again."
+      );
     }
 
-    replaceAllRows(db, stagedPath);
+    // Asked again inside the transaction that replaces the rows: an automation another process claims after the
+    // first check must not be overwritten under it.
+    replaceAllRows(db, stagedPath, refuseWhileBusy);
     // The password, and with it every saved connection's key, is now the old install's.
     clearAllSessions();
     logger.warn(

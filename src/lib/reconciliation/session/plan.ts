@@ -181,6 +181,22 @@ export function normalizeApplyConfig(stored: unknown): ApplyConfig {
   };
 }
 
+/**
+ * The settings a session applies with. One that never saved its own and had already started applying before the
+ * default became "reconciled" (#507) keeps the default it started with, "none": otherwise its recovery and retry
+ * would plan differently from the writes already made. A session that has not applied anything takes today's
+ * default. (An Apply now saves the settings it uses when it starts, so only older sessions reach the fallback.)
+ */
+export function sessionApplyConfig(session: { applyConfig: unknown; status: string; applyResults?: unknown }): ApplyConfig {
+  const startedApplying =
+    session.status === "applying" ||
+    session.status === "partial" ||
+    (Array.isArray(session.applyResults) &&
+      session.applyResults.some((entry) => (entry as { status?: unknown } | null)?.status === "applied"));
+  if (session.applyConfig == null && startedApplying) return { ...DEFAULT_APPLY_CONFIG, clearedTarget: "none" };
+  return normalizeApplyConfig(session.applyConfig);
+}
+
 export function createMarker(input: {
   budgetSyncId: string;
   accountId: string;

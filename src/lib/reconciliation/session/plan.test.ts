@@ -10,6 +10,7 @@ import {
   buildApplyPlan,
   createMarker,
   normalizeApplyConfig,
+  sessionApplyConfig,
   type ApplyConfig,
 } from "./plan";
 import type { StatementFormat } from "../statement/normalize";
@@ -948,6 +949,22 @@ describe("the plan as a whole", () => {
 });
 
 // ─── Reading a stored config (F-127) ──────────────────────────────────────────
+
+describe("sessionApplyConfig", () => {
+  it("keeps the old default for a session that started applying before it changed (#507)", () => {
+    expect(sessionApplyConfig({ applyConfig: null, status: "applying" }).clearedTarget).toBe("none");
+    expect(sessionApplyConfig({ applyConfig: null, status: "partial" }).clearedTarget).toBe("none");
+    expect(
+      sessionApplyConfig({ applyConfig: null, status: "needs_review", applyResults: [{ status: "applied" }] }).clearedTarget
+    ).toBe("none");
+  });
+
+  it("gives a session that has applied nothing today's default, and a saved choice always wins", () => {
+    expect(sessionApplyConfig({ applyConfig: null, status: "ready" }).clearedTarget).toBe("reconciled");
+    expect(sessionApplyConfig({ applyConfig: null, status: "needs_review", applyResults: [] }).clearedTarget).toBe("reconciled");
+    expect(sessionApplyConfig({ applyConfig: { clearedTarget: "created" }, status: "applying" }).clearedTarget).toBe("created");
+  });
+});
 
 describe("normalizeApplyConfig", () => {
   it("maps the old three-way notes strategy onto the two switches", () => {

@@ -165,6 +165,26 @@ describe("moving Bench's data to another install in one file (#513)", () => {
     expect(db.prepare("SELECT label FROM remembered_servers").all()).toEqual([{ label: "Replaced" }]);
   });
 
+  it("waits for an enrolment still being checked, which would write into the replaced data", () => {
+    const bytes = exportFromOldInstall();
+    const db = newInstall();
+
+    expect(() =>
+      importBenchData(db, { bytes, passphrase: PASSPHRASE, safetyCopyDir: root, enrolmentInProgress: () => true })
+    ).toThrow(AppDbConflictError);
+    expect(db.prepare("SELECT label FROM remembered_servers").all()).toEqual([{ label: "Replaced" }]);
+  });
+
+  it("replaces nothing when it can't keep a copy of the data first", () => {
+    const bytes = exportFromOldInstall();
+    const db = newInstall();
+
+    expect(() =>
+      importBenchData(db, { bytes, passphrase: PASSPHRASE, safetyCopyDir: join(root, "missing", "folder") })
+    ).toThrow(AppDbValidationError);
+    expect(db.prepare("SELECT label FROM remembered_servers").all()).toEqual([{ label: "Replaced" }]);
+  });
+
   it("asks for a real passphrase and won't export while the vault is locked", () => {
     process.env.ACTUAL_BENCH_VAULT_KEY = "old-install-vault-key";
     const db = getAppDb(join(root, "old.sqlite"));

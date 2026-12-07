@@ -74,7 +74,8 @@ Two different paths matter, and mixing them up is the most common deployment mis
 - The Actual Server must allow the browser's requests (CORS), or sit behind the same reverse proxy as
   Bench so the two share one origin.
 - Serve both over **HTTPS** where you can. Direct mode works over plain `http://`, but it sends your
-  server password from the browser, so plain HTTP puts it on the wire, encrypted budgets only
+  server password or Actual API key from the browser (a key as the session token on every
+  request), so plain HTTP puts it on the wire, encrypted budgets only
   open on a secure page (HTTPS, or `localhost`), and very large budgets may not fit in the
   browser's storage over plain HTTP. Without a reverse proxy, set
   `ACTUAL_BENCH_HTTPS=true` and Bench serves HTTPS itself with a self-signed certificate: see

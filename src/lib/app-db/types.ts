@@ -361,6 +361,11 @@ export type ServerCredentialInput = {
   baseUrl: string;
   label?: string;
   secret: ServerCredentialSecret;
+  /**
+   * The budget this sign-in was used for. A Direct Actual API key opens that one budget only, so it is kept
+   * for that budget and never replaces the sign-in other budgets on the server use.
+   */
+  budgetSyncId?: string;
 };
 
 /** A remembered per-budget encryption password (opt-in), keyed under its server. */

@@ -177,6 +177,9 @@ export async function readShifts(connection: ConnectionInstance, today: string, 
  */
 export const BUDGET_MONTHS_AHEAD = 60;
 
+/** Budget months read at once on a cold cache. */
+const BUDGET_MONTH_READS_AT_ONCE = 6;
+
 /**
  * What Actual's budget holds from the current month on, per category. Months are read through Budget Cockpit's cached
  * month query, so a month either workspace has read is read once. A month Actual does not have is simply absent.
@@ -189,11 +192,24 @@ export async function readBudget(connection: ConnectionInstance, queryClient: Qu
   const months: BudgetSnapshot["months"] = {};
   let lastMonth: Month | null = null;
   let unreadMonths = 0;
-  for (let k = 0; k < BUDGET_MONTHS_AHEAD; k++) {
-    const month = addMonths(currentMonth, k);
-    if (!existing.has(month)) continue;
+  const wanted = Array.from({ length: BUDGET_MONTHS_AHEAD }, (_, k) => addMonths(currentMonth, k)).filter((month) => existing.has(month));
+  // Read a few at a time (up to five years of months on a cold cache), then used in month order.
+  const readMonth = (month: Month) => queryClient.fetchQuery(budgetMonthDataQueryOptions(connection, month));
+  const read: Array<{ data: Awaited<ReturnType<typeof readMonth>> } | null> = new Array(wanted.length).fill(null);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(BUDGET_MONTH_READS_AT_ONCE, wanted.length) }, async () => {
+      while (next < wanted.length) {
+        const index = next++;
+        read[index] = await readMonth(wanted[index]).then((data) => ({ data }), () => null);
+      }
+    })
+  );
+  for (const [index, month] of wanted.entries()) {
     try {
-      const data = await queryClient.fetchQuery(budgetMonthDataQueryOptions(connection, month));
+      const result = read[index];
+      if (!result) throw new Error("unread");
+      const data = result.data;
       const values: Record<string, number> = {};
       let any = false;
       for (const category of Object.values(data.categoriesById)) {

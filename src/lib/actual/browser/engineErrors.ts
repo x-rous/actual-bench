@@ -68,11 +68,14 @@ function benchMessage(error: unknown): string | null {
     return "Actual's engine in this tab didn't shut down cleanly. Reload the page and connect again.";
   }
   // On a plain-HTTP page the engine keeps the whole budget as one IndexedDB value, which browsers cap
-  // (about 133 MB in Chromium); the download then fails with Actual's generic message.
+  // (about 133 MB in Chromium); the download then fails with Actual's generic message. The same generic
+  // failure has other causes (a request to the server failing, for one), so the limit is offered as the likely
+  // cause for a large budget, with Actual's own words kept.
   if (isPlainHttpPage() && (code === "internal" || /Something went wrong trying to download that file/i.test(message))) {
     return (
-      "This budget couldn't be stored by the browser. Over plain HTTP (not HTTPS or localhost) browsers limit how much a page can store at once, " +
-      "and very large budgets go over it. Open Actual Bench over HTTPS (set ACTUAL_BENCH_HTTPS=true, or use an HTTPS reverse proxy) and connect again."
+      `This budget couldn't be downloaded into the browser${message ? ` (Actual: "${message}")` : ""}. ` +
+      "If it is a large budget, the likely cause is plain HTTP (not HTTPS or localhost): browsers limit how much such a page can store at once. " +
+      "Open Actual Bench over HTTPS (set ACTUAL_BENCH_HTTPS=true, or use an HTTPS reverse proxy) and connect again. Otherwise, try again."
     );
   }
   return null;

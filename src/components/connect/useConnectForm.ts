@@ -431,6 +431,7 @@ export function useConnectForm({
         baseUrl: instance.baseUrl,
         label: deriveLabel(instance.baseUrl),
         secret,
+        budgetSyncId: instance.budgetSyncId,
       });
       // Record the budget so it offers one-click reconnect next time.
       await rememberBudget({

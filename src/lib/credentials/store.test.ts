@@ -161,6 +161,10 @@ describe("credential store", () => {
         "listSecretMeta",
         "putSecret",
         "resealPassphraseDomain",
+        // Operator to operator, from another install's vault key to this one's (#513): never across domains.
+        "OperatorSecretsUnreadableError",
+        "hasOperatorSecrets",
+        "resealOperatorDomain",
         "secretRefs",
       ].sort()
     );

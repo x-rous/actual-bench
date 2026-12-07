@@ -5,6 +5,7 @@ import { appDbErrorResponse } from "@/lib/app-db/routeResponses";
 import { ARCHIVE_LIMITS } from "@/lib/backup/verify";
 import { confirmOwner } from "@/lib/benchData/confirmOwner";
 import { importBenchData } from "@/lib/benchData/transfer";
+import { enrolmentInProgress } from "@/lib/credentials/enrolments";
 import { BodyTooLargeError, MissingBodyError, declaredLengthExceeds, readBoundedBody } from "@/lib/http/boundedBody";
 import { clearSessionCookie } from "@/lib/connectionVault/cookies";
 
@@ -54,7 +55,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Enter the file's passphrase." }, { status: 400 });
     }
 
-    const summary = importBenchData(db, { bytes: new Uint8Array(await file.arrayBuffer()), passphrase });
+    const summary = importBenchData(db, { bytes: new Uint8Array(await file.arrayBuffer()), passphrase, enrolmentInProgress });
     const response = NextResponse.json({ summary });
     clearSessionCookie(request, response);
     return response;
