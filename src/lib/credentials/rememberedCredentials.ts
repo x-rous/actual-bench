@@ -16,6 +16,7 @@ import {
   deleteSecretsWithPrefix,
   getSecret,
   hasSecret,
+  listSecretMeta,
   putSecret,
   resealPassphraseDomain,
   secretRefs,
@@ -87,8 +88,9 @@ export function upsertServerCredential(
       )
       .get<{ created_at: string }>(fingerprint, input.mode, input.baseUrl, label, now, now);
     const plaintext = JSON.stringify(input.secret);
-    // A Direct API key opens one budget: kept for that budget, so saving another budget's key never replaces it.
-    // The server's own slot takes it only while empty, so the server can still list its budget.
+    // A Direct API key opens one budget: kept for that budget alone, never in the server's own slot, so saving,
+    // replacing or forgetting one budget's key never touches another's, and the server slot only ever holds a
+    // sign-in every budget there shares.
     const budgetKey = input.mode === "browser-api" && !!input.budgetSyncId && isActualApiKey(input.secret.serverPassword);
     if (budgetKey) {
       putSecret(db, passphrase(key), {
@@ -97,9 +99,10 @@ export function upsertServerCredential(
         plaintext,
         label,
       });
-    }
-    if (!budgetKey || !hasSecret(db, "passphrase", secretRefs.server(fingerprint))) {
+    } else {
       putSecret(db, passphrase(key), { ref: secretRefs.server(fingerprint), kind: "server-login", plaintext, label });
+      // This budget now signs in with the server's password: a key saved for it earlier is no longer what opens it.
+      if (input.budgetSyncId) deleteSecret(db, "passphrase", secretRefs.budgetLogin(fingerprint, input.budgetSyncId));
     }
     return row?.created_at ?? now;
   });
@@ -120,8 +123,27 @@ function getServerRow(db: SqliteDatabase, serverFp: string): ServerRow | undefin
 }
 
 /**
+ * The refs of every API key saved for a budget on this server, the most recently opened budget's first (then the
+ * most recently saved). A server reached only through API keys has no shared sign-in, so listing its budgets uses
+ * one of these.
+ */
+function budgetKeyRefs(db: SqliteDatabase, serverFp: string): string[] {
+  const prefix = secretRefs.budgetLoginsOfServer(serverFp);
+  const saved = listSecretMeta(db, "passphrase", ["server-login"])
+    .map((meta) => meta.ref)
+    .filter((ref) => ref.startsWith(prefix));
+  const opened = db
+    .prepare("SELECT budget_sync_id AS id FROM remembered_budgets WHERE server_fingerprint = ? ORDER BY last_opened_at DESC")
+    .all<{ id: string }>(serverFp)
+    .map((row) => secretRefs.budgetLogin(serverFp, row.id))
+    .filter((ref) => saved.includes(ref));
+  return [...new Set([...opened, ...saved])];
+}
+
+/**
  * Read + decrypt a server credential (server-only). Null when absent. Throws on a wrong key. With `budgetSyncId`,
- * that budget's own API key when one is saved, else the server's sign-in.
+ * that budget's own API key when one is saved, else the server's shared sign-in. Without it, the shared sign-in,
+ * or on a server reached only through API keys, the key of the budget opened most recently.
  */
 export function getServerCredential(
   db: SqliteDatabase,
@@ -131,16 +153,25 @@ export function getServerCredential(
 ): ServerCredential | null {
   const row = getServerRow(db, serverFp);
   if (!row) return null;
+  const open = (ref: string) => getSecret(db, passphrase(key), ref);
+  const listingKey = () => {
+    const [latest] = budgetKeyRefs(db, serverFp);
+    return latest ? open(latest) : null;
+  };
   const secret =
-    (budgetSyncId ? getSecret(db, passphrase(key), secretRefs.budgetLogin(serverFp, budgetSyncId)) : null) ??
-    getSecret(db, passphrase(key), secretRefs.server(serverFp));
+    (budgetSyncId ? open(secretRefs.budgetLogin(serverFp, budgetSyncId)) : null) ??
+    open(secretRefs.server(serverFp)) ??
+    (budgetSyncId ? null : listingKey());
   if (!secret) return null;
   return { ...toServerMeta(row), secret: JSON.parse(secret.plaintext) };
 }
 
-/** True when a server credential is remembered (no decryption). */
+/** True when a server credential is remembered (no decryption): its shared sign-in, or a saved budget's own key. */
 export function hasServerCredential(db: SqliteDatabase, serverFp: string): boolean {
-  return !!getServerRow(db, serverFp) && hasSecret(db, "passphrase", secretRefs.server(serverFp));
+  return (
+    !!getServerRow(db, serverFp) &&
+    (hasSecret(db, "passphrase", secretRefs.server(serverFp)) || budgetKeyRefs(db, serverFp).length > 0)
+  );
 }
 
 /** All remembered servers as metadata only - safe to return to the client. */

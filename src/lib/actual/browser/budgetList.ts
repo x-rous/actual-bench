@@ -74,7 +74,9 @@ async function ask<T>(url: string, init?: RequestInit): Promise<{ status: number
 
 function signInError(status: number, body: ServerAnswer<unknown> | null): Error {
   if (status === 429) {
-    return plainError("Too many sign-in attempts on the Actual Server. Wait a few minutes and try again.");
+    return Object.assign(plainError("Too many sign-in attempts on the Actual Server. Wait a few minutes and try again."), {
+      rateLimited: true,
+    });
   }
   const reason = body?.status === "error" ? body.reason : undefined;
   if (reason === "invalid-password") return plainError("Incorrect Actual Server password.");
@@ -105,6 +107,10 @@ async function listFiles(serverUrl: string, token: string): Promise<RemoteFile[]
   }
   const reason = body?.status === "error" ? body.reason : undefined;
   throw plainError(`The Actual Server did not list its budgets${reason ? ` (${reason})` : ""}.`);
+}
+
+function isRateLimited(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { rateLimited?: unknown }).rateLimited === true;
 }
 
 function isKeyRefusal(error: unknown): boolean {
@@ -159,7 +165,11 @@ export async function loadBrowserApiBudgetList(
       looksLikeKey
         ? listFiles(serverUrl, input.serverPassword.trim()).catch(async (error: unknown) => {
             if (!isKeyRefusal(error)) throw error;
-            const token = await signIn(serverUrl, input.serverPassword).catch(() => { throw error; });
+            // Refused as a password too: the key message is the one that helps. Anything else (too many attempts,
+            // the server unreachable) is what actually stopped the sign-in, so it is shown as it is.
+            const token = await signIn(serverUrl, input.serverPassword).catch((signInFailure: unknown) => {
+              throw signInFailure instanceof ServerUnreachableError || isRateLimited(signInFailure) ? signInFailure : error;
+            });
             return listFiles(serverUrl, token);
           })
         : signIn(serverUrl, input.serverPassword).then((token) => listFiles(serverUrl, token)),

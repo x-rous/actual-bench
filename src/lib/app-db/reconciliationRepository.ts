@@ -959,8 +959,11 @@ export function finishReconciliationApply(db: SqliteDatabase, id: string, input:
   return db.transaction(() => {
     const session = getReconciliationSession(db, id);
     if (!session || session.status !== "applying") throw new AppDbValidationError("This reconciliation is not applying");
-    db.prepare("UPDATE reconciliation_sessions SET status = ?, apply_results_json = ?, applied_at = ?, updated_at = ? WHERE id = ? AND status = 'applying'")
-      .run(input.status, JSON.stringify(input.applyResults), input.appliedAt, nowIso(), id);
+    // An Apply claimed before its settings were saved keeps the ones it ran with once it is no longer applying,
+    // so the work left plans the same way.
+    const config = session.applyConfig ?? sessionApplyConfig(session);
+    db.prepare("UPDATE reconciliation_sessions SET status = ?, apply_results_json = ?, applied_at = ?, apply_config_json = ?, updated_at = ? WHERE id = ? AND status = 'applying'")
+      .run(input.status, JSON.stringify(input.applyResults), input.appliedAt, JSON.stringify(config), nowIso(), id);
     return getReconciliationSession(db, id)!;
   })();
 }

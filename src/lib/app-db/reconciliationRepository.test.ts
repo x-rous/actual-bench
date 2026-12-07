@@ -576,6 +576,20 @@ describe("atomic work and Apply ownership", () => {
 });
 
 
+describe("an Apply claimed before its settings were saved (#507)", () => {
+  afterEach(() => resetAppDbForTests());
+
+  it("keeps the settings it ran with after recovery, so the work left clears the same way", () => {
+    const db = tempDb(); const session = newSession(db);
+    db.prepare("UPDATE reconciliation_sessions SET status = 'applying', apply_config_json = NULL WHERE id = ?").run(session.id);
+    finishReconciliationApply(db, session.id, {
+      status: "needs_review", appliedAt: null,
+      applyResults: [{ operationId: "create:s1", status: "skipped", skippedBecause: "Confirmed in Actual during recovery." }],
+    });
+    expect(getReconciliationSession(db, session.id)?.applyConfig).toMatchObject({ clearedTarget: "none" });
+  });
+});
+
 describe("finishing without writes", () => {
   afterEach(() => resetAppDbForTests());
 

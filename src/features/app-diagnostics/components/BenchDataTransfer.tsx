@@ -162,7 +162,10 @@ function ImportResult({ summary }: { summary: ImportSummary }) {
         <div className="space-y-1.5">
           <p className="font-medium">Check these settings, which may only work on the old install:</p>
           {summary.checks.some((check) => check.kind === "backup-folder") && (
-            <p>The backups in those folders weren&apos;t in the file: copy each folder, including its marker file, before pointing it here.</p>
+            <p>
+              The backups in those folders weren&apos;t in the file. Copy each folder, including its marker file, to the same path on this
+              machine, or add a new destination for future backups.
+            </p>
           )}
           <ul className="list-disc space-y-1 pl-5">
             {summary.checks.map((check) => (

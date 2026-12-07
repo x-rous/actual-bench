@@ -134,9 +134,11 @@ After the import, Actual Bench lists the settings that may only have worked in D
 - **Server addresses that only worked inside Docker**, like `http://actual-server:5006`. Connect
   again with the address your computer reaches Actual at (for example `http://localhost:5006`).
 - **Backup destinations that were folders inside the container.** The export doesn't include the
-  backups themselves. Copy everything in the old folder, including its marker file, to a folder on
-  this computer, then point the destination at it. Keep the originals until backups work on the
-  desktop.
+  backups themselves, and a destination that holds backups keeps the folder it was set up with. To
+  keep using it, copy everything in the old folder, including its marker file, to the same path on
+  this computer. Where that path can't exist here (a container path on Windows or macOS), add a new
+  destination for future backups instead; the old copies stay in the folder you copied, and any of
+  them can still be imported into Actual from there. Keep the originals until backups work on the desktop.
 
 Keep the file and its passphrase safe until you are happy with the move: together they open every
 secret Actual Bench holds.

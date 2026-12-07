@@ -61,9 +61,10 @@ Both ask for your Actual Bench password. After an import:
 - Automations are switched off, so the old and new installs never run them at once. Stop the old
   install, then switch them back on in **Automations**.
 - Bench lists the settings that may only work on the old install: server addresses inside a Docker
-  network, and backup folders. The export doesn't include the backups in those folders: copy each
-  folder's contents, including its marker file, to the new machine before pointing the destination
-  at it, and keep the originals until backups work there.
+  network, and backup folders. The export doesn't include the backups in those folders, and a
+  destination that holds backups keeps its folder: copy each folder, including its marker file, to
+  the same path on the new machine, or add a new destination there for future backups. Keep the
+  originals until backups work there.
 - What this install had before is kept beside its database, as
   `actual-bench.before-import-<time>.sqlite`.
 

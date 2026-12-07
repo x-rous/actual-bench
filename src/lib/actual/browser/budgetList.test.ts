@@ -63,6 +63,45 @@ describe("loadBrowserApiBudgetList", () => {
     );
   });
 
+  describe("a password that starts with actual_", () => {
+    const refusedAsKey = () => reply(401, { status: "error", reason: "unauthorized" });
+
+    it("signs in with it as a password when the server refuses it as a key", async () => {
+      // Listing refuses the secret as a key, then accepts the token the password sign-in gave.
+      jest.spyOn(global, "fetch").mockImplementation(async (input, init) => {
+        const path = String(input).slice(SERVER.length);
+        if (path === "/account/login") return reply(200, { status: "ok", data: { token: "tok" } });
+        if (path === "/info") return reply(200, { build: { version: "26.12.0" } });
+        const token = (init?.headers as Record<string, string>)["X-ACTUAL-TOKEN"];
+        return token === "tok" ? reply(200, { status: "ok", data: [] }) : refusedAsKey();
+      });
+      await expect(loadBrowserApiBudgetList({ serverUrl: SERVER, serverPassword: "actual_family" })).resolves.toEqual({
+        budgets: [],
+        serverVersion: "26.12.0",
+      });
+    });
+
+    it("says the key was refused when the password sign-in refuses it too", async () => {
+      serve({
+        "/sync/list-user-files": refusedAsKey,
+        "/account/login": () => reply(400, { status: "error", reason: "invalid-password" }),
+      });
+      await expect(loadBrowserApiBudgetList({ serverUrl: SERVER, serverPassword: "actual_wrong" })).rejects.toThrow(
+        /did not accept this API key/
+      );
+    });
+
+    it("keeps the server's sign-in limit rather than blaming the key", async () => {
+      serve({
+        "/sync/list-user-files": refusedAsKey,
+        "/account/login": () => new Response("Too many requests", { status: 429 }),
+      });
+      await expect(loadBrowserApiBudgetList({ serverUrl: SERVER, serverPassword: "actual_family" })).rejects.toThrow(
+        /Too many sign-in attempts/
+      );
+    });
+  });
+
   it("says when the server can't be reached", async () => {
     serve({});
     await expect(loadBrowserApiBudgetList({ serverUrl: SERVER, serverPassword: "pw" })).rejects.toThrow(

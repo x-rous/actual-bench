@@ -957,6 +957,10 @@ describe("sessionApplyConfig", () => {
     expect(
       sessionApplyConfig({ applyConfig: null, status: "needs_review", applyResults: [{ status: "applied" }] }).clearedTarget
     ).toBe("none");
+    // Recovery records a write it confirmed as skipped.
+    expect(
+      sessionApplyConfig({ applyConfig: null, status: "needs_review", applyResults: [{ status: "skipped" }] }).clearedTarget
+    ).toBe("none");
   });
 
   it("gives a session that has applied nothing today's default, and a saved choice always wins", () => {

@@ -192,7 +192,11 @@ export function sessionApplyConfig(session: { applyConfig: unknown; status: stri
     session.status === "applying" ||
     session.status === "partial" ||
     (Array.isArray(session.applyResults) &&
-      session.applyResults.some((entry) => (entry as { status?: unknown } | null)?.status === "applied"));
+      // A write recovery confirmed is recorded as skipped, so it counts as one too.
+      session.applyResults.some((entry) => {
+        const status = (entry as { status?: unknown } | null)?.status;
+        return status === "applied" || status === "skipped";
+      }));
   if (session.applyConfig == null && startedApplying) return { ...DEFAULT_APPLY_CONFIG, clearedTarget: "none" };
   return normalizeApplyConfig(session.applyConfig);
 }
