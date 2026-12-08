@@ -2,17 +2,13 @@ export function assertDirectBrowserApiEnvironment(): void {
   if (typeof window === "undefined") {
     throw new Error("Direct browser API transport can only run in the browser.");
   }
-  // No cross-origin isolation or HTTPS check on purpose. On an isolated page
-  // (HTTPS or localhost, with the COOP/COEP headers Bench sends) Actual's
-  // engine uses SharedArrayBuffer. Without it, on plain http:// by IP address
-  // for example, the engine switches to its own fallback storage mode by
-  // itself and still opens, reads, writes and syncs budgets. Refusing those
-  // pages turned new self-hosted installs away for no reason.
-  //
-  // Fallback mode can fail to save this browser's working copy when two tabs
-  // write the same budget; changes still reach the server, and Bench downloads
-  // a fresh copy on every open. `BudgetCopyBanner` already warns about a
-  // second tab.
+  // No cross-origin isolation or HTTPS check on purpose. Since API 26.12.0
+  // Actual's browser engine uses no SharedArrayBuffer: it keeps budgets in the
+  // origin private file system (OPFS) where the page may use it, otherwise in
+  // memory saved to IndexedDB, so it opens, reads, writes and syncs budgets on
+  // plain http:// by IP address too. Over plain HTTP the IndexedDB copy is one
+  // value, which browsers cap; a budget too large for it fails to download,
+  // and `translateEngineError` says to use HTTPS.
 }
 
 /**

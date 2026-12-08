@@ -14,11 +14,13 @@ const SQLITE_ALLOWED_PREFIXES = ["src/features/budget-diagnostics/"];
 // node:crypto or better-sqlite3 — so its ZIP parsing runs in Node and never
 // reaches a client bundle. That is the property this guard exists to protect,
 // and the reason the backup verifier can reuse the diagnostics ZIP handling
-// rather than growing a second copy of it.
+// rather than growing a second copy of it. `src/lib/benchData/` (the one-file
+// export of Bench's own data) is server-only for the same reason.
 const FFLATE_ALLOWED_PREFIXES = [
   "src/features/budget-diagnostics/",
   "src/features/bundle/",
   "src/lib/backup/",
+  "src/lib/benchData/",
 ];
 const ALLOWED_TYPE_DECLARATIONS = new Set(["src/types/sqlite-wasm.d.ts"]);
 

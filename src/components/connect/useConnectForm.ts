@@ -431,6 +431,7 @@ export function useConnectForm({
         baseUrl: instance.baseUrl,
         label: deriveLabel(instance.baseUrl),
         secret,
+        budgetSyncId: instance.budgetSyncId,
       });
       // Record the budget so it offers one-click reconnect next time.
       await rememberBudget({
@@ -576,7 +577,7 @@ export function useConnectForm({
     }
 
     if (mode === "browser-api" && !password) {
-      setValidateStatus({ kind: "error", message: "Actual Server password is required." });
+      setValidateStatus({ kind: "error", message: "Actual Server password or API key is required." });
       return;
     }
 

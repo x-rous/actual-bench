@@ -57,7 +57,7 @@ export function BudgetCopyBanner() {
     return (
       <div role="alert" className="flex items-center gap-2 border-b border-red-200 bg-red-50 px-4 py-1.5 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-        <span>This browser&apos;s copy of the budget is damaged. Reload it from the server; your budget on the server is not affected. Close other Actual Bench tabs on this budget first.</span>
+        <span>This browser&apos;s copy of the budget is damaged or out of step with the server. Reload it from the server; your budget on the server is not affected. Close other Actual Bench tabs on this budget first.</span>
         <Button variant="outline" size="xs" className="ml-auto" onClick={() => window.location.reload()}>Reload from the server</Button>
       </div>
     );

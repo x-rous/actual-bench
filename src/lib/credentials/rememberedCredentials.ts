@@ -7,6 +7,7 @@ import type {
   ServerCredentialInput,
   SqliteDatabase,
 } from "@/lib/app-db/types";
+import { isActualApiKey } from "@/lib/actual/serverAuth";
 import { serverFingerprint } from "@/lib/sync/connectionRef";
 import type { ConnectionMode } from "@/store/connection";
 import {
@@ -15,6 +16,7 @@ import {
   deleteSecretsWithPrefix,
   getSecret,
   hasSecret,
+  listSecretMeta,
   putSecret,
   resealPassphraseDomain,
   secretRefs,
@@ -85,12 +87,23 @@ export function upsertServerCredential(
          RETURNING created_at`
       )
       .get<{ created_at: string }>(fingerprint, input.mode, input.baseUrl, label, now, now);
-    putSecret(db, passphrase(key), {
-      ref: secretRefs.server(fingerprint),
-      kind: "server-login",
-      plaintext: JSON.stringify(input.secret),
-      label,
-    });
+    const plaintext = JSON.stringify(input.secret);
+    // A Direct API key opens one budget: kept for that budget alone, never in the server's own slot, so saving,
+    // replacing or forgetting one budget's key never touches another's, and the server slot only ever holds a
+    // sign-in every budget there shares.
+    const budgetKey = input.mode === "browser-api" && !!input.budgetSyncId && isActualApiKey(input.secret.serverPassword);
+    if (budgetKey) {
+      putSecret(db, passphrase(key), {
+        ref: secretRefs.budgetLogin(fingerprint, input.budgetSyncId!),
+        kind: "server-login",
+        plaintext,
+        label,
+      });
+    } else {
+      putSecret(db, passphrase(key), { ref: secretRefs.server(fingerprint), kind: "server-login", plaintext, label });
+      // This budget now signs in with the server's password: a key saved for it earlier is no longer what opens it.
+      if (input.budgetSyncId) deleteSecret(db, "passphrase", secretRefs.budgetLogin(fingerprint, input.budgetSyncId));
+    }
     return row?.created_at ?? now;
   });
   const createdAt = store() as string;
@@ -109,22 +122,56 @@ function getServerRow(db: SqliteDatabase, serverFp: string): ServerRow | undefin
   return db.prepare("SELECT * FROM remembered_servers WHERE server_fingerprint = ?").get<ServerRow>(serverFp);
 }
 
-/** Read + decrypt a server credential (server-only). Null when absent. Throws on a wrong key. */
+/**
+ * The refs of every API key saved for a budget on this server, the most recently opened budget's first (then the
+ * most recently saved). A server reached only through API keys has no shared sign-in, so listing its budgets uses
+ * one of these.
+ */
+function budgetKeyRefs(db: SqliteDatabase, serverFp: string): string[] {
+  const prefix = secretRefs.budgetLoginsOfServer(serverFp);
+  const saved = listSecretMeta(db, "passphrase", ["server-login"])
+    .map((meta) => meta.ref)
+    .filter((ref) => ref.startsWith(prefix));
+  const opened = db
+    .prepare("SELECT budget_sync_id AS id FROM remembered_budgets WHERE server_fingerprint = ? ORDER BY last_opened_at DESC")
+    .all<{ id: string }>(serverFp)
+    .map((row) => secretRefs.budgetLogin(serverFp, row.id))
+    .filter((ref) => saved.includes(ref));
+  return [...new Set([...opened, ...saved])];
+}
+
+/**
+ * Read + decrypt a server credential (server-only). Null when absent. Throws on a wrong key. With `budgetSyncId`,
+ * that budget's own API key when one is saved, else the server's shared sign-in. Without it, the shared sign-in,
+ * or on a server reached only through API keys, the key of the budget opened most recently.
+ */
 export function getServerCredential(
   db: SqliteDatabase,
   serverFp: string,
-  key: Buffer
+  key: Buffer,
+  budgetSyncId?: string
 ): ServerCredential | null {
   const row = getServerRow(db, serverFp);
   if (!row) return null;
-  const secret = getSecret(db, passphrase(key), secretRefs.server(serverFp));
+  const open = (ref: string) => getSecret(db, passphrase(key), ref);
+  const listingKey = () => {
+    const [latest] = budgetKeyRefs(db, serverFp);
+    return latest ? open(latest) : null;
+  };
+  const secret =
+    (budgetSyncId ? open(secretRefs.budgetLogin(serverFp, budgetSyncId)) : null) ??
+    open(secretRefs.server(serverFp)) ??
+    (budgetSyncId ? null : listingKey());
   if (!secret) return null;
   return { ...toServerMeta(row), secret: JSON.parse(secret.plaintext) };
 }
 
-/** True when a server credential is remembered (no decryption). */
+/** True when a server credential is remembered (no decryption): its shared sign-in, or a saved budget's own key. */
 export function hasServerCredential(db: SqliteDatabase, serverFp: string): boolean {
-  return !!getServerRow(db, serverFp) && hasSecret(db, "passphrase", secretRefs.server(serverFp));
+  return (
+    !!getServerRow(db, serverFp) &&
+    (hasSecret(db, "passphrase", secretRefs.server(serverFp)) || budgetKeyRefs(db, serverFp).length > 0)
+  );
 }
 
 /** All remembered servers as metadata only - safe to return to the client. */
@@ -141,6 +188,7 @@ export function deleteServerCredential(db: SqliteDatabase, serverFp: string): vo
     db.prepare("DELETE FROM remembered_servers WHERE server_fingerprint = ?").run(serverFp);
     deleteSecret(db, "passphrase", secretRefs.server(serverFp));
     deleteSecretsWithPrefix(db, "passphrase", secretRefs.budgetsOfServer(serverFp));
+    deleteSecretsWithPrefix(db, "passphrase", secretRefs.budgetLoginsOfServer(serverFp));
     db.prepare("DELETE FROM remembered_budgets WHERE server_fingerprint = ?").run(serverFp);
   });
   remove();
@@ -217,7 +265,7 @@ export function listRememberedBudgets(db: SqliteDatabase): RememberedBudget[] {
     .map(toRememberedBudget);
 }
 
-/** Forget a remembered budget and any encryption password stored for it. */
+/** Forget a remembered budget and any encryption password or API key stored for it. */
 export function deleteRememberedBudget(db: SqliteDatabase, serverFp: string, budgetSyncId: string): void {
   const remove = db.transaction(() => {
     db.prepare("DELETE FROM remembered_budgets WHERE server_fingerprint = ? AND budget_sync_id = ?").run(
@@ -225,6 +273,7 @@ export function deleteRememberedBudget(db: SqliteDatabase, serverFp: string, bud
       budgetSyncId
     );
     deleteSecret(db, "passphrase", secretRefs.budget(serverFp, budgetSyncId));
+    deleteSecret(db, "passphrase", secretRefs.budgetLogin(serverFp, budgetSyncId));
   });
   remove();
 }

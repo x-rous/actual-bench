@@ -91,7 +91,9 @@ export const DEFAULT_APPLY_CONFIG: ApplyConfig = {
   payeeStrategy: "imported-payee",
   notesFromMemo: true,
   notesIncludePayee: false,
-  clearedTarget: "none",
+  // Reconciling a statement confirms its transactions, so they are marked cleared unless the user picks otherwise
+  // (GitHub #507). A session that saved its own choice keeps it.
+  clearedTarget: "reconciled",
   enrichImportedPayee: true,
 };
 
@@ -177,6 +179,26 @@ export function normalizeApplyConfig(stored: unknown): ApplyConfig {
         ? raw.enrichImportedPayee
         : DEFAULT_APPLY_CONFIG.enrichImportedPayee,
   };
+}
+
+/**
+ * The settings a session applies with. One that never saved its own and had already started applying before the
+ * default became "reconciled" (#507) keeps the default it started with, "none": otherwise its recovery and retry
+ * would plan differently from the writes already made. A session that has not applied anything takes today's
+ * default. (An Apply now saves the settings it uses when it starts, so only older sessions reach the fallback.)
+ */
+export function sessionApplyConfig(session: { applyConfig: unknown; status: string; applyResults?: unknown }): ApplyConfig {
+  const startedApplying =
+    session.status === "applying" ||
+    session.status === "partial" ||
+    (Array.isArray(session.applyResults) &&
+      // A write recovery confirmed is recorded as skipped, so it counts as one too.
+      session.applyResults.some((entry) => {
+        const status = (entry as { status?: unknown } | null)?.status;
+        return status === "applied" || status === "skipped";
+      }));
+  if (session.applyConfig == null && startedApplying) return { ...DEFAULT_APPLY_CONFIG, clearedTarget: "none" };
+  return normalizeApplyConfig(session.applyConfig);
 }
 
 export function createMarker(input: {

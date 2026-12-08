@@ -141,8 +141,11 @@ Every copy is written with a small manifest beside it, describing what it is.
 
 - **Find backups** rebuilds the list from those manifests: install Bench on a new machine, point it
   at the same bucket, and your backup history comes back.
-- **Recovery sheet** is a printable page with the real paths, the commands to open a copy with
-  standard tools, and the encrypted format. It holds no secrets.
+- **Recovery sheet**, on the **Backups** tab, is a printable page with the real paths, the commands
+  to open a copy with standard tools, and the encrypted format. A copy ending in `.zip.enc` was
+  saved with a passphrase: the sheet gives the command that decrypts it to a `.zip` Actual can
+  import. Download the sheet while Bench still runs, and keep it with your backups. It holds no
+  secrets.
 
 A downloaded copy is exactly what Actual's own export produces, so it opens whether or not Bench
 still exists.

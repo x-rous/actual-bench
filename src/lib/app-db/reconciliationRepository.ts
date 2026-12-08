@@ -15,7 +15,7 @@
  */
 
 import { decisionSignature } from "@/lib/reconciliation/session/signature";
-import { normalizeApplyConfig } from "@/lib/reconciliation/session/plan";
+import { sessionApplyConfig } from "@/lib/reconciliation/session/plan";
 import { generateId } from "@/lib/uuid";
 import { AppDbValidationError } from "./errors";
 import type { SqliteDatabase } from "./types";
@@ -917,12 +917,15 @@ export function claimReconciliationApply(db: SqliteDatabase, id: string, expecte
     const session = getReconciliationSession(db, id);
     if (!session) throw new AppDbValidationError("Reconciliation session not found");
     assertReconciliationEditable(db, id);
-    if (decisionSignature(listReconciliationItems(db, id), normalizeApplyConfig(session.applyConfig)) !== expected) {
+    const config = sessionApplyConfig(session);
+    if (decisionSignature(listReconciliationItems(db, id), config) !== expected) {
       throw new AppDbValidationError("The saved decisions changed. Reopen the reconciliation before applying.");
     }
     saveReconciliationWork(db, id, { itemPatches });
-    const result = db.prepare("UPDATE reconciliation_sessions SET status = 'applying', updated_at = ? WHERE id = ? AND status != 'applying'")
-      .run(nowIso(), id);
+    // The settings this Apply uses are kept with it, so recovery and a retry plan with the same ones even if the
+    // default changes in between.
+    const result = db.prepare("UPDATE reconciliation_sessions SET status = 'applying', apply_config_json = ?, updated_at = ? WHERE id = ? AND status != 'applying'")
+      .run(JSON.stringify(config), nowIso(), id);
     if (result.changes !== 1) throw new AppDbValidationError("This reconciliation is already applying");
     return getReconciliationSession(db, id)!;
   })();
@@ -935,7 +938,7 @@ export function completeReconciliationWithoutWrites(db: SqliteDatabase, id: stri
     if (!session) throw new AppDbValidationError("Reconciliation session not found");
     assertReconciliationEditable(db, id);
     const items = listReconciliationItems(db, id);
-    if (decisionSignature(items, normalizeApplyConfig(session.applyConfig)) !== expected) {
+    if (decisionSignature(items, sessionApplyConfig(session)) !== expected) {
       throw new AppDbValidationError("The saved decisions changed. Reopen the reconciliation before finishing.");
     }
     if (items.some((item) => item.disposition === "unresolved")) {
@@ -956,8 +959,11 @@ export function finishReconciliationApply(db: SqliteDatabase, id: string, input:
   return db.transaction(() => {
     const session = getReconciliationSession(db, id);
     if (!session || session.status !== "applying") throw new AppDbValidationError("This reconciliation is not applying");
-    db.prepare("UPDATE reconciliation_sessions SET status = ?, apply_results_json = ?, applied_at = ?, updated_at = ? WHERE id = ? AND status = 'applying'")
-      .run(input.status, JSON.stringify(input.applyResults), input.appliedAt, nowIso(), id);
+    // An Apply claimed before its settings were saved keeps the ones it ran with once it is no longer applying,
+    // so the work left plans the same way.
+    const config = session.applyConfig ?? sessionApplyConfig(session);
+    db.prepare("UPDATE reconciliation_sessions SET status = ?, apply_results_json = ?, applied_at = ?, apply_config_json = ?, updated_at = ? WHERE id = ? AND status = 'applying'")
+      .run(input.status, JSON.stringify(input.applyResults), input.appliedAt, JSON.stringify(config), nowIso(), id);
     return getReconciliationSession(db, id)!;
   })();
 }

@@ -23,7 +23,7 @@ an `actual-http-api` server, if your installation already has one.*
 | | Direct Actual Server | HTTP API Server |
 |---|---|---|
 | Best for | Most installations | Installations that already run `actual-http-api` |
-| You enter | Your Actual Server address and password | The HTTP API address and its API key |
+| You enter | Your Actual Server address and its password, or an Actual API key | The HTTP API address and its API key |
 | How it reaches Actual | Your browser talks to the Actual Server | Actual Bench talks to `actual-http-api` for you |
 
 Both modes open encrypted budgets, work with every workspace and can run scheduled automations.
@@ -39,6 +39,18 @@ Where a mode makes a difference to a feature, that feature's guide says so.
 5. Select **Connect**.
 
 You land on the [Overview](../budget-overview/).
+
+## Connect with an Actual API key
+
+Since Actual 26.12.0 you can make an API key for one budget in Actual: **Settings → General →
+Security → API keys**, then **Add key**. In Direct mode, enter the key where the server password
+goes. Bench recognises it (Actual's keys start with `actual_`), and lists only the budget the key
+was made for.
+
+- It works on servers that sign in with **OpenID** only, where there is no password to enter.
+- It opens that one budget only. Use another key, or the server password, for other budgets.
+- You can revoke it in Actual at any time without changing your password.
+- To let automations run **bank sync** with a key, give the key that permission when you create it.
 
 ## Remember a budget
 

@@ -107,7 +107,14 @@ export function buildRecoverySheet(db: SqliteDatabase, now: Date = new Date()): 
       )
       .get<{ n: number }>()?.n ?? 0
   );
-  if (encrypted.length > 0 || strandedEncrypted > 0) {
+  // A rule that stopped encrypting keeps its older encrypted copies.
+  const encryptedIds = new Set(encrypted.map((policy) => policy.id));
+  const formerlyEncrypting = db
+    .prepare("SELECT DISTINCT policy_id AS id FROM backup_artifacts WHERE encrypted = 1 AND policy_id IS NOT NULL")
+    .all<{ id: string }>()
+    .map((row) => policies.find((policy) => policy.id === row.id))
+    .filter((policy): policy is (typeof policies)[number] => !!policy && !encryptedIds.has(policy.id));
+  if (encrypted.length > 0 || strandedEncrypted > 0 || formerlyEncrypting.length > 0) {
     lines.push("## Encryption");
     lines.push("");
     if (encrypted.length > 0) {
@@ -115,6 +122,14 @@ export function buildRecoverySheet(db: SqliteDatabase, now: Date = new Date()): 
         `These rules encrypt their backups: ${encrypted
           .map((policy) => `**${policy.name}**`)
           .join(", ")}. Their files end in \`.enc\` and begin with the ASCII marker \`BENCHBK1\`.`
+      );
+      lines.push("");
+    }
+    if (formerlyEncrypting.length > 0) {
+      lines.push(
+        `These rules no longer encrypt, but older copies they took are encrypted: ${formerlyEncrypting
+          .map((policy) => `**${policy.name}**`)
+          .join(", ")}. Those copies end in \`.enc\` and need the passphrase the rule used when it took them.`
       );
       lines.push("");
     }

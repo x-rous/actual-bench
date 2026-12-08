@@ -60,6 +60,7 @@ export const OPTIONAL_COLUMNS: Record<string, readonly { column: string; migrati
   ],
   categories: [{ column: "cleanup_def", migration: 1778510362740 }],
   custom_reports: [{ column: "show_trend_lines", migration: 1780099200000 }],
+  dashboard_pages: [{ column: "sort_order", migration: 1792441821604 }],
   schedules: [
     { column: "custom_upcoming_length", migration: 1769000000000 },
     { column: "sort_order", migration: 1783004650757 },

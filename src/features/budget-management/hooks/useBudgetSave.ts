@@ -648,6 +648,13 @@ export function useBudgetSave(): UseBudgetSaveReturn {
               queryKey: ["income-budgets", connection.id],
             });
           }
+
+          // Since Actual 26.12.0 the budget's month range follows what is
+          // budgeted: an amount near the end adds months (up to five years
+          // ahead), and clearing far-future amounts takes them away again.
+          await queryClient.invalidateQueries({
+            queryKey: ["budget-months", connection.id],
+          });
         }
 
         if (batchError !== null) {

@@ -148,7 +148,7 @@ Bench generates on first start and keeps in `/data/secrets/vault.key`.
 
 Opening Bench from another machine by IP address (`http://192.168.1.50:3000`) works out of the box,
 Direct mode included. Over plain HTTP your Actual server password crosses your network unencrypted,
-and encrypted budgets can't open, so HTTPS is recommended: add `ACTUAL_BENCH_HTTPS: "true"` under
+encrypted budgets can't open, and very large budgets may not fit in the browser's storage, so HTTPS is recommended: add `ACTUAL_BENCH_HTTPS: "true"` under
 `environment:` and open `https://<your-server>:3000`. Bench then serves HTTPS itself with a
 self-signed certificate, which your browser asks you to accept once.
 
@@ -170,7 +170,8 @@ Start**) and connect Bench to it in one click.
 
 The installers aren't signed yet, so Windows and macOS warn the first time you open them. The
 **[Desktop app](https://x-rous.github.io/actual-bench/administration/desktop-app/)** guide shows how
-to get past the warning and connect to Actual.
+to get past the warning and connect to Actual. Moving from Docker? Export your data from App Health
+and import the file into the app; the same guide shows how.
 
 ### Hosted deployment
 

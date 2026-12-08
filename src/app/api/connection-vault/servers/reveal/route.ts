@@ -19,7 +19,8 @@ export const runtime = "nodejs";
  * so the browser can rebuild a normal connection — HTTP `apiKey` or Direct
  * `serverPassword`. When `budgetSyncId` is supplied and that budget has a
  * remembered encryption password, it is returned too so an encrypted budget
- * opens without a second prompt.
+ * opens without a second prompt; a Direct API key saved for that budget is
+ * returned in place of the server's sign-in.
  *
  * Browser exposure is identical to a freshly-typed connection; the vault only
  * adds encryption-at-rest + passphrase-gating on top.
@@ -44,7 +45,8 @@ export async function POST(request: NextRequest) {
     let cred;
     let encryptionPassword: string | null = null;
     try {
-      cred = getServerCredential(db, body.serverFingerprint, key);
+      const budgetSyncId = typeof body.budgetSyncId === "string" && body.budgetSyncId ? body.budgetSyncId : undefined;
+      cred = getServerCredential(db, body.serverFingerprint, key, budgetSyncId);
       if (cred && typeof body.budgetSyncId === "string" && body.budgetSyncId) {
         encryptionPassword = getBudgetEncryptionPassword(db, body.serverFingerprint, body.budgetSyncId, key);
       }

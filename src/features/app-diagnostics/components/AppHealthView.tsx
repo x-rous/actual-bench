@@ -6,6 +6,7 @@ import { AlertTriangle, CalendarClock, CheckCircle2, Database, HardDrive, Refres
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageLayout } from "@/components/layout/PageLayout";
+import { BenchDataTransferCard } from "./BenchDataTransfer";
 import { VaultHealth } from "./VaultHealth";
 import { useAuthStatus } from "@/hooks/useAuthStatus";
 import type { AppDbHealth } from "@/lib/app-db/types";
@@ -482,6 +483,7 @@ export function AppHealthView() {
         <SignInCard />
         {query.data && <AppDatabaseCard health={query.data} />}
         <AutomationsCard />
+        <BenchDataTransferCard />
       </div>
     </PageLayout>
   );

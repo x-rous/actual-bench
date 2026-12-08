@@ -113,12 +113,12 @@ it("opens another budget on a saved server, and goes back, without the secret ev
 
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   await until(/password saved for this server/i);
-  expect(screen.queryByLabelText("Server password")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Server password or API key")).not.toBeInTheDocument();
   expectNoSecretOnPage();
 
   // Choosing to type a different one shows an empty field.
   fireEvent.click(screen.getByRole("button", { name: /use a different password/i }));
-  expect(screen.getByLabelText("Server password")).toHaveValue("");
+  expect(screen.getByLabelText("Server password or API key")).toHaveValue("");
   expectNoSecretOnPage();
 });
 
@@ -137,7 +137,7 @@ it("offers only a new server while the vault is locked: saved servers cannot be 
 
   expect(screen.getByTitle("Unlock your saved connections to use this server")).toBeDisabled();
   expect(screen.getByRole("button", { name: /new server/i })).toBeEnabled();
-  expect(screen.getByLabelText("Server password")).toHaveValue("");
+  expect(screen.getByLabelText("Server password or API key")).toHaveValue("");
 });
 
 function renderPage() {

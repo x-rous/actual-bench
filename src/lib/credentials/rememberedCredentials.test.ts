@@ -100,6 +100,61 @@ describe("serverCredentialRepository (RD-063 / PR-028a)", () => {
     expect(getBudgetEncryptionPassword(db, s.serverFingerprint, "b1", k)).toBeNull();
   });
 
+  it("keeps a Direct API key for its own budget, so saving another budget's key never replaces it", () => {
+    const k = key(db);
+    const keyFor = (budgetSyncId: string, apiKey: string) => {
+      const meta = upsertServerCredential(db, { ...directServer, secret: { serverPassword: apiKey }, budgetSyncId }, k);
+      upsertRememberedBudget(db, { serverFingerprint: meta.serverFingerprint, budgetSyncId, name: budgetSyncId });
+      return meta;
+    };
+    const s = keyFor("b1", "actual_key-one");
+    keyFor("b2", "actual_key-two");
+
+    expect(getServerCredential(db, s.serverFingerprint, k, "b1")?.secret).toEqual({ serverPassword: "actual_key-one" });
+    expect(getServerCredential(db, s.serverFingerprint, k, "b2")?.secret).toEqual({ serverPassword: "actual_key-two" });
+    // No shared sign-in: listing the server's budgets uses a saved key, never a copy of one.
+    expect(hasServerCredential(db, s.serverFingerprint)).toBe(true);
+    expect(getServerCredential(db, s.serverFingerprint, k)?.secret.serverPassword).toMatch(/^actual_key-/);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM credentials WHERE ref = ?").get(`server:${s.serverFingerprint}`)).toEqual({ n: 0 });
+  });
+
+  it("forgets a budget's key everywhere, so it is never used again", () => {
+    const k = key(db);
+    const s = upsertServerCredential(db, { ...directServer, secret: { serverPassword: "actual_key-one" }, budgetSyncId: "b1" }, k);
+    upsertRememberedBudget(db, { serverFingerprint: s.serverFingerprint, budgetSyncId: "b1", name: "One" });
+    upsertServerCredential(db, { ...directServer, secret: { serverPassword: "actual_key-two" }, budgetSyncId: "b2" }, k);
+    upsertRememberedBudget(db, { serverFingerprint: s.serverFingerprint, budgetSyncId: "b2", name: "Two" });
+
+    deleteRememberedBudget(db, s.serverFingerprint, "b1");
+    // Nothing opens b1 any more; b2's key still lists the server.
+    expect(getServerCredential(db, s.serverFingerprint, k, "b1")).toBeNull();
+    expect(getServerCredential(db, s.serverFingerprint, k)?.secret).toEqual({ serverPassword: "actual_key-two" });
+    expect(JSON.stringify(db.prepare("SELECT ref FROM credentials").all())).not.toContain(":b1");
+  });
+
+  it("lists with a replaced key, and a password saved for a budget replaces that budget's key", () => {
+    const k = key(db);
+    const save = (budgetSyncId: string, serverPassword: string) =>
+      upsertServerCredential(db, { ...directServer, secret: { serverPassword }, budgetSyncId }, k);
+    const s = save("b1", "actual_revoked");
+    upsertRememberedBudget(db, { serverFingerprint: s.serverFingerprint, budgetSyncId: "b1", name: "One" });
+    save("b1", "actual_replacement");
+    expect(getServerCredential(db, s.serverFingerprint, k)?.secret).toEqual({ serverPassword: "actual_replacement" });
+
+    save("b1", "pw");
+    expect(getServerCredential(db, s.serverFingerprint, k, "b1")?.secret).toEqual({ serverPassword: "pw" });
+    expect(getServerCredential(db, s.serverFingerprint, k)?.secret).toEqual({ serverPassword: "pw" });
+
+    // Another budget's key is left alone, and a real server password still opens the rest.
+    save("b2", "actual_key-two");
+    save("b3", "pw2");
+    expect(getServerCredential(db, s.serverFingerprint, k, "b2")?.secret).toEqual({ serverPassword: "actual_key-two" });
+    expect(getServerCredential(db, s.serverFingerprint, k)?.secret).toEqual({ serverPassword: "pw2" });
+
+    deleteServerCredential(db, s.serverFingerprint);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM credentials WHERE ref LIKE 'budget-login:%'").get()).toEqual({ n: 0 });
+  });
+
   it("stores + reveals per-budget encryption passwords, and deletes them", () => {
     const k = key(db);
     const s = upsertServerCredential(db, httpServer, k);

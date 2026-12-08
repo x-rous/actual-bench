@@ -38,6 +38,12 @@ export function parseApiError(err: unknown): string {
   if (err instanceof Error && (err as { fromVault?: unknown }).fromVault === true && err.message) {
     return err.message;
   }
+  // Nor is a Direct budget that Actual's engine in this browser could not open
+  // (another tab, full storage, too large over plain HTTP): Bench already put
+  // those in plain words.
+  if (err instanceof Error && (err as { userFacing?: unknown }).userFacing === true && err.message) {
+    return err.message;
+  }
   const status =
     err && typeof err === "object" && "status" in err
       ? (err as { status: number }).status

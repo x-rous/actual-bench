@@ -150,6 +150,10 @@ Back up your Compose file and environment too.
 
 ## Move to another host
 
+The simplest way is one file: **Export data** on App Health, then **Import data** on the new
+install (see [App Health](../app-health/#move-to-another-actual-bench)). It also moves between Docker
+and the [desktop app](../desktop-app/). To move the whole data folder instead:
+
 1. Back up `/data` and your configuration on the old host.
 2. Restore `/data` on the new host with correct permissions.
 3. Recreate the container with the same image `:<version>` and environment.

@@ -2,9 +2,9 @@
  * @jest-environment jsdom
  */
 import { useConnectionStore, type BrowserApiConnection } from "@/store/connection";
-import { BudgetNotOpenError, clearBrowserApiRuntimeCache, ensureBrowserApiBudgetOpen, getBrowserApiRuntime } from "./runtime";
+import { BudgetNotOpenError, DAMAGED_COPY_EVENT, clearBrowserApiRuntimeCache, ensureBrowserApiBudgetOpen, getBrowserApiRuntime } from "./runtime";
 
-jest.mock("./environment", () => ({ assertDirectBrowserApiEnvironment: jest.fn(), assertCanOpenEncryptedBudget: jest.fn() }));
+jest.mock("./environment", () => ({ assertDirectBrowserApiEnvironment: jest.fn(), assertCanOpenEncryptedBudget: jest.fn(), isPlainHttpPage: () => false }));
 
 type Deferred = { promise: Promise<void>; resolve: () => void; reject: (error: Error) => void };
 function deferred(): Deferred {
@@ -20,8 +20,12 @@ function deferred(): Deferred {
 /** One fake Actual module for the tab, as in the browser. */
 const downloads = new Map<string, Deferred>();
 const events: string[] = [];
+/** The engine's internal handlers: this browser holds one local copy, of budget A. */
+const send = jest.fn<Promise<unknown>, [name: string, args?: unknown]>(async (name) =>
+  name === "get-budgets" ? [{ id: "local-A", groupId: "sync-A", cloudFileId: "cloud-A" }] : undefined
+);
 const actual = {
-  init: jest.fn(async (config?: unknown) => ({ send: jest.fn(), config })),
+  init: jest.fn(async (config?: unknown) => ({ send, config })),
   downloadBudget: jest.fn((syncId: string) => {
     events.push(`download ${syncId}`);
     const pending = downloads.get(syncId);
@@ -111,5 +115,44 @@ describe("the tab's one Direct runtime", () => {
     events.length = 0;
     await ensureBrowserApiBudgetOpen(C);
     expect(events).toEqual(["shutdown", "download sync-C"]);
+  });
+
+  it("replaces an out-of-sync browser copy once, deleting only the local copy", async () => {
+    const outOfSync = Object.assign(new Error('The local copy of budget "local-A" is out of sync with the server.'), { code: "out-of-sync" });
+    actual.sync.mockRejectedValueOnce(outOfSync);
+    activate(A);
+    const damaged = jest.fn();
+    window.addEventListener(DAMAGED_COPY_EVENT, damaged);
+    await ensureBrowserApiBudgetOpen(A);
+    window.removeEventListener(DAMAGED_COPY_EVENT, damaged);
+    // Repaired by the fresh download, so nothing tells the user it is damaged.
+    expect(damaged).not.toHaveBeenCalled();
+
+    expect(send).toHaveBeenCalledWith("delete-budget", { id: "local-A" });
+    // Never the server's file: given a cloudFileId Actual would delete the budget on the server too.
+    expect(send).not.toHaveBeenCalledWith("delete-budget", expect.objectContaining({ cloudFileId: expect.anything() }));
+    expect(events.filter((event) => event.startsWith("download"))).toEqual(["download sync-A", "download sync-A"]);
+  });
+
+  it("explains a copy that stays out of sync after one fresh download", async () => {
+    const outOfSync = new Error('The local copy of budget "local-A" is out of sync with the server.');
+    actual.sync.mockRejectedValueOnce(outOfSync).mockRejectedValueOnce(outOfSync);
+    const damaged = jest.fn();
+    window.addEventListener(DAMAGED_COPY_EVENT, damaged);
+    await expect(ensureBrowserApiBudgetOpen(A)).rejects.toThrow(/out of step with the server, and downloading a fresh copy didn't fix it/);
+    window.removeEventListener(DAMAGED_COPY_EVENT, damaged);
+    expect(damaged).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops the next open when the engine can't save its last changes to a full storage", async () => {
+    await ensureBrowserApiBudgetOpen(A);
+    const full = new Error("Could not save the last changes to the browser's storage, so the backend was left running with them.");
+    actual.shutdown.mockRejectedValueOnce(full).mockRejectedValueOnce(full);
+
+    await expect(ensureBrowserApiBudgetOpen(C)).rejects.toThrow(/storage for Actual Bench is full/);
+    expect(actual.downloadBudget).not.toHaveBeenCalledWith("sync-C", expect.anything());
+
+    // Once there is room, the next open shuts the engine down and goes ahead.
+    await expect(ensureBrowserApiBudgetOpen(C)).resolves.toBeUndefined();
   });
 });

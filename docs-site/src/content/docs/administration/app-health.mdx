@@ -46,6 +46,35 @@ After installing or upgrading, open App Health and confirm:
 attention. See [Installation](../../getting-started/installation/#verify-the-installation) and
 [Upgrading and Backups](../upgrading-and-backups/).
 
+## Move to another Actual Bench
+
+**Export data** saves everything this Actual Bench holds in one encrypted `.benchdata` file: saved
+connections, enrolled automations and their secrets, sync flows, plans, loans, assets and settings.
+Your budgets stay on your Actual server. Choose a passphrase for the file; it can't be recovered,
+and importing asks for it.
+
+**Import data** replaces everything this Actual Bench holds with an exported file, from Docker, the
+[desktop app](../desktop-app/) or another server. A new install offers it on the connect page too.
+Both ask for your Actual Bench password. After an import:
+
+- Everyone is signed out. Sign in with the **password of the install you exported from**.
+- Automations are switched off, so the old and new installs never run them at once. Stop the old
+  install, then switch them back on in **Automations**.
+- Bench lists the settings that may only work on the old install: server addresses inside a Docker
+  network, and backup folders. The export doesn't include the backups in those folders, and a
+  destination that holds backups keeps its folder: copy each folder, including its marker file, to
+  the same path on the new machine, or add a new destination there for future backups and edit
+  each backup rule that used the old one to choose it, or those rules keep trying the old folder.
+  Keep the originals until backups work there.
+- What this install had before is kept beside its database, as
+  `actual-bench.before-import-<time>.sqlite`.
+
+An import is refused while an automation is running or a budget is being enrolled, and when Bench
+can't keep that copy first. A file from a newer Actual Bench is refused until this install is
+updated. If `ACTUAL_BENCH_PASSWORD` is set here, set it to the old install's
+password or remove it: at the next restart it replaces the imported password and clears the saved
+connections.
+
 ## Common problems
 
 - **Writable: No** - the container user cannot write to `/data`. Fix the mount permissions.

@@ -10,6 +10,7 @@ import {
   buildApplyPlan,
   createMarker,
   normalizeApplyConfig,
+  sessionApplyConfig,
   type ApplyConfig,
 } from "./plan";
 import type { StatementFormat } from "../statement/normalize";
@@ -722,11 +723,22 @@ describe("marking transactions cleared", () => {
     enrichImportedPayee: false,
   });
 
-  it("leaves the cleared flag alone by default", () => {
+  it("clears a matched transaction that is not cleared yet by default (GitHub #507)", () => {
     const result = plan(
       [item({ id: "i1", disposition: "matched", actualTransactionIds: ["t1"] })],
       [],
       [txn({ id: "t1", cleared: false })]
+    );
+    expect(result.operations).toHaveLength(1);
+    expect(result.noWriteMatches).toBe(0);
+  });
+
+  it("leaves the cleared flag alone when asked", () => {
+    const result = plan(
+      [item({ id: "i1", disposition: "matched", actualTransactionIds: ["t1"] })],
+      [],
+      [txn({ id: "t1", cleared: false })],
+      cleared("none")
     );
     expect(result.operations).toHaveLength(0);
     expect(result.noWriteMatches).toBe(1);
@@ -937,6 +949,26 @@ describe("the plan as a whole", () => {
 });
 
 // ─── Reading a stored config (F-127) ──────────────────────────────────────────
+
+describe("sessionApplyConfig", () => {
+  it("keeps the old default for a session that started applying before it changed (#507)", () => {
+    expect(sessionApplyConfig({ applyConfig: null, status: "applying" }).clearedTarget).toBe("none");
+    expect(sessionApplyConfig({ applyConfig: null, status: "partial" }).clearedTarget).toBe("none");
+    expect(
+      sessionApplyConfig({ applyConfig: null, status: "needs_review", applyResults: [{ status: "applied" }] }).clearedTarget
+    ).toBe("none");
+    // Recovery records a write it confirmed as skipped.
+    expect(
+      sessionApplyConfig({ applyConfig: null, status: "needs_review", applyResults: [{ status: "skipped" }] }).clearedTarget
+    ).toBe("none");
+  });
+
+  it("gives a session that has applied nothing today's default, and a saved choice always wins", () => {
+    expect(sessionApplyConfig({ applyConfig: null, status: "ready" }).clearedTarget).toBe("reconciled");
+    expect(sessionApplyConfig({ applyConfig: null, status: "needs_review", applyResults: [] }).clearedTarget).toBe("reconciled");
+    expect(sessionApplyConfig({ applyConfig: { clearedTarget: "created" }, status: "applying" }).clearedTarget).toBe("created");
+  });
+});
 
 describe("normalizeApplyConfig", () => {
   it("maps the old three-way notes strategy onto the two switches", () => {

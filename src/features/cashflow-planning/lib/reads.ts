@@ -171,8 +171,14 @@ export async function readShifts(connection: ConnectionInstance, today: string, 
   return [...rows.values()].map((r) => ({ id: r.id, date: r.date, accountId: r.account, categoryId: r.category, transferAccountId: r["payee.transfer_acct"], amountMinor: r.amount, tagMonth: tagMonthOf(r.notes) }));
 }
 
-/** How many budget months ahead are read: enough for a year's plan in Actual, few enough to stay quick. */
-export const BUDGET_MONTHS_AHEAD = 24;
+/**
+ * How many budget months ahead are looked for: as far as Actual lets you budget (five years since 26.12.0). Only the months
+ * the budget actually has are read, usually a year ahead, so a budget that isn't planned further costs nothing more.
+ */
+export const BUDGET_MONTHS_AHEAD = 60;
+
+/** Budget months read at once on a cold cache. */
+const BUDGET_MONTH_READS_AT_ONCE = 6;
 
 /**
  * What Actual's budget holds from the current month on, per category. Months are read through Budget Cockpit's cached
@@ -186,11 +192,24 @@ export async function readBudget(connection: ConnectionInstance, queryClient: Qu
   const months: BudgetSnapshot["months"] = {};
   let lastMonth: Month | null = null;
   let unreadMonths = 0;
-  for (let k = 0; k < BUDGET_MONTHS_AHEAD; k++) {
-    const month = addMonths(currentMonth, k);
-    if (!existing.has(month)) continue;
+  const wanted = Array.from({ length: BUDGET_MONTHS_AHEAD }, (_, k) => addMonths(currentMonth, k)).filter((month) => existing.has(month));
+  // Read a few at a time (up to five years of months on a cold cache), then used in month order.
+  const readMonth = (month: Month) => queryClient.fetchQuery(budgetMonthDataQueryOptions(connection, month));
+  const read: Array<{ data: Awaited<ReturnType<typeof readMonth>> } | null> = new Array(wanted.length).fill(null);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(BUDGET_MONTH_READS_AT_ONCE, wanted.length) }, async () => {
+      while (next < wanted.length) {
+        const index = next++;
+        read[index] = await readMonth(wanted[index]).then((data) => ({ data }), () => null);
+      }
+    })
+  );
+  for (const [index, month] of wanted.entries()) {
     try {
-      const data = await queryClient.fetchQuery(budgetMonthDataQueryOptions(connection, month));
+      const result = read[index];
+      if (!result) throw new Error("unread");
+      const data = result.data;
       const values: Record<string, number> = {};
       let any = false;
       for (const category of Object.values(data.categoriesById)) {

@@ -45,9 +45,11 @@ bank sync, backup or sync flow dialogs.
 - **Bench checks before it saves.** It tries the password or API key against your server first. For
   a Direct budget that means opening the budget, which usually takes seconds but can take a few
   minutes the first time. If the check fails, you see why and nothing is saved.
-- **Enrolment is per budget.** Bench saves one password or API key per server, though, so once one
-  budget on a server is enrolled, **Enrol budgets on this server** enrols the others without
-  connecting to each. An encrypted budget asks for its own password.
+- **Enrolment is per budget.** Bench saves one server password (or HTTP API key) per server,
+  though, so once one budget on a server is enrolled with it, **Enrol budgets on this server** enrols
+  the others without connecting to each. An Actual API key opens only the budget it was made for, so
+  each budget connected with one is enrolled on its own. An encrypted budget asks for its own
+  password.
 - **Direct is recommended.** It needs no extra service and reports bank sync results in full. A
   budget enrolled through HTTP API that Bench can also reach directly offers **Switch to Direct**,
   which moves its automations, flows and backup rules across.
@@ -56,15 +58,17 @@ The **Connections** tab lists every enrolled budget and what depends on it, so w
 credential names the automations it will stop.
 
 :::caution[What gets saved]
-- For an HTTP API budget, its API key. For a Direct budget, your Actual server password. An
-  encrypted budget's own password is saved too. No budget data is saved.
+- For an HTTP API budget, its API key. For a Direct budget, your Actual server password, or the
+  Actual API key you connected with (saved for that one budget only). An encrypted budget's own
+  password is saved too. No budget data is saved.
 - They are encrypted with Bench's vault key, which is kept outside the database (in
   `secrets/vault.key` or `ACTUAL_BENCH_VAULT_KEY`), so a copy of the database alone cannot open
   them. Keep the key private, and keep it with your data.
 - They are only unlocked on the server when an automation runs, and are never shown again or sent to
   your browser.
-- If you change your Actual password or API key, automations on that server stop. Enrol one budget
-  again to save the new one for all of them.
+- If you change your Actual server password or HTTP API key, automations on that server stop.
+  Enrol one budget again to save the new one for all of them. If you replace an Actual API key,
+  only its budget's automations stop: enrol that budget again with the new key.
 - Remove a credential from **Connections** at any time.
 :::
 

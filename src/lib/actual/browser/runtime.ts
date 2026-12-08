@@ -4,8 +4,11 @@ import { useConnectionStore, type BrowserApiConnection } from "@/store/connectio
 import type { ActualApi, ActualApiRuntime } from "../runtime/types";
 import { exportRuntimeBudget } from "../runtime/archive";
 import { assertCanOpenEncryptedBudget, assertDirectBrowserApiEnvironment } from "./environment";
+import { resolveActualSignIn } from "../serverAuth";
+import { discardLocalCopy, isStorageFlushFailure, needsFreshCopy, translateEngineError } from "./engineErrors";
 import { runtimeTiming } from "../runtime/diagnostics";
 import {
+  BROWSER_DOWNLOAD_STEP_TIMEOUT_MS,
   SHUTDOWN_STEP_TIMEOUT_MS,
   initializeActualApi,
   loadActualApi,
@@ -60,21 +63,32 @@ function runtimeKey(connection: BrowserApiConnection): string {
  * Stop whatever the tab's one Actual runtime is doing, whether its open worked,
  * failed or timed out. A timeout only stops Bench waiting: the work carries on
  * inside the worker, and the next budget must not start beside it.
+ *
+ * Since API 26.12.0, `shutdown()` saves the last changes to browser storage
+ * first. If that fails (storage full) it throws and leaves the engine running,
+ * and a new `init()` would then refuse to start. It is tried once more; if it
+ * still fails, the error stops the next open, and that open's own attempt to
+ * shut this runtime down tries again.
  */
 async function shutdownRuntime(runtime: ActiveRuntime): Promise<void> {
   await runtime.promise.catch(() => undefined);
-  try {
-    const actual = await loadActualApi<ActualApi>();
-    await withTimeout(actual.shutdown(), "Shutting down browser API", SHUTDOWN_STEP_TIMEOUT_MS);
-  } catch {
-    // Never initialised, or already shut down: nothing left running.
+  const actual = await loadActualApi<ActualApi>();
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await withTimeout(actual.shutdown(), "Shutting down browser API", SHUTDOWN_STEP_TIMEOUT_MS);
+      return;
+    } catch (error) {
+      // Never initialised, or already shut down: nothing left running.
+      if (!isStorageFlushFailure(error)) return;
+      if (attempt >= 2) throw translateEngineError(error);
+    }
   }
 }
 
 export function clearBrowserApiRuntimeCache(): void {
   const runtime = activeRuntime;
   activeRuntime = null;
-  if (runtime) void shutdownRuntime(runtime);
+  if (runtime) void shutdownRuntime(runtime).catch(() => undefined);
 }
 
 /** The browser event Bench raises when Actual reports its local copy of the budget damaged. */
@@ -82,11 +96,13 @@ export const DAMAGED_COPY_EVENT = "actual-bench:damaged-copy";
 
 /**
  * Every runtime call reports "database disk image is malformed" (this browser's copy of the budget
- * is damaged, usually after two tabs wrote to it) as a browser event, so the app can offer to
- * reload the budget from the server; the error itself still reaches the caller.
+ * is damaged, usually after two tabs wrote to it) or an out-of-sync copy as a browser event, so the
+ * app can offer to reload the budget from the server (the open then replaces an out-of-sync copy);
+ * the error itself still reaches the caller.
  */
 function reportIfDamaged(error: unknown): void {
-  if (typeof window !== "undefined" && /database disk image is malformed/i.test(error instanceof Error ? error.message : String(error))) {
+  if (typeof window === "undefined") return;
+  if (needsFreshCopy(error) || /database disk image is malformed/i.test(error instanceof Error ? error.message : String(error))) {
     window.dispatchEvent(new CustomEvent(DAMAGED_COPY_EVENT));
   }
 }
@@ -195,20 +211,42 @@ export async function getBrowserApiRuntime(
       const initResult = await initializeActualApi(actual, {
         dataDir: "/documents",
         serverURL: serverUrl,
-        password: connection.serverPassword,
+        ...(await resolveActualSignIn(serverUrl, connection.serverPassword)),
         verbose: false,
-      });
+      }).catch((error: unknown) => { throw translateEngineError(error); });
       timing.step("initialize worker");
       stillWanted();
       const runtime: ActualApiRuntime = reportingDamagedCopy({ ...actual, send: initResult.send });
-      await withTimeout(
-        runtime.downloadBudget(connection.budgetSyncId, { password: encryptionPassword }),
-        "Opening budget"
-      );
-      timing.step("download/open budget");
-      stillWanted();
-      await withTimeout(runtime.sync(), "Syncing budget");
-      timing.step("initial sync");
+      // The open goes through the unwatched API: an out-of-sync copy is replaced below, so it is reported as
+      // damaged only if that fails too.
+      const openBudget = async () => {
+        await withTimeout(
+          actual.downloadBudget(connection.budgetSyncId, { password: encryptionPassword }),
+          "Opening budget",
+          BROWSER_DOWNLOAD_STEP_TIMEOUT_MS
+        );
+        timing.step("download/open budget");
+        stillWanted();
+        await withTimeout(actual.sync(), "Syncing budget");
+        timing.step("initial sync");
+      };
+      const failed = (error: unknown): Error => {
+        reportIfDamaged(error);
+        return translateEngineError(error);
+      };
+      try {
+        await openBudget();
+      } catch (error) {
+        if (!needsFreshCopy(error)) throw failed(error);
+        // The browser's copy is only a working copy of the server's budget: replace it once. Bounded like every
+        // other step; a failure stops here, and the next open still waits for this runtime to shut down.
+        stillWanted();
+        await withTimeout(discardLocalCopy(initResult.send, connection.budgetSyncId), "Replacing this browser's copy of the budget")
+          .catch((discardError: unknown) => { throw failed(discardError); });
+        timing.step("discard out-of-sync copy");
+        stillWanted();
+        await openBudget().catch((retryError: unknown) => { throw failed(retryError); });
+      }
       return runtime;
     } finally { timing.end(); }
   })();

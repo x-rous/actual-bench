@@ -15,6 +15,7 @@
 
 import { assertDirectBrowserApiEnvironment } from "./environment";
 import { normalizeUrl } from "./setup";
+import { apiKeyRefusedMessage, isActualApiKey } from "../serverAuth";
 
 export type BrowserApiBudgetListInput = {
   serverUrl: string;
@@ -52,6 +53,14 @@ const REQUEST_TIMEOUT_MS = 15_000;
 
 class ServerUnreachableError extends Error {}
 
+/**
+ * Every message here is already in plain words, so the connect form shows it as it is (`userFacing`) instead of
+ * putting "Cannot reach the server" in front of a wrong password or a refused API key.
+ */
+function plainError(message: string): Error {
+  return Object.assign(new Error(message), { userFacing: true });
+}
+
 async function ask<T>(url: string, init?: RequestInit): Promise<{ status: number; body: T | null }> {
   let response: Response;
   try {
@@ -65,11 +74,17 @@ async function ask<T>(url: string, init?: RequestInit): Promise<{ status: number
 
 function signInError(status: number, body: ServerAnswer<unknown> | null): Error {
   if (status === 429) {
-    return new Error("Too many sign-in attempts on the Actual Server. Wait a few minutes and try again.");
+    return Object.assign(plainError("Too many sign-in attempts on the Actual Server. Wait a few minutes and try again."), {
+      rateLimited: true,
+    });
   }
   const reason = body?.status === "error" ? body.reason : undefined;
-  if (reason === "invalid-password") return new Error("Incorrect Actual Server password.");
-  return new Error(`The Actual Server did not accept the sign-in${reason ? ` (${reason})` : ""}.`);
+  if (reason === "invalid-password") return plainError("Incorrect Actual Server password.");
+  // A server that signs in with OpenID only has no password to give; an API key works there.
+  return plainError(
+    `The Actual Server did not accept the sign-in${reason ? ` (${reason})` : ""}. ` +
+      "If it signs in with OpenID, use an API key from Actual instead (Settings → General → Security → API keys)."
+  );
 }
 
 async function signIn(serverUrl: string, password: string): Promise<string> {
@@ -83,12 +98,23 @@ async function signIn(serverUrl: string, password: string): Promise<string> {
 }
 
 async function listFiles(serverUrl: string, token: string): Promise<RemoteFile[]> {
-  const { body } = await ask<ServerAnswer<RemoteFile[]>>(`${serverUrl}/sync/list-user-files`, {
+  const { status, body } = await ask<ServerAnswer<RemoteFile[]>>(`${serverUrl}/sync/list-user-files`, {
     headers: { "X-ACTUAL-TOKEN": token },
   });
   if (body?.status === "ok" && Array.isArray(body.data)) return body.data;
+  if (isActualApiKey(token) && (status === 401 || status === 403)) {
+    throw Object.assign(plainError(apiKeyRefusedMessage()), { keyRefused: true });
+  }
   const reason = body?.status === "error" ? body.reason : undefined;
-  throw new Error(`The Actual Server did not list its budgets${reason ? ` (${reason})` : ""}.`);
+  throw plainError(`The Actual Server did not list its budgets${reason ? ` (${reason})` : ""}.`);
+}
+
+function isRateLimited(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { rateLimited?: unknown }).rateLimited === true;
+}
+
+function isKeyRefusal(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { keyRefused?: unknown }).keyRefused === true;
 }
 
 async function readVersion(serverUrl: string): Promise<string | null> {
@@ -126,18 +152,33 @@ export async function loadBrowserApiBudgetList(
   input: BrowserApiBudgetListInput
 ): Promise<BrowserApiBudgetListResult> {
   const serverUrl = normalizeUrl(input.serverUrl);
-  if (!serverUrl) throw new Error("Actual Server URL is required.");
-  if (!input.serverPassword) throw new Error("Actual Server password is required.");
+  if (!serverUrl) throw plainError("Actual Server URL is required.");
+  if (!input.serverPassword) throw plainError("Actual Server password or API key is required.");
   // Listing works without it, but opening the budget won't: say so now.
   assertDirectBrowserApiEnvironment();
 
   try {
-    const token = await signIn(serverUrl, input.serverPassword);
-    const [files, serverVersion] = await Promise.all([listFiles(serverUrl, token), readVersion(serverUrl)]);
+    // An API key lists the one budget it was made for, with no sign-in. A secret that only looks like one is a
+    // password starting with `actual_`: refused as a key, it signs in as a password instead.
+    const looksLikeKey = isActualApiKey(input.serverPassword);
+    const [files, serverVersion] = await Promise.all([
+      looksLikeKey
+        ? listFiles(serverUrl, input.serverPassword.trim()).catch(async (error: unknown) => {
+            if (!isKeyRefusal(error)) throw error;
+            // Refused as a password too: the key message is the one that helps. Anything else (too many attempts,
+            // the server unreachable) is what actually stopped the sign-in, so it is shown as it is.
+            const token = await signIn(serverUrl, input.serverPassword).catch((signInFailure: unknown) => {
+              throw signInFailure instanceof ServerUnreachableError || isRateLimited(signInFailure) ? signInFailure : error;
+            });
+            return listFiles(serverUrl, token);
+          })
+        : signIn(serverUrl, input.serverPassword).then((token) => listFiles(serverUrl, token)),
+      readVersion(serverUrl),
+    ]);
     return { budgets: toBudgets(files), serverVersion };
   } catch (error) {
     if (error instanceof ServerUnreachableError) {
-      throw new Error(
+      throw plainError(
         `Cannot reach the Actual Server at ${serverUrl}. Check the address, that it is running, and that it allows this browser to connect (CORS).`
       );
     }

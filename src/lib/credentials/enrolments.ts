@@ -196,6 +196,15 @@ export function startEnrolment(submitted: SyncCredentialInput): string {
   return id;
 }
 
+/**
+ * True while an enrolment is still being checked. Its credential is written when the check passes, so replacing
+ * every row meanwhile (a Bench data import) would let it land in the replaced data.
+ */
+export function enrolmentInProgress(): boolean {
+  prune(Date.now());
+  return [...registry().values()].some((entry) => entry.status === "verifying");
+}
+
 /** How an enrolment is going, or `null` for an id this process does not know. */
 export function getEnrolment(id: string): EnrolmentStatus | null {
   prune(Date.now());
