@@ -207,8 +207,6 @@ Done = the request is implemented without scope creep; both transports are handl
 
 Handoff: files changed (including `agents/`), numbers created, behavior changed, checks run and not run, known gaps.
 
-<!-- BEGIN:nextjs-agent-rules -->
-
 ## 16. Git Commit  PR Title Writing Style
 
 Write commit messages and PR titles in clear, natural, professional English, as a human developer would.
@@ -230,6 +228,7 @@ Before writing commit or a PR message, ask:
 
 If not, rewrite it before submitting.
 
+<!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
 
