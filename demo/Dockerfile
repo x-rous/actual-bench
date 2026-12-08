@@ -1,5 +1,5 @@
 # Demo image. Build from the repository root.
-FROM node:24.22.3-alpine3.24 AS bench-build
+FROM node:24.23.0-alpine3.24 AS bench-build
 WORKDIR /app
 RUN apk add --no-cache python3 make g++
 COPY package*.json ./
@@ -16,7 +16,7 @@ ENV NEXT_TELEMETRY_DISABLED=1 CIRCLE_NODE_TOTAL=3 \
     DEMO_SKIP_TYPECHECK=1
 RUN node demo/generate-metadata.cjs && npm run build
 
-FROM jhonderson/actual-http-api:26.11.0
+FROM jhonderson/actual-http-api:26.12.0
 USER root
 # Refresh Alpine's own packages (musl, openssl) rather than relying on the
 # snapshot the upstream image was built against. APK_REFRESH and the edge musl
@@ -30,7 +30,7 @@ RUN echo "apk refresh: ${APK_REFRESH:-local}" \
       --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main \
       'musl>=1.2.6-r6' 'musl-utils>=1.2.6-r6' 'musl-dev>=1.2.6-r6' \
  && apk add --no-cache python3 make g++ \
- && npm install -g @actual-app/sync-server@26.11.0
+ && npm install -g @actual-app/sync-server@26.12.0
 # The API image uses Node 22. Bench and its native modules are built with Node
 # 24, so keep the two runtimes separate rather than mixing their ABIs.
 COPY --from=bench-build /usr/local/bin/node /opt/bench-node/node

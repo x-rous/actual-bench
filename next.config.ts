@@ -54,6 +54,10 @@ const nextConfig: NextConfig = {
     // accepts (a budget archive or a Bench data export, 500 MB, plus the form
     // around it); each route still enforces its own limit.
     proxyClientMaxBodySize: "501mb",
+    // On by default since Next 16.5: `next dev` writes a block into AGENTS.md
+    // asking coding agents to act on upgrade reminders. Dependency upgrades here
+    // are decided by hand and through Dependabot.
+    agentUpgrade: false,
   },
   // The public UI and analytics run on Vercel, but the demo API and SQLite
   // metadata live in the stateful Hugging Face Space.
