@@ -102,6 +102,8 @@ function NewLoanEditor() {
   const [scheduleDialog, setScheduleDialog] = useState<"method" | "how" | null>(null);
   const [exportTarget, setExportTarget] = useState<HTMLSpanElement | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
+  const [naming, setNaming] = useState(false);
+  const [draftName, setDraftName] = useState("");
   const directory = useAccountDirectory();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -132,9 +134,9 @@ function NewLoanEditor() {
   const offsetAccountNames = useMemo(() => (sim && tracking ? linkedOffsetAccountNames(sim, tracking, directory.data?.accounts ?? []) : {}), [sim, tracking, directory.data]);
 
   const save = useMutation({
-    mutationFn: async (status: "active" | "draft") => {
+    mutationFn: async ({ status, name }: { status: "active" | "draft"; name?: string }) => {
       if (!sim || !tracking || !budget) throw new Error("Not ready");
-      const resolved = resolveTrackingStart(sim, tracking, true);
+      const resolved = resolveTrackingStart(sim, name ? { ...tracking, name } : tracking, true);
       if (!resolved) throw new DebtApiError("invalid", 400, [{ field: "trackingStartDueDate", message: "Choose an installment in the current schedule" }]);
       const built = statesToSaveInput(sim, { ...resolved, status }, budget, strategyAdvice(sim).recommended);
       if (!built.ok) throw new DebtApiError("invalid", 400, built.issues);
@@ -161,24 +163,31 @@ function NewLoanEditor() {
 
   if (!budget) return <p className="px-4 py-6 text-sm text-muted-foreground">Connect to a budget to simulate and track a loan.</p>;
   if (!sim || !tracking) return <p className="px-4 py-6 text-sm text-muted-foreground">Loading…</p>;
-  const complete = statesToSaveInput(sim, { ...tracking, name: "x", status: "draft", offsetAccountMap: Object.fromEntries(sim.offsets.map((o) => [o.placeholderAccountId, "x"])) }, budget, "bench-daily").ok;
+  const complete = statesToSaveInput(sim, { ...tracking, name: "x", status: "draft" }, budget, "bench-daily").ok;
 
   const toSetup = () => setTab("setup");
-  const newComplete = !!tracking.name.trim();
+  // A live loan needs a name, its loan account and every offset linked; anything less is saved as a draft (a scenario).
+  const canActivate = !!tracking.name.trim() && !!tracking.liabilityAccountId && sim.offsets.every((o) => !!tracking.offsetAccountMap[o.placeholderAccountId]);
+  const saveDraft = () => (tracking.name.trim() ? save.mutate({ status: "draft" }) : setNaming(true));
+  const draftButton = (variant: "default" | "outline") => (
+    <Button type="button" size="sm" variant={variant} disabled={save.isPending || !complete} title={complete ? "Keep this as a scenario. No Actual account is needed." : "Complete the loan amount, term, rate and start date first"} onClick={saveDraft}>
+      {save.isPending ? savePhase ?? "Saving…" : "Save as draft"}
+    </Button>
+  );
   const actions = tab === "calculation" ? (
     <>
       <span ref={setExportTarget} />
+      {draftButton("outline")}
       <Button type="button" size="sm" disabled={!complete} title={complete ? undefined : "Complete the loan amount, term, rate and start date first"} onClick={toSetup}>
         Next: Link to Actual
         <ArrowRight data-icon="inline-end" aria-hidden="true" />
       </Button>
     </>
-  ) : (
-    // Active when the loan settings are complete; otherwise kept as a draft to finish later.
-    <Button type="button" size="sm" disabled={save.isPending} onClick={() => save.mutate(newComplete ? "active" : "draft")}>
-      {save.isPending ? savePhase ?? "Saving…" : newComplete ? "Save loan" : "Save as draft"}
+  ) : canActivate ? (
+    <Button type="button" size="sm" disabled={save.isPending} onClick={() => save.mutate({ status: "active" })}>
+      {save.isPending ? savePhase ?? "Saving…" : "Save loan"}
     </Button>
-  );
+  ) : draftButton("default");
   return (
     <WorkspaceFrame
       title={tracking.name || "New loan"}
@@ -188,7 +197,7 @@ function NewLoanEditor() {
       disabledTabs={{ activity: "Save the loan first", ledger: "Save the loan first", assets: "Save the loan first", ...(complete ? {} : { setup: "Complete the calculation first" }) }}
       beforeGuide={tab === "calculation" ? <ScheduleControls onDialog={setScheduleDialog} /> : null}
       actions={actions}
-      menu={tab === "setup" && newComplete ? [{ label: "Save as draft", onSelect: () => save.mutate("draft") }] : tab === "calculation" ? [{ label: "Reset loan", destructive: true, onSelect: () => setResetOpen(true) }] : []}
+      menu={tab === "setup" && canActivate ? [{ label: "Save as draft", onSelect: saveDraft }] : tab === "calculation" ? [{ label: "Reset loan", destructive: true, onSelect: () => setResetOpen(true) }] : []}
       dirty={dirty}
       onDiscard={() => { discarded.current = true; if (key) drafts.delete(key); }}
     >
@@ -203,6 +212,24 @@ function NewLoanEditor() {
           <LinkToActual sim={sim} setSimulation={setSim} tracking={tracking} setTracking={setTracking} directory={directory.data} issues={issues} rules={null} onEditRules={() => {}} saved={false} />
         </>
       )}
+      <Dialog open={naming} onOpenChange={setNaming}>
+        <DialogContent className="max-w-sm">
+          <form onSubmit={(e) => { e.preventDefault(); const name = draftName.trim(); if (!name) return; setTracking({ ...tracking, name }); setNaming(false); save.mutate({ status: "draft", name }); }}>
+            <DialogHeader>
+              <DialogTitle>Name this draft</DialogTitle>
+              <DialogDescription>A draft keeps your calculation as a scenario. It is not linked to Actual and needs no account.</DialogDescription>
+            </DialogHeader>
+            <div className="my-3 flex flex-col gap-1">
+              <Label htmlFor="draft-loan-name" className="text-xs">Loan name</Label>
+              <Input id="draft-loan-name" value={draftName} onChange={(e) => setDraftName(e.target.value)} placeholder="Home loan" autoComplete="off" autoFocus />
+            </div>
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" onClick={() => setNaming(false)}>Cancel</Button>
+              <Button type="submit" disabled={!draftName.trim()}>Save as draft</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </WorkspaceFrame>
   );
 }
@@ -247,7 +274,8 @@ function LoanEditor({ id }: { id: string }) {
   const offsetTracking = useOffsetHistory(sim, tracking, detail?.debt.budgetSyncId ?? null, directory.data);
   const offsetAccountNames = useMemo(() => (sim && tracking ? linkedOffsetAccountNames(sim, tracking, directory.data?.accounts ?? []) : {}), [sim, tracking, directory.data]);
   const readOnly = detail?.debt.status === "archived";
-  const activatable = !!tracking?.name.trim();
+  // A draft goes live only with a name, its loan account and every offset linked.
+  const activatable = !!tracking?.name.trim() && !!tracking.liabilityAccountId && !!sim && sim.offsets.every((o) => !!tracking.offsetAccountMap[o.placeholderAccountId]);
   const loanTracking = useLoanTracking(detail);
   const trackedStart = loanTracking.debt?.trackingStartDueDate ?? null;
   const trackedResult = loanTracking.result;

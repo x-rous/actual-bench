@@ -1,5 +1,5 @@
 import { resetAppDbForTests } from "@/lib/app-db/connection";
-import { createDebtConfiguration, getDebtDetail, validateDebtSave } from "@/lib/assets-debt/services/debtConfigService";
+import { createDebtConfiguration, getDebtDetail, updateDebtConfiguration, validateDebtSave } from "@/lib/assets-debt/services/debtConfigService";
 import { directory, saveInput, tempDebtDb } from "@/lib/assets-debt/testing/debtFixtures";
 import { parseDebtConfig } from "@/lib/financial-models/loan/configSchema";
 import { validateProfile } from "@/lib/financial-models/loan/profile";
@@ -8,6 +8,7 @@ import {
   dailyEngineReason,
   derivedFirstPaymentDate,
   extraTransactions,
+  isOffsetAssumptionKind,
   firstEligibleFundingRepaymentDate,
   detailToStates,
   minorDigitsFor,
@@ -478,10 +479,12 @@ describe("several offset accounts", () => {
     expect(set.assumptions.filter((a) => a.kind === "offset-balance" && a.offsetAccountId === second.placeholderAccountId)).toHaveLength(1);
   });
 
-  it("asks for an Actual account for every offset, even for a draft", () => {
+  it("asks for an Actual account for every offset of a live loan, but not for a draft", () => {
     const { s, first, second } = twoOffsets();
     const draft = statesToSaveInput(s, { ...newTracking(s), name: "Home loan", status: "draft", offsetAccountMap: { [first.placeholderAccountId]: "acc-offset" } }, "budget-1", "bench-daily");
-    expect(draft.ok ? [] : draft.issues.map((i) => i.field)).toEqual([`offset:${second.key}`]);
+    expect(draft.ok).toBe(true);
+    const live = statesToSaveInput(s, { ...newTracking(s), name: "Home loan", status: "active", offsetAccountMap: { [first.placeholderAccountId]: "acc-offset" } }, "budget-1", "bench-daily");
+    expect(live.ok ? [] : live.issues.map((i) => i.field)).toEqual([`offset:${second.key}`]);
   });
 
   it("saves and reloads every offset with its own terms, account and events, and projects identically", () => {
@@ -548,5 +551,47 @@ describe("several offset accounts", () => {
     if (!built.ok) throw new Error(JSON.stringify(built.issues));
     const result = validateDebtSave(db, built.input, directory());
     expect(result.ok ? [] : result.issues.map((i) => i.field)).toContain("offsets.1.effectiveFrom");
+  });
+});
+
+describe("a draft scenario with an offset that is not linked to Actual", () => {
+  const scenario = () => {
+    const base = sim();
+    const withOffset = addOffset(base).sim;
+    return { ...withOffset, assumptions: [...withOffset.assumptions, { key: "extra-1", kind: "extra-repayment" as const, effectiveFrom: "2024-06-01", recurrence: null, amountMinor: 100_000, feeTreatment: null, offsetAccountId: null, note: null }] };
+  };
+
+  it("saves as a draft without any account, reloads with the offset unlinked, and needs a real account to go live", () => {
+    const db = tempDebtDb();
+    try {
+      const s = scenario();
+      const t = { ...newTracking(s), name: "What if" };
+      const built = statesToSaveInput(s, { ...t, status: "draft" }, "budget-1", "bench-daily");
+      if (!built.ok) throw new Error(JSON.stringify(built.issues));
+      expect(built.input.liabilityAccountId).toBeNull();
+      const detail = createDebtConfiguration(db, { ...built.input, budgetSyncId: directory().budgetSyncId }, directory());
+      expect(detail.debt.status).toBe("draft");
+      const states = detailToStates(detail)!;
+      expect(states.simulation.offsets).toHaveLength(1);
+      expect(states.tracking.offsetAccountMap).toEqual({});
+      expect(states.simulation.assumptions.some((a) => a.kind === "extra-repayment")).toBe(true);
+      // Switching the offset off in Terms & Schedule and saving the draft drops the offset and its events.
+      const off = { ...states.simulation, offsets: [], assumptions: states.simulation.assumptions.filter((a) => !isOffsetAssumptionKind(a.kind)) };
+      const savedOff = statesToSaveInput(off, { ...states.tracking, status: "draft" }, "budget-1", "bench-daily");
+      if (!savedOff.ok) throw new Error(JSON.stringify(savedOff.issues));
+      const without = updateDebtConfiguration(db, detail.debt.id, { ...savedOff.input, budgetSyncId: directory().budgetSyncId }, directory());
+      expect(without.offsets).toEqual([]);
+      expect(without.assumptions.some((a) => a.offsetAccountId)).toBe(false);
+      // Switching it back on restores the same offset and events, still unlinked.
+      const back = statesToSaveInput(states.simulation, { ...states.tracking, status: "draft" }, "budget-1", "bench-daily");
+      if (!back.ok) throw new Error(JSON.stringify(back.issues));
+      const restored = updateDebtConfiguration(db, detail.debt.id, { ...back.input, budgetSyncId: directory().budgetSyncId }, directory());
+      expect(restored.offsets).toHaveLength(1);
+      expect(restored.assumptions.filter((a) => a.offsetAccountId === restored.offsets[0].actualAccountId)).toHaveLength(1);
+      // Going live without linking the offset is refused by the form and by the server.
+      expect(statesToSaveInput(s, { ...t, status: "active" }, "budget-1", "bench-daily")).toMatchObject({ ok: false });
+    } finally {
+      resetAppDbForTests();
+    }
   });
 });

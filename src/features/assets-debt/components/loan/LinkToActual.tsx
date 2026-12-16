@@ -162,7 +162,10 @@ export function LinkToActual({ sim, setSimulation, tracking, setTracking, direct
    * turns on reading its balance from Actual: that is almost always why it is being linked, and nothing is lost.
    */
   const linkOffset = (o: SimOffset, accountId: string) => {
-    set({ offsetAccountMap: { ...map, [o.placeholderAccountId]: accountId } });
+    // Clearing the account removes the entry, so a draft that is unlinked again compares equal to its saved state.
+    const { [o.placeholderAccountId]: _previous, ...rest } = map;
+    void _previous;
+    set({ offsetAccountMap: accountId ? { ...rest, [o.placeholderAccountId]: accountId } : rest });
     const untouched = !offsetEvents(sim, o).length && (offsetOpeningBalance(sim, o)?.amountMinor ?? 0) === 0;
     if (accountId && !linkedTo(o) && daily && untouched && !o.useActualBalance && setSimulation) setSimulation(updateOffset(sim, o.key, { useActualBalance: true }));
   };
@@ -206,7 +209,7 @@ export function LinkToActual({ sim, setSimulation, tracking, setTracking, direct
             <div role="group" aria-labelledby="offset-accounts-heading" className="flex flex-col gap-2 border-t border-border pt-3">
               <div>
                 <h3 id="offset-accounts-heading" className="text-xs font-semibold">Offset accounts</h3>
-                <p className="text-xs text-muted-foreground">{sim.offsets.length ? "The Actual account behind each offset. Required even for a draft. Their terms are set in Terms & Schedule." : "None. Add the accounts whose balances reduce the interest on this loan."}</p>
+                <p className="text-xs text-muted-foreground">{sim.offsets.length ? "The Actual account behind each offset. Optional while the loan is a draft; required before it can be saved as a live loan. Their terms are set in Terms & Schedule." : "None. Add the accounts whose balances reduce the interest on this loan."}</p>
               </div>
               {sim.offsets.map((o, i) => {
                 const name = positionName(i);

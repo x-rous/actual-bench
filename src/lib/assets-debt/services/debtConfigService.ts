@@ -1,6 +1,7 @@
 import { deleteObservationRows } from "./observationService";
 import { AppDbValidationError } from "@/lib/app-db/errors";
 import { listDebtAssumptions, replaceDebtAssumptions, type AssumptionInput } from "@/lib/app-db/debtAssumptionRepository";
+import { isUnlinkedOffsetAccount } from "../model/unlinkedOffset";
 import { listDebtOffsetLinks, replaceDebtOffsetLinks, type OffsetLinkInput } from "@/lib/app-db/debtOffsetLinkRepository";
 import { listDebtRates, replaceDebtRates, type RatePeriodInput } from "@/lib/app-db/debtRateRepository";
 import {
@@ -284,8 +285,13 @@ export function validateDebtSave(
   // Offset links (FR-055): same budget, open, not a liability account.
   input.offsets.forEach((o, i) => {
     const f = (name: string) => `offsets.${i}.${name}`;
+    // A draft may keep an offset that is not linked to an Actual account yet; an active loan may not.
+    const unlinked = isUnlinkedOffsetAccount(o.actualAccountId);
     const account = accounts.get(o.actualAccountId);
-    if (!account) add(f("actualAccountId"), "is not an account in this budget (offset accounts must be in the debt's own budget)");
+    if (unlinked) {
+      if (active) add(f("actualAccountId"), "choose the Actual account for this offset before the loan can be active");
+      if (o.useActualBalance) add(f("useActualBalance"), "needs an Actual account to read the balance from");
+    } else if (!account) add(f("actualAccountId"), "is not an account in this budget (offset accounts must be in the debt's own budget)");
     else if (account.closed) add(f("actualAccountId"), "is a closed account");
     if (o.actualAccountId === input.liabilityAccountId) add(f("actualAccountId"), "cannot be the debt's own liability account");
     else if (otherLiabilities.has(o.actualAccountId)) add(f("actualAccountId"), "is another debt's liability account, not a cash account");

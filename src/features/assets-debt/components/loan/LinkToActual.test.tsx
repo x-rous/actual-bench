@@ -158,11 +158,11 @@ describe("Link to Actual", () => {
     expect(resolveTrackingStart(simulation, tracking, false)?.trackingStartDueDate).toBeNull();
   });
 
-  it("asks for each offset account in Actual, needed even for a draft, with tracking its balance as a switch", () => {
+  it("asks for each offset account in Actual, optional for a draft, with tracking its balance as a switch", () => {
     const simulation = loan(offsetOf(500_000));
     wrap(<Harness initial={{ liabilityAccountId: "loan" }} simulation={simulation} />);
     expect(screen.getByText("Offset account")).toBeInTheDocument();
-    expect(screen.getByText(/Required even for a draft/)).toBeInTheDocument();
+    expect(screen.getByText(/Optional while the loan is a draft/)).toBeInTheDocument();
     // Read-only here: the harness gives no way to change the calculation.
     expect(screen.getByRole("switch", { name: "Track offset account balance from Actual" })).toHaveAttribute("aria-disabled", "true");
   });
