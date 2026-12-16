@@ -55,6 +55,9 @@ function readSession<T>(key: string): T | null {
   return (drafts.get(key) as T | undefined) ?? null;
 }
 
+/** A tracking state as comparable text. The offset account map's key order depends on the order accounts were linked, not on what is linked, so it is sorted. */
+const comparableTracking = (t: TrackingState): string => JSON.stringify({ ...t, offsetAccountMap: Object.fromEntries(Object.entries(t.offsetAccountMap).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) });
+
 function useLeaveGuard(dirty: boolean) {
   useEffect(() => {
     if (!dirty) return;
@@ -260,7 +263,7 @@ function LoanEditor({ id }: { id: string }) {
   const [resetOpen, setResetOpen] = useState(false);
   const [editingBase, setEditingBase] = useState<typeof saved>(null);
   // The optional "what changed" note describes a save; on its own it is not a change.
-  const dirty = !!editingBase && !!sim && !!tracking && (JSON.stringify(editingBase.simulation) !== JSON.stringify(sim) || JSON.stringify(editingBase.tracking) !== JSON.stringify({ ...tracking, changeSummary: editingBase.tracking.changeSummary }));
+  const dirty = !!editingBase && !!sim && !!tracking && (JSON.stringify(editingBase.simulation) !== JSON.stringify(sim) || comparableTracking(editingBase.tracking) !== comparableTracking({ ...tracking, changeSummary: editingBase.tracking.changeSummary }));
   const remoteChanged = saved !== editingBase && dirty;
   // Adjust this component's editable copy before rendering children when a new saved value arrives.
   // Local edits retain their original base and expose the conflict instead of being overwritten.
