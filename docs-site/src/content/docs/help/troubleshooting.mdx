@@ -67,6 +67,10 @@ Redact secrets before you share a log with anyone.
 - **CORS errors** - allow CORS on the Actual Server, or serve it same-origin through your proxy.
 - **An encrypted budget will not open** - check the **Encryption password**. It is not the server
   password.
+  If you created a new end-to-end key in Actual, the password Bench saved is out of date. On the
+  Connect page, select the key icon next to the budget, enter the new password and select
+  **Update**. Bench checks it against the budget first, then uses it and replaces the saved one.
+  The budget keeps its Bench data; do not add it again as a new budget.
 
 ## HTTP API connection
 
