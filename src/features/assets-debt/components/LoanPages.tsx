@@ -196,7 +196,7 @@ function NewLoanEditor() {
       title={tracking.name || "New loan"}
       state="Not saved yet"
       tab={tab}
-      onTab={setTab}
+      onTab={(next) => { if (!save.isPending) setTab(next); }}
       disabledTabs={{ activity: "Save the loan first", ledger: "Save the loan first", assets: "Save the loan first", ...(complete ? {} : { setup: "Complete the calculation first" }) }}
       beforeGuide={tab === "calculation" ? <ScheduleControls onDialog={setScheduleDialog} /> : null}
       actions={actions}
@@ -205,6 +205,8 @@ function NewLoanEditor() {
       onDiscard={() => { discarded.current = true; if (key) drafts.delete(key); }}
     >
       <IssueList issues={issues} />
+      {/* While the loan is being created the request already holds the scenario: an edit made now would be lost on navigation. */}
+      <div inert={save.isPending} className="contents">
       {tab === "calculation" ? (
         <SimulatorView embedded sim={sim} onChange={setSim} title="Schedule" loanName={tracking.name} badge="Not saved yet" revision={null} actions={null}
           external={{ comparing: false, dialog: scheduleDialog, onDialogChange: setScheduleDialog, resetOpen, onResetOpenChange: setResetOpen, exportTarget }}
@@ -215,6 +217,7 @@ function NewLoanEditor() {
           <LinkToActual sim={sim} setSimulation={setSim} tracking={tracking} setTracking={setTracking} directory={directory.data} issues={issues} rules={null} onEditRules={() => {}} saved={false} />
         </>
       )}
+      </div>
       <Dialog open={naming} onOpenChange={setNaming}>
         <DialogContent className="max-w-sm">
           <form onSubmit={(e) => { e.preventDefault(); const name = draftName.trim(); if (!name) return; setTracking({ ...tracking, name }); setNaming(false); save.mutate({ status: "draft", name }); }}>
@@ -303,8 +306,9 @@ function LoanEditor({ id }: { id: string }) {
       const built = statesToSaveInput(sim, { ...resolved, status }, detail.debt.budgetSyncId, strategyAdvice(sim).recommended);
       if (!built.ok) throw new DebtApiError("invalid", 400, built.issues);
       if (!directory.data) throw new DebtApiError("The budget's accounts have not loaded yet.", 400);
-      // A lender statement typed as the opening position is recorded first, then the loan points at it.
-      if (tracking.openingStatementDraft && built.input.trackingStartDueDate) {
+      // A lender statement typed as the opening position is recorded first, then the loan points at it. A draft is only a
+      // scenario, so the statement waits for the save that activates the loan and no statement is stored for a loan that is refused.
+      if (tracking.openingStatementDraft && built.input.trackingStartDueDate && status === "active") {
         setSavePhase("Recording the lender statement…");
         // A retry after a failed save reuses the statement already recorded for these figures, so none is duplicated.
         const draft = tracking.openingStatementDraft;
