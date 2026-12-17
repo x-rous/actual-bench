@@ -321,12 +321,14 @@ function LoanEditor({ id }: { id: string }) {
       }
       setSavePhase("Saving loan revision…");
       const next = await updateDebt(id, built.input, directory.data);
-      return { next };
+      // A draft does not record the statement, so it is still waiting to be recorded when the loan activates.
+      return { next, pendingStatement: status === "active" ? null : tracking.openingStatementDraft };
     },
-    onSuccess: ({ next }, options) => {
+    onSuccess: ({ next, pendingStatement }, options) => {
       setSavePhase(null);
       const states = detailToStates(next);
-      setEditingBase(states); setSim(states?.simulation ?? null); setTracking(states?.tracking ?? null);
+      setEditingBase(states); setSim(states?.simulation ?? null);
+      setTracking(states && pendingStatement ? { ...states.tracking, openingStatementDraft: pendingStatement } : states?.tracking ?? null);
       setComparing(false);
       setIssues([]);
       toast.success(detail?.debt.status === "draft" && next.debt.status === "active"
