@@ -71,6 +71,15 @@ describe("the tab's one Direct runtime", () => {
     expect(actual.downloadBudget).toHaveBeenCalledWith("sync-A", { password: undefined });
   });
 
+  it("asks the server again for an open budget when a fresh open is wanted, and not otherwise", async () => {
+    activate(A);
+    await ensureBrowserApiBudgetOpen(A);
+    await ensureBrowserApiBudgetOpen(A);
+    expect(actual.downloadBudget).toHaveBeenCalledTimes(1);
+    await ensureBrowserApiBudgetOpen(A, { fresh: true });
+    expect(actual.downloadBudget).toHaveBeenCalledTimes(2);
+  });
+
   it("never lets a request for a budget that isn't active take the runtime", async () => {
     activate(A);
     await ensureBrowserApiBudgetOpen(A);
