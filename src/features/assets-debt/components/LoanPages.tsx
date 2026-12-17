@@ -404,10 +404,10 @@ function LoanEditor({ id }: { id: string }) {
     <>
       {tab === "calculation" ? <span ref={setExportTarget} /> : null}
       {dirty && !readOnly ? (
-        <Input aria-label="What changed (optional)" placeholder="What changed (optional)" value={tracking.changeSummary} onChange={(e) => setTracking({ ...tracking, changeSummary: e.target.value })} className="h-7 w-52 text-xs" />
+        <Input aria-label="What changed (optional)" placeholder="What changed (optional)" value={tracking.changeSummary} disabled={save.isPending} onChange={(e) => setTracking({ ...tracking, changeSummary: e.target.value })} className="h-7 w-52 text-xs" />
       ) : null}
       {dirty ? (
-        <Button type="button" size="sm" variant="outline" onClick={() => { setEditingBase(saved); setSim(saved.simulation); setTracking(saved.tracking); setComparing(false); setIssues([]); }}>
+        <Button type="button" size="sm" variant="outline" disabled={save.isPending} onClick={() => { if (save.isPending) return; setEditingBase(saved); setSim(saved.simulation); setTracking(saved.tracking); setComparing(false); setIssues([]); }}>
           Discard changes
         </Button>
       ) : null}
@@ -419,7 +419,7 @@ function LoanEditor({ id }: { id: string }) {
     </>
   );
   // A tracked loan cannot be reset: saving the sample loan over its terms would break the link to its history in Actual.
-  const resetItem = tab === "calculation" && !readOnly && !tracked ? [{ label: "Reset loan", destructive: true, onSelect: () => setResetOpen(true) }] : [];
+  const resetItem = tab === "calculation" && !readOnly && !tracked ? [{ label: "Reset loan", destructive: true, onSelect: () => { if (!save.isPending) setResetOpen(true); } }] : [];
   const statementItem = tracked && !readOnly ? [{ label: "Check against lender statement", onSelect: () => ws.setDialog("statement") }] : [];
   const menu = readOnly ? [{ label: "Delete permanently", destructive: true, onSelect: () => { setTyped(""); setDeleting(true); } }] : [...resetItem, ...statementItem, {
     label: detail.debt.status === "draft" ? "Delete draft loan" : "Archive loan",

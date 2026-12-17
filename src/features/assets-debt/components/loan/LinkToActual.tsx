@@ -134,8 +134,16 @@ export function LinkToActual({ sim, setSimulation, tracking, setTracking, direct
     ? -scan.rows.filter((r) => (r.date < chosen.date || r === scan.openingRow) && !(r.amount > 0 && r.transferId && r.date > windowFrom)).reduce((s, r) => s + r.amount, 0)
     : null;
   const statement = tracking.openingStatementDraft;
-  /** A draft is a scenario: it records no lender statement, so one is entered once the loan is active. */
-  const statementAllowed = saved && tracking.status !== "draft";
+  /**
+   * A draft is a scenario and records no lender statement. A draft that this save activates (named, loan account chosen, every
+   * offset linked) is the exception: its statement is recorded in that same save.
+   */
+  const activatesOnSave = !!tracking.name.trim() && !!tracking.liabilityAccountId && sim.offsets.every((o) => !!tracking.offsetAccountMap[o.placeholderAccountId]);
+  const statementAllowed = saved && (tracking.status !== "draft" || activatesOnSave);
+  // Unlinking an offset after typing a statement would leave it to be dropped by a draft save: it goes back to the calculated balance.
+  useEffect(() => {
+    if (!readOnly && saved && statement && !statementAllowed) setTracking({ ...tracking, openingStatementDraft: null, openingObservationId: null });
+  }, [readOnly, saved, statement, statementAllowed, tracking, setTracking]);
   const opening = statement ? statement.principalMinor : calculatedOpening;
   const difference = opening !== null && actualOpening !== null ? actualOpening - opening : null;
   const tolerance = tracking.driftToleranceMinor ?? 10 ** digits;
