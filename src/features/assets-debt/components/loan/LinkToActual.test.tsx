@@ -114,6 +114,16 @@ describe("Link to Actual", () => {
     expect(changed.current?.trackingStartDueDate).toBe("2024-04-01");
   });
 
+  it("offers a lender statement as the opening only once the loan is active, not for a draft", async () => {
+    mockRows.current = [row({ date: "2024-01-01", amount: -3_000_000 })];
+    const { unmount } = wrap(<Harness initial={{ liabilityAccountId: "loan", status: "draft", trackingStartDueDate: "2024-06-01" }} />);
+    expect(await screen.findByRole("radio", { name: /Use a lender statement/ })).toBeDisabled();
+    expect(screen.getByText(/A draft uses the calculated balance/)).toBeInTheDocument();
+    unmount();
+    wrap(<Harness initial={{ liabilityAccountId: "loan", status: "active", trackingStartDueDate: "2024-06-01" }} />);
+    expect(await screen.findByRole("radio", { name: /Use a lender statement/ })).toBeEnabled();
+  });
+
   it("an early first payment and a later row that adds to the debt change neither the suggestion nor the opening", async () => {
     mockRows.current = [
       row({ date: "2024-01-01", amount: -3_000_000, transferId: "bank-1" }), // the loan arrives by transfer

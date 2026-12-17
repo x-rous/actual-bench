@@ -321,14 +321,12 @@ function LoanEditor({ id }: { id: string }) {
       }
       setSavePhase("Saving loan revision…");
       const next = await updateDebt(id, built.input, directory.data);
-      // A draft does not record the statement, so it is still waiting to be recorded when the loan activates.
-      return { next, pendingStatement: status === "active" ? null : tracking.openingStatementDraft };
+      return { next };
     },
-    onSuccess: ({ next, pendingStatement }, options) => {
+    onSuccess: ({ next }, options) => {
       setSavePhase(null);
       const states = detailToStates(next);
-      setEditingBase(states); setSim(states?.simulation ?? null);
-      setTracking(states && pendingStatement ? { ...states.tracking, openingStatementDraft: pendingStatement } : states?.tracking ?? null);
+      setEditingBase(states); setSim(states?.simulation ?? null); setTracking(states?.tracking ?? null);
       setComparing(false);
       setIssues([]);
       toast.success(detail?.debt.status === "draft" && next.debt.status === "active"
@@ -441,7 +439,7 @@ function LoanEditor({ id }: { id: string }) {
       state={state}
       stateEmphasis={dirty}
       tab={tab}
-      onTab={setTab}
+      onTab={(next) => { if (!save.isPending) setTab(next); }}
       attention={attention}
       beforeGuide={beforeGuide}
       actions={actions}
@@ -465,6 +463,8 @@ function LoanEditor({ id }: { id: string }) {
         <TrackingDialogs detail={detail} tracking={loanTracking} directory={directory.data} digits={sim.minorDigits} ws={ws} />
       )}
       {tab === "assets" ? <LinkedAssetsTab detail={detail} digits={sim.minorDigits} today={loanTracking.today} owedMinor={result ? result.figures.owedInActualMinor : null} /> : null}
+      {/* While a save runs, an edit would be replaced by the response to the snapshot it sent. */}
+      <div inert={save.isPending} className="contents">
       {tab === "calculation" ? (
         <SimulatorView embedded sim={sim} onChange={setSim} saved={saved.simulation} editorDirty={dirty} chartViewKey={`assets-debt:chart-view:${id}`} title="Schedule" loanName={tracking.name || detail.debt.name} badge={state} readOnly={readOnly} revision={detail.debt.currentRevision} actions={null} tracked={scheduleTracked}
           external={{ comparing: dirty && comparing, dialog: scheduleDialog, onDialogChange: setScheduleDialog, resetOpen, onResetOpenChange: setResetOpen, exportTarget }} offsetTracking={offsetTracking} offsetAccounts={{ names: offsetAccountNames, onLink: readOnly ? undefined : () => setTab("setup") }} />
@@ -472,6 +472,7 @@ function LoanEditor({ id }: { id: string }) {
       {tab === "setup" ? (
         <LinkToActual sim={sim} setSimulation={readOnly ? undefined : setSim} tracking={tracking} setTracking={setTracking} directory={directory.data} issues={issues} rules={loanTracking.bundle?.rules ?? (detail.debt.status === "active" ? [] : null)} onEditRules={() => ws.setDialog("rules")} saved readOnly={readOnly} />
       ) : null}
+      </div>
       <ConfirmDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)} state={confirm} />
       <Dialog open={deleting} onOpenChange={(open) => !open && setDeleting(false)}>
         <DialogContent className="max-w-md">

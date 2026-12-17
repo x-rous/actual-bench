@@ -134,6 +134,8 @@ export function LinkToActual({ sim, setSimulation, tracking, setTracking, direct
     ? -scan.rows.filter((r) => (r.date < chosen.date || r === scan.openingRow) && !(r.amount > 0 && r.transferId && r.date > windowFrom)).reduce((s, r) => s + r.amount, 0)
     : null;
   const statement = tracking.openingStatementDraft;
+  /** A draft is a scenario: it records no lender statement, so one is entered once the loan is active. */
+  const statementAllowed = saved && tracking.status !== "draft";
   const opening = statement ? statement.principalMinor : calculatedOpening;
   const difference = opening !== null && actualOpening !== null ? actualOpening - opening : null;
   const tolerance = tracking.driftToleranceMinor ?? 10 ** digits;
@@ -294,10 +296,10 @@ export function LinkToActual({ sim, setSimulation, tracking, setTracking, direct
                         <input type="radio" name="starting-balance" checked={!statement} onChange={() => set({ openingStatementDraft: null, openingObservationId: null })} className="mt-1 accent-primary" />
                         <span><span className="block text-sm font-medium">Use calculated balance{calculatedOpening !== null ? ` · ${money(calculatedOpening)}` : ""}</span><span className="text-muted-foreground">{chosen.no === 1 ? "The original loan amount." : "Based on the loan terms and earlier repayments paid as scheduled."}</span></span>
                       </label>
-                      <div className={cn("rounded-lg border px-3 py-2 text-xs", statement && "border-primary bg-accent/40", !saved && "opacity-60")}>
-                        <label className={cn("flex items-start gap-2", saved ? "cursor-pointer" : "cursor-not-allowed")}>
-                          <input type="radio" name="starting-balance" checked={!!statement} disabled={!saved} onChange={() => set({ openingStatementDraft: statement ?? { date: before?.date ?? chosen.date, principalMinor: calculatedOpening ?? 0 } })} className="mt-1 accent-primary" />
-                          <span><span className="block text-sm font-medium">Use a lender statement</span><span className="text-muted-foreground">{saved ? "Enter the date and balance from your statement." : "Save the loan first to enter a statement."}</span></span>
+                      <div className={cn("rounded-lg border px-3 py-2 text-xs", statement && "border-primary bg-accent/40", !statementAllowed && "opacity-60")}>
+                        <label className={cn("flex items-start gap-2", statementAllowed ? "cursor-pointer" : "cursor-not-allowed")}>
+                          <input type="radio" name="starting-balance" checked={!!statement} disabled={!statementAllowed} onChange={() => set({ openingStatementDraft: statement ?? { date: before?.date ?? chosen.date, principalMinor: calculatedOpening ?? 0 } })} className="mt-1 accent-primary" />
+                          <span><span className="block text-sm font-medium">Use a lender statement</span><span className="text-muted-foreground">{!saved ? "Save the loan first to enter a statement." : statementAllowed ? "Enter the date and balance from your statement." : "A draft uses the calculated balance. Make the loan active to enter a statement."}</span></span>
                         </label>
                         {statement ? <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
                           <DateField label="Statement date" value={statement.date} onChange={(d) => set({ openingStatementDraft: { ...statement, date: d } })} issue={statement.date > chosen.date ? "The statement must be on or before the first tracked installment" : undefined} />
