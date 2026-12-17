@@ -1207,12 +1207,15 @@ export function planTracking(input: TrackingInput): TrackingResult {
   const year = today.slice(0, 4);
   // The next installment still to pay: one already covered by an early payment is not "next".
   const next = tracked.find((d) => d.date > today && !pairOf.get(d.date)?.payment) ?? null;
+  // The engine adds the recurring costs (escrow, insurance, fees paid with each repayment) to the payment it is given, so it is given the loan's own payment: the installment's cash without them.
+  const restartDue = next ?? tracked.at(-1) ?? start;
+  const restartPayment = restartDue.scheduledMinor - restartDue.feesMinor;
   return {
     ok: true,
     opening: { ...opening, source: statement ? "statement" : "calculated", actualMinor: actualAtStart, differenceMinor: openingDifference },
     before: { count: start.no - 1, firstDueDate: dues[0]?.date ?? null, lastDueDate: previous?.date ?? null },
     openingAdjustment,
-    anchor: { date: anchorDate, principalMinor: restartPrincipal, scheduledPaymentMinor: (next ?? tracked.at(-1) ?? start).scheduledMinor, restartDate, accruedInterestMinor: restartAccruedMinor, events: replay, ...(restartBasis ? { progressiveBasis: restartBasis } : {}), ...(restartUnpaidMinor > 0 ? { unpaidInterestMinor: restartUnpaidMinor } : {}), ...(corrections.length ? { corrections } : {}), ...(arrearsAtRestart ? { arrears: arrearsAtRestart } : {}) },
+    anchor: { date: anchorDate, principalMinor: restartPrincipal, scheduledPaymentMinor: restartPayment, restartDate, accruedInterestMinor: restartAccruedMinor, events: replay, ...(restartBasis ? { progressiveBasis: restartBasis } : {}), ...(restartUnpaidMinor > 0 ? { unpaidInterestMinor: restartUnpaidMinor } : {}), ...(corrections.length ? { corrections } : {}), ...(arrearsAtRestart ? { arrears: arrearsAtRestart } : {}) },
     installments,
     ledger,
     events,
