@@ -15,11 +15,13 @@ export function getTransport(
     : createBrowserApiTransport(connection);
 }
 
+/** `fresh`: a Direct budget already open is opened again, so the server is asked even when nothing about the connection changed. */
 export async function ensureTransportReady(
-  connection: ConnectionInstance
+  connection: ConnectionInstance,
+  options: { fresh?: boolean } = {}
 ): Promise<void> {
   if (isHttpApiConnection(connection)) return;
-  await ensureBrowserApiBudgetOpen(connection);
+  await ensureBrowserApiBudgetOpen(connection, options);
 }
 
 export { settleTransportWrites, syncTransportAfterChanges } from "./transport";
