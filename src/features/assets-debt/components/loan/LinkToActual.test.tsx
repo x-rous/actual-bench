@@ -114,6 +114,16 @@ describe("Link to Actual", () => {
     expect(changed.current?.trackingStartDueDate).toBe("2024-04-01");
   });
 
+  it("offers a lender statement as the opening to a draft only when the save activates it", async () => {
+    mockRows.current = [row({ date: "2024-01-01", amount: -3_000_000 })];
+    const { unmount } = wrap(<Harness initial={{ liabilityAccountId: "loan", status: "draft", trackingStartDueDate: "2024-06-01" }} simulation={loan({ ...offsetOf(0) })} />);
+    expect(await screen.findByRole("radio", { name: /Use a lender statement/ })).toBeDisabled();
+    expect(screen.getByText(/A draft uses the calculated balance/)).toBeInTheDocument();
+    unmount();
+    wrap(<Harness initial={{ liabilityAccountId: "loan", status: "draft", trackingStartDueDate: "2024-06-01" }} />);
+    expect(await screen.findByRole("radio", { name: /Use a lender statement/ })).toBeEnabled();
+  });
+
   it("an early first payment and a later row that adds to the debt change neither the suggestion nor the opening", async () => {
     mockRows.current = [
       row({ date: "2024-01-01", amount: -3_000_000, transferId: "bank-1" }), // the loan arrives by transfer
@@ -158,11 +168,11 @@ describe("Link to Actual", () => {
     expect(resolveTrackingStart(simulation, tracking, false)?.trackingStartDueDate).toBeNull();
   });
 
-  it("asks for each offset account in Actual, needed even for a draft, with tracking its balance as a switch", () => {
+  it("asks for each offset account in Actual, optional for a draft, with tracking its balance as a switch", () => {
     const simulation = loan(offsetOf(500_000));
     wrap(<Harness initial={{ liabilityAccountId: "loan" }} simulation={simulation} />);
     expect(screen.getByText("Offset account")).toBeInTheDocument();
-    expect(screen.getByText(/Required even for a draft/)).toBeInTheDocument();
+    expect(screen.getByText(/Optional while the loan is a draft/)).toBeInTheDocument();
     // Read-only here: the harness gives no way to change the calculation.
     expect(screen.getByRole("switch", { name: "Track offset account balance from Actual" })).toHaveAttribute("aria-disabled", "true");
   });

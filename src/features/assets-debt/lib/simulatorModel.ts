@@ -11,6 +11,7 @@ import { repaymentScheduleSpec } from "@/lib/financial-models/loan/engineCommon"
 import { paymentCount } from "@/lib/financial-models/loan/recast";
 import type { PaymentLimit } from "@/lib/financial-models/loan/rates";
 import { dec, decInt, mul, round, toPlainString } from "@/lib/financial-models/money/kernel";
+import { isUnlinkedOffsetAccount, unlinkedOffsetAccount } from "@/lib/assets-debt/model/unlinkedOffset";
 import { labelOf, CHARGE_FREQUENCY_OPTIONS, REPAYMENT_DERIVATION_OPTIONS } from "./vocabulary";
 
 /**
@@ -628,7 +629,7 @@ export function detailToStates(detail: DebtDetail): { simulation: SimulationStat
     signConvention: typeof d.signConvention === "string" ? d.signConvention : "negative-is-debt",
     lenderPattern: typeof d.lenderPattern === "string" ? d.lenderPattern : "embedded-interest",
     executionStrategy: typeof d.executionStrategy === "string" ? d.executionStrategy : null,
-    offsetAccountMap: Object.fromEntries(detail.offsets.map((o) => [`offset:${o.id}`, o.actualAccountId])),
+    offsetAccountMap: Object.fromEntries(detail.offsets.filter((o) => !isUnlinkedOffsetAccount(o.actualAccountId)).map((o) => [`offset:${o.id}`, o.actualAccountId])),
     components: trackingComponents,
     loanPaymentCategoryId: d.loanPaymentCategoryId,
     drawCategoryId: d.drawCategoryId,
@@ -674,13 +675,16 @@ export function statesToSaveInput(sim: SimulationState, tracking: TrackingState,
   if (!built.ok) return { ok: false, issues: built.missing.map((m) => ({ field: "simulation", message: `Enter the ${m}` })) };
   const { model } = built;
   if (!tracking.name.trim()) issues.push({ field: "name", message: "Give the loan a name" });
-  for (const o of sim.offsets) if (!tracking.offsetAccountMap[o.placeholderAccountId]) issues.push({ field: `offset:${o.key}`, message: "Choose the Actual account this offset is" });
+  // A draft may keep offsets that are not linked to an Actual account yet; the loan cannot be active until they are.
+  const draft = tracking.status === "draft";
+  if (!draft) for (const o of sim.offsets) if (!tracking.offsetAccountMap[o.placeholderAccountId]) issues.push({ field: `offset:${o.key}`, message: "Choose the Actual account this offset is" });
   const strategy = tracking.executionStrategy ?? recommendedStrategy;
   if (!strategy) issues.push({ field: "executionStrategy", message: "No Actual Bench calculation engine fits this loan yet" });
   const isTerm = sim.shape === "term-loan" && tracking.direction === "owed-by-me";
   if (issues.length) return { ok: false, issues };
 
-  const mapAccount = (id: string | null) => (id ? (tracking.offsetAccountMap[id] ?? id) : null);
+  const offsetKeys = new Set(sim.offsets.map((o) => o.placeholderAccountId));
+  const mapAccount = (id: string | null) => (id ? (tracking.offsetAccountMap[id] ?? (draft && offsetKeys.has(id) ? unlinkedOffsetAccount(id) : id)) : null);
   const simComponents = new Map(sim.components.map((c) => [c.key, c]));
   const components = reconcileTrackingComponents(sim, tracking).map((t, order) => {
     const calc = simComponents.get(t.key);
@@ -752,7 +756,7 @@ export function statesToSaveInput(sim: SimulationState, tracking: TrackingState,
           source: r.source,
           note: r.note,
         })),
-      offsets: sim.offsets.map((o) => ({ id: o.key.startsWith("offset:") ? o.key.slice("offset:".length) : null, actualAccountId: mapAccount(o.placeholderAccountId)!, effectiveFrom: o.effectiveFrom, effectiveTo: o.effectiveTo, offsetPercentageBps: o.percentageBps, balanceBasis: o.basis, capMinor: o.capMinor, fundScheduledRepayments: o.fundScheduledRepayments, fundScheduledRepaymentsFrom: o.fundScheduledRepaymentsFrom, useActualBalance: o.useActualBalance })),
+      offsets: sim.offsets.map((o) => ({ id: o.key.startsWith("offset:") ? o.key.slice("offset:".length) : null, actualAccountId: mapAccount(o.placeholderAccountId)!, effectiveFrom: o.effectiveFrom, effectiveTo: o.effectiveTo, offsetPercentageBps: o.percentageBps, balanceBasis: o.basis, capMinor: o.capMinor, fundScheduledRepayments: o.fundScheduledRepayments, fundScheduledRepaymentsFrom: o.fundScheduledRepaymentsFrom, useActualBalance: o.useActualBalance && !!tracking.offsetAccountMap[o.placeholderAccountId] })),
       assumptions: sim.assumptions.map((a) => ({ id: a.id ?? null, kind: a.kind, effectiveFrom: a.effectiveFrom, recurrence: a.recurrence, amountMinor: a.amountMinor, feeTreatment: a.kind === "fee" ? (a.feeTreatment ?? "cash-paid") : null, offsetAccountId: isOffsetAssumptionKind(a.kind) ? mapAccount(a.offsetAccountId) : null, note: a.note, ...(a.enabled === false ? { enabled: false } : {}) })),
       ...(tracking.changeSummary.trim() ? { changeSummary: tracking.changeSummary.trim() } : {}),
     },
