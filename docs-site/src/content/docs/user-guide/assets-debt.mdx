@@ -68,6 +68,8 @@ starting balance. On a loan tracked in Actual, every offset (tracked from Actual
 the balance it held on the last real payment into the rest of the schedule. Several accounts with the same terms can also be simulated as one combined
 balance.
 
+An offset you add while the loan is a draft does not need an Actual account yet. It stays **not linked**, with its balance and events, until you link it (see [Try a loan as a draft](#try-a-loan-as-a-draft)).
+
 Removing an offset deletes it with its deposits and withdrawals, as if it had never existed. If you
 closed the account, set its **offset end date** instead to keep the interest it already saved.
 
@@ -167,6 +169,18 @@ A tracked loan with per-period interest follows late and extra repayments on the
 interest a payment did not cover is carried to the next instalment.
 
 </details>
+
+## Try a loan as a draft
+
+To test a loan before you create any account in Actual, build it in **Terms & Schedule** (offsets, extra payments and other events included) and select **Save as draft**. A draft needs only a name: if the loan has none, a small dialog asks for it. Nothing is linked to Actual and nothing is written to it; Bench keeps the draft in its own database.
+
+- A draft's offsets stay **not linked**, with their balances and events. Reopen the draft any time and change it, and save again.
+- A draft is listed in **Your loans** as **Draft**. It stays out of Financial Insights and cannot be linked to an asset.
+- You can switch **Offset accounts** off and on while you work. Bench remembers the offsets only while the page is open: if you save with them switched off, they and their events are removed, and switching them on after reopening starts a new offset.
+
+To make a draft a real loan, open **Link to Actual** and choose the loan account and an Actual account behind every offset. The save button then reads **Save and activate**, and the next save, from any tab, activates the loan. Until the name, the loan account and every offset are in place, it stays a draft.
+
+A lender statement as the starting balance can be entered once the loan is active, or on a draft that is ready to activate (named, with its loan account and every offset linked), so it is recorded in the same save. Any other draft uses the calculated balance.
 
 ## Link to Actual
 

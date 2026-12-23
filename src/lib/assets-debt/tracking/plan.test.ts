@@ -405,3 +405,17 @@ describe("the opening position counts each row once", () => {
     expect(result.installments[0]).toMatchObject({ no: 1, status: "unrecorded", payment: { id: early.bank.id, date: "2024-02-08" } });
   });
 });
+
+describe("recurring costs (escrow, insurance, fees paid with each repayment)", () => {
+  it("restarts the projection from the loan's own payment, so the cost is not added to it a second time", () => {
+    const escrow = { economicKind: "escrow", label: "Escrow", amountRule: "fixed", fixedAmountMinor: 400_00, treatment: null, order: 0 };
+    const withEscrow = { ...model(), components: [escrow] } as unknown as LoanModelSnapshot;
+    const plain = planTracking(input({ loan: [], bank: [] }));
+    const costed = planTracking(input({ loan: [], bank: [] }, { model: withEscrow }));
+    if (!plain.ok || !costed.ok) throw new Error("not ok");
+    // The schedule shows the whole payment: the loan's own payment plus the escrow.
+    expect(costed.installments[0].scheduledMinor).toBe(plain.installments[0].scheduledMinor + 400_00);
+    // The projection restarts from the loan's own payment, which the engine adds the escrow to again; it is the same with or without escrow.
+    expect(costed.anchor.scheduledPaymentMinor).toBe(plain.anchor.scheduledPaymentMinor);
+  });
+});

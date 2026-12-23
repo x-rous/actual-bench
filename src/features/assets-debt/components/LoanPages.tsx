@@ -55,6 +55,9 @@ function readSession<T>(key: string): T | null {
   return (drafts.get(key) as T | undefined) ?? null;
 }
 
+/** A tracking state as comparable text. The offset account map's key order depends on the order accounts were linked, not on what is linked, so it is sorted. */
+const comparableTracking = (t: TrackingState): string => JSON.stringify({ ...t, offsetAccountMap: Object.fromEntries(Object.entries(t.offsetAccountMap).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) });
+
 function useLeaveGuard(dirty: boolean) {
   useEffect(() => {
     if (!dirty) return;
@@ -102,6 +105,8 @@ function NewLoanEditor() {
   const [scheduleDialog, setScheduleDialog] = useState<"method" | "how" | null>(null);
   const [exportTarget, setExportTarget] = useState<HTMLSpanElement | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
+  const [naming, setNaming] = useState(false);
+  const [draftName, setDraftName] = useState("");
   const directory = useAccountDirectory();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -132,9 +137,9 @@ function NewLoanEditor() {
   const offsetAccountNames = useMemo(() => (sim && tracking ? linkedOffsetAccountNames(sim, tracking, directory.data?.accounts ?? []) : {}), [sim, tracking, directory.data]);
 
   const save = useMutation({
-    mutationFn: async (status: "active" | "draft") => {
+    mutationFn: async ({ status, name }: { status: "active" | "draft"; name?: string }) => {
       if (!sim || !tracking || !budget) throw new Error("Not ready");
-      const resolved = resolveTrackingStart(sim, tracking, true);
+      const resolved = resolveTrackingStart(sim, name ? { ...tracking, name } : tracking, true);
       if (!resolved) throw new DebtApiError("invalid", 400, [{ field: "trackingStartDueDate", message: "Choose an installment in the current schedule" }]);
       const built = statesToSaveInput(sim, { ...resolved, status }, budget, strategyAdvice(sim).recommended);
       if (!built.ok) throw new DebtApiError("invalid", 400, built.issues);
@@ -161,38 +166,47 @@ function NewLoanEditor() {
 
   if (!budget) return <p className="px-4 py-6 text-sm text-muted-foreground">Connect to a budget to simulate and track a loan.</p>;
   if (!sim || !tracking) return <p className="px-4 py-6 text-sm text-muted-foreground">Loading…</p>;
-  const complete = statesToSaveInput(sim, { ...tracking, name: "x", status: "draft", offsetAccountMap: Object.fromEntries(sim.offsets.map((o) => [o.placeholderAccountId, "x"])) }, budget, "bench-daily").ok;
+  const complete = statesToSaveInput(sim, { ...tracking, name: "x", status: "draft" }, budget, "bench-daily").ok;
 
   const toSetup = () => setTab("setup");
-  const newComplete = !!tracking.name.trim();
+  // A live loan needs a name, its loan account and every offset linked; anything less is saved as a draft (a scenario).
+  const canActivate = !!tracking.name.trim() && !!tracking.liabilityAccountId && sim.offsets.every((o) => !!tracking.offsetAccountMap[o.placeholderAccountId]);
+  const saveDraft = () => (tracking.name.trim() ? save.mutate({ status: "draft" }) : setNaming(true));
+  const draftButton = (variant: "default" | "outline") => (
+    <Button type="button" size="sm" variant={variant} disabled={save.isPending || !complete} title={complete ? "Keep this as a scenario. No Actual account is needed." : "Complete the loan amount, term, rate and start date first"} onClick={saveDraft}>
+      {save.isPending ? savePhase ?? "Saving…" : "Save as draft"}
+    </Button>
+  );
   const actions = tab === "calculation" ? (
     <>
       <span ref={setExportTarget} />
+      {draftButton("outline")}
       <Button type="button" size="sm" disabled={!complete} title={complete ? undefined : "Complete the loan amount, term, rate and start date first"} onClick={toSetup}>
         Next: Link to Actual
         <ArrowRight data-icon="inline-end" aria-hidden="true" />
       </Button>
     </>
-  ) : (
-    // Active when the loan settings are complete; otherwise kept as a draft to finish later.
-    <Button type="button" size="sm" disabled={save.isPending} onClick={() => save.mutate(newComplete ? "active" : "draft")}>
-      {save.isPending ? savePhase ?? "Saving…" : newComplete ? "Save loan" : "Save as draft"}
+  ) : canActivate ? (
+    <Button type="button" size="sm" disabled={save.isPending} onClick={() => save.mutate({ status: "active" })}>
+      {save.isPending ? savePhase ?? "Saving…" : "Save loan"}
     </Button>
-  );
+  ) : draftButton("default");
   return (
     <WorkspaceFrame
       title={tracking.name || "New loan"}
       state="Not saved yet"
       tab={tab}
-      onTab={setTab}
+      onTab={(next) => { if (!save.isPending) setTab(next); }}
       disabledTabs={{ activity: "Save the loan first", ledger: "Save the loan first", assets: "Save the loan first", ...(complete ? {} : { setup: "Complete the calculation first" }) }}
       beforeGuide={tab === "calculation" ? <ScheduleControls onDialog={setScheduleDialog} /> : null}
       actions={actions}
-      menu={tab === "setup" && newComplete ? [{ label: "Save as draft", onSelect: () => save.mutate("draft") }] : tab === "calculation" ? [{ label: "Reset loan", destructive: true, onSelect: () => setResetOpen(true) }] : []}
+      menu={tab === "setup" && canActivate ? [{ label: "Save as draft", onSelect: saveDraft }] : tab === "calculation" ? [{ label: "Reset loan", destructive: true, onSelect: () => setResetOpen(true) }] : []}
       dirty={dirty}
       onDiscard={() => { discarded.current = true; if (key) drafts.delete(key); }}
     >
       <IssueList issues={issues} />
+      {/* While the loan is being created the request already holds the scenario: an edit made now would be lost on navigation. */}
+      <div inert={save.isPending} className="contents">
       {tab === "calculation" ? (
         <SimulatorView embedded sim={sim} onChange={setSim} title="Schedule" loanName={tracking.name} badge="Not saved yet" revision={null} actions={null}
           external={{ comparing: false, dialog: scheduleDialog, onDialogChange: setScheduleDialog, resetOpen, onResetOpenChange: setResetOpen, exportTarget }}
@@ -203,6 +217,25 @@ function NewLoanEditor() {
           <LinkToActual sim={sim} setSimulation={setSim} tracking={tracking} setTracking={setTracking} directory={directory.data} issues={issues} rules={null} onEditRules={() => {}} saved={false} />
         </>
       )}
+      </div>
+      <Dialog open={naming} onOpenChange={setNaming}>
+        <DialogContent className="max-w-sm">
+          <form onSubmit={(e) => { e.preventDefault(); const name = draftName.trim(); if (!name) return; setTracking({ ...tracking, name }); setNaming(false); save.mutate({ status: "draft", name }); }}>
+            <DialogHeader>
+              <DialogTitle>Name this draft</DialogTitle>
+              <DialogDescription>A draft keeps your calculation as a scenario. It is not linked to Actual and needs no account.</DialogDescription>
+            </DialogHeader>
+            <div className="my-3 flex flex-col gap-1">
+              <Label htmlFor="draft-loan-name" className="text-xs">Loan name</Label>
+              <Input id="draft-loan-name" value={draftName} onChange={(e) => setDraftName(e.target.value)} placeholder="Home loan" autoComplete="off" autoFocus />
+            </div>
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" onClick={() => setNaming(false)}>Cancel</Button>
+              <Button type="submit" disabled={!draftName.trim()}>Save as draft</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </WorkspaceFrame>
   );
 }
@@ -233,7 +266,7 @@ function LoanEditor({ id }: { id: string }) {
   const [resetOpen, setResetOpen] = useState(false);
   const [editingBase, setEditingBase] = useState<typeof saved>(null);
   // The optional "what changed" note describes a save; on its own it is not a change.
-  const dirty = !!editingBase && !!sim && !!tracking && (JSON.stringify(editingBase.simulation) !== JSON.stringify(sim) || JSON.stringify(editingBase.tracking) !== JSON.stringify({ ...tracking, changeSummary: editingBase.tracking.changeSummary }));
+  const dirty = !!editingBase && !!sim && !!tracking && (JSON.stringify(editingBase.simulation) !== JSON.stringify(sim) || comparableTracking(editingBase.tracking) !== comparableTracking({ ...tracking, changeSummary: editingBase.tracking.changeSummary }));
   const remoteChanged = saved !== editingBase && dirty;
   // Adjust this component's editable copy before rendering children when a new saved value arrives.
   // Local edits retain their original base and expose the conflict instead of being overwritten.
@@ -247,7 +280,8 @@ function LoanEditor({ id }: { id: string }) {
   const offsetTracking = useOffsetHistory(sim, tracking, detail?.debt.budgetSyncId ?? null, directory.data);
   const offsetAccountNames = useMemo(() => (sim && tracking ? linkedOffsetAccountNames(sim, tracking, directory.data?.accounts ?? []) : {}), [sim, tracking, directory.data]);
   const readOnly = detail?.debt.status === "archived";
-  const activatable = !!tracking?.name.trim();
+  // A draft goes live only with a name, its loan account and every offset linked.
+  const activatable = !!tracking?.name.trim() && !!tracking.liabilityAccountId && !!sim && sim.offsets.every((o) => !!tracking.offsetAccountMap[o.placeholderAccountId]);
   const loanTracking = useLoanTracking(detail);
   const trackedStart = loanTracking.debt?.trackingStartDueDate ?? null;
   const trackedResult = loanTracking.result;
@@ -272,8 +306,9 @@ function LoanEditor({ id }: { id: string }) {
       const built = statesToSaveInput(sim, { ...resolved, status }, detail.debt.budgetSyncId, strategyAdvice(sim).recommended);
       if (!built.ok) throw new DebtApiError("invalid", 400, built.issues);
       if (!directory.data) throw new DebtApiError("The budget's accounts have not loaded yet.", 400);
-      // A lender statement typed as the opening position is recorded first, then the loan points at it.
-      if (tracking.openingStatementDraft && built.input.trackingStartDueDate) {
+      // A lender statement typed as the opening position is recorded first, then the loan points at it. A draft is only a
+      // scenario, so the statement waits for the save that activates the loan and no statement is stored for a loan that is refused.
+      if (tracking.openingStatementDraft && built.input.trackingStartDueDate && status === "active") {
         setSavePhase("Recording the lender statement…");
         // A retry after a failed save reuses the statement already recorded for these figures, so none is duplicated.
         const draft = tracking.openingStatementDraft;
@@ -369,10 +404,10 @@ function LoanEditor({ id }: { id: string }) {
     <>
       {tab === "calculation" ? <span ref={setExportTarget} /> : null}
       {dirty && !readOnly ? (
-        <Input aria-label="What changed (optional)" placeholder="What changed (optional)" value={tracking.changeSummary} onChange={(e) => setTracking({ ...tracking, changeSummary: e.target.value })} className="h-7 w-52 text-xs" />
+        <Input aria-label="What changed (optional)" placeholder="What changed (optional)" value={tracking.changeSummary} disabled={save.isPending} onChange={(e) => setTracking({ ...tracking, changeSummary: e.target.value })} className="h-7 w-52 text-xs" />
       ) : null}
       {dirty ? (
-        <Button type="button" size="sm" variant="outline" onClick={() => { setEditingBase(saved); setSim(saved.simulation); setTracking(saved.tracking); setComparing(false); setIssues([]); }}>
+        <Button type="button" size="sm" variant="outline" disabled={save.isPending} onClick={() => { if (save.isPending) return; setEditingBase(saved); setSim(saved.simulation); setTracking(saved.tracking); setComparing(false); setIssues([]); }}>
           Discard changes
         </Button>
       ) : null}
@@ -384,7 +419,7 @@ function LoanEditor({ id }: { id: string }) {
     </>
   );
   // A tracked loan cannot be reset: saving the sample loan over its terms would break the link to its history in Actual.
-  const resetItem = tab === "calculation" && !readOnly && !tracked ? [{ label: "Reset loan", destructive: true, onSelect: () => setResetOpen(true) }] : [];
+  const resetItem = tab === "calculation" && !readOnly && !tracked ? [{ label: "Reset loan", destructive: true, onSelect: () => { if (!save.isPending) setResetOpen(true); } }] : [];
   const statementItem = tracked && !readOnly ? [{ label: "Check against lender statement", onSelect: () => ws.setDialog("statement") }] : [];
   const menu = readOnly ? [{ label: "Delete permanently", destructive: true, onSelect: () => { setTyped(""); setDeleting(true); } }] : [...resetItem, ...statementItem, {
     label: detail.debt.status === "draft" ? "Delete draft loan" : "Archive loan",
@@ -404,7 +439,7 @@ function LoanEditor({ id }: { id: string }) {
       state={state}
       stateEmphasis={dirty}
       tab={tab}
-      onTab={setTab}
+      onTab={(next) => { if (!save.isPending) setTab(next); }}
       attention={attention}
       beforeGuide={beforeGuide}
       actions={actions}
@@ -428,6 +463,8 @@ function LoanEditor({ id }: { id: string }) {
         <TrackingDialogs detail={detail} tracking={loanTracking} directory={directory.data} digits={sim.minorDigits} ws={ws} />
       )}
       {tab === "assets" ? <LinkedAssetsTab detail={detail} digits={sim.minorDigits} today={loanTracking.today} owedMinor={result ? result.figures.owedInActualMinor : null} /> : null}
+      {/* While a save runs, an edit would be replaced by the response to the snapshot it sent. */}
+      <div inert={save.isPending} className="contents">
       {tab === "calculation" ? (
         <SimulatorView embedded sim={sim} onChange={setSim} saved={saved.simulation} editorDirty={dirty} chartViewKey={`assets-debt:chart-view:${id}`} title="Schedule" loanName={tracking.name || detail.debt.name} badge={state} readOnly={readOnly} revision={detail.debt.currentRevision} actions={null} tracked={scheduleTracked}
           external={{ comparing: dirty && comparing, dialog: scheduleDialog, onDialogChange: setScheduleDialog, resetOpen, onResetOpenChange: setResetOpen, exportTarget }} offsetTracking={offsetTracking} offsetAccounts={{ names: offsetAccountNames, onLink: readOnly ? undefined : () => setTab("setup") }} />
@@ -435,6 +472,7 @@ function LoanEditor({ id }: { id: string }) {
       {tab === "setup" ? (
         <LinkToActual sim={sim} setSimulation={readOnly ? undefined : setSim} tracking={tracking} setTracking={setTracking} directory={directory.data} issues={issues} rules={loanTracking.bundle?.rules ?? (detail.debt.status === "active" ? [] : null)} onEditRules={() => ws.setDialog("rules")} saved readOnly={readOnly} />
       ) : null}
+      </div>
       <ConfirmDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)} state={confirm} />
       <Dialog open={deleting} onOpenChange={(open) => !open && setDeleting(false)}>
         <DialogContent className="max-w-md">

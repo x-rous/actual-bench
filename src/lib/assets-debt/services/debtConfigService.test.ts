@@ -17,6 +17,7 @@ import {
   validateDebtSave,
   type DebtSaveInput,
 } from "./debtConfigService";
+import { unlinkedOffsetAccount } from "../model/unlinkedOffset";
 import { projectStoredDebt, storedDebtEligibility } from "./projectionService";
 
 let db: SqliteDatabase;
@@ -32,6 +33,13 @@ function issuesOf(input: DebtSaveInput, dir = directory()): string[] {
 }
 
 describe("saving a debt configuration", () => {
+  it("lets a draft keep an offset that is not linked to an Actual account yet, and refuses it on an active loan", () => {
+    const offset = { id: null, actualAccountId: unlinkedOffsetAccount("offset-1"), effectiveFrom: "2024-01-01", effectiveTo: null, offsetPercentageBps: 10_000, balanceBasis: "total", capMinor: null, fundScheduledRepayments: false, fundScheduledRepaymentsFrom: null, useActualBalance: false } as DebtSaveInput["offsets"][number];
+    const scenario = { liabilityAccountId: null, status: "draft", offsets: [offset], assumptions: [{ id: null, kind: "offset-balance", effectiveFrom: "2024-01-01", recurrence: null, amountMinor: 5_000_00, feeTreatment: null, offsetAccountId: offset.actualAccountId, note: null }] } as Partial<DebtSaveInput>;
+    expect(issuesOf(saveInput(scenario))).toEqual([]);
+    expect(issuesOf(saveInput({ ...scenario, offsets: [{ ...offset, useActualBalance: true }] }))).toContain("offsets.0.useActualBalance: needs an Actual account to read the balance from");
+    expect(issuesOf(saveInput({ ...scenario, status: "active", liabilityAccountId: "acc-mortgage" }))).toEqual([expect.stringMatching(/^offsets\.0\.actualAccountId: choose the Actual account/)]);
+  });
   it("tracks a loan in Actual only in an off-budget account; tracking settings never write a new revision", () => {
     expect(issuesOf(saveInput({ liabilityAccountId: "acc-offset", trackingStartDueDate: "2024-02-01" }))).toEqual([
       expect.stringMatching(/^liabilityAccountId: must be an off-budget account/),
