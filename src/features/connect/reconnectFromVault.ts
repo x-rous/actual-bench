@@ -36,9 +36,9 @@ export function buildInstanceFromRevealed(
  * fall back to the normal connect flow instead of activating a dead
  * connection.
  */
-export async function ensureConnectionReady(instance: ConnectionInstance): Promise<void> {
+export async function ensureConnectionReady(instance: ConnectionInstance, options: { fresh?: boolean } = {}): Promise<void> {
   if (isBrowserApiConnection(instance)) {
-    await ensureTransportReady(instance);
+    await ensureTransportReady(instance, options);
   } else {
     await testConnection(instance);
   }

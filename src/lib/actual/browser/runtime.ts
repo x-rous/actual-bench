@@ -150,11 +150,12 @@ export async function exportBrowserApiBudgetZip(
  * wins; an older one still on its way stops at its next step.
  */
 export async function ensureBrowserApiBudgetOpen(
-  connection: BrowserApiConnection
+  connection: BrowserApiConnection,
+  { fresh = false }: { fresh?: boolean } = {}
 ): Promise<void> {
   explicitOpens += 1;
   try {
-    await getBrowserApiRuntime(connection, { open: true });
+    await getBrowserApiRuntime(connection, { open: true, fresh });
   } finally {
     explicitOpens -= 1;
   }
@@ -171,12 +172,14 @@ export async function ensureBrowserApiBudgetOpen(
  */
 export async function getBrowserApiRuntime(
   connection: BrowserApiConnection,
-  { open = false }: { open?: boolean } = {}
+  { open = false, fresh = false }: { open?: boolean; fresh?: boolean } = {}
 ): Promise<ActualApiRuntime> {
   assertDirectBrowserApiEnvironment();
 
   const key = runtimeKey(connection);
-  if (activeRuntime?.key === key) return activeRuntime.promise;
+  // `fresh`: open the budget again even when this very connection is already open, to check what the server says now
+  // (a password that was right when the budget opened may not be any more).
+  if (!fresh && activeRuntime?.key === key) return activeRuntime.promise;
 
   if (!open) {
     const isActive = useConnectionStore.getState().activeInstanceId === connection.id;

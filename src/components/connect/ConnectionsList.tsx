@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { toast } from "sonner";
 import { KeyRound, Loader2, Lock, Plus, Server, Trash2, Unlock, X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -12,6 +12,7 @@ import type { RememberedBudget, ServerCredentialMeta } from "@/lib/app-db/types"
 import type { useConnectionVault } from "@/features/connect/useConnectionVault";
 import type { MergedBudget, MergedServer } from "./mergeConnections";
 import { ChangePasswordDialog } from "@/components/auth/ChangePasswordDialog";
+import { BudgetEncryptionDialog } from "./BudgetEncryptionDialog";
 import { deriveLabel, getConnectionModeBadge, parseApiError } from "./utils";
 import {
   DEFAULT_VAULT_UNLOCK_DURATION,
@@ -70,6 +71,7 @@ export function ConnectionsList({
   const [locking, setLocking] = useState(false);
   const [changeOpen, setChangeOpen] = useState(false);
   const [confirmForget, setConfirmForget] = useState<ConfirmState | null>(null);
+  const [encryptionTarget, setEncryptionTarget] = useState<ComponentProps<typeof BudgetEncryptionDialog>["target"]>(null);
 
   if (servers.length === 0) return null;
 
@@ -432,6 +434,16 @@ export function ConnectionsList({
                     </button>
                     <button
                       type="button"
+                      onClick={() => setEncryptionTarget({ serverFingerprint: server.serverFingerprint, budgetSyncId: budget.budgetSyncId, name: budget.name || budget.budgetSyncId, instance: budget.instance, saved: isSaved })}
+                      disabled={busy || busyKey !== null || needsUnlock}
+                      title={needsUnlock ? "Unlock the vault to update this budget's encryption password" : "Update this budget's encryption password"}
+                      aria-label={`Update the encryption password of ${budget.name || budget.budgetSyncId}`}
+                      className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                    >
+                      <KeyRound className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => void forgetBudget(server, budget)}
                       disabled={busy || busyKey !== null}
                       title="Forget this budget"
@@ -472,6 +484,7 @@ export function ConnectionsList({
         state={confirmForget}
       />
 
+      <BudgetEncryptionDialog target={encryptionTarget} onClose={() => setEncryptionTarget(null)} />
       <ChangePasswordDialog open={changeOpen} onOpenChange={setChangeOpen} onSubmit={handleChangePassphrase} />
     </section>
   );

@@ -88,7 +88,7 @@ describe("Actual transport factory", () => {
 
     await expect(ensureTransportReady(browserConnection)).resolves.toBeUndefined();
 
-    expect(mockEnsureBrowserApiBudgetOpen).toHaveBeenCalledWith(browserConnection);
+    expect(mockEnsureBrowserApiBudgetOpen).toHaveBeenCalledWith(browserConnection, {});
   });
 
   it("does not open a browser budget for HTTP API readiness", async () => {
