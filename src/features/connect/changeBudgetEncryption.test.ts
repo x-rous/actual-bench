@@ -3,6 +3,7 @@ import { useConnectionStore, type ConnectionInstance } from "@/store/connection"
 import { changeBudgetEncryptionPassword } from "./changeBudgetEncryption";
 import { ensureConnectionReady } from "./reconnectFromVault";
 import { parseApiError } from "@/components/connect/utils";
+import { translateEngineError } from "@/lib/actual/browser/engineErrors";
 import { rememberBudgetEncryption, revealServerSecret } from "./vaultApi";
 
 jest.mock("./reconnectFromVault", () => ({ ...jest.requireActual("./reconnectFromVault"), ensureConnectionReady: jest.fn() }));
@@ -70,7 +71,7 @@ describe("updating a budget's encryption password", () => {
   });
 
   it("words a refusal the engine sends as a plain object (not an Error) by its own message", async () => {
-    (ensureConnectionReady as jest.Mock).mockRejectedValue({ type: "APIError", code: "decrypt-failure", message: "Unable to decrypt file with this password." });
+    (ensureConnectionReady as jest.Mock).mockRejectedValue(translateEngineError({ type: "APIError", code: "decrypt-failure", message: "Unable to decrypt file with this password." }));
     const error = await changeBudgetEncryptionPassword({ ...base, instance, saved: false, password: "typo" }).catch((e) => e);
     expect(parseApiError(error)).toBe("That password did not open the budget: Unable to decrypt file with this password.");
   });

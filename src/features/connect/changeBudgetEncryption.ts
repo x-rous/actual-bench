@@ -8,16 +8,22 @@ function plainError(message: string): Error {
   return Object.assign(new Error(message), { userFacing: true });
 }
 
-/** Direct mode: Actual's engine says the password is wrong (or missing) by code, with no HTTP status. */
-function refusedByCode(error: unknown): boolean {
-  const code = error && typeof error === "object" && "code" in error ? (error as { code: unknown }).code : null;
-  return code === "decrypt-failure" || code === "missing-key" || code === "ENCRYPTION_KEY_WRONG" || code === "ENCRYPTION_KEY_REQUIRED";
+/**
+ * Direct mode: Actual's engine says the password is wrong (or missing) by code, with no HTTP status. Bench's translation
+ * of a plain-object rejection keeps the original as `cause`, so the code is looked for there as well.
+ */
+function refusalOf(error: unknown): { message?: unknown } | null {
+  for (const candidate of [error, error && typeof error === "object" ? (error as { cause?: unknown }).cause : null]) {
+    const code = candidate && typeof candidate === "object" && "code" in candidate ? (candidate as { code: unknown }).code : null;
+    if (code === "decrypt-failure" || code === "missing-key" || code === "ENCRYPTION_KEY_WRONG" || code === "ENCRYPTION_KEY_REQUIRED") return candidate as { message?: unknown };
+  }
+  return null;
 }
 
 /** The server was reached and answered (as opposed to no answer, or a gateway that could not reach it). */
 function serverAnswered(error: unknown): boolean {
   if (error instanceof Error && (error as { userFacing?: unknown }).userFacing === true) return true;
-  if (refusedByCode(error)) return true;
+  if (refusalOf(error)) return true;
   const status = error && typeof error === "object" && "status" in error ? (error as { status: unknown }).status : null;
   return typeof status === "number" && status > 0 && ![502, 503, 504].includes(status);
 }
@@ -26,7 +32,7 @@ function serverAnswered(error: unknown): boolean {
 function passwordRefused(error: unknown): unknown {
   if (!serverAnswered(error)) return error;
   // Without an HTTP status Bench's error text would say the server cannot be reached: a refusal by code is worded by its own message.
-  const own = refusedByCode(error) ? (error as { message?: unknown }).message : null;
+  const own = refusalOf(error)?.message;
   const reason = typeof own === "string" && own ? own : parseApiError(error);
   return plainError(`That password did not open the budget: ${reason}`);
 }
