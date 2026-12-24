@@ -8,16 +8,27 @@ function plainError(message: string): Error {
   return Object.assign(new Error(message), { userFacing: true });
 }
 
+/** Direct mode: Actual's engine says the password is wrong (or missing) by code, with no HTTP status. */
+function refusedByCode(error: unknown): boolean {
+  const code = error && typeof error === "object" && "code" in error ? (error as { code: unknown }).code : null;
+  return code === "decrypt-failure" || code === "missing-key" || code === "ENCRYPTION_KEY_WRONG" || code === "ENCRYPTION_KEY_REQUIRED";
+}
+
 /** The server was reached and answered (as opposed to no answer, or a gateway that could not reach it). */
 function serverAnswered(error: unknown): boolean {
   if (error instanceof Error && (error as { userFacing?: unknown }).userFacing === true) return true;
+  if (refusedByCode(error)) return true;
   const status = error && typeof error === "object" && "status" in error ? (error as { status: unknown }).status : null;
   return typeof status === "number" && status > 0 && ![502, 503, 504].includes(status);
 }
 
 /** A refused password is said as such; a server that could not be reached keeps its own message, which points at the URL. */
 function passwordRefused(error: unknown): unknown {
-  return serverAnswered(error) ? plainError(`That password did not open the budget: ${parseApiError(error)}`) : error;
+  if (!serverAnswered(error)) return error;
+  // Without an HTTP status Bench's error text would say the server cannot be reached: a refusal by code is worded by its own message.
+  const own = refusedByCode(error) ? (error as { message?: unknown }).message : null;
+  const reason = typeof own === "string" && own ? own : parseApiError(error);
+  return plainError(`That password did not open the budget: ${reason}`);
 }
 
 /**

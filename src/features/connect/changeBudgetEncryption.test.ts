@@ -61,4 +61,17 @@ describe("updating a budget's encryption password", () => {
     expect(parseApiError(error)).toMatch(/^The budget opens with it, but the saved password was not replaced/);
     expect(parseApiError(error)).not.toMatch(/Cannot reach the server/);
   });
+
+  it("says a wrong password plainly in Direct mode, where the engine refuses it by code and with no status", async () => {
+    (ensureConnectionReady as jest.Mock).mockRejectedValue(Object.assign(new Error("Unable to decrypt file with this password. Please try again."), { code: "decrypt-failure" }));
+    const error = await changeBudgetEncryptionPassword({ ...base, instance, saved: false, password: "typo" }).catch((e) => e);
+    expect(parseApiError(error)).toMatch(/^That password did not open the budget: /);
+    expect(parseApiError(error)).not.toMatch(/Cannot reach the server/);
+  });
+
+  it("words a refusal the engine sends as a plain object (not an Error) by its own message", async () => {
+    (ensureConnectionReady as jest.Mock).mockRejectedValue({ type: "APIError", code: "decrypt-failure", message: "Unable to decrypt file with this password." });
+    const error = await changeBudgetEncryptionPassword({ ...base, instance, saved: false, password: "typo" }).catch((e) => e);
+    expect(parseApiError(error)).toBe("That password did not open the budget: Unable to decrypt file with this password.");
+  });
 });
