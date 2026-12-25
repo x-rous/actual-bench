@@ -740,7 +740,7 @@ const MIGRATIONS: readonly Migration[] = [
 ];
 
 const CLOSING_DAYS_BEFORE_DUE_COLUMN =
-  "integer CHECK (closing_days_before_due IS NULL OR (typeof(closing_days_before_due) = 'integer' AND closing_days_before_due BETWEEN 1 AND 60))";
+  "integer CHECK (closing_days_before_due IS NULL OR (typeof(closing_days_before_due) = 'integer' AND closing_days_before_due BETWEEN 1 AND 28))";
 
 const OVERDUE_CATCH_UP_COLUMN = "text NOT NULL DEFAULT 'next-installment' CHECK (overdue_catch_up IN ('next-installment', 'right-away'))";
 

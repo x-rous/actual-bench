@@ -394,7 +394,7 @@ it("saves a close that falls a set number of days before a fixed due day", async
   const days = await screen.findByRole("spinbutton", { name: "Days from closing to due date" });
   expect(screen.getByRole("spinbutton", { name: /Statement closing day/ })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Save card" }));
-  expect(screen.getByRole("alert")).toHaveTextContent("Enter 1 to 60 days");
+  expect(screen.getByRole("alert")).toHaveTextContent("Enter 1 to 28 days");
   fireEvent.change(days, { target: { value: "25" } });
   expect(screen.getByRole("figure", { name: "Billing cycle preview" })).toHaveTextContent("25 days to pay");
   fireEvent.click(screen.getByRole("button", { name: "Save card" }));

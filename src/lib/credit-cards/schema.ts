@@ -41,7 +41,7 @@ const dueRuleSchema = z.strictObject({
 });
 export type DueRule = z.infer<typeof dueRuleSchema>;
 
-export const cardSchema = z.strictObject({
+const cardObject = z.strictObject({
   id,
   budgetSyncId: id,
   accountId: id,
@@ -59,7 +59,7 @@ export const cardSchema = z.strictObject({
   closingDay: z.number().int().min(1).max(31).nullable().default(null),
   dueRule: dueRuleSchema.nullable().default(null),
   /** Set when the due day is fixed and the close falls this many days before it; `closingDay` is then null. */
-  closingDaysBeforeDue: z.number().int().min(1).max(60).nullable().default(null),
+  closingDaysBeforeDue: z.number().int().min(1).max(28).nullable().default(null),
   billingDaysSource: z.enum(BILLING_DAYS_SOURCES).default("user"),
   minimumPercentBps: percentBps.nullable().default(null),
   minimumFloorMinor: nonnegativeMinor.nullable().default(null),
@@ -75,9 +75,12 @@ export const cardSchema = z.strictObject({
   annualFeeMinor: nonnegativeMinor.nullable().default(null),
   annualFeeRenewalDate: date.nullable().default(null),
 });
-export type Card = z.infer<typeof cardSchema>;
 
-export const cardInputSchema = cardSchema.omit({ id: true, revision: true }).superRefine((value, ctx) => {
+/** A card closes on a fixed day or a set number of days before its due day, never both. */
+function checkClosingRule(
+  value: { closingDay: number | null; dueRule: DueRule | null; closingDaysBeforeDue: number | null },
+  ctx: z.RefinementCtx,
+) {
   if (value.closingDaysBeforeDue !== null && (value.closingDay !== null || value.dueRule?.kind !== "day-of-month")) {
     ctx.addIssue({
       code: "custom",
@@ -85,6 +88,13 @@ export const cardInputSchema = cardSchema.omit({ id: true, revision: true }).sup
       message: "A closing date before the due date needs a payment due day and no fixed closing day",
     });
   }
+}
+
+export const cardSchema = cardObject.superRefine(checkClosingRule);
+export type Card = z.infer<typeof cardSchema>;
+
+export const cardInputSchema = cardObject.omit({ id: true, revision: true }).superRefine((value, ctx) => {
+  checkClosingRule(value, ctx);
   if (value.feeCategoryId && value.feeCategoryId === value.interestCategoryId) {
     ctx.addIssue({
       code: "custom",

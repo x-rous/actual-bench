@@ -195,8 +195,8 @@ export function CardEditor({
       const floating = extra.dueKind === "close-before-due";
       const closingDay = !floating && extra.closingDay.trim() ? Number(extra.closingDay) : null;
       const closingDaysBeforeDue = floating ? Number(extra.closingDaysBeforeDue) : null;
-      if (closingDaysBeforeDue !== null && (!Number.isInteger(closingDaysBeforeDue) || closingDaysBeforeDue < 1 || closingDaysBeforeDue > 60)) {
-        throw new Error("Enter 1 to 60 days from closing to the due date");
+      if (closingDaysBeforeDue !== null && (!Number.isInteger(closingDaysBeforeDue) || closingDaysBeforeDue < 1 || closingDaysBeforeDue > 28)) {
+        throw new Error("Enter 1 to 28 days from closing to the due date");
       }
       if (floating && !extra.dueValue.trim()) throw new Error("Enter the payment due day");
       if (closingDay !== null && (!Number.isInteger(closingDay) || closingDay < 1 || closingDay > 31)) {
@@ -370,7 +370,7 @@ export function CardEditor({
         id={`${prefix}-close-before`}
         type="number"
         min={1}
-        max={60}
+        max={28}
         value={extra.closingDaysBeforeDue}
         onChange={(event) => change("closingDaysBeforeDue", event.target.value)}
       />
@@ -385,7 +385,7 @@ export function CardEditor({
     const days = floating ? Number(extra.closingDaysBeforeDue) : null;
     const rules = { closingDay: day, closingDaysBeforeDue: days, dueRule: dueRuleFrom(extra.dueKind, extra.dueValue) };
     const complete = floating
-      ? Number.isInteger(days) && days! >= 1 && days! <= 60 && rules.dueRule !== null && rules.dueRule.value >= 1 && rules.dueRule.value <= 31
+      ? Number.isInteger(days) && days! >= 1 && days! <= 28 && rules.dueRule !== null && rules.dueRule.value >= 1 && rules.dueRule.value <= 31
       : day! >= 1 && day! <= 31;
     if (complete) {
       const close = closingAfter(rules, bankToday(timeZone));

@@ -1,4 +1,4 @@
-import { NEW_CARD_DEFAULTS, cardInputSchema, type Card } from "./models";
+import { NEW_CARD_DEFAULTS, cardInputSchema, cardSchema, type Card } from "./models";
 import { cycleDates, recentClosings, shiftClosing } from "./cycles";
 import { projectCardMinimums, projectedCycleDates } from "./financialAdapter";
 
@@ -38,4 +38,17 @@ test("rejects a fixed closing day together with a close before the due date", ()
   delete input.revision;
   expect(cardInputSchema.safeParse(input).success).toBe(true);
   expect(cardInputSchema.safeParse({ ...input, closingDay: 10 }).success).toBe(false);
+});
+
+test("forecasts the payment of a statement that has closed but is not yet due", () => {
+  const projection = projectCardMinimums(card, "2027-01-22", 100_000);
+  if (!projection?.ok) throw new Error("expected a projection");
+  const due = projection.balancePoints.find((point) => point.date === "2027-02-15");
+  expect(due?.breakdown[2].value).toBeGreaterThan(0);
+});
+
+test("rejects a stored card with both closing rules, and a gap long enough to overlap bills", () => {
+  expect(cardSchema.safeParse(card).success).toBe(true);
+  expect(cardSchema.safeParse({ ...card, closingDay: 10 }).success).toBe(false);
+  expect(cardSchema.safeParse({ ...card, closingDaysBeforeDue: 29 }).success).toBe(false);
 });

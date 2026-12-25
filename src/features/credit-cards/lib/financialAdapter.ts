@@ -90,7 +90,10 @@ export function projectCardMinimums(card: Card, date: string, principalMinor: nu
   model.terms.creditLimitMinor = null;
   model.profile.negativeAmortizationAllowed = true;
   const cycles = projectedCycleDates(card, date, horizon);
-  const dueDates = [...new Set(cycles.map((cycle) => cycle.dueDate))].sort();
+  // A statement that has closed but is not yet due still has its payment ahead. A due rule reaches at most 90 days.
+  const awaitingPayment = [1, 2, 3].map((back) => cycleDates(card, shiftClosing(card, cycles[0].closingDate, -back)).dueDate)
+    .filter((due) => due > date);
+  const dueDates = [...new Set([...awaitingPayment, ...cycles.map((cycle) => cycle.dueDate)])].sort();
   const boundaries = [...new Set([...cycles.map((cycle) => cycle.closingDate), ...dueDates.filter((due) => due <= horizon), horizon])].sort();
   let anchor: SimulationRequest["anchor"] = { date, principalMinor, accruedInterestMinor: 0, source: "current-actual-balance" };
   let postedInterestMinor = 0;
