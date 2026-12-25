@@ -117,7 +117,7 @@ it("stops at the first cycle a minimum does not cover the interest, instead of r
   const result = projectCardMinimums({ ...card, closingDay: 1, purchaseAprBps: 0, minimumPercentBps: 200, minimumFloorMinor: 2500, dueRule: { kind: "day-of-month", value: 31 } }, "2027-01-02", 10000);
   if (!result?.ok) throw new Error("Projection blocked");
   const payments = result.balancePoints.filter((point) => point.breakdown.some((item) => item.label === "Repayments since previous observation" && item.value > 0));
-  expect(payments.map((point) => point.date)).toEqual(["2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"]);
+  expect(payments.map((point) => point.date)).toEqual(["2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30"]);
 });
 
  it("flags zero minimum repayments as insufficient when interest still accrues", () => {

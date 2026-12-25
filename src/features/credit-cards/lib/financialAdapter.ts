@@ -3,9 +3,9 @@ import { revolvingState } from "@/lib/financial-models/loan/revolving";
 import type { LoanModelSnapshot, SimulationRequest } from "@/lib/financial-models/loan/model";
 import { actualUnitsToMinor } from "@/lib/assets-debt/actual/ledgerPort";
 import { minorAmountSchema, type Card } from "./models";
-import { cycleDates } from "./cycles";
+import { closingAfter, cycleDates, floatingClose, hasClosingRule, shiftClosing } from "./cycles";
 import { sumMinor } from "./statements";
-import { addMonths } from "@/lib/financial-models/calendar/dates";
+import { addMonths, parseIsoDate } from "@/lib/financial-models/calendar/dates";
 
 /** Live Actual signed balance (whole display units) → debt and credit in minor units. */
 export function cardBalance(balanceWhole: number) {
@@ -36,7 +36,9 @@ export function calculateCardDebt(request: SimulationRequest) {
 /** A user-selected simple-interest illustration, never an inferred bank convention. */
 export function cardModel(card: Card, date: string, principalMinor: number): LoanModelSnapshot {
   const currentClose = addMonths(date, 0, card.closingDay ?? 1);
-  const firstInterestChargeDate = currentClose > date ? currentClose : addMonths(date, 1, card.closingDay ?? 1);
+  const firstInterestChargeDate = floatingClose(card) ? closingAfter(card, date)
+    : currentClose > date ? currentClose : addMonths(date, 1, card.closingDay ?? 1);
+  const chargeDay = floatingClose(card) ? parseIsoDate(firstInterestChargeDate).day : card.closingDay ?? 1;
   return {
     debtId: card.id, revision: card.revision, currency: { code: "", minorDigits: 2 }, behaviorClass: "revolving-credit", lenderPattern: "separate-interest",
     terms: {
@@ -46,7 +48,7 @@ export function cardModel(card: Card, date: string, principalMinor: number): Loa
     profile: {
       amortization: "revolving", rateQuote: "nominal-simple-periodic",
       dayCount: card.interestModel === "daily-simple-360" ? "actual-360" : "actual-365-fixed",
-      accrual: "daily-simple", chargeFrequency: "monthly", chargeDay: card.closingDay ?? 1, capitalization: "at-charge",
+      accrual: "daily-simple", chargeFrequency: "monthly", chargeDay, capitalization: "at-charge",
       repaymentFrequency: "monthly", repaymentDerivation: "contractual-fixed", recast: "never",
       rateEffectiveTiming: "on-accrual-effective-date", repaymentEffectiveTiming: "transaction-date",
       rounding: {
@@ -70,7 +72,7 @@ export function projectedCycleDates(card: Card, date: string, to: string) {
   const firstClose = cardModel(card, date, 0).terms.firstInterestChargeDate!;
   const cycles = [];
   for (let month = 0; month <= 360; month++) {
-    const close = addMonths(firstClose, month, card.closingDay ?? 1);
+    const close = floatingClose(card) ? shiftClosing(card, firstClose, month) : addMonths(firstClose, month, card.closingDay ?? 1);
     if (close > to) break;
     cycles.push(cycleDates(card, close));
   }
@@ -80,7 +82,7 @@ export function projectedCycleDates(card: Card, date: string, to: string) {
 /** Future minimum-rule illustration. The shared engine owns all accrual, rounding and payments. */
 export function projectCardMinimums(card: Card, date: string, principalMinor: number) {
   if (card.interestModel === "off" || card.purchaseAprBps === null || card.minimumPercentBps === null) return null;
-  if (card.closingDay === null || card.dueRule === null) return null;
+  if (!hasClosingRule(card) || card.dueRule === null) return null;
   minorAmountSchema.nonnegative().parse(principalMinor);
   const horizon = addMonths(date, 360);
   const model = cardModel(card, date, principalMinor);
@@ -88,7 +90,10 @@ export function projectCardMinimums(card: Card, date: string, principalMinor: nu
   model.terms.creditLimitMinor = null;
   model.profile.negativeAmortizationAllowed = true;
   const cycles = projectedCycleDates(card, date, horizon);
-  const dueDates = [...new Set(cycles.map((cycle) => cycle.dueDate))].sort();
+  // A statement that has closed but is not yet due still has its payment ahead. A due rule reaches at most 90 days.
+  const awaitingPayment = [1, 2, 3].map((back) => cycleDates(card, shiftClosing(card, cycles[0].closingDate, -back)).dueDate)
+    .filter((due) => due > date);
+  const dueDates = [...new Set([...awaitingPayment, ...cycles.map((cycle) => cycle.dueDate)])].sort();
   const boundaries = [...new Set([...cycles.map((cycle) => cycle.closingDate), ...dueDates.filter((due) => due <= horizon), horizon])].sort();
   let anchor: SimulationRequest["anchor"] = { date, principalMinor, accruedInterestMinor: 0, source: "current-actual-balance" };
   let postedInterestMinor = 0;
@@ -109,6 +114,12 @@ export function projectCardMinimums(card: Card, date: string, principalMinor: nu
     if (payoffDate) break;
     const nextDue = dueDates.find((due) => due > anchor.date);
     model.terms.firstPaymentDate = nextDue ?? null;
+    // A floating close has no fixed charge day: each segment charges on its own cycle's close.
+    if (floatingClose(card)) {
+      const close = closingAfter(card, anchor.date);
+      model.terms.firstInterestChargeDate = close;
+      model.profile.chargeDay = parseIsoDate(close).day;
+    }
     // Resume the exact engine closing state. One independently computed due date per segment
     // avoids the engine's monthly schedule inheriting February's clamped day.
     const result = simulate({ model, anchor, events: [], to: end, options: { generateScheduledRepayments: nextDue === end, applyAssumptions: false } });

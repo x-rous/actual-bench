@@ -382,3 +382,24 @@ it("makes the Credit limit field editable again once every change is removed", (
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   expect(screen.getByLabelText("Credit limit (optional)")).not.toHaveAttribute("readonly");
 });
+
+it("saves a close that falls a set number of days before a fixed due day", async () => {
+  resetCreditCardStore();
+  const onSaved = jest.fn();
+  render(<CardEditor budgetSyncId="budget" accounts={[{ id: "card", name: "Card", offBudget: false, closed: false }]} canRegister onClose={jest.fn()} onSaved={onSaved} />);
+  fireEvent.click(screen.getByRole("combobox", { name: "Due date rule" }));
+  const rule = screen.getByRole("option", { name: "Day of month, closing varies" });
+  fireEvent.pointerDown(rule, { pointerType: "mouse", button: 0 });
+  fireEvent.click(rule, { detail: 1 });
+  const days = await screen.findByRole("spinbutton", { name: "Days from closing to due date" });
+  expect(screen.getByRole("spinbutton", { name: /Statement closing day/ })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Save card" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Enter 1 to 28 days");
+  fireEvent.change(days, { target: { value: "25" } });
+  expect(screen.getByRole("figure", { name: "Billing cycle preview" })).toHaveTextContent("25 days to pay");
+  fireEvent.click(screen.getByRole("button", { name: "Save card" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  expect(creditCardStore.getState().workspaces.budget.cards[0]).toMatchObject({
+    closingDay: null, dueRule: { kind: "day-of-month", value: 3 }, closingDaysBeforeDue: 25, billingDaysSource: "user",
+  });
+});
