@@ -6,7 +6,7 @@
 
 **A companion app for Actual Budget.**
 
-Full-year planning, bulk data management, reconciliation, assets, credit cards, loans, financial insights, automatic sync & backups,
+Full-year planning, bulk data management, reconciliation, assets, credit cards, loans, financial insights, cashflow planning, automatic sync & backups,
 and diagnostics for your Actual Budget.
 
 **[Try the demo](https://actual-bench-demo.vercel.app) · [Install Actual Bench](#quick-start) · [Read the docs](https://x-rous.github.io/actual-bench/)**
@@ -20,7 +20,7 @@ and diagnostics for your Actual Budget.
 <p>
   <a href="https://x-rous.github.io/actual-bench/"><img src="https://img.shields.io/badge/Docs-actual--bench-4169E1?style=flat-square&amp;logo=readthedocs&amp;logoColor=white" alt="Documentation" /></a>
   <a href="https://actual-bench-demo.vercel.app"><img src="https://img.shields.io/badge/Demo-live-40a829?style=flat-square&amp;logo=rocket&amp;logoColor=white" alt="Live demo" /></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Changelog-releases-orange?style=flat-square" alt="Changelog" /></a>
+  <a href="https://github.com/x-rous/actual-bench/releases"><img src="https://img.shields.io/badge/Changelog-releases-orange?style=flat-square" alt="Changelog" /></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/Security-Policy-red?style=flat-square" alt="Security Policy" /></a>
   <a href="PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-No%20telemetry-2ea44f?style=flat-square" alt="Privacy Policy: no telemetry" /></a>
 </p>
@@ -40,8 +40,8 @@ investigate the details. Actual Budget remains your home for day-to-day transact
 **[Try the live demo →](https://actual-bench-demo.vercel.app)**
 No setup, no account: explore sample household Envelope and Tracking budgets. This is a shared
 sandbox, so use sample data only; other visitors may see your changes. The demo resets when its
-backend restarts. Vercel serves the interface and analytics; its demo API requests use the
-Hugging Face backend, where the shared sample data lives.
+backend restarts. The interface is hosted on Vercel, with Vercel analytics, and the shared sample data
+lives on a Hugging Face backend.
 
 ## Privacy & Data Ownership
 
@@ -93,7 +93,7 @@ Use it to create a reusable template, set up a new budget, or keep a snapshot be
 
 **Clean up and audit**
 
-- **[Payee Cleanup](https://x-rous.github.io/actual-bench/user-guide/payee-cleanup/)** - reviews possible duplicate payees, finds payees whose bank text needs an assignment rule, and lets you remove unused payees through a staged cleanup plan.
+- **[Payee Cleanup](https://x-rous.github.io/actual-bench/user-guide/payee-cleanup/)** - review possible duplicate payees, find payees whose bank text needs an assignment rule, and remove unused payees through a staged cleanup plan.
 - **[Rule Diagnostics](https://x-rous.github.io/actual-bench/user-guide/rule-diagnostics/)** - reads your rules as a set: what shadows what, what can never fire, what duplicates what. Analysis does not change your budget; fixes you explicitly start use the normal staged Save.
 - **[ActualQL](https://x-rous.github.io/actual-bench/user-guide/actualql/)** - run read-only JSON queries against your open budget, starting from built-in examples or writing your own. Explain queries in plain English, inspect results as tables, raw JSON, scalar values or trees, and save useful queries to reuse.
 - **[Budget File Health](https://x-rous.github.io/actual-bench/user-guide/budget-file-health/)** and **[Data Browser](https://x-rous.github.io/actual-bench/user-guide/data-browser/)** - open a budget snapshot in your browser, run health checks, and browse its tables directly.
@@ -148,8 +148,8 @@ Bench generates on first start and keeps in `/data/secrets/vault.key`.
 
 Opening Bench from another machine by IP address (`http://192.168.1.50:3000`) works out of the box,
 Direct mode included. Over plain HTTP your Actual server password crosses your network unencrypted,
-encrypted budgets can't open, and very large budgets may not fit in the browser's storage, so HTTPS is recommended: add `ACTUAL_BENCH_HTTPS: "true"` under
-`environment:` and open `https://<your-server>:3000`. Bench then serves HTTPS itself with a
+encrypted budgets can't open in Direct mode, and very large budgets may not fit in the browser's
+storage, so HTTPS is recommended. Add `ACTUAL_BENCH_HTTPS: "true"` under `environment:` and open `https://<your-server>:3000`. Bench then serves HTTPS itself with a
 self-signed certificate, which your browser asks you to accept once.
 
 Running behind a reverse proxy, want the edge build, or need to change a setting? See
@@ -222,7 +222,7 @@ editing model. See **[CONTRIBUTING.md](CONTRIBUTING.md)** for the workflow, and
 **[FEATURES.md](FEATURES.md)** for the complete feature reference.
 
 - **Bugs and feature requests:** [Issues](https://github.com/x-rous/actual-bench/issues)
-- **Releases:** [Changelog](CHANGELOG.md) · [Releases](https://github.com/x-rous/actual-bench/releases)
+- **Releases:** [Changelog](https://github.com/x-rous/actual-bench/releases)
 
 ## License
 
