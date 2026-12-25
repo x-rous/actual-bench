@@ -2,11 +2,68 @@ import { addDays, addMonths, dateInMonth, daysBetween, isLastDayOfMonth, parseIs
 import { revolvingPayment } from "@/lib/financial-models/loan/revolving";
 import type { Card, DueRule, Statement, StatementFacts } from "./models";
 
+export type BillingDays = Pick<Card, "closingDay" | "dueRule" | "closingDaysBeforeDue">;
+
+/** A fixed due day with the close a set number of days before it, so the closing day moves; else null. */
+export function floatingClose(card: BillingDays) {
+  return card.closingDaysBeforeDue !== null && card.dueRule?.kind === "day-of-month"
+    ? { dueDay: card.dueRule.value, days: card.closingDaysBeforeDue }
+    : null;
+}
+
+export function hasClosingRule(card: BillingDays) {
+  return card.closingDay !== null || floatingClose(card) !== null;
+}
+
+/** Months since year 0, so a cycle can be counted by the month of its anchor day. */
+function monthIndex(date: string) {
+  const { year, month } = parseIsoDate(date);
+  return year * 12 + month - 1;
+}
+
+function dayInMonth(index: number, day: number) {
+  return dateInMonth(Math.floor(index / 12), (index % 12) + 1, day);
+}
+
+/** The predicted close of one cycle: the month of its due day when the close floats, else of its closing day. */
+function closingIn(card: BillingDays, index: number) {
+  const floating = floatingClose(card);
+  return floating ? addDays(dayInMonth(index, floating.dueDay), -floating.days) : dayInMonth(index, card.closingDay!);
+}
+
+/** A floating cycle's due month, also for a bank closing date a few days off the rule: the nearest due day. */
+function dueMonth(floating: { dueDay: number; days: number }, closingDate: string) {
+  const target = addDays(closingDate, floating.days);
+  const distance = (index: number) => Math.abs(daysBetween(dayInMonth(index, floating.dueDay), target));
+  const month = monthIndex(target);
+  return [month - 1, month, month + 1]
+    .filter((index) => dayInMonth(index, floating.dueDay) >= closingDate)
+    .sort((a, b) => distance(a) - distance(b))[0] ?? month + 1;
+}
+
+/** The predicted close `months` cycles after (or before) a closing date. */
+export function shiftClosing(card: BillingDays, closingDate: string, months: number) {
+  const floating = floatingClose(card);
+  return floating
+    ? closingIn(card, dueMonth(floating, closingDate) + months)
+    : addMonths(closingDate, months, card.closingDay ?? parseIsoDate(closingDate).day);
+}
+
+/** The first predicted close after a date; the card needs a closing rule. */
+export function closingAfter(card: BillingDays, date: string) {
+  let index = monthIndex(date) - 1;
+  while (closingIn(card, index) <= date) index += 1;
+  return closingIn(card, index);
+}
+
 /** Calendar rules are predictions, with short months clamped by the shared calendar. */
-export function cycleDates(card: Pick<Card, "closingDay" | "dueRule">, closingDate: string) {
-  const day = card.closingDay ?? parseIsoDate(closingDate).day;
-  const periodStart = addDays(addMonths(closingDate, -1, day), 1);
-  return { periodStart, closingDate, dueDate: dueDateFor(card.dueRule, closingDate) };
+export function cycleDates(card: BillingDays, closingDate: string) {
+  const periodStart = addDays(shiftClosing(card, closingDate, -1), 1);
+  const floating = floatingClose(card);
+  const dueDate = floating
+    ? dayInMonth(dueMonth(floating, closingDate), floating.dueDay)
+    : dueDateFor(card.dueRule, closingDate);
+  return { periodStart, closingDate, dueDate };
 }
 
 /** The due date a rule gives for one closing date; the closing date itself without a rule. */
@@ -43,12 +100,9 @@ export function bankToday(timeZone: string, now = new Date()) {
 }
 
 export function recentClosings(card: Card, today: string, count: number) {
-  const closingDay = card.closingDay;
-  if (closingDay === null) return [];
-  const { year, month } = parseIsoDate(today);
-  let latest = dateInMonth(year, month, closingDay);
-  if (latest > today) latest = addMonths(latest, -1, closingDay);
-  return Array.from({ length: Math.max(1, count) }, (_, index) => addMonths(latest, -index, closingDay));
+  if (!hasClosingRule(card)) return [];
+  const latest = shiftClosing(card, closingAfter(card, today), -1);
+  return Array.from({ length: Math.max(1, count) }, (_, index) => shiftClosing(card, latest, -index));
 }
 
 /** Generic percentage + floor estimate, using the existing revolving model's exact math. */

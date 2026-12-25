@@ -97,7 +97,7 @@ function Start({ onSection }: { onSection: (section: GuideSection) => void }) {
     </Para>
     <Heading>The workflow</Heading>
     <Steps items={[
-      ["Register the card", <>In Accounts, mark the Actual account as Credit Card, then Add card: limit, APR, closing day and due rule.</>],
+      ["Register the card", <>In Accounts, mark the Actual account as Credit Card, then Add card: limit, APR, closing day and due rule. If your bank keeps the due day fixed and the closing date moves, set Due date rule to Day of month, closing varies.</>],
       ["Add the first statement", <>Pick the statement you want to start from and enter its figures. Bench fills in what it can from Actual (amber dots).</>],
       ["Review it", <>Answer On this statement or Not for each transaction until the statement shows Matches bank. {link("statements", "How review works")}</>],
       ["Add instalment plans", <>Balance transfers, instalment purchases and quick cash. Plans in a plan account are found for you. {link("plans", "Instalment plans")}</>],

@@ -1,5 +1,6 @@
-import { addDays, addMonths, parseIsoDate } from "@/lib/financial-models/calendar/dates";
+import { addDays } from "@/lib/financial-models/calendar/dates";
 import type { ActivityRow, ActivitySnapshot } from "../activity";
+import { shiftClosing } from "../cycles";
 import type { Card, Statement, Workspace } from "../models";
 import { sumMinor } from "../statements";
 import { familyOf, isCreditKind } from "./families";
@@ -105,8 +106,7 @@ function events(card: Card, workspace: Workspace, snapshot: ActivitySnapshot, st
 function nextClose(card: Card, statement: Statement, ordered: readonly Statement[]) {
   const next = ordered.find((entry) => entry.closingDate > statement.closingDate);
   if (next) return next.closingDate;
-  const day = card.closingDay ?? parseIsoDate(statement.closingDate).day;
-  return addMonths(statement.closingDate, 1, day);
+  return shiftClosing(card, statement.closingDate, 1);
 }
 
 const cache = new WeakMap<Workspace, WeakMap<ActivitySnapshot, WeakMap<Card, Map<string, StatementPayment[]>>>>();

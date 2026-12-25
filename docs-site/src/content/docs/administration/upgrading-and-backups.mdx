@@ -65,7 +65,9 @@ Name the exact version. `latest` today and `latest` tomorrow are not the same im
 ### Moving from edge to stable
 
 Change the tag to `latest` or a pinned version and recreate the container. Keep the same metadata
-volume and everything comes with you.
+volume and everything comes with you, as long as that version supports your database. The edge build may
+have upgraded it further than the latest release can open. In that case, wait for a release that supports
+it, or restore the `/data` backup you took before moving to edge. Changes made since that backup are lost.
 
 ## Database migrations
 

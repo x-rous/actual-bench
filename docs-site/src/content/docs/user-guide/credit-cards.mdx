@@ -22,7 +22,7 @@ experimental while it is shaped by feedback.
 1. In **Accounts**, give the card's on-budget account the **Credit Card** class (an inherited group class also works).
 2. Choose **Add card** and pick the account.
 3. Check the **Essentials**: credit limit, purchase APR, the **first tracked statement** and its status and time zone.
-4. Set **Billing**: the closing day and the due day. New cards start at closing on day **10** and due on day **3**; short months use their last day.
+4. Set **Billing**: the closing day and the due day. New cards start at closing on day **10** and due on day **3**; short months use their last day. The due date can be a day of the month or a number of days after closing. If your bank keeps the due day fixed and the closing date moves, as is usual in the US, set **Due date rule** to **Day of month, closing varies** and enter the due day and the days from closing to the due date. For a due day of 15 and 25 days, the statement closes on 21 January, 18 February and 21 March 2027. The interest and minimum-only estimates follow the same dates.
 5. Optionally map your Actual categories for interest, fees and cashback under **Categories in Actual**, so Bench types those transactions for you.
 
 Bench reads activity from the **first tracked statement** onwards and never invents earlier history. **Minimum and interest estimates** hold the minimum rule (5% with a floor of 100 by default); a minimum printed on the bank statement always wins.
