@@ -72,7 +72,7 @@ categories:
   - type: 'version-resolver'
     semver-increment: 'patch'
 
-change-template: '- $TITLE (#$NUMBER)'
+change-template: '- $CHANGE_TITLE ($CHANGE_REFERENCE)'
 
 # Labels, for filtering and search. The categories above do not use them.
 autolabeler:

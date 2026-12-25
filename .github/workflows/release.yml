@@ -234,7 +234,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Publish GitHub Release
-        uses: release-drafter/release-drafter@v7
+        uses: release-drafter/release-drafter@v8
         with:
           publish: true
           tag: ${{ github.ref_name }}
