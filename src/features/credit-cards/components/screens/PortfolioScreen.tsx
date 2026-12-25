@@ -162,7 +162,8 @@ export function PortfolioScreen({ entries, workspace, focusCardId, sort, onSort,
   const termsOf = (entry: CardEntry) => [
     entry.limitMinor != null ? `Limit ${money(entry.limitMinor)}` : null,
     entry.card.purchaseAprBps != null ? `${formatPercentBps(entry.card.purchaseAprBps)}% APR` : null,
-    entry.card.closingDay ? `closes ${ordinal(entry.card.closingDay)}` : null,
+    entry.card.closingDaysBeforeDue !== null ? `closes ${entry.card.closingDaysBeforeDue} days before due`
+      : entry.card.closingDay ? `closes ${ordinal(entry.card.closingDay)}` : null,
   ].filter(Boolean).join(" · ") || "Set the card's terms in Settings";
   // Two-line rows (DESIGN §4.1 summary lists): line 1 is the figure to scan; line 2 is a related,
   // self-labelled figure, the same kind of fact on every row. Badges never carry text under them.

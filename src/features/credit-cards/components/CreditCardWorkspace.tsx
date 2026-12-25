@@ -65,7 +65,8 @@ export function termsLine(card: Card, limitMinor: number | null = card.creditLim
     card.network !== "unknown" ? cardNetworkLabel(card.network) : null,
     limitMinor != null ? `Limit ${money(limitMinor)}` : null,
     card.purchaseAprBps != null ? `${formatPercentBps(card.purchaseAprBps)}% APR` : null,
-    card.closingDay ? `closes on the ${ordinal(card.closingDay)}` : null,
+    card.closingDaysBeforeDue !== null ? `closes ${card.closingDaysBeforeDue} days before due`
+      : card.closingDay ? `closes on the ${ordinal(card.closingDay)}` : null,
     due,
   ].filter(Boolean).join(" · ");
 }

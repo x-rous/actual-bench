@@ -128,7 +128,7 @@ function calculateProjection(plan: RepaymentPlan, card: Card): Projection {
   }
   const rows: ExpectedInstalment[] = [];
   // PL-15: the card's day-count basis.
-  const model = cardModel({ ...card, purchaseAprBps: plan.aprBps, closingDay: dueDay }, startDate, principal);
+  const model = cardModel({ ...card, purchaseAprBps: plan.aprBps, closingDay: dueDay, closingDaysBeforeDue: null }, startDate, principal);
   model.terms.creditLimitMinor = null;
   model.terms.firstInterestChargeDate = firstDueDate;
   model.profile.negativeAmortizationAllowed = true;

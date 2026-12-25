@@ -66,6 +66,7 @@ function cardFrom(row: Row): unknown {
     creditLimitMinor: row.credit_limit_minor, purchaseAprBps: row.purchase_apr_bps, interestModel: row.interest_model,
     closingDay: row.closing_day,
     dueRule: row.due_rule_kind === null ? null : { kind: row.due_rule_kind, value: row.due_rule_value },
+    closingDaysBeforeDue: row.closing_days_before_due,
     billingDaysSource: row.billing_days_source,
     minimumPercentBps: row.minimum_percent_bps, minimumFloorMinor: row.minimum_floor_minor,
     interestCategoryId: row.interest_category_id, feeCategoryId: row.fee_category_id, cashbackCategoryId: row.cashback_category_id,
@@ -187,9 +188,9 @@ function writeCard(db: SqliteDatabase, card: Card, now: string) {
       id, budget_sync_id, account_id, status, network, color, bank_time_zone, credit_limit_minor, purchase_apr_bps,
       interest_model, closing_day, due_rule_kind, due_rule_value, billing_days_source, minimum_percent_bps,
       minimum_floor_minor, interest_category_id, fee_category_id, cashback_category_id, statements_include_plan_balances,
-      first_tracked_statement_date, opened_date, auto_pay, annual_fee_minor, annual_fee_renewal_date, revision,
-      created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      first_tracked_statement_date, opened_date, auto_pay, annual_fee_minor, annual_fee_renewal_date, closing_days_before_due,
+      revision, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       status = excluded.status, network = excluded.network, color = excluded.color, bank_time_zone = excluded.bank_time_zone,
       credit_limit_minor = excluded.credit_limit_minor, purchase_apr_bps = excluded.purchase_apr_bps,
@@ -201,13 +202,14 @@ function writeCard(db: SqliteDatabase, card: Card, now: string) {
       statements_include_plan_balances = excluded.statements_include_plan_balances,
       first_tracked_statement_date = excluded.first_tracked_statement_date, opened_date = excluded.opened_date,
       auto_pay = excluded.auto_pay, annual_fee_minor = excluded.annual_fee_minor,
-      annual_fee_renewal_date = excluded.annual_fee_renewal_date, revision = excluded.revision, updated_at = excluded.updated_at`)
+      annual_fee_renewal_date = excluded.annual_fee_renewal_date,
+      closing_days_before_due = excluded.closing_days_before_due, revision = excluded.revision, updated_at = excluded.updated_at`)
     .run(card.id, card.budgetSyncId, card.accountId, card.status, card.network, card.color, card.bankTimeZone,
       card.creditLimitMinor, card.purchaseAprBps, card.interestModel, card.closingDay, card.dueRule?.kind ?? null,
       card.dueRule?.value ?? null, card.billingDaysSource, card.minimumPercentBps, card.minimumFloorMinor,
       card.interestCategoryId, card.feeCategoryId, card.cashbackCategoryId, flag(card.statementsIncludePlanBalances),
       card.firstTrackedStatementDate, card.openedDate, card.autoPay, card.annualFeeMinor, card.annualFeeRenewalDate,
-      card.revision, now, now);
+      card.closingDaysBeforeDue, card.revision, now, now);
 }
 
 function writeStatement(db: SqliteDatabase, statement: Statement, now: string) {

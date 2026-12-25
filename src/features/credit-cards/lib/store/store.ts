@@ -339,7 +339,8 @@ export function createCreditCardStore(persistence: CreditCardPersistence = memor
           throw new Error("Delete earlier saved statements before moving the tracking start forward.");
         }
         const billingChanged = input.closingDay !== current.closingDay
-          || JSON.stringify(input.dueRule) !== JSON.stringify(current.dueRule);
+          || JSON.stringify(input.dueRule) !== JSON.stringify(current.dueRule)
+          || input.closingDaysBeforeDue !== current.closingDaysBeforeDue;
         const updated = cardSchema.parse({
           ...input,
           id: cardId,
@@ -389,7 +390,7 @@ export function createCreditCardStore(persistence: CreditCardPersistence = memor
         }
         const statement = statementSchema.parse({ ...facts, id: generateId(), cardId, revision: 1 });
         // D18: the first bank statement replaces default billing days, never ones the user set.
-        const billing = card.billingDaysSource === "default" ? billingDaysFrom(facts) : null;
+        const billing = card.billingDaysSource === "default" && card.closingDaysBeforeDue === null ? billingDaysFrom(facts) : null;
         const tracking = card.firstTrackedStatementDate ?? (saved.length ? null : facts.closingDate);
         const changed = billing || tracking !== card.firstTrackedStatementDate;
         const updated: Card = changed ? bump({

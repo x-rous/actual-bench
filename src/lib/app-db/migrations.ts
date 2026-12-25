@@ -79,7 +79,7 @@ import {
 import { KDF_VERSION_META_KEY, SALT_META_KEY, VERIFIER_META_KEY } from "./vaultMetaKeys";
 import { AppDbUnavailableError } from "./errors";
 
-export const LATEST_SCHEMA_VERSION = 71;
+export const LATEST_SCHEMA_VERSION = 72;
 
 type Migration = {
   version: number;
@@ -735,7 +735,12 @@ const MIGRATIONS: readonly Migration[] = [
   // Loans: when the projection assumes a Missing installment is paid (with the next installment, or right away).
   // Additive; existing loans keep the default.
   { version: 71, apply: (db) => { if (tableExists(db, "debts")) addColumnIfMissing(db, "debts", "overdue_catch_up", OVERDUE_CATCH_UP_COLUMN); } },
+  // Credit cards: a close that falls a set number of days before a fixed due day. Additive; existing cards keep their closing day.
+  { version: 72, apply: (db) => { if (tableExists(db, "credit_cards")) addColumnIfMissing(db, "credit_cards", "closing_days_before_due", CLOSING_DAYS_BEFORE_DUE_COLUMN); } },
 ];
+
+const CLOSING_DAYS_BEFORE_DUE_COLUMN =
+  "integer CHECK (closing_days_before_due IS NULL OR (typeof(closing_days_before_due) = 'integer' AND closing_days_before_due BETWEEN 1 AND 60))";
 
 const OVERDUE_CATCH_UP_COLUMN = "text NOT NULL DEFAULT 'next-installment' CHECK (overdue_catch_up IN ('next-installment', 'right-away'))";
 

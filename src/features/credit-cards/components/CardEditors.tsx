@@ -17,9 +17,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { formatAmount, minorToMajorText, parseMajorToMinor } from "@/features/assets-debt/lib/money";
 import type { Account } from "@/types/entities";
-import { addMonths, dateInMonth, parseIsoDate } from "@/lib/financial-models/calendar/dates";
 import { CARD_DATE_FORMAT, formatCardDate } from "../lib/displayDates";
-import { bankToday, cycleDates, type StatementDraft } from "../lib/cycles";
+import { bankToday, closingAfter, cycleDates, shiftClosing, type StatementDraft } from "../lib/cycles";
 import { CARD_COLORS } from "../lib/cardColors";
 import { formatPercentBps, parsePercentBps } from "../lib/percent";
 import { creditCardStore } from "../lib/store/store";
@@ -56,6 +55,7 @@ function validationMessage(error: unknown) {
 const FIELD_HELP: Record<string, string> = {
   "Actual account": "Uses this Actual account's name, transactions and balance. It cannot be changed after registration.",
   "Statement closing day": "Bank statement dates override this. A month-end close is day 31.",
+  "Days from closing to due date": "For banks that keep the due day fixed, as is usual in the US. The closing date then moves with the length of the month.",
   "First tracked statement": "Closing date of the first statement to track. Leave blank to start at your earliest saved statement.",
   "Day count": "How daily interest is counted, as in the loan calculator. Used only for the minimum-only estimate and plan estimates.",
   "Bank time zone": "Decides today for closing, due and overdue dates.",
@@ -112,9 +112,11 @@ export type PlanAccountChoices = {
 function draftFor(card: Card | undefined) {
   const closingDay = card ? card.closingDay : NEW_CARD_DEFAULTS.closingDay;
   const dueRule = card ? card.dueRule : NEW_CARD_DEFAULTS.dueRule;
+  const closingDaysBeforeDue = card?.closingDaysBeforeDue ?? null;
   return {
     closingDay: closingDay?.toString() ?? "",
-    dueKind: dueRule?.kind ?? "day-of-month",
+    closingDaysBeforeDue: closingDaysBeforeDue?.toString() ?? "",
+    dueKind: closingDaysBeforeDue !== null ? "close-before-due" : dueRule?.kind ?? "day-of-month",
     dueValue: dueRule?.value.toString() ?? "",
     minimumPercent: formatPercentBps(card ? card.minimumPercentBps : NEW_CARD_DEFAULTS.minimumPercentBps),
     minimumFloor: minorToMajorText(card ? card.minimumFloorMinor : NEW_CARD_DEFAULTS.minimumFloorMinor, 2),
@@ -190,7 +192,13 @@ export function CardEditor({
         invalid.focus();
         throw new Error("Correct the invalid date before saving");
       }
-      const closingDay = extra.closingDay.trim() ? Number(extra.closingDay) : null;
+      const floating = extra.dueKind === "close-before-due";
+      const closingDay = !floating && extra.closingDay.trim() ? Number(extra.closingDay) : null;
+      const closingDaysBeforeDue = floating ? Number(extra.closingDaysBeforeDue) : null;
+      if (closingDaysBeforeDue !== null && (!Number.isInteger(closingDaysBeforeDue) || closingDaysBeforeDue < 1 || closingDaysBeforeDue > 60)) {
+        throw new Error("Enter 1 to 60 days from closing to the due date");
+      }
+      if (floating && !extra.dueValue.trim()) throw new Error("Enter the payment due day");
       if (closingDay !== null && (!Number.isInteger(closingDay) || closingDay < 1 || closingDay > 31)) {
         throw new Error("Enter a statement closing day from 1 to 31");
       }
@@ -199,7 +207,7 @@ export function CardEditor({
       }
       // D18: untouched billing days on a new card stay "default" until the first statement.
       const billingUntouched = extra.closingDay === initialDraft.closingDay && extra.dueKind === initialDraft.dueKind
-        && extra.dueValue === initialDraft.dueValue;
+        && extra.dueValue === initialDraft.dueValue && extra.closingDaysBeforeDue === initialDraft.closingDaysBeforeDue;
       const input = {
         budgetSyncId,
         accountId,
@@ -211,6 +219,7 @@ export function CardEditor({
         color,
         closingDay,
         dueRule: dueRuleFrom(extra.dueKind, extra.dueValue),
+        closingDaysBeforeDue,
         billingDaysSource: initialCard ? initialCard.billingDaysSource : billingUntouched ? "default" : "user",
         minimumPercentBps: parsePercentBps(extra.minimumPercent),
         minimumFloorMinor: readAmount(extra.minimumFloor),
@@ -328,8 +337,10 @@ export function CardEditor({
     <Field label="Statement closing day" htmlFor={`${prefix}-closing-day`}>
       <Input
         id={`${prefix}-closing-day`}
-        value={extra.closingDay}
+        value={extra.dueKind === "close-before-due" ? "" : extra.closingDay}
         onChange={(event) => change("closingDay", event.target.value)}
+        disabled={extra.dueKind === "close-before-due"}
+        placeholder={extra.dueKind === "close-before-due" ? "Varies by month" : undefined}
         type="number"
         min={1}
         max={31}
@@ -340,7 +351,8 @@ export function CardEditor({
         id={`${prefix}-due-kind`}
         value={extra.dueKind}
         onValueChange={(value) => change("dueKind", value)}
-        options={[{ value: "days-after-close", label: "Days after closing" }, { value: "day-of-month", label: "Day of month" }]}
+        options={[{ value: "days-after-close", label: "Days after closing" }, { value: "day-of-month", label: "Day of month" },
+          { value: "close-before-due", label: "Day of month, closing varies" }]}
       />
     </Field>
     <Field label={extra.dueKind === "days-after-close" ? "Days until payment due" : "Payment due day"} htmlFor={`${prefix}-due-value`}>
@@ -353,20 +365,32 @@ export function CardEditor({
         onChange={(event) => change("dueValue", event.target.value)}
       />
     </Field>
+    {extra.dueKind === "close-before-due" && <Field label="Days from closing to due date" htmlFor={`${prefix}-close-before`}>
+      <Input
+        id={`${prefix}-close-before`}
+        type="number"
+        min={1}
+        max={60}
+        value={extra.closingDaysBeforeDue}
+        onChange={(event) => change("closingDaysBeforeDue", event.target.value)}
+      />
+    </Field>}
   </>;
 
   let preview: { closingDate: string; dueDate: string } | null = null;
   let followingPreview: { closingDate: string; dueDate: string } | null = null;
   try {
-    const day = Number(extra.closingDay);
-    if (day >= 1 && day <= 31) {
-      const today = bankToday(timeZone);
-      const current = parseIsoDate(today);
-      let close = dateInMonth(current.year, current.month, day);
-      if (close <= today) close = addMonths(close, 1, day);
-      const rules = { closingDay: day, dueRule: dueRuleFrom(extra.dueKind, extra.dueValue) };
+    const floating = extra.dueKind === "close-before-due";
+    const day = floating ? null : Number(extra.closingDay);
+    const days = floating ? Number(extra.closingDaysBeforeDue) : null;
+    const rules = { closingDay: day, closingDaysBeforeDue: days, dueRule: dueRuleFrom(extra.dueKind, extra.dueValue) };
+    const complete = floating
+      ? Number.isInteger(days) && days! >= 1 && days! <= 60 && rules.dueRule !== null && rules.dueRule.value >= 1 && rules.dueRule.value <= 31
+      : day! >= 1 && day! <= 31;
+    if (complete) {
+      const close = closingAfter(rules, bankToday(timeZone));
       preview = cycleDates(rules, close);
-      followingPreview = cycleDates(rules, addMonths(close, 1, day));
+      followingPreview = cycleDates(rules, shiftClosing(rules, close, 1));
     }
   } catch {
     preview = null;
