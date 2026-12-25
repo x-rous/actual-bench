@@ -45,7 +45,7 @@ it("keeps a moving close saved as default when the first bank statement arrives"
   const store = createCreditCardStore();
   const card = addCard(store, { ...CARD_INPUT, closingDay: null, dueRule: { kind: "day-of-month", value: 15 }, closingDaysBeforeDue: 25, billingDaysSource: "default" });
   addStatement(store, BUDGET, card.id, facts("2026-02-10", 0));
-  expect(store.getState().workspaces[BUDGET].cards[0]).toMatchObject({ closingDay: null, closingDaysBeforeDue: 25, billingDaysSource: "user" });
+  expect(store.getState().workspaces[BUDGET].cards[0]).toMatchObject({ closingDay: null, dueRule: { kind: "day-of-month", value: 15 }, closingDaysBeforeDue: 25, billingDaysSource: "user" });
   expect(store.getState().workspaces[BUDGET].statements).toHaveLength(1);
 });
 
