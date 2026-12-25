@@ -390,12 +390,16 @@ export function createCreditCardStore(persistence: CreditCardPersistence = memor
         }
         const statement = statementSchema.parse({ ...facts, id: generateId(), cardId, revision: 1 });
         // D18: the first bank statement replaces default billing days, never ones the user set.
-        const billing = card.billingDaysSource === "default" && card.closingDaysBeforeDue === null ? billingDaysFrom(facts) : null;
+        // A moving close is never a default, so a card saved as one (through the API) keeps its rule as the user's.
+        const isDefault = card.billingDaysSource === "default";
+        const keepsRule = isDefault && card.closingDaysBeforeDue !== null;
+        const billing = isDefault && !keepsRule ? billingDaysFrom(facts) : null;
         const tracking = card.firstTrackedStatementDate ?? (saved.length ? null : facts.closingDate);
-        const changed = billing || tracking !== card.firstTrackedStatementDate;
+        const changed = billing || keepsRule || tracking !== card.firstTrackedStatementDate;
         const updated: Card = changed ? bump({
           ...card,
           ...(billing ? { ...billing, billingDaysSource: "statement" as const } : {}),
+          ...(keepsRule ? { billingDaysSource: "user" as const } : {}),
           firstTrackedStatementDate: tracking ?? card.firstTrackedStatementDate,
         }) : card;
         return write(budget, {

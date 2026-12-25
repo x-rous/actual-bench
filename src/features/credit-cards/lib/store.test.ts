@@ -41,6 +41,14 @@ it("starts new cards on the 10th / 3rd and lets the first bank statement replace
   expect(other.getState().workspaces[BUDGET].cards[0].closingDay).toBe(15);
 });
 
+it("keeps a moving close saved as default when the first bank statement arrives", () => {
+  const store = createCreditCardStore();
+  const card = addCard(store, { ...CARD_INPUT, closingDay: null, dueRule: { kind: "day-of-month", value: 15 }, closingDaysBeforeDue: 25, billingDaysSource: "default" });
+  addStatement(store, BUDGET, card.id, facts("2026-02-10", 0));
+  expect(store.getState().workspaces[BUDGET].cards[0]).toMatchObject({ closingDay: null, closingDaysBeforeDue: 25, billingDaysSource: "user" });
+  expect(store.getState().workspaces[BUDGET].statements).toHaveLength(1);
+});
+
 it("derives days-after-close when a day-of-month rule cannot reproduce the due date", () => {
   const store = createCreditCardStore();
   const card = addCard(store, { ...CARD_INPUT, ...NEW_CARD_DEFAULTS });
