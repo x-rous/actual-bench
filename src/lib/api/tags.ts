@@ -40,11 +40,13 @@ export async function createTag(
   connection: ConnectionInstance,
   input: Pick<Tag, "name"> & Partial<Pick<Tag, "color" | "description">>
 ): Promise<Tag> {
-  const response = await apiRequest<ApiSingleResponse<ApiTag>>(
+  // actual-http-api answers with the new id alone, as for payees. An object body is still read.
+  const response = await apiRequest<ApiSingleResponse<string | ApiTag>>(
     connection,
     "/tags",
     { method: "POST", body: { tag: denormalizeTag(input) } }
   );
+  if (typeof response.data === "string") return { ...input, id: response.data };
   return normalizeTag(response.data);
 }
 

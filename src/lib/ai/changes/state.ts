@@ -107,7 +107,7 @@ export function createState(transport: ActualBenchTransport) {
       if (step.do === "budget" || step.do === "move" || step.do === "carryover" || step.do === "hold") { for (const key of [...kept.keys()]) if (key.startsWith("month:")) kept.delete(key); return; }
       if (step.do === "bench") return;
       if (step.do === "note") { kept.delete("notes"); return; }
-      if (step.do === "editEntry" || step.do === "deleteEntry" || step.do === "split" || step.do === "unsplit") { kept.delete(`entry:${step.id}`); kept.delete("balances"); if (step.do === "editEntry" && step.after.payeeName) kept.delete("payee"); return; }
+      if (step.do === "editEntry" || step.do === "deleteEntry" || step.do === "split" || step.do === "unsplit") { kept.delete(`entry:${step.id}`); kept.delete("balances"); return; }
       kept.clear();
     },
     forgetAll: () => kept.clear(),
