@@ -16,6 +16,8 @@ export const MCP_KEPT_TASK = "mcp.lookup";
 /** Prepares a change without writing; carries one out. */
 export const MCP_PREPARE_TASK = "mcp.prepare";
 export const MCP_APPLY_TASK = "mcp.apply";
+/** After these the budget stays open for the next one: closing it means signing in and downloading it again. */
+export const MCP_OPEN_TASKS: ReadonlySet<string> = new Set([MCP_KEPT_TASK, MCP_PREPARE_TASK, MCP_APPLY_TASK]);
 
 export const mcpLookupInput = z.object({ connectionFingerprint: z.string().min(1), today: z.string(), tool: z.string(), input: z.unknown() });
 export type McpAnswer = { ok: boolean; text: string };
@@ -52,11 +54,11 @@ async function prepare(raw: unknown): Promise<McpPrepared> {
   const connection = resolveServerConnection(getAppDb(), connectionFingerprint);
   if (!connection) return { ok: false, text: GONE };
   try {
-    const [{ planChange }, { createState }] = await Promise.all([import("@/lib/ai/changes/plan"), import("@/lib/ai/changes/state")]);
+    const [{ planChange }, { createState }, { createBench }] = await Promise.all([import("@/lib/ai/changes/plan"), import("@/lib/ai/changes/state"), import("@/lib/ai/changes/bench")]);
     // Not from what was kept: what is shown before a change has to be what is there now.
     kept = null;
     const source = await sourceFor(connection, today);
-    const answer = await planChange({ today, source, state: createState(openServerTransport(connection)) }, subject, input, reasonOf);
+    const answer = await planChange({ today, source, state: createState(openServerTransport(connection)), bench: createBench(connection.budgetSyncId) }, subject, input, reasonOf);
     return answer.ok ? { ok: true, budgetSyncId: connection.budgetSyncId, plan: answer.plan } : { ok: false, text: answer.error };
   } catch (error) {
     kept = null;
@@ -74,9 +76,9 @@ async function apply(raw: unknown): Promise<ChangeOutcome> {
   const { resolveServerConnection, openServerTransport } = await import("@/lib/actual/serverTransport");
   const connection = resolveServerConnection(getAppDb(), connectionFingerprint);
   if (!connection) throw new Error(GONE);
-  const { applyItems } = await import("@/lib/ai/changes/apply");
+  const [{ applyItems }, { createBench }, { whileWriting }] = await Promise.all([import("@/lib/ai/changes/apply"), import("@/lib/ai/changes/bench"), import("./localApi")]);
   kept = null;
-  try { await sourceFor(connection, today); return await applyItems(openServerTransport(connection), items as ChangeItem[]); } finally { kept = null; }
+  try { await sourceFor(connection, today); return await whileWriting(() => applyItems(openServerTransport(connection), items as ChangeItem[], { bench: createBench(connection.budgetSyncId) })); } finally { kept = null; }
 }
 
 async function lookup(raw: unknown): Promise<McpAnswer> {

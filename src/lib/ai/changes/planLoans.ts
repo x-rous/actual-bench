@@ -1,0 +1,79 @@
+import { fractionToPercent, percentToFraction } from "@/features/assets-debt/lib/money";
+import { dailyEngineReason, newSimulation, newTracking, openingRate, simKey, switchToDayByDay, type SimulationState, type TrackingState } from "@/features/assets-debt/lib/simulatorModel";
+import { money } from "@/features/financial-insights/format";
+import { classMapsFromRecords, resolveAccountClass } from "@/lib/account-class";
+import { ToolError } from "@/lib/ai/tools/source";
+import { fold, pick } from "@/lib/ai/tools/shared";
+import type { Account } from "@/types/entities";
+import { loanValue, type LoanValue } from "./bench";
+import { benchOf, item, plural, signed, titleOf, type ChangeReader } from "./directory";
+import type { ChangeInput } from "./tools";
+import type { ChangeItem, ChangePlan } from "./types";
+
+type States = { simulation: SimulationState; tracking: TrackingState };
+const fraction = (percent: string): string => { const parsed = percentToFraction(percent); if (!parsed.ok || parsed.value === null) throw new ToolError("Give a rate as a plain percentage, such as 5.4."); return parsed.value; };
+
+/** Loans: setting one up, a new rate, planned extra repayments and its name. */
+export async function planLoans(reader: ChangeReader, input: ChangeInput<"loans">): Promise<ChangePlan> {
+  const store = benchOf(reader), items: ChangeItem[] = [], warnings = new Set<string>(), debts = await store.debts();
+  const accounts = (await reader.state.entities("account")) as Account[], open = new Map<string, States & { value: LoanValue }>(), made = new Set(debts.map((d) => fold(d.name)));
+  const built = (states: States, name: string): LoanValue => {
+    const result = loanValue(states.simulation, states.tracking, store.budgetSyncId);
+    if (!result.ok) throw new ToolError(`${name}: ${result.error}.`);
+    return result.value;
+  };
+  /** A date inside a repayment period needs the calculation by day; the page asks about it, so here it is said. */
+  const settled = (sim: SimulationState, name: string): SimulationState => {
+    if (!dailyEngineReason(sim)) return sim;
+    warnings.add(`${name} is calculated day by day from now on, because a date falls inside a repayment period.`);
+    return switchToDayByDay(sim);
+  };
+
+  for (const line of input.items) {
+    if (line.do === "add") {
+      const { amount, rate_percent, term_months, start_date } = line;
+      if (!amount || rate_percent === undefined || !term_months || !start_date) throw new ToolError(`Adding "${line.loan}" needs amount, rate_percent, term_months and start_date.`);
+      if (made.has(fold(line.loan))) throw new ToolError(`There is already a loan called "${line.loan}".`);
+      made.add(fold(line.loan));
+      const account = line.account ? pick(accounts, line.account, (a) => a.name, "account") : null, payFrom = line.pay_from ? pick(accounts, line.pay_from, (a) => a.name, "account") : null;
+      if (account && (account.closed || !account.offBudget)) throw new ToolError(`"${account.name}" is ${account.closed ? "closed" : "on budget"}. A loan needs an open off-budget account.`);
+      if (account && debts.some((d) => d.liabilityAccountId === account.id)) throw new ToolError(`"${account.name}" belongs to another loan already.`);
+      const type = account ? resolveAccountClass(account.id, account.groupId, classMapsFromRecords(await store.classes())).accountClass : null;
+      if (account && type !== "loan") warnings.add(`The account ${account.name} does not have the type Loan yet, so other pages may count it differently.`);
+      const base = newSimulation({ currency: debts[0]?.currency ?? "USD", minorDigits: 2, today: start_date });
+      const simulation = settled({ ...base, principalMinor: signed(amount), termMonths: term_months, startDate: start_date, rates: [{ ...openingRate(start_date), annualRateDecimal: fraction(rate_percent) }], firstPaymentDate: line.first_payment ?? null }, line.loan);
+      const tracking: TrackingState = { ...newTracking(simulation), name: line.loan, debtType: line.type ?? "personal-loan", direction: line.lent ? "owed-to-me" : "owed-by-me", liabilityAccountId: account?.id ?? null, paymentAccountId: payFrom?.id ?? null, status: account ? "active" : "draft" };
+      const value = built({ simulation, tracking }, line.loan);
+      items.push(item(`New loan ${line.loan}`, null, `${money(signed(amount))} at ${rate_percent}% over ${plural(term_months, "month")} from ${start_date}${account ? `, in ${account.name}` : ", saved as a draft"}`, { do: "bench", kind: "loan", id: "", before: null, after: value }));
+      if (!account) warnings.add("Without its account in Actual the loan is a draft. Link it on the Loans page.");
+      else warnings.add("Following its payments in Actual is switched on afterwards, on the loan's own page.");
+      continue;
+    }
+    const debt = pick(debts, line.loan, (d) => d.name, "loan"), now = open.get(debt.id) ?? (await store.loan(debt.id));
+    if (!now) throw new ToolError(`"${debt.name}" cannot be changed here. Open it on the Loans page.`);
+    let { simulation, tracking } = now, shown: [string, string | null, string];
+    if (line.do === "rename") {
+      if (!line.rename) throw new ToolError(`Give the new name of "${debt.name}" in rename.`);
+      if (made.has(fold(line.rename)) && fold(line.rename) !== fold(debt.name)) throw new ToolError(`There is already a loan called "${line.rename}".`);
+      shown = [`Loan ${tracking.name}`, tracking.name, line.rename]; tracking = { ...tracking, name: line.rename };
+    } else if (line.do === "rate") {
+      const { rate_percent, date } = line;
+      if (rate_percent === undefined || !date) throw new ToolError(`A new rate for "${debt.name}" needs rate_percent and date.`);
+      if (date <= simulation.startDate) throw new ToolError(`The rate the loan started with is changed on its own page. Give a date after ${simulation.startDate}.`);
+      const earlier = [...simulation.rates].filter((r, i) => i === 0 || r.accrualEffectiveFrom <= date).sort((a, b) => a.accrualEffectiveFrom.localeCompare(b.accrualEffectiveFrom)).at(-1);
+      shown = [`Rate of ${debt.name} from ${date}`, `${fractionToPercent(earlier?.annualRateDecimal ?? null)}%`, `${rate_percent}%`];
+      simulation = settled({ ...simulation, rates: [...simulation.rates.filter((r, i) => i === 0 || r.accrualEffectiveFrom !== date), { ...openingRate(date), annualRateDecimal: fraction(rate_percent) }].sort((a, b) => a.accrualEffectiveFrom.localeCompare(b.accrualEffectiveFrom)) }, debt.name);
+    } else {
+      const { amount, date, until } = line;
+      if (!amount || !date) throw new ToolError(`An extra repayment on "${debt.name}" needs amount and date.`);
+      if (date <= simulation.startDate) throw new ToolError(`Give a date after ${simulation.startDate}, when the loan started.`);
+      shown = [`Planned extra repayment on ${debt.name}`, null, `${money(signed(amount))} ${until ? `every month from ${date} to ${until}` : `on ${date}`}`];
+      simulation = settled({ ...simulation, assumptions: [...simulation.assumptions, { key: simKey("assumption"), kind: "extra-repayment", effectiveFrom: date, recurrence: until ? { frequency: "monthly", until } : null, amountMinor: signed(amount), feeTreatment: null, offsetAccountId: null, note: line.note ?? null }] }, debt.name);
+      warnings.add("A planned extra repayment changes the loan's forecast. It moves no money.");
+    }
+    const value = built({ simulation, tracking }, debt.name);
+    open.set(debt.id, { simulation, tracking, value });
+    if (shown[1] !== shown[2]) items.push(item(...shown, { do: "bench", kind: "loan", id: debt.id, before: now.value, after: value }));
+  }
+  return { title: items.length === 1 ? titleOf(items[0]) : plural(items.length, "loan change"), items, warnings: [...warnings] };
+}

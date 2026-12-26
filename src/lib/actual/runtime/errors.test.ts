@@ -18,6 +18,8 @@ describe("classifyActualError", () => {
     ["Authentication failed: invalid or expired session token", "token-expired", "AUTH_FAILED"],
     ["Authentication failed: network-failure", "network-failure", "SERVER_UNREACHABLE"],
     ["Authentication failed: server offline or unreachable", "network-failure", "SERVER_UNREACHABLE"],
+    ["Authentication failed: Too many requests, please try again later.", "Too many requests, please try again later.", "TOO_MANY_REQUESTS"],
+    ["Authentication failed: too-many-requests", "too-many-requests", "TOO_MANY_REQUESTS"],
     ["Could not get remote files", "network-failure", "SERVER_UNREACHABLE"],
     [
       'Budget "abc" not found. Check the sync id of your budget in the Advanced section of the settings page.',

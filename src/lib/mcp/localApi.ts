@@ -8,21 +8,33 @@ import * as debtTracking from "@/app/api/assets-debt/debts/[id]/tracking/route";
 import * as cashBufferSettings from "@/app/api/cash-buffer-settings/route";
 import * as cashflowPlans from "@/app/api/cashflow-plans/route";
 import * as creditCards from "@/app/api/credit-cards/route";
+import * as savedQueries from "@/app/api/saved-queries/route";
+import * as savedQuery from "@/app/api/saved-queries/[id]/route";
 
 /**
  * Bench's own routes, answered inside this thread. The readers and calculators the pages use ask for Bench's data with
  * `fetch("/api/…")`, which means nothing without a browser. Here such a request goes straight to the route's own function, so a
- * lookup for an AI app reads exactly what the page reads. Only the routes listed can be reached, and only to read.
+ * lookup for an AI app reads exactly what the page reads. Only the routes listed can be reached, and only to read,
+ * except while a change is carried out that the user or an app allowed to has said yes to.
  */
 
 type Handler = (request: NextRequest, context: { params: Promise<Record<string, string>> }) => Response | Promise<Response>;
-const get = (route: { GET: unknown }) => route.GET as Handler;
 
-const ROUTES: [pattern: string, handler: Handler][] = [
-  ["/api/account-classes", get(accountClasses)], ["/api/account-flags", get(accountFlags)], ["/api/assets-debt/assets", get(assets)],
-  ["/api/assets-debt/debts", get(debts)], ["/api/assets-debt/debts/:id", get(debt)], ["/api/assets-debt/debts/:id/tracking", get(debtTracking)],
-  ["/api/cash-buffer-settings", get(cashBufferSettings)], ["/api/cashflow-plans", get(cashflowPlans)], ["/api/credit-cards", get(creditCards)],
+type Routes = Partial<Record<"GET" | "POST" | "PUT" | "PATCH" | "DELETE", unknown>>;
+/** Each with what may be done there besides reading, and that only while a change is carried out. */
+const ROUTES: [pattern: string, route: Routes, writes: string][] = [
+  ["/api/account-classes", accountClasses, "PUT"], ["/api/account-flags", accountFlags, "PUT"], ["/api/assets-debt/assets", assets, "POST PATCH DELETE"],
+  ["/api/assets-debt/debts", debts, "POST"], ["/api/assets-debt/debts/:id", debt, "PATCH DELETE"], ["/api/assets-debt/debts/:id/tracking", debtTracking, ""],
+  ["/api/cash-buffer-settings", cashBufferSettings, "PUT"], ["/api/cashflow-plans", cashflowPlans, "PUT DELETE"], ["/api/credit-cards", creditCards, "POST"],
+  ["/api/saved-queries", savedQueries, "POST"], ["/api/saved-queries/:id", savedQuery, "DELETE"],
 ];
+
+let writing = false;
+/** Lets Bench's own data be written while `work` runs, and at no other time: a lookup can only ever read. */
+export async function whileWriting<T>(work: () => Promise<T>): Promise<T> {
+  writing = true;
+  try { return await work(); } finally { writing = false; }
+}
 
 function match(pattern: string, pathname: string): Record<string, string> | null {
   const want = pattern.split("/"), have = pathname.split("/");
@@ -36,10 +48,10 @@ function match(pattern: string, pathname: string): Record<string, string> | null
 }
 
 export async function answerLocally(path: string, init?: RequestInit): Promise<Response> {
-  const url = new URL(path, "http://bench.invalid");
-  for (const [pattern, handler] of ROUTES) {
+  const url = new URL(path, "http://bench.invalid"), method = init?.method ?? "GET";
+  for (const [pattern, route, writes] of ROUTES) {
     const params = match(pattern, url.pathname);
-    if (params && (init?.method ?? "GET") === "GET") return handler(new NextRequest(url), { params: Promise.resolve(params) });
+    if (params && (method === "GET" || (writing && writes.split(" ").includes(method)))) return (route[method as "GET"] as Handler)(new NextRequest(url, { method, headers: init?.headers, body: init?.body as string | undefined }), { params: Promise.resolve(params) });
   }
   throw new Error(`Bench's ${url.pathname} cannot be used here`);
 }

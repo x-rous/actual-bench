@@ -1,0 +1,65 @@
+import { accountClassLabel, classMapsFromRecords, isAccountClassAllowedForSet, resolveAccountClass, type AccountClass } from "@/lib/account-class";
+import { ACCESS_LABEL, accessChoosable, accessFlagChanges, accessOf } from "@/lib/account-class/access";
+import { accessOverrides, flagMapsFromRecords, type AccountFlag } from "@/lib/account-class/flags";
+import { pick } from "@/lib/ai/tools/shared";
+import { ToolError } from "@/lib/ai/tools/source";
+import type { BufferSettings } from "@/lib/financial-insights/bufferScenario";
+import type { Account, AccountGroup } from "@/types/entities";
+import { benchOf, item, plural, readAccountGroups, titleOf, type ChangeReader } from "./directory";
+import type { ChangeInput } from "./tools";
+import type { BenchStep, ChangeItem, ChangePlan } from "./types";
+
+const bench = (kind: BenchStep["kind"], id: string, before: unknown, after: unknown): BenchStep => ({ do: "bench", kind, id, before, after });
+
+/** Account types, what Financial Insights leaves out, the cash buffer and saved queries. */
+export async function planSettings(reader: ChangeReader, input: ChangeInput<"settings">): Promise<ChangePlan> {
+  const store = benchOf(reader), items: ChangeItem[] = [];
+  const accounts = (await reader.state.entities("account")) as Account[];
+  const needsGroups = [...(input.account_types ?? []), ...(input.leave_out ?? [])].some((l) => l.account_group);
+  const groups: AccountGroup[] = needsGroups ? await readAccountGroups(reader) : [];
+  const records = await store.classes(), flagRecords = input.leave_out || input.access ? await store.flags() : [];
+  const maps = classMapsFromRecords(records), flags = flagMapsFromRecords(flagRecords), chosen = new Map<string, AccountClass | null>();
+  const target = (line: { account?: string; account_group?: string }) => {
+    if (!line.account === !line.account_group) throw new ToolError("Give each line account or account_group, not both.");
+    if (line.account_group) { const g = pick(groups, line.account_group, (x) => x.name, "account group"); return { scope: "group" as const, id: g.id, name: `account group ${g.name}`, members: accounts.filter((a) => a.groupId === g.id && !a.closed) }; }
+    const a = pick(accounts, line.account!, (x) => x.name, "account");
+    return { scope: "account" as const, id: a.id, name: a.name, members: [a] };
+  };
+
+  for (const line of input.account_types ?? []) {
+    const { scope, id, name, members } = target(line), before = records.find((r) => r.scope === scope && r.accountId === id)?.accountClass ?? null, after = line.type === "none" ? null : line.type;
+    if (!isAccountClassAllowedForSet(after, { onBudget: members.some((a) => !a.offBudget), offBudget: members.some((a) => a.offBudget) })) throw new ToolError(`${accountClassLabel(after!)} does not fit ${name}: it is for ${after === "credit-card" ? "on" : "off"}-budget accounts.`);
+    if (scope === "account") chosen.set(id, after);
+    if (before !== after) items.push(item(`Type of ${name}`, before ? accountClassLabel(before) : "not set", after ? accountClassLabel(after) : "not set", bench("accountType", `${scope}:${id}`, before, after)));
+  }
+  for (const line of input.leave_out ?? []) {
+    const { scope, id, name, members } = target(line), before = flagRecords.some((f) => f.scope === scope && f.targetId === id && f.flag === "excluded");
+    if (line.out && members.some((a) => !a.offBudget)) throw new ToolError(`${name} is on budget. Only off-budget accounts can be left out of Financial Insights.`);
+    if (before !== line.out) items.push(item(`${name} in Financial Insights`, before ? "left out" : "counted", line.out ? "left out" : "counted", bench("accountFlag", `${scope}:excluded:${id}`, before, line.out)));
+  }
+  for (const line of input.access ?? []) {
+    const account = pick(accounts, line.account, (a) => a.name, "account");
+    const type = chosen.has(account.id) ? chosen.get(account.id)! : resolveAccountClass(account.id, account.groupId, maps).accountClass;
+    if (!type || !accessChoosable(type, account.offBudget)) throw new ToolError(`Whether money can be used now is only chosen for off-budget accounts such as savings, deposits and investments. "${account.name}" ${type ? `is ${accountClassLabel(type)}${account.offBudget ? "" : ", on budget"}` : "has no type yet"}.`);
+    const before = accessOf(type, account.offBudget, accessOverrides(account.id, type, account.offBudget, flags)), after = line.usable_now ? "available" : "locked", wanted = accessFlagChanges(type, after);
+    const has = (flag: AccountFlag) => flagRecords.some((f) => f.scope === "account" && f.targetId === account.id && f.flag === flag);
+    const steps = (["accessible", "locked"] as const).filter((f) => has(f) !== wanted[f]).map((f) => bench("accountFlag", `account:${f}:${account.id}`, has(f), wanted[f]));
+    if (before !== after && steps.length) items.push(item(`Money in ${account.name}`, before ? ACCESS_LABEL[before] : null, ACCESS_LABEL[after], ...steps));
+  }
+  if (input.cash_buffer) {
+    const { goal_months, typical_month, typical_by, count } = input.cash_buffer, before = await store.buffer();
+    const after: BufferSettings = {
+      goalMonths: goal_months === undefined ? before.goalMonths : goal_months || null, averageMonths: typical_month ? (Number(typical_month) as 3 | 6 | 12) : before.averageMonths,
+      method: typical_by ?? before.method, cashBasis: count === "cash" ? "cash" : count ? "cash-savings" : before.cashBasis,
+    };
+    const say = (s: BufferSettings) => `${s.goalMonths ? `goal ${plural(s.goalMonths, "month")}` : "no goal"}, typical month by the ${s.method} of ${s.averageMonths} months, ${s.cashBasis === "cash" ? "checking and cash" : "checking, cash and savings"} counted`;
+    if (say(before) !== say(after)) items.push(item("Cash buffer", say(before), say(after), bench("buffer", "", before, after)));
+  }
+  if (input.save_query) {
+    const { name, query } = input.save_query;
+    try { const parsed: unknown = JSON.parse(query); if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(); } catch { throw new ToolError("save_query needs the query as JSON text, such as {\"table\":\"transactions\",\"select\":[\"date\",\"amount\"]}."); }
+    if ((await store.queries()).some((q) => q.name === name)) throw new ToolError(`There is already a saved query called "${name}".`);
+    items.push(item(`Saved query ${name}`, null, "saved under ActualQL Queries", bench("query", "", null, { name, query: JSON.stringify(JSON.parse(query), null, 2) })));
+  }
+  return { title: items.length === 1 ? titleOf(items[0]) : plural(items.length, "settings change"), items, warnings: [] };
+}

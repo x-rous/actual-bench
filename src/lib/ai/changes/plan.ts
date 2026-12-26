@@ -1,15 +1,20 @@
 import { ToolError } from "@/lib/ai/tools/source";
 import type { ToolResult } from "@/lib/ai/tools/definitions";
 import type { ChangeReader } from "./directory";
+import { planAssets } from "./planAssets";
 import { planBudget } from "./planBudget";
+import { planCards } from "./planCards";
+import { planLoans } from "./planLoans";
 import { planNames } from "./planNames";
+import { planPlans } from "./planPlans";
 import { planRules } from "./planRules";
 import { planSchedules } from "./planSchedules";
+import { planSettings } from "./planSettings";
 import { planTransactions } from "./planTransactions";
 import { CHANGE_TOOLS, type ChangeInput } from "./tools";
 import { MAX_ITEMS, type ChangePlan, type ChangeSubject } from "./types";
 
-const PLANNERS: { [S in ChangeSubject]: (reader: ChangeReader, input: ChangeInput<S>) => Promise<ChangePlan> } = { budget: planBudget, transactions: planTransactions, names: planNames, schedules: planSchedules, rules: planRules };
+const PLANNERS: { [S in ChangeSubject]: (reader: ChangeReader, input: ChangeInput<S>) => Promise<ChangePlan> } = { budget: planBudget, transactions: planTransactions, names: planNames, schedules: planSchedules, rules: planRules, settings: planSettings, cards: planCards, plans: planPlans, assets: planAssets, loans: planLoans };
 
 /** What was sent as null or as nothing was not meant. */
 function tidy(value: unknown): unknown {

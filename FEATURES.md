@@ -106,6 +106,10 @@ Ask for a change in your own words and the assistant prepares it: a card lists e
 - **Transactions:** find a set of entries by the same filters as the search, then change category, payee, notes, date, amount or cleared; split, add new entries (also transfers and splits), delete, or run a bank sync. Up to 200 at a time.
 - **Names:** accounts, account groups, categories, category groups, payees, tags and notes: create, rename, move, hide, close, reopen, merge and delete.
 - **Schedules and rules:** create, change and delete, with the recurrence and conditions written out in words.
+- **Bench settings:** account types, off-budget accounts left out of Financial Insights or counted, whether their money can be used now, the cash buffer, and saved ActualQL queries.
+- **Credit cards:** set a card up, change its limit, rate, billing days, minimum, autopay and yearly fee, and enter a bank statement.
+- **Cashflow plans:** a new plan or changes to one: rows that follow categories, accounts or schedules, typed amounts for single months, goals and the minimum cash. Also deletes a plan.
+- **Assets and loans:** add an asset, change its details, write its new value, archive or restore it. Add a loan, a rate change, a planned extra repayment or a new name.
 - **Checks:** each line is compared with the budget again right before it is written. A line that changed in the meantime is left alone and reported; the others go ahead. What was written is read back.
 - **What cannot be undone** (merging payees, deleting an account, category, group or payee, closing an account that still holds money, a bank sync) is said before you apply. A recovery point is taken first for deletes, merges and large changes when backups are set up.
 - **Refused:** deleting reconciled entries, an account with transactions, or a payee in use, and a filter that would match everything.

@@ -1,0 +1,191 @@
+import { strategyAdvice } from "@/features/assets-debt/lib/strategyAdvice";
+import { createDebt, deleteDebtPermanently, archiveDebt, getDebt, listDebts, updateDebt } from "@/features/assets-debt/lib/debtsApi";
+import { detailToStates, statesToSaveInput, type SimulationState, type TrackingState } from "@/features/assets-debt/lib/simulatorModel";
+import { httpPersistence, loadedWorkspace } from "@/features/credit-cards/lib/store/persistence";
+import type { Workspace } from "@/features/credit-cards/lib/models";
+import { deletePlan, listPlans, savePlan } from "@/features/cashflow-planning/api";
+import type { AccountClass, AccountClassRecordLike } from "@/lib/account-class";
+import type { AccountFlag, AccountFlagScope } from "@/lib/account-class/flags";
+import type { Asset, Registry } from "@/lib/asset-registry/models";
+import type { DebtSaveInput, DebtSummary } from "@/lib/assets-debt/services/debtConfigService";
+import type { AccountDirectory } from "@/lib/assets-debt/actual/ledgerPort";
+import type { PlanDocument, PlanGroup, PlanRecord, PlanRow, Goal } from "@/lib/cashflow-planning/types";
+import { inverseChanges, type ChangeSet } from "@/lib/credit-cards/changes";
+import type { BufferSettings } from "@/lib/financial-insights/bufferScenario";
+import { same } from "./state";
+import type { BenchStep } from "./types";
+
+/**
+ * Bench's own data about a budget, read and written for a change through the routes the pages use, so everything a page would refuse
+ * is refused here too. In a worker thread those routes are answered in place (`localApi.ts`).
+ *
+ * A record is compared as a whole, without the parts the database gives it (revision, dates, ids of lines): what a person was shown.
+ */
+
+export type AssetValue = Pick<Asset, "actualAccountId" | "name" | "assetType" | "description" | "status" | "ownership" | "incomeGenerating" | "assetTag">;
+export type AssetEntryValue = { accountId: string; assetId: string; classification: string };
+export type QueryValue = { name: string; query: string };
+/** The parts of a plan a change can be about. `info` holds everything that is not a list. */
+export type PlanInfo = Pick<PlanDocument, "name" | "startMonth" | "months" | "minimumCash" | "savingsGrowthPct">;
+export type LoanValue = Omit<DebtSaveInput, "changeSummary">;
+
+export const infoOf = ({ name, startMonth, months, minimumCash, savingsGrowthPct }: PlanDocument): PlanInfo => ({ name, startMonth, months, minimumCash, savingsGrowthPct });
+export const assetValue = (a: Asset): AssetValue => ({ actualAccountId: a.actualAccountId, name: a.name, assetType: a.assetType, description: a.description, status: a.status, ownership: a.ownership.map(({ effectiveFrom, ownershipBps }) => ({ effectiveFrom, ownershipBps })), incomeGenerating: a.incomeGenerating, assetTag: a.assetTag });
+
+const LISTS = { group: "groups", row: "rows", goal: "goals" } as const;
+type Part = PlanGroup | PlanRow | Goal;
+const partOf = (id: string) => { const [kind, ...rest] = id.split(":"); return { kind, key: rest.join(":") }; };
+
+export function readPart(doc: PlanDocument, id: string): unknown {
+  const { kind, key } = partOf(id);
+  return kind === "info" ? infoOf(doc) : (doc[LISTS[kind as keyof typeof LISTS]] as Part[]).find((p) => p.id === key) ?? null;
+}
+
+/** The plan with one part put in, replaced or left out. */
+export function writePart(doc: PlanDocument, id: string, value: unknown): PlanDocument {
+  const { kind, key } = partOf(id);
+  if (kind === "info") return { ...doc, ...(value as PlanInfo) };
+  const name = LISTS[kind as keyof typeof LISTS], list = doc[name] as Part[];
+  const next = value === null ? list.filter((p) => p.id !== key) : list.some((p) => p.id === key) ? list.map((p) => (p.id === key ? (value as Part) : p)) : [...list, value as Part];
+  return { ...doc, [name]: next } as PlanDocument;
+}
+
+/** What saving a loan sends, without what differs between two saves of the same loan. */
+export function loanValue(sim: SimulationState, tracking: TrackingState, budgetSyncId: string): { ok: true; value: LoanValue; /** The same with the ids its lines have. */ saved: DebtSaveInput } | { ok: false; error: string } {
+  const built = statesToSaveInput(sim, tracking, budgetSyncId, strategyAdvice(sim).recommended);
+  if (!built.ok) return { ok: false, error: built.issues.map((i) => i.message).join(". ") };
+  const { changeSummary: _summary, ...input } = built.input;
+  void _summary;
+  const bare = <T extends { id?: unknown }>(list: readonly T[]) => list.map((row) => ({ ...row, id: null }));
+  return { ok: true, saved: input as DebtSaveInput, value: { ...input, rates: bare(input.rates), offsets: bare(input.offsets), assumptions: bare(input.assumptions) } as LoanValue };
+}
+
+/** Rows that stay as they are keep their id: other records can point to them. */
+function withIds(value: LoanValue, was: DebtSaveInput | null): DebtSaveInput {
+  const keep = <T extends { id?: unknown }>(rows: readonly T[], old: readonly T[]) => { const left = [...old]; return rows.map((row) => { const i = left.findIndex((o) => same({ ...o, id: null }, { ...row, id: null })); return i < 0 ? row : { ...row, id: left.splice(i, 1)[0].id }; }); };
+  return (was ? { ...value, rates: keep(value.rates, was.rates), offsets: keep(value.offsets, was.offsets), assumptions: keep(value.assumptions, was.assumptions) } : value) as DebtSaveInput;
+}
+
+/** The accounts and categories a save is checked against, read from Actual at that moment. */
+export type Directory = { loans: AccountDirectory; accounts: { id: string; name: string; offBudget: boolean; closed: boolean; groupId: string | null }[] };
+
+class BenchError extends Error {}
+
+const REVISIONED = ["cards", "statements", "plans"] as const;
+/** The records a card change touches, with what hangs on them and without their revisions: what taking it back has to find. */
+function rowsOf(w: Workspace, changes: ChangeSet) {
+  const ids = new Set(REVISIONED.flatMap((t) => [...changes[t].put, ...changes[t].remove].map((r) => r.id))), sorted = (rows: object[]) => rows.map((r) => JSON.stringify(r)).sort();
+  return {
+    rows: REVISIONED.flatMap((t) => sorted(w[t].filter((r) => ids.has(r.id)).map((r) => ({ ...r, revision: 0 })))),
+    lines: [...sorted(w.limitChanges.filter((l) => ids.has(l.cardId))), ...sorted(w.decisions.filter((d) => ids.has(d.statementId))), ...sorted(w.planEntries.filter((e) => ids.has(e.planId)))],
+  };
+}
+/**
+ * Several changes to one card are taken back one by one, and each raises its revision. So the way back looks at what the records hold:
+ * the same as right after the change means it may go on from the revision they have now. Anything else is refused.
+ */
+function rebased(changes: ChangeSet, expected: unknown, w: Workspace): ChangeSet {
+  if (!same(rowsOf(w, changes), expected)) throw new BenchError("It was changed since this was applied.");
+  const next = <T extends { id: string; revision: number }>({ put, remove }: { put: T[]; remove: { id: string; revision: number }[] }, rows: readonly { id: string; revision: number }[]) => {
+    const now = new Map(rows.map((r) => [r.id, r.revision]));
+    return { put: put.map((r) => (now.has(r.id) ? { ...r, revision: now.get(r.id)! + 1 } : r)), remove: remove.map((r) => ({ ...r, revision: now.get(r.id) ?? r.revision })) };
+  };
+  return { ...changes, cards: next(changes.cards, w.cards), statements: next(changes.statements, w.statements), plans: next(changes.plans, w.plans) };
+}
+
+export function createBench(budgetSyncId: string) {
+  const query = `budgetSyncId=${encodeURIComponent(budgetSyncId)}`;
+  async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+    const response = await fetch(path, { method, cache: "no-store", ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
+    const answer = (await response.json().catch(() => ({}))) as T & { error?: string };
+    if (!response.ok) throw new BenchError(answer.error ?? "Bench could not save this.");
+    return answer;
+  }
+  const classes = async () => (await call<{ accountClasses: AccountClassRecordLike[] }>(`/api/account-classes?${query}`)).accountClasses;
+  const flags = async () => (await call<{ accountFlags: { scope: AccountFlagScope; targetId: string; flag: AccountFlag }[] }>(`/api/account-flags?${query}`)).accountFlags;
+  const buffer = async () => (await call<{ settings: BufferSettings }>(`/api/cash-buffer-settings?${query}`)).settings;
+  const queries = async () => (await call<{ savedQueries: (QueryValue & { id: string })[] }>("/api/saved-queries")).savedQueries;
+  const cards = async (): Promise<Workspace> => loadedWorkspace(await httpPersistence.read(budgetSyncId)).workspace;
+  const plans = async (): Promise<PlanRecord[]> => (await listPlans(budgetSyncId)).plans;
+  const registry = () => call<Registry>(`/api/assets-debt/assets?${query}`);
+  const debts = (): Promise<DebtSummary[]> => listDebts(budgetSyncId);
+  const loan = async (id: string) => {
+    const detail = await getDebt(id), states = detailToStates(detail);
+    if (!states || detail.debt.status === "archived") return null;
+    const built = loanValue(states.simulation, states.tracking, budgetSyncId);
+    return built.ok ? { ...states, value: built.value, saved: built.saved } : null;
+  };
+  const planOf = async (id: string) => (await plans()).find((p) => p.id === id) ?? null;
+
+  /** What is there now, in the shape of a step's `before` and `after`. */
+  async function current(step: BenchStep): Promise<unknown> {
+    const { kind, id } = step;
+    switch (kind) {
+      case "accountType": { const [scope, ...rest] = id.split(":"), key = rest.join(":"); return (await classes()).find((c) => c.scope === scope && c.accountId === key)?.accountClass ?? null; }
+      case "accountFlag": { const [scope, flag, ...rest] = id.split(":"), key = rest.join(":"); return (await flags()).some((f) => f.scope === scope && f.flag === flag && f.targetId === key); }
+      case "buffer": return buffer();
+      case "query": { const found = id ? (await queries()).find((q) => q.id === id) : null; return found ? { name: found.name, query: found.query } : null; }
+      // Its own rows carry revisions, and the route compares them.
+      case "cards": return step.before;
+      case "plan": return (await planOf(id))?.document ?? null;
+      case "planPart": { const plan = await planOf(step.of!); if (!plan) throw new BenchError("The plan is not there any more."); return readPart(plan.document, id); }
+      case "asset": { const asset = (await registry()).assets.find((a) => a.id === id); return asset ? assetValue(asset) : null; }
+      case "assetEntry": { const entry = (await registry()).metadata.find((m) => m.actualTransactionId === id); return entry?.assetId && entry.classification ? ({ accountId: entry.actualAccountId, assetId: entry.assetId, classification: entry.classification } satisfies AssetEntryValue) : null; }
+      case "loan": return id ? (await loan(id))?.value ?? null : null;
+    }
+  }
+
+  /** Writes a step that was checked, and returns the way back. */
+  async function write(step: BenchStep, directory: () => Promise<Directory>): Promise<BenchStep> {
+    const { kind, id, after } = step, back = (now: unknown = after, newId = id): BenchStep => ({ ...step, id: newId, before: now, after: step.before });
+    switch (kind) {
+      case "accountType": { const [scope, ...rest] = id.split(":"); await call("/api/account-classes", "PUT", { budgetSyncId, changes: [{ scope, id: rest.join(":"), accountClass: after as AccountClass | null }] }); return back(); }
+      case "accountFlag": { const [scope, flag, ...rest] = id.split(":"); await call("/api/account-flags", "PUT", { budgetSyncId, changes: [{ scope, id: rest.join(":"), flag, on: after }] }); return back(); }
+      case "buffer": await call("/api/cash-buffer-settings", "PUT", { budgetSyncId, settings: after }); return back();
+      case "query":
+        if (after === null) { await call(`/api/saved-queries/${encodeURIComponent(id)}`, "DELETE"); return back(null, ""); }
+        return back(after, (await call<{ savedQuery: { id: string } }>("/api/saved-queries", "POST", after)).savedQuery.id);
+      case "cards": {
+        const was = await cards(), now = await httpPersistence.commit(budgetSyncId, step.before === null ? (after as ChangeSet) : rebased(after as ChangeSet, step.before, was));
+        const inverse = inverseChanges(was, now);
+        return { ...step, before: rowsOf(now, inverse), after: inverse };
+      }
+      case "plan":
+        if (after === null) await deletePlan(budgetSyncId, id);
+        else await savePlan({ budgetSyncId, id, document: after as PlanDocument });
+        return back((await planOf(id))?.document ?? null);
+      case "planPart": {
+        const plan = await planOf(step.of!);
+        if (!plan) throw new BenchError("The plan is not there any more.");
+        const saved = await savePlan({ budgetSyncId, id: plan.id, baseRevision: plan.revision, document: writePart(plan.document, id, after) });
+        return back(readPart(saved.document, id));
+      }
+      case "asset": {
+        const was = (await registry()).assets.find((a) => a.id === id), { accounts } = await directory();
+        const save = (value: AssetValue, revision: number) => call<Registry>("/api/assets-debt/assets", "POST", { budgetSyncId, asset: { id, ...value, revision }, accountDirectory: accounts });
+        if (after !== null) { await save(after as AssetValue, was?.revision ?? 0); return back(await current(step)); }
+        // Only a change's own new asset gets here, on the way back: it is archived first, as the page asks for.
+        if (was) { await save({ ...assetValue(was), status: "archived" }, was.revision); await call("/api/assets-debt/assets", "DELETE", { budgetSyncId, assetId: id }); }
+        return back(null);
+      }
+      case "assetEntry": {
+        const was = (await registry()).metadata.find((m) => m.actualTransactionId === id), value = (after ?? step.before) as AssetEntryValue;
+        await call("/api/assets-debt/assets", "PATCH", { budgetSyncId, changes: [{ actualTransactionId: id, actualAccountId: value.accountId, assetId: value.assetId, classification: value.classification, revision: was?.revision ?? 0, ...(after === null ? { remove: true } : {}) }] });
+        return back();
+      }
+      case "loan": {
+        if (after === null) {
+          if ((await getDebt(id)).debt.status !== "draft") await archiveDebt(id).then(() => deleteDebtPermanently(id));
+          else await archiveDebt(id);
+          return back(null);
+        }
+        const { loans } = await directory(), input = withIds(after as LoanValue, id ? (await loan(id))?.saved ?? null : null);
+        const saved = id ? await updateDebt(id, input, loans) : await createDebt(input, loans);
+        return back((await loan(saved.debt.id))?.value ?? null, saved.debt.id);
+      }
+    }
+  }
+
+  return { budgetSyncId, classes, flags, buffer, queries, cards, plans, registry, debts, loan, current, write };
+}
+export type Bench = ReturnType<typeof createBench>;

@@ -28,6 +28,11 @@ export const LOOKUPS: Record<AiToolName | ChangeToolName | typeof PREPARE_TOOL, 
   change_names: { doing: "Preparing a change" },
   change_schedules: { doing: "Preparing schedules", page: { label: "Schedules", href: "/schedules" } },
   change_rules: { doing: "Preparing rules", page: { label: "Rules", href: "/rules" } },
+  change_settings: { doing: "Preparing settings", page: { label: "Accounts", href: "/accounts" } },
+  change_cards: { doing: "Preparing a credit card change", page: { label: "Credit Cards", href: "/credit-cards" } },
+  change_plans: { doing: "Preparing a cashflow plan", page: { label: "Cashflow Planning", href: "/cashflow-planning" } },
+  change_assets: { doing: "Preparing an asset change", page: { label: "Assets", href: "/assets" } },
+  change_loans: { doing: "Preparing a loan change", page: { label: "Loans", href: "/loans" } },
 };
 
 const GENERAL = ["How did my spending change last month?", "Compare this year with last year", "What is due in the next 30 days?", "How long would my cash last?"];

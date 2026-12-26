@@ -14,6 +14,15 @@ export type Values = Record<string, unknown>;
 export type EntryValues = { date: string; amount: number; payeeId: string | null; categoryId: string | null; notes: string | null; cleared: boolean };
 export type SplitLine = { amount: number; categoryId: string | null; notes: string | null };
 
+/** What Bench itself keeps about a budget, by the page it belongs to. */
+export const BENCH_KINDS = ["accountType", "accountFlag", "buffer", "query", "cards", "plan", "planPart", "asset", "assetEntry", "loan"] as const;
+export type BenchKind = (typeof BENCH_KINDS)[number];
+/**
+ * One record of Bench's own, as a whole, before and after; null is a record that is not there. Its shape is the owner's (see
+ * `bench.ts`), and it is written through the page's own route, which checks it like anything else. `of`: the plan it is a part of.
+ */
+export type BenchStep = { do: "bench"; kind: BenchKind; id: string; of?: string; before: unknown; after: unknown };
+
 export type Step =
   | { do: "budget"; month: string; categoryId: string; before: number; after: number }
   /** Both sides at once, so money is never missing in between. */
@@ -28,14 +37,16 @@ export type Step =
   | { do: "merge"; into: string; ids: string[] }
   | { do: "close"; id: string; balance: number; moveTo: string | null; categoryId: string | null }
   | { do: "note"; on: "account" | "category" | "month"; id: string; before: string; after: string }
-  | { do: "addEntry"; ref: string; accountId: string; values: EntryValues & { payeeName?: string }; split?: SplitLine[] }
+  /** `balance`: refused when the account holds something else by now, because the amount was worked out from it. */
+  | { do: "addEntry"; ref: string; accountId: string; values: EntryValues & { payeeName?: string }; split?: SplitLine[]; balance?: number }
   | { do: "editEntry"; id: string; accountId: string; before: EntryValues; after: Partial<EntryValues> & { payeeName?: string } }
   /** `again` brings it back on undo; without it, that is not possible. */
   | { do: "deleteEntry"; id: string; accountId: string; before: EntryValues; again?: { values: EntryValues; split?: SplitLine[] } }
   | { do: "split"; id: string; accountId: string; before: RowState; lines: SplitLine[] }
   /** Only ever the way back from a split. */
   | { do: "unsplit"; id: string; accountId: string; children: string[]; restoreTo: RowState }
-  | { do: "bankSync"; accountId: string | null };
+  | { do: "bankSync"; accountId: string | null }
+  | BenchStep;
 
 export type RuleValues = Omit<Rule, "id">;
 export type ScheduleValues = ScheduleWriteInput;
@@ -48,7 +59,7 @@ export type ChangeItem = {
   steps: Step[];
 };
 
-export const CHANGE_SUBJECTS = ["budget", "transactions", "names", "schedules", "rules"] as const;
+export const CHANGE_SUBJECTS = ["budget", "transactions", "names", "schedules", "rules", "settings", "cards", "plans", "assets", "loans"] as const;
 export type ChangeSubject = (typeof CHANGE_SUBJECTS)[number];
 
 export type ChangePlan = {

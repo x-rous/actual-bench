@@ -2,11 +2,14 @@ import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import { fold, pick, pickCategory } from "@/lib/ai/tools/shared";
 import { ToolError, type ToolSource } from "@/lib/ai/tools/source";
 import type { Account, AccountGroup, Category, CategoryGroup, Payee, Tag } from "@/types/entities";
+import type { Bench } from "./bench";
 import type { BudgetState } from "./state";
 import type { ChangeItem, Step } from "./types";
 
 /** What a planner can reach. Both can only read, so preparing a change cannot make one. */
-export type ChangeReader = { today: string; source: ToolSource; state: BudgetState };
+export type ChangeReader = { today: string; source: ToolSource; state: BudgetState; /** What Bench itself keeps. */ bench?: Bench | null };
+
+export function benchOf({ bench }: ChangeReader): Bench { if (!bench) throw new ToolError("Bench's own data cannot be changed here."); return bench; }
 
 /** Hundredths of a plain amount, with its sign. */
 export const signed = (text: string): number => {

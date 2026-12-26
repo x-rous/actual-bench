@@ -1,11 +1,15 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { describeRiskyChange, shouldTakeRecoveryPoint, takeRecoveryPoint } from "@/features/backups/lib/safetyPoint";
+import { listPlans } from "@/features/cashflow-planning/api";
+import { hasUnsavedPlans, useCashflowStore } from "@/features/cashflow-planning/store";
+import { creditCardStore } from "@/features/credit-cards/lib/store/store";
 import { getTransport } from "@/lib/actual";
 import { applyItems } from "@/lib/ai/changes/apply";
+import { createBench } from "@/lib/ai/changes/bench";
 import { planChange, planResult } from "@/lib/ai/changes/plan";
 import { createState } from "@/lib/ai/changes/state";
 import { prepareText, PREPARE, PREPARE_TOOL, subjectOfTool } from "@/lib/ai/changes/tools";
-import type { ChangeItem, ChangeRecord } from "@/lib/ai/changes/types";
+import { CHANGE_SUBJECTS, type ChangeItem, type ChangeRecord } from "@/lib/ai/changes/types";
 import type { ToolResult } from "@/lib/ai/tools/definitions";
 import type { ToolSource } from "@/lib/ai/tools/source";
 import { useBudgetEditsStore } from "@/store/budgetEdits";
@@ -15,7 +19,7 @@ import { aiApi, ASSISTANT_KEYS, changeKey, changesKey, waitingKey } from "../api
 
 /** Preparing changes for the open budget and carrying them out, in the browser and with the page's own connection. */
 
-export const hasUnsavedChanges = () => { const { edits, holds } = useBudgetEditsStore.getState(); return selectHasChanges(useStagedStore.getState()) || Object.keys(edits).length + Object.keys(holds).length > 0; };
+export const hasUnsavedChanges = () => { const { edits, holds } = useBudgetEditsStore.getState(); return hasUnsavedPlans() || selectHasChanges(useStagedStore.getState()) || Object.keys(edits).length + Object.keys(holds).length > 0; };
 
 type Answer = { ok: true; result: ToolResult } | { ok: false; error: string };
 
@@ -23,11 +27,11 @@ type Answer = { ok: true; result: ToolResult } | { ok: false; error: string };
 export async function prepareChange(connection: ConnectionInstance, queryClient: QueryClient, { tool, input, source, today }: { tool: string; input: unknown; source: ToolSource; today: string }): Promise<Answer> {
   if (tool === PREPARE_TOOL) {
     const asked = PREPARE.input.safeParse(input);
-    return asked.success ? { ok: true, result: { title: `How to prepare a change: ${asked.data.subject}`, text: prepareText(asked.data.subject) } } : { ok: false, error: "Give subject: budget, transactions, names, schedules or rules." };
+    return asked.success ? { ok: true, result: { title: `How to prepare a change: ${asked.data.subject}`, text: prepareText(asked.data.subject) } } : { ok: false, error: `Give subject: ${CHANGE_SUBJECTS.join(", ")}.` };
   }
   const subject = subjectOfTool(tool);
   if (!subject) return { ok: false, error: `There is no tool called ${tool}` };
-  const answer = await planChange({ today, source, state: createState(getTransport(connection)) }, subject, input);
+  const answer = await planChange({ today, source, state: createState(getTransport(connection)), bench: createBench(connection.budgetSyncId) }, subject, input);
   if (!answer.ok) return answer;
   try {
     const { change } = await aiApi.saveChange(connection.budgetSyncId, answer.plan);
@@ -50,6 +54,17 @@ const riskOf = (items: readonly ChangeItem[]) => {
   return { itemCount: steps.length, deleteCount: steps.filter((s) => s.do === "delete" || s.do === "deleteEntry").length, mergeCount: steps.filter((s) => s.do === "merge").length };
 };
 
+/** Credit Cards and Cashflow Planning keep what they read in stores of their own, which have to hear of a change made here. */
+async function refreshPages(budget: string): Promise<void> {
+  if (creditCardStore.getState().status[budget]) await creditCardStore.getState().load(budget, true).catch(() => undefined);
+  const plans = useCashflowStore.getState();
+  if (plans.budgetSyncId !== budget) return;
+  const now = await listPlans(budget).catch(() => null);
+  if (!now) return;
+  for (const record of now.plans) if (plans.sessions[record.id]?.revision !== record.revision) plans.adopt(record, false);
+  for (const id of plans.order) if (!now.plans.some((p) => p.id === id)) plans.remove(id);
+}
+
 /**
  * Applies a change or takes it back. The server lets only one tab take it up, and what came of it is recorded there. Unsaved edits
  * have to be saved or discarded first: everything is read again afterwards, and they could be about the same things.
@@ -69,7 +84,7 @@ export async function carryOut(connection: ConnectionInstance, queryClient: Quer
   const leaving = (event: BeforeUnloadEvent) => event.preventDefault();
   window.addEventListener("beforeunload", leaving);
   try {
-    const outcome = await applyItems(getTransport(connection), items, (done) => onProgress?.(done, items.length)).catch((error: unknown) => ({
+    const outcome = await applyItems(getTransport(connection), items, { bench: createBench(budget), onProgress: (done) => onProgress?.(done, items.length) }).catch((error: unknown) => ({
       items: items.map(() => ({ ok: false as const, reason: error instanceof Error ? error.message.slice(0, 300) : "The budget could not be reached." })), undo: [], wrote: false, notes: [],
     }));
     const { change } = await aiApi.finishChange(budget, record.id, outcome);
@@ -77,6 +92,7 @@ export async function carryOut(connection: ConnectionInstance, queryClient: Quer
     return { change, recoveryPoint };
   } finally {
     window.removeEventListener("beforeunload", leaving);
+    if (items.some((i) => i.steps.some((s) => s.do === "bench"))) await refreshPages(budget);
     void queryClient.invalidateQueries({ queryKey: changesKey(budget) });
     void queryClient.invalidateQueries({ queryKey: waitingKey(budget) });
     // Every page reads the budget again. Its own conversations and settings are not part of the budget.

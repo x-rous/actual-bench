@@ -90,7 +90,7 @@ export function ChangeDetails({ record, connection, tall }: { record: ChangeReco
           </>}
           {(working === "Undoing" || (!working && canUndo(record))) && <>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => run.mutate({ action: "undo" })}>{working ? <Loader2 className="animate-spin" /> : <Undo2 />}{working ? `Undoing${progress ? ` ${progress}` : "…"}` : "Undo"}</Button>
-            {!working && <span className="text-muted-foreground">{failed ? `${plan.items.length - failed} of ${plan.items.length} done. ` : ""}Written to Actual{record.decidedAt ? ` on ${changeTime(record.decidedAt)}` : ""}.</span>}
+            {!working && <span className="text-muted-foreground">{failed ? `${plan.items.length - failed} of ${plan.items.length} done. ` : ""}Applied{record.decidedAt ? ` on ${changeTime(record.decidedAt)}` : ""}.</span>}
           </>}
         </div>
       )}

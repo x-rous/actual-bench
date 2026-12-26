@@ -8,7 +8,7 @@ import type { ConnectionInstance } from "@/store/connection";
 import { openServerTransport, resolveServerConnection } from "@/lib/actual/serverTransport";
 import { verifyConnection, verifyConnectionInput } from "@/lib/actual/verifyConnection";
 import { getAppDb } from "@/lib/app-db/connection";
-import { MCP_KEPT_TASK, mcpTaskHandlers } from "@/lib/mcp/worker";
+import { MCP_OPEN_TASKS, mcpTaskHandlers } from "@/lib/mcp/worker";
 import { ensureAutomationJobTypesRegistered } from "@/lib/automation/bootstrap";
 import { executeJob } from "@/lib/automation/jobExecution";
 import { backupTaskHandlers } from "@/lib/backup/workerTasks";
@@ -180,7 +180,7 @@ export function createTaskHost(post: (message: WorkerToParentMessage) => void): 
       } finally {
         controllers.delete(message.taskId);
         // Whatever the task did, no budget and no downloaded copy outlives it. A kept worker is told when to close.
-        if (message.kind !== MCP_KEPT_TASK) await closeNodeRuntime().catch(() => undefined);
+        if (!MCP_OPEN_TASKS.has(message.kind)) await closeNodeRuntime().catch(() => undefined);
       }
     },
   };

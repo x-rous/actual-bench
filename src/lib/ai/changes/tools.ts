@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ACCOUNT_CLASSES } from "@/lib/account-class";
 import { CHANGE_SUBJECTS, type ChangeSubject } from "./types";
 
 /**
@@ -96,6 +97,80 @@ export const CHANGE_TOOLS = {
     }),
     guidance: "op: text and names take is, isNot, contains, doesNotContain, matches, oneOf, notOneOf; amounts take is, isapprox, isbetween (value [from, to]), gt, gte, lt, lte; dates is, isapprox, gt, gte, lt, lte; notes also hasTags. Amounts are plain, such as 12.50; amount-outflow compares money out without a sign. A bank's text is imported_payee. A new rule works on new transactions only: use change_transactions for the ones already there. change replaces the whole when or then that is given.",
   },
+  settings: {
+    name: "change_settings",
+    title: "Prepare Bench settings",
+    description: "Prepare account types, what Financial Insights leaves out, the cash buffer, or a saved query. Shows before and after; nothing is written until the user applies it.",
+    input: z.strictObject({
+      account_types: z.array(z.strictObject({ account: name.optional(), account_group: name.optional(), type: z.enum([...ACCOUNT_CLASSES, "none"]) })).max(100).optional().describe("bank is a checking account"),
+      leave_out: z.array(z.strictObject({ account: name.optional(), account_group: name.optional(), out: z.boolean() })).max(100).optional().describe("Leave off-budget accounts out of Financial Insights, or count them again"),
+      access: z.array(z.strictObject({ account: name, usable_now: z.boolean() })).max(100).optional().describe("Whether the money in an off-budget account can be used now or is locked"),
+      cash_buffer: z.strictObject({ goal_months: z.number().int().min(0).max(120).optional().describe("Months of spending to keep; 0 for no goal"), typical_month: z.enum(["3", "6", "12"]).optional().describe("Months a typical month is taken over"), typical_by: z.enum(["average", "median"]).optional(), count: z.enum(["cash", "cash-and-savings"]).optional() }).optional(),
+      save_query: z.strictObject({ name: z.string().trim().min(1).max(120), query: z.string().max(20_000).describe("ActualQL as JSON text") }).optional(),
+    }),
+    guidance: "Give one or more parts. An account's own type wins over its group's. Run a query first, then save it as it worked.",
+  },
+  cards: {
+    name: "change_cards",
+    title: "Prepare Credit Cards",
+    description: "Prepare the set-up of a credit card, or a statement from the bank. Shows before and after; nothing is written until the user applies it.",
+    input: z.strictObject({
+      items: z.array(z.strictObject({
+        do: z.enum(["add", "change", "statement"]), card: name.describe("The card's account in Actual"),
+        limit: positive.optional(), limit_from: day.optional().describe("change: the day a new limit starts, today if left out"), apr_percent: z.number().min(0).max(100).optional(),
+        closing_day: z.number().int().min(1).max(31).optional(), due_day: z.number().int().min(1).max(31).optional(), due_days_after_closing: z.number().int().min(0).max(90).optional(),
+        minimum_percent: z.number().min(0).max(100).optional(), minimum_at_least: positive.optional(), autopay: z.enum(["unknown", "off", "minimum", "full", "fixed"]).optional(), yearly_fee: positive.optional(), yearly_fee_date: day.optional(), active: z.boolean().optional(),
+        closing_date: day.optional(), due_date: day.optional(), balance: amount.optional().describe("statement: positive is owed"), minimum: positive.optional().describe("statement: the minimum due"), period_start: day.optional(),
+      })).min(1).max(40),
+    }),
+    guidance: "add sets a card up in Credit Cards; its account needs the type credit-card. statement needs closing_date, due_date, balance and minimum, as the bank printed them: never fill in one the user did not give. Instalment plans and reviews are done on the Credit Cards page.",
+  },
+  plans: {
+    name: "change_plans",
+    title: "Prepare a cashflow plan",
+    description: "Prepare a new cashflow plan, or its rows, amounts and goals. Shows before and after; nothing is written until the user applies it.",
+    input: z.strictObject({
+      plan: name.optional().describe("The plan's name; the last one worked on if left out"),
+      create: z.strictObject({ name: z.string().trim().min(1).max(80), start: z.string().max(40).optional(), months: z.number().int().optional().describe("How long, 24 if left out") }).optional().describe("Make a new plan; the other parts then go in it"),
+      delete_plan: z.boolean().optional(),
+      settings: z.strictObject({ rename: z.string().trim().min(1).max(80).optional(), months: z.number().int().min(6).max(600).optional(), minimum_cash: z.union([amount, z.literal("none")]).optional(), savings_growth_percent: z.number().min(-50).max(100).optional() }).optional(),
+      rows: z.array(z.strictObject({
+        do: z.enum(["add", "change", "remove"]), row: z.string().trim().min(1).max(80), rename: z.string().trim().min(1).max(80).optional(), section: z.enum(["income", "expenses", "savings", "debt"]).optional().describe("Needed for add"), group: z.string().trim().min(1).max(80).optional().describe("A heading in the plan; made when new"),
+        categories: z.array(name).max(50).optional().describe("What the row follows in Actual"), category_groups: z.array(name).max(50).optional(), accounts: z.array(name).max(20).optional().describe("Transfers between cash and these"),
+        forecast: z.enum(["manual", "average-3", "average-6", "average-12", "average-24", "budget", "loan"]).optional().describe("From what it follows; average-12 if left out"), schedules: z.array(name).max(30).optional().describe("Forecast from these schedules"),
+        amount: amount.optional().describe("Repeating amount, positive in the section's usual direction"), every_months: z.number().int().min(1).max(120).optional(), from: z.string().max(40).optional(), until: z.string().max(40).optional(), growth_percent: z.number().min(-50).max(100).optional().describe("A year"), note: z.string().max(2000).optional(),
+      })).max(60).optional(),
+      amounts: z.array(z.strictObject({ row: name, month: z.string().max(40).describe("Such as 2027-03"), until: z.string().max(40).optional(), amount: z.union([amount, z.literal("clear")]).describe("clear: back to the forecast") })).max(100).optional().describe("Typed amounts for single months"),
+      goals: z.array(z.strictObject({ do: z.enum(["add", "change", "remove"]), goal: z.string().trim().min(1).max(80), month: z.string().max(40).optional(), amount: amount.optional(), counts: z.enum(["cash", "usable", "total"]).optional().describe("cash, cash and usable savings, or cash and all savings") })).max(20).optional(),
+    }),
+    guidance: "A full plan has rows that follow the income and spending category groups, so past months fill themselves; each category in one row only. A one-time cost is an amount in a month. Savings rows take accounts. Loans take the loan's account with forecast loan.",
+  },
+  assets: {
+    name: "change_assets",
+    title: "Prepare Assets",
+    description: "Prepare a new asset, its details, or what it is worth now. Shows before and after; nothing is written until the user applies it.",
+    input: z.strictObject({
+      items: z.array(z.strictObject({
+        do: z.enum(["add", "change", "value", "archive", "restore"]), asset: name, account: name.optional().describe("add: its own off-budget account"), type: z.enum(["real-estate", "vehicle", "precious-metal", "collectible", "other"]).optional(),
+        value: positive.optional().describe("value: what it is worth today"), note: z.string().max(200).optional(), rename: name.optional(), description: z.string().max(2000).optional(), owned_percent: z.number().min(0).max(100).optional(), earns_income: z.boolean().optional(),
+      })).min(1).max(40),
+    }),
+    guidance: "add needs account and type; make the account first with change_names if there is none. value writes the difference as an entry of today in the asset's account. Buying, selling, depreciation and linked costs are done on the Assets page.",
+  },
+  loans: {
+    name: "change_loans",
+    title: "Prepare Loans",
+    description: "Prepare a new loan, a rate change, a planned extra repayment or a new name. Shows before and after; nothing is written until the user applies it.",
+    input: z.strictObject({
+      items: z.array(z.strictObject({
+        do: z.enum(["add", "rate", "extra", "rename"]), loan: name, rename: name.optional(),
+        amount: positive.optional().describe("add: what was borrowed at start_date. extra: the repayment"), rate_percent: z.string().regex(/^\d{1,2}(\.\d{1,6})?$/, "Use a plain percentage such as 5.4").optional().describe("A year"), term_months: z.number().int().min(1).max(600).optional(), start_date: day.optional(), first_payment: day.optional(),
+        type: z.enum(["mortgage", "personal-loan", "car-loan", "student-loan", "other"]).optional(), account: name.optional().describe("add: the loan's own off-budget account"), pay_from: name.optional(), lent: z.boolean().optional().describe("Money lent to somebody else"),
+        date: day.optional().describe("rate and extra: from this day"), until: day.optional().describe("extra: every month until then"), note: z.string().max(500).optional(),
+      })).min(1).max(20),
+    }),
+    guidance: "add needs amount, rate_percent, term_months and start_date, and makes an ordinary loan with a level monthly repayment; other kinds are set up on the Loans page. Ask for what is missing, never guess terms.",
+  },
 } as const satisfies Record<ChangeSubject, { name: string; title: string; description: string; input: z.ZodType; guidance: string }>;
 
 /**
@@ -104,7 +179,7 @@ export const CHANGE_TOOLS = {
  */
 export const PREPARE_TOOL = "prepare_change";
 export const PREPARE = {
-  description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes.",
+  description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes. settings: account types, cash buffer, saved queries. cards, plans (cashflow), assets and loans: those pages.",
   input: z.strictObject({ subject: z.enum(CHANGE_SUBJECTS) }),
 };
 export const prepareText = (subject: ChangeSubject): string => `${CHANGE_TOOLS[subject].guidance} Look up the exact names or transactions first if you do not have them, then call ${CHANGE_TOOLS[subject].name}.`;
