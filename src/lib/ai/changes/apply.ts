@@ -262,23 +262,34 @@ async function sent(transport: ActualBenchTransport, tries: number): Promise<boo
 export type ApplyOptions = {
   /** After every item, and once before the first; the next one waits for it. Kept somewhere, it is enough to take back what was done when nothing comes after it. */
   onProgress?: (progress: ChangeProgress) => void | Promise<void>;
+  /** Asked right before a line is written. Throws when it must not be: the app was disconnected, or somebody gave up on this run. */
+  mayWrite?: () => void;
   /** The copy of the budget is thrown away afterwards, so nothing counts as done until the server has it. */
   mustArrive?: boolean;
 };
 
+/** Nothing was begun, so the same can be tried again. */
+export class NotBegun extends Error {}
+/** What was changed on another device meanwhile has to be here before anything is compared. */
+async function latest(transport: ActualBenchTransport): Promise<void> {
+  for (let left = TRIES; left > 0; left--) {
+    try { await transport.sync(); return; } catch { if (left > 1) await new Promise((resolve) => setTimeout(resolve, BETWEEN_TRIES_MS)); }
+  }
+  throw new NotBegun("The latest state of the budget could not be fetched from the Actual server, so nothing was written. Try again when it can be reached.");
+}
+
 /** Applies a change, or undoes one: the way back is a change like any other. */
-export async function applyItems(transport: ActualBenchTransport, items: readonly ChangeItem[], { onProgress, mustArrive = false }: ApplyOptions = {}): Promise<ChangeOutcome> {
+export async function applyItems(transport: ActualBenchTransport, items: readonly ChangeItem[], { onProgress, mayWrite, mustArrive = false }: ApplyOptions = {}): Promise<ChangeOutcome> {
   const state = createState(transport), ids: Ids = new Map(), notes: string[] = [], undo: ChangeItem[] = [];
-  let outcomes: ItemOutcome[] = [], wrote = false, unkept = false;
+  let outcomes: ItemOutcome[] = [], wrote = false, unkept = false, stopped: string | null = null;
+  await latest(transport);
   // What cannot be kept is not gone on with: the lines so far still reach the caller with their way back.
-  const progress = async () => { try { await onProgress?.({ items: [...outcomes], undo: [...undo] }); } catch { unkept = true; } };
+  const progress = async () => { try { await onProgress?.({ items: [...outcomes], undo: [...undo], ...(mustArrive && wrote ? { unsent: true } : {}) }); } catch { unkept = true; } };
   await progress();
-  // What was changed on another device meanwhile has to be here before anything is compared.
-  await transport.sync().catch(() => undefined);
   const entries = items.flatMap((i) => i.steps.flatMap((s) => entryIds(s)));
   if (entries.length > 1) await state.preload(entries);
   for (const item of items) {
-    if (unkept) { outcomes.push({ ok: false, reason: "Not begun: Bench could not keep a record of the lines before it." }); continue; }
+    if (unkept || stopped) { outcomes.push({ ok: false, reason: stopped ?? "Not begun: Bench could not keep a record of the lines before it." }); continue; }
     const keep = (step: Step | null) => { if (step) undo.unshift({ what: item.what, now: item.next, next: item.now, steps: [step] }); };
     let outcome: ItemOutcome = { ok: true };
     for (const step of item.steps) {
@@ -287,6 +298,8 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
         assertRefs(ids, step);
         const ready = resolved(ids, step.do === "create" || step.do === "addEntry" ? { ...step, ref: "" } : step) as Step;
         await check(state, ready);
+        // A line that was begun is finished.
+        if (step === item.steps[0]) try { mayWrite?.(); } catch (error) { stopped = `Not begun: ${reasonOf(error)}`; throw new Error(stopped); }
         started = ready; wrote = true;
         try { id = await write(transport, state, ready, notes); } finally { state.forget(ready); }
         if (id && (step.do === "create" || step.do === "addEntry")) ids.set(step.ref, id);

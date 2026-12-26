@@ -77,8 +77,9 @@ export async function planBudget(reader: ChangeReader, input: ChangeInput<"budge
     if (input.hold_for_next_month !== undefined) {
       const after = signed(input.hold_for_next_month), held = data.forNextMonth;
       if (after !== held) {
-        // Less can always be held; more only out of what is left.
-        if (after > held && after - held > left - change) throw new ToolError(`Only ${money(Math.max(0, left - change))} more can be held in ${label}: that is what is left to budget.`);
+        // Actual lets go of what is held first, and then holds no more than is left. Letting all of it go always works.
+        const most = Math.max(0, left - change + held);
+        if (after > most) throw new ToolError(`No more than ${money(most)} can be held in ${label}: that is what is left to budget, with what is held now.`);
         items.push(item(`Held for next month, ${label}`, money(held), money(after), { do: "hold", month, before: held, after }));
         left -= after - held;
       }

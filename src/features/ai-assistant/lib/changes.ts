@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { describeRiskyChange, shouldTakeRecoveryPoint, takeRecoveryPoint } from "@/features/backups/lib/safetyPoint";
 import { getTransport } from "@/lib/actual";
-import { applyItems } from "@/lib/ai/changes/apply";
+import { applyItems, NotBegun } from "@/lib/ai/changes/apply";
 import { planChange, planResult } from "@/lib/ai/changes/plan";
 import { createState } from "@/lib/ai/changes/state";
 import { prepareText, PREPARE, PREPARE_TOOL, subjectOfTool } from "@/lib/ai/changes/tools";
@@ -50,11 +50,14 @@ export class NotRecorded extends Error { constructor(readonly again: () => Promi
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Tells the server how far a change is, and now and then that it still goes on. A server that does not answer holds nothing up for long. */
+/** How long the server may take to keep a line, asked twice. */
+const KEEP_MS = 10_000;
+/** Tells the server how far a change is, and now and then that it still goes on. The next line waits until this one is kept, and is not begun without. */
 function reporter(budget: string, id: string, run: string) {
-  const send = async (progress?: ChangeProgress) => { await Promise.race([aiApi.reportChange(budget, id, run, progress).catch(() => undefined), wait(2_000)]); };
-  const alive = setInterval(() => void send(), 60_000);
-  return { report: send, end: () => clearInterval(alive) };
+  const keep = async (progress: ChangeProgress) => { const answer = await Promise.race([aiApi.reportChange(budget, id, run, progress).catch(() => null), wait(KEEP_MS).then(() => null)]); return answer?.kept; };
+  const report = async (progress: ChangeProgress) => { if (!((await keep(progress)) ?? (await keep(progress)))) throw new Error("This line could not be kept."); };
+  const alive = setInterval(() => void aiApi.reportChange(budget, id, run).catch(() => undefined), 60_000);
+  return { report, end: () => clearInterval(alive) };
 }
 
 const riskOf = (items: readonly ChangeItem[]) => {
@@ -88,9 +91,10 @@ export async function carryOut(connection: ConnectionInstance, queryClient: Quer
   const leaving = (event: BeforeUnloadEvent) => event.preventDefault();
   window.addEventListener("beforeunload", leaving);
   try {
-    const outcome = await applyItems(getTransport(connection), items, { onProgress: (progress) => { onProgress?.(progress.items.length, items.length); return report(progress); } }).catch((error: unknown): ChangeOutcome => ({
-      items: items.map(() => ({ ok: false, reason: error instanceof Error ? error.message.slice(0, 300) : "The budget could not be reached." })), undo: [], wrote: false, notes: [],
-    }));
+    const outcome = await applyItems(getTransport(connection), items, { onProgress: (progress) => { onProgress?.(progress.items.length, items.length); return report(progress); } }).catch(async (error: unknown): Promise<ChangeOutcome> => {
+      if (error instanceof NotBegun) { await aiApi.releaseChange(budget, record.id, run).then((now) => queryClient.setQueryData(changeKey(budget, record.id), now), () => undefined); throw error; }
+      return { items: items.map(() => ({ ok: false, reason: error instanceof Error ? error.message.slice(0, 300) : "The budget could not be reached." })), undo: [], wrote: false, notes: [] };
+    });
     end();
     for (const pause of [1_000, 3_000, 0]) {
       try { return { change: await recorded(outcome), recoveryPoint }; } catch { if (pause) await wait(pause); }
