@@ -1,5 +1,8 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { getTransport } from "@/lib/actual";
+import { resolveAccountClass, type AccountClassMaps } from "@/lib/account-class";
+import { accessOf } from "@/lib/account-class/access";
+import { accessOverrides, isExcluded, type AccountFlagMaps } from "@/lib/account-class/flags";
 import { isAccountGroupsUnsupported } from "@/lib/api/accountGroups";
 import { runQuery } from "@/lib/api/query";
 import { readLoanCostRows, readMovement, readStartingBalances, readTransfersIn, readUncategorizedIn } from "@/lib/financial-insights/reads";
@@ -12,7 +15,7 @@ import { fetchBudgetPreferences } from "@/lib/api/preferences";
 import type { ConnectionInstance } from "@/store/connection";
 import type { Account, AccountGroup, Schedule } from "@/types/entities";
 import type { Month } from "@/lib/cashflow-planning/types";
-import type { BudgetSnapshot, LoanCostLine, LoanForecast, ShiftedTransaction, SnapCategory, SnapSchedule } from "@/lib/cashflow-planning/actuals";
+import type { BudgetSnapshot, LoanCostLine, LoanForecast, ShiftedTransaction, SnapAccount, SnapCategory, SnapSchedule } from "@/lib/cashflow-planning/actuals";
 import { addMonths, monthEnd } from "@/lib/cashflow-planning/months";
 import { scheduleDates } from "@/lib/cashflow-planning/scheduleDates";
 
@@ -77,6 +80,21 @@ export async function readLedger(connection: ConnectionInstance, today: string, 
     schedulesFailed = true;
   }
   return { accounts, accountGroups, categories, movement, startingBalances, uncategorizedIn, transfersIn, schedules, schedulesFailed, readAt: new Date().toISOString() };
+}
+
+/** The accounts as a plan sees them, with their class and what the user set on the Accounts page. */
+export function snapAccounts(ledger: Pick<LedgerRead, "accounts" | "accountGroups">, classMaps: AccountClassMaps, flagMaps: AccountFlagMaps): SnapAccount[] {
+  const groupNames = new Map((ledger.accountGroups ?? []).map((g) => [g.id, g.name]));
+  return ledger.accounts.map((a) => {
+    const groupId = a.groupId && groupNames.has(a.groupId) ? a.groupId : null;
+    const resolved = resolveAccountClass(a.id, groupId, classMaps);
+    return {
+      id: a.id, name: a.name, offBudget: a.offBudget, closed: a.closed, accountClass: resolved.accountClass,
+      access: accessOf(resolved.accountClass, a.offBudget, accessOverrides(a.id, resolved.accountClass, a.offBudget, flagMaps)),
+      excluded: isExcluded(a.id, groupId, flagMaps, resolved.source === "group"),
+      groupName: groupId ? groupNames.get(groupId) ?? null : null,
+    };
+  });
 }
 
 /** A schedule as read from Actual: its recurrence is turned into dates once the horizon is known. */

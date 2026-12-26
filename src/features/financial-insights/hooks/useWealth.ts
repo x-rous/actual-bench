@@ -4,14 +4,11 @@ import { useMemo } from "react";
 import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { getTransport } from "@/lib/actual";
 import { selectActiveInstance, useConnectionStore } from "@/store/connection";
-import { attributeBook, readBook } from "@/lib/asset-registry/ledger";
-import { ASSET_ROW_LIMIT } from "@/lib/financial-insights/assetReview";
-import { assetSeries, assetValues, propertySeries, type AssetBook, type AssetSeries, type AssetValueRow, type LoanRef, type PropertySeries } from "@/lib/financial-insights/wealth";
+import { readBook } from "@/lib/asset-registry/ledger";
+import { assetSeries, assetValues, propertySeries, type AssetBook, type AssetSeries, type AssetValueRow, type PropertySeries } from "@/lib/financial-insights/wealth";
 import { listDebts } from "@/features/assets-debt/lib/debtsApi";
+import { assetBookOf, heldAssets, loanRefs, tooManyEntries } from "../lib/assetBooks";
 import type { ReadyData } from "./useFinancialInsights";
-
-
-const ASSET_CLASSES = ["property", "vehicle", "other-asset"];
 
 type BookSnapshot = Awaited<ReturnType<typeof readBook>>;
 
@@ -48,13 +45,9 @@ export function useWealth(data: ReadyData): WealthLoad {
   const date = data.drill.today;
 
   // Every active asset on a property, vehicle or other-asset account: `assetValues` decides which of them are still fixed assets.
-  const assets = useMemo(() => registry.assets.filter((a) => a.status !== "archived" && ASSET_CLASSES.includes(ledger.account.get(a.actualAccountId)?.accountClass ?? "")), [registry.assets, ledger]);
+  const assets = useMemo(() => heldAssets(registry.assets, ledger), [registry.assets, ledger]);
   const accountIds = useMemo(() => [...new Set(assets.map((a) => a.actualAccountId))].sort(), [assets]);
-  const unreadable = useMemo(() => {
-    const rows = new Map<string, number>();
-    for (const r of ledger.facts.movement) if (accountIds.includes(r.accountId)) rows.set(r.accountId, (rows.get(r.accountId) ?? 0) + r.count);
-    return new Map([...rows].filter(([, n]) => n > ASSET_ROW_LIMIT).map(([id, n]) => [id, `The account holds ${n.toLocaleString()} entries, more than can be read to value it`]));
-  }, [accountIds, ledger]);
+  const unreadable = useMemo(() => tooManyEntries(accountIds, ledger), [accountIds, ledger]);
 
   const books = useQueries({
     queries: accountIds.map((accountId) => ({
@@ -82,11 +75,9 @@ export function useWealth(data: ReadyData): WealthLoad {
     const attributed = new Map<string, AssetBook | null>();
     accountIds.forEach((id, i) => {
       const snapshot = bookData[i];
-      if (!snapshot) { attributed.set(id, null); return; }
-      const book = attributeBook(snapshot, registry.assets, registry.metadata);
-      attributed.set(id, { available: book.available, rows: book.rows.map((r) => ({ assetId: r.assetId, date: r.date, classification: r.classification, amountMinor: r.amountMinor })) });
+      attributed.set(id, snapshot ? assetBookOf(snapshot, registry.assets, registry.metadata) : null);
     });
-    const loans: LoanRef[] = (loansQuery.data ?? []).filter((d) => linkedDebts.includes(d.id)).map((d) => ({ debtId: d.id, accountId: d.liabilityAccountId ?? null, signConvention: d.signConvention as LoanRef["signConvention"] }));
+    const loans = loanRefs(loansQuery.data ?? [], linkedDebts);
     return {
       rows: assetValues({ ledger, period: data.period, assets, books: attributed, links: registry.debtLinks, loans, unreadable, registryRead: data.registry.read }),
       series: assetSeries({ ledger, period: data.period, assets, books: attributed, links: registry.debtLinks, loans }),

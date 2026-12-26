@@ -1,0 +1,170 @@
+import { z } from "zod";
+import { ACCOUNT_CLASSES } from "@/lib/account-class";
+
+/**
+ * What each AI Assistant tool is called, does and accepts. Definitions only, with nothing that runs: the server sends them to
+ * the model, and the tools run where the budget is open (`run.ts`). Names are used instead of ids throughout, because a model
+ * copies a name reliably and an id less so.
+ *
+ * All of this is sent with every step, so it is kept short: how to write a period is explained once in the instructions, and
+ * inputs are strict, so a made-up option is refused instead of
+ * being ignored without a word, and anything longer belongs in the guide (`guide/`), which is read only when needed. `chat.test.ts` holds the limit.
+ */
+
+/** The pages of the assistant's guide. Only these names go with every request; a page itself is read when it is needed. */
+export const GUIDE_TOPICS = [
+  "overview", "how-figures-are-counted", "actualql", "accounts", "categories-payees-tags", "rules", "schedules", "financial-insights", "budget", "cashflow-planning",
+  "bank-reconciliation", "credit-cards", "assets", "loans", "cross-budget-sync", "backups-and-automations", "exchange-rates", "cleanup-and-diagnostics", "connections-and-privacy",
+] as const;
+export type GuideTopic = (typeof GUIDE_TOPICS)[number];
+
+const amount = z.string().regex(/^-?\d{1,12}(\.\d{1,2})?$/, "Use a plain amount such as 1250.00");
+const period = z.string().max(80).optional();
+const account = z.string().optional().describe("One account, or a type: credit-card, bank, savings, loan, ...");
+const limit = (max: number, normal: number) => z.number().int().min(1).max(max).default(normal);
+const kind = z.enum(["spending", "income"]).default("spending");
+const show = z.enum(["chart", "table"]).optional();
+const expressions = z.array(z.union([z.string(), z.record(z.string(), z.unknown())]));
+
+export const AI_TOOLS = {
+  list_accounts: {
+    description: "Every account with its type and balance today, and the totals: assets, debts, net worth.",
+    input: z.strictObject({ type: z.enum(ACCOUNT_CLASSES).optional() }),
+  },
+  find: {
+    description: "Look up the exact names of accounts, categories, groups and payees by part of a name. With kind and no text, lists them all.",
+    input: z.strictObject({ text: z.string().max(100).optional(), kind: z.enum(["account", "category", "payee"]).optional() }),
+  },
+  get_spending: {
+    description: "Spending or income of a period with its total, by category, group, payee, account or month, and money out: spent plus loan principal repaid. With payee: at one shop or person. For each credit card: account credit-card with group_by account.",
+    input: z.strictObject({
+      period, group_by: z.enum(["category", "group", "payee", "account", "month"]).default("category"), monthly: z.boolean().optional().describe("Also split by month: one row a month, one column for each account, category or group"), kind,
+      category: z.string().optional().describe("Only this category; 'Group > Category' if two share a name"), group: z.string().optional().describe("Only this category group"), payee: z.string().max(100).optional().describe("Only this payee; part of the name will do"), account, limit: limit(100, 10),
+      count: z.enum(["spent", "money-out"]).optional().describe("money-out adds each loan repaid to the rows; whole budget only"), show,
+    }),
+  },
+  get_income_and_spending: {
+    description: "Received, spent, money out and kept per month of a period, with totals, averages and savings rate.",
+    input: z.strictObject({ period, account, show }),
+  },
+  compare_periods: {
+    description: "What changed in spending or income between two periods, largest change first.",
+    input: z.strictObject({ period, compare_to: z.string().max(80).optional().describe("previous (default), year-ago, or a period"), group_by: z.enum(["category", "group"]).default("category"), kind, account, limit: limit(100, 10), show }),
+  },
+  get_net_worth: {
+    description: "Assets, debts and net worth at each month end of a period, and which kinds of account made it change.",
+    input: z.strictObject({ period, show }),
+  },
+  get_cash_buffer: {
+    description: "How many months the user's cash would last, and what a typical month needs.",
+    input: z.strictObject({}),
+  },
+  get_budget_month: {
+    description: "One month of the budget, past or future: budgeted, spent and balance per category, or what is overspent.",
+    input: z.strictObject({ month: z.string().max(40).optional(), group: z.string().optional(), only_overspent: z.boolean().optional(), show }),
+  },
+  get_upcoming: {
+    description: "What is due in the next days: scheduled bills and income, loan repayments and credit card payments.",
+    input: z.strictObject({ days: z.number().int().min(1).max(366).default(30), show }),
+  },
+  list_schedules: {
+    description: "All recurring bills, subscriptions and income, with amount, next date and how often.",
+    input: z.strictObject({ include_completed: z.boolean().optional() }),
+  },
+  get_loans: {
+    description: "Loans on the Loans page: owed, rate, next payment, interest paid and to come, payoff date.",
+    input: z.strictObject({ loan: z.string().optional().describe("Only this loan, with more detail"), show }),
+  },
+  get_credit_cards: {
+    description: "Cards on the Credit Cards page: owed, limit, last statement, left to pay, due date, instalment plans.",
+    input: z.strictObject({ card: z.string().optional().describe("Only this card, with its statements"), show }),
+  },
+  get_assets: {
+    description: "Things owned on the Assets page (home, car, gold): value, linked debt, equity, and what changed the value in a period.",
+    input: z.strictObject({ period, show }),
+  },
+  get_cashflow_plan: {
+    description: "The user's Cashflow Planning forecast: cash at each month end, lowest point, goals, planned income and expenses. The best source for questions about the future.",
+    input: z.strictObject({ plan: z.string().optional().describe("Plan name, if there are several"), months: limit(60, 12).describe("Months ahead"), show }),
+  },
+  search_transactions: {
+    description: "Single transactions, such as the largest purchases (direction purchase, sort largest), with the count and total of all matches even when only some are listed.",
+    input: z.strictObject({
+      text: z.string().max(100).optional().describe("In payee, imported payee or notes"), payee: z.string().optional(), category: z.string().optional().describe("Or 'Uncategorized'"), account, period,
+      min_amount: amount.optional(), max_amount: amount.optional(), direction: z.enum(["in", "out", "purchase"]).optional(), transfers: z.enum(["exclude", "include", "only"]).default("exclude"),
+      sort: z.enum(["newest", "oldest", "largest"]).default("newest"), limit: limit(50, 20), show,
+    }),
+  },
+  list_rules: {
+    description: "Rules that change transactions automatically, in words.",
+    input: z.strictObject({ text: z.string().max(100).optional().describe("Such as a payee or category"), limit: limit(100, 30) }),
+  },
+  run_query: {
+    description: "A read-only ActualQL query, for questions no other tool answers. Read the actualql guide first, unless it is already in this conversation.",
+    input: z.strictObject({
+      table: z.enum(["transactions", "accounts", "categories", "category_groups", "payees", "schedules", "rules", "notes"]),
+      period: period.describe("Transactions only, instead of a date filter"), filter: z.record(z.string(), z.unknown()).optional(), select: expressions.min(1).max(15), group_by: expressions.max(5).optional(), order_by: expressions.max(3).optional(),
+      account_types: z.array(z.enum(ACCOUNT_CLASSES)).max(13).optional().describe("Transactions only: only in accounts of these Bench types"), limit: limit(200, 50), show,
+    }),
+  },
+  calculate: {
+    description: "Exact arithmetic with + - * / and brackets.",
+    input: z.strictObject({ expression: z.string().min(1).max(500), label: z.string().max(100).optional() }),
+  },
+  read_guide: {
+    description: "How Bench and Actual work: what a page does, where to do something, how a figure is worked out.",
+    input: z.strictObject({ topic: z.enum(GUIDE_TOPICS) }),
+  },
+} as const satisfies Record<string, { description: string; input: z.ZodType }>;
+
+/** Other names models use for the account option, taken from `run_query` and from habit. */
+const ACCOUNT_NAMES = ["account_types", "account_type", "accounts"];
+
+/**
+ * What a model sent, tidied before it is checked: an option sent as null or as an empty text is one it did not want, and an account or
+ * type of account under another name is still that account. Anything else unknown is refused, never ignored.
+ */
+export function tidied(name: AiToolName, input: unknown): unknown {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return input ?? {};
+  const given = Object.fromEntries(Object.entries(input).filter(([k, v]) => v !== null && v !== "" && !(k === "show" && v === "none"))), known = AI_TOOLS[name].input.shape;
+  const other = ACCOUNT_NAMES.find((n) => n in given && !(n in known));
+  if (!other || !("account" in known) || "account" in given) return given;
+  const { [other]: value, ...rest } = given, one = Array.isArray(value) && value.length === 1 ? (value[0] as unknown) : value;
+  return typeof one === "string" ? { ...rest, account: one } : given;
+}
+
+/** Added to a refusal: what the tool does accept, so the next try is not another guess. */
+export const optionsOf = (name: AiToolName): string => { const keys = Object.keys(AI_TOOLS[name].input.shape); return `${name} takes ${keys.length ? keys.join(", ") : "no options"}.${keys.includes("account") ? " account is one name or one type, such as credit-card." : ""} This is not a limit of Bench: correct it and call again now, or use another tool.`; };
+
+export type AiToolName = keyof typeof AI_TOOLS;
+export type AiToolInput<N extends AiToolName> = z.output<(typeof AI_TOOLS)[N]["input"]>;
+export const isAiToolName = (name: string): name is AiToolName => Object.hasOwn(AI_TOOLS, name);
+
+export type ToolCell = string | number | null;
+
+/** How a result is drawn: which of its columns, against its first one. "ranked" is one bar a row, for names instead of months. */
+export type ResultChart = { type: "bars" | "stacked" | "line" | "ranked"; columns: string[] };
+
+/**
+ * What every tool returns: one shape, so the model reads each result the same way and the page can show any of them as a table.
+ * Amounts are already written out ("1,234.56"), so nothing has to be converted before it is quoted.
+ */
+export type ToolResult = {
+  /** What was looked up, in words: the source line under an answer. */
+  title: string;
+  period?: { from: string; to: string; /** The last month is not over yet. */ partial?: boolean };
+  totals?: Record<string, ToolCell>;
+  columns?: string[];
+  rows?: ToolCell[][];
+  /** Set when not every row is listed. Totals always cover all of them. */
+  listed?: { shown: number; of: number };
+  /** What the figures leave out or assume, for the model and for people alike: no instructions, and no lookup's name. */
+  notes?: string[];
+  /** For the model only: how to use this result. Never shown, and never a figure. */
+  hints?: string[];
+  /** Drawn by Bench under the answer (`present.ts`). "figures" is only the totals. */
+  display?: "chart" | "table" | "figures";
+  chart?: ResultChart;
+  /** A page of the guide, instead of figures. */
+  text?: string;
+};

@@ -1,0 +1,81 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { getAiProviderKey } from "@/lib/credentials/aiProviderSecrets";
+import { deleteAllAiConversations, getAiConversation, listAiConversations, saveAiConversation, updateAiConversation } from "./aiConversationRepository";
+import { createAiProvider, deleteAiProvider, listAiProviders, updateAiProvider } from "./aiProviderRepository";
+import { getAppDb, resetAppDbForTests } from "./connection";
+import type { SqliteDatabase } from "./types";
+
+const saved = process.env.ACTUAL_BENCH_VAULT_KEY;
+let db: SqliteDatabase;
+beforeEach(() => {
+  process.env.ACTUAL_BENCH_VAULT_KEY = "test-operator-key";
+  db = getAppDb(join(mkdtempSync(join(tmpdir(), "actual-bench-ai-db-")), "metadata.sqlite"));
+});
+afterEach(() => {
+  resetAppDbForTests();
+  if (saved === undefined) delete process.env.ACTUAL_BENCH_VAULT_KEY; else process.env.ACTUAL_BENCH_VAULT_KEY = saved;
+});
+
+describe("AI providers", () => {
+  it("seals the key and never returns it", () => {
+    const provider = createAiProvider(db, { kind: "openrouter", label: "OpenRouter", apiKey: "sk-secret-1", baseUrl: "https://elsewhere.example/v1" });
+    expect(provider).toMatchObject({ hasKey: true, isDefault: true, baseUrl: "https://openrouter.ai/api/v1", privacy: "no-collection" });
+    expect(JSON.stringify(listAiProviders(db))).not.toContain("sk-secret-1");
+    expect(JSON.stringify(db.prepare("SELECT * FROM ai_providers").all())).not.toContain("sk-secret-1");
+    expect(getAiProviderKey(db, provider.id)).toBe("sk-secret-1");
+  });
+
+  it("drops the key when the address changes, so it cannot be sent to another server", () => {
+    const { id } = createAiProvider(db, { kind: "custom", label: "Mine", baseUrl: "http://one.lan/v1/", apiKey: "k1" });
+    expect(updateAiProvider(db, id, { label: "Renamed" })).toMatchObject({ hasKey: true, baseUrl: "http://one.lan/v1" });
+    expect(updateAiProvider(db, id, { baseUrl: "http://two.lan/v1" })).toMatchObject({ hasKey: false });
+    expect(updateAiProvider(db, id, { baseUrl: "http://three.lan/v1", apiKey: "k2" })).toMatchObject({ hasKey: true });
+  });
+
+  it("removes the key with the provider and always leaves one default", () => {
+    const first = createAiProvider(db, { kind: "anthropic", label: "A", apiKey: "k" });
+    const second = createAiProvider(db, { kind: "ollama", label: "B" });
+    expect(second.isDefault).toBe(false);
+    deleteAiProvider(db, first.id);
+    expect(getAiProviderKey(db, first.id)).toBeNull();
+    expect(listAiProviders(db)).toMatchObject([{ id: second.id, isDefault: true }]);
+  });
+
+  it("switches a provider off without losing its key, default place or favourites", () => {
+    const { id } = createAiProvider(db, { kind: "openrouter", label: "A", apiKey: "k" });
+    updateAiProvider(db, id, { favourites: ["m1", "m2", "m1"] });
+    expect(updateAiProvider(db, id, { enabled: false })).toMatchObject({ enabled: false, hasKey: true, isDefault: true, favourites: ["m1", "m2"] });
+    expect(updateAiProvider(db, id, { enabled: true })).toMatchObject({ enabled: true, favourites: ["m1", "m2"] });
+  });
+
+  it("asks for a key where one is needed, and refuses a password in an address", () => {
+    expect(() => createAiProvider(db, { kind: "anthropic", label: "A" })).toThrow("needs an API key");
+    expect(() => createAiProvider(db, { kind: "custom", label: "A", baseUrl: "http://user:pass@host/v1" })).toThrow("address");
+  });
+});
+
+it("keeps each budget's conversations apart", () => {
+  const body = (text: string) => ({ title: text, providerId: null, model: "m", messages: [{ id: "1", role: "user", parts: [{ type: "text", text }] }] });
+  saveAiConversation(db, "budget-1", "c1", body("one"));
+  saveAiConversation(db, "budget-2", "c1", body("two"));
+  expect(getAiConversation(db, "budget-1", "c1")?.title).toBe("one");
+  expect(deleteAllAiConversations(db, "budget-1")).toBe(1);
+  expect(listAiConversations(db, "budget-1")).toEqual([]);
+  expect(listAiConversations(db, "budget-2")).toHaveLength(1);
+});
+
+it("keeps a typed title and a pin when the conversation goes on", () => {
+  const body = { title: "First question", providerId: null, model: "m", messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "Q" }] }] };
+  saveAiConversation(db, "b", "c1", body);
+  updateAiConversation(db, "b", "c1", { title: "Card spending" });
+  updateAiConversation(db, "b", "c1", { pinned: true });
+  expect(saveAiConversation(db, "b", "c1", body)).toMatchObject({ title: "Card spending", pinned: true });
+  for (let i = 0; i < 201; i += 1) saveAiConversation(db, "b", `n${i}`, body);
+  const all = listAiConversations(db, "b");
+  expect(all).toHaveLength(201);
+  expect(all.find((c) => c.id === "c1")).toMatchObject({ title: "Card spending", pinned: true });
+  expect(() => updateAiConversation(db, "b", "c1", { title: " " })).toThrow("title");
+  expect(updateAiConversation(db, "other", "c1", { pinned: false })).toBeNull();
+});

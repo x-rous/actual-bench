@@ -261,7 +261,7 @@ export function CashBuffer({ buffer, groups, today, data }: { buffer: Ready["buf
               return (
                 <div key={loan.accountId} className="grid grid-cols-[1rem_minmax(0,1fr)_auto] items-baseline gap-x-2 border-t border-border/40 py-1">
                   <dd className="text-muted-foreground" aria-hidden>+</dd>
-                  <dt className="min-w-0"><span className={`block truncate ${left ? "text-muted-foreground line-through" : ""}`} title={loan.name}>{loan.name}</span><span className="block text-muted-foreground">{left ? "left out of this scenario" : loan.source === "schedule" ? "scheduled repayment, principal + interest" : "recorded repayments paid in"}</span></dt>
+                  <dt className="min-w-0"><span className={`block truncate ${left ? "text-muted-foreground line-through" : ""}`} title={loan.name}>{loan.name}</span><span className="block text-muted-foreground">{left ? "left out of this scenario" : loan.source === "schedule" ? "average scheduled repayment, principal + interest" : "recorded repayments paid in"}</span></dt>
                   <dd className="tabular-nums">{money(loan.monthlyMinor)}</dd>
                 </div>
               );

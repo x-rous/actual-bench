@@ -1,0 +1,202 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useChat } from "@ai-sdk/react";
+import { AlertTriangle, ArrowDown, ArrowUp, Check, Copy, Loader2, Pencil, RotateCcw, Square } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { MAX_STEPS } from "@/lib/ai/chatTypes";
+import { useAssistantStore } from "../store";
+import { followUps } from "../lib/followUps";
+import { visualText, visualsOf, withoutDrawnRows } from "../lib/visuals";
+import { checkFigures, isLookup, lookupName, lookupsOf, stepFollows, textOf, type AssistantMessage, type AssistantSession } from "../lib/session";
+import { Answer } from "./Answer";
+import { Visual } from "./ResultView";
+import { Source } from "./Sources";
+
+/** Sources that open beside the conversation: which one is open, and what opens or closes it. */
+export type SourceView = { openId: string | null; onOpen: (toolCallId: string) => void };
+
+/** A failure to show: the route answers with JSON, a stream with plain text. */
+function errorText(error: Error): string {
+  try { return (JSON.parse(error.message) as { error?: string }).error ?? "The question could not be sent."; } catch { /* plain text */ }
+  return /fetch|network/i.test(error.message) ? "Bench could not be reached. Check your connection and try again." : error.message;
+}
+
+function usageText({ metadata }: AssistantMessage): string | null {
+  if (!metadata?.model) return null;
+  const tokens = metadata.inputTokens + metadata.outputTokens;
+  return [metadata.model.split("/").at(-1), tokens ? `${tokens.toLocaleString("en-US")} tokens${metadata.cachedTokens ? ` (${metadata.cachedTokens.toLocaleString("en-US")} reused at a lower price)` : ""}` : null, typeof metadata.cost === "number" ? `$${metadata.cost.toFixed(metadata.cost < 0.01 ? 4 : 2)}` : null].filter(Boolean).join(" · ");
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { if (!copied) return; const timer = setTimeout(() => setCopied(false), 2000); return () => clearTimeout(timer); }, [copied]);
+  return <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => { void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {}); }}>{copied ? <Check aria-hidden /> : <Copy aria-hidden />}{copied ? "Copied" : "Copy"}</Button>;
+}
+
+/** As tall as what is typed in it, from one line up to about ten. */
+function GrowingField({ value, className, ...props }: React.ComponentProps<typeof Textarea> & { value: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => { const el = ref.current; if (!el) return; el.style.height = "auto"; el.style.height = `${Math.min(el.scrollHeight, 200)}px`; }, [value]);
+  return <Textarea ref={ref} rows={1} maxLength={4000} value={value} className={cn("resize-none border-0 bg-transparent px-3 pt-2.5 pb-1 text-[13px] focus-visible:ring-0", className)} {...props} />;
+}
+const FIELD_BOX = "rounded-2xl border border-input bg-background transition-colors focus-within:border-blue-300 focus-within:ring-2 focus-within:ring-blue-500/15 dark:focus-within:border-blue-400/70 dark:focus-within:ring-blue-400/20";
+const sends = (e: React.KeyboardEvent) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing;
+
+/** What was asked. The last question can be put in other words, in its own place. */
+function Question({ text, onEdit }: { text: string; onEdit?: (text: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const send = () => { const next = draft?.trim(); if (!next || !onEdit) return; setDraft(null); onEdit(next); };
+  if (draft !== null && onEdit) return (
+    <form className={FIELD_BOX} onSubmit={(e) => { e.preventDefault(); send(); }}>
+      <GrowingField autoFocus aria-label="Edit your question" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (sends(e)) { e.preventDefault(); send(); } else if (e.key === "Escape") { e.stopPropagation(); setDraft(null); } }} />
+      <div className="flex items-center justify-end gap-2 p-2">
+        <p className="mr-auto pl-1 text-[11px] text-muted-foreground">The answer below is replaced.</p>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setDraft(null)}>Cancel</Button>
+        <Button type="submit" size="sm" disabled={!draft.trim()}>Ask</Button>
+      </div>
+    </form>
+  );
+  return (
+    <div className="flex items-end justify-end gap-1">
+      {onEdit && <Button variant="ghost" size="xs" className="mb-1.5 text-muted-foreground" title="Change this question and ask it again" onClick={() => setDraft(text)}><Pencil aria-hidden />Edit</Button>}
+      <div className="w-fit max-w-[85%] min-w-0 rounded-2xl bg-muted px-3.5 py-2 text-[13px] break-words whitespace-pre-wrap">{text}</div>
+    </div>
+  );
+}
+
+function AssistantTurn({ message, active, unmatched, sources, onAgain }: { sources?: SourceView; message: AssistantMessage; active: boolean; unmatched: string[] | undefined; /** Asks the same question again; only for the last one. */ onAgain?: () => void }) {
+  const lookups = lookupsOf(message);
+  const written = textOf(message);
+  const usage = usageText(message);
+  // Drawn once there is something to read above it, so the page does not jump while the answer is still being looked up.
+  const visuals = !active || written ? visualsOf(message) : [];
+  const text = withoutDrawnRows(written, visuals, active);
+  const steps = message.parts.filter((p) => p.type === "step-start").length;
+  return (
+    <div className="space-y-3">
+      {text && <Answer text={text} />}
+      {visuals.map((v) => <Visual key={v.id} result={v.result} withTotals={v.withTotals} />)}
+      {!active && unmatched && (
+        <p role="note" className="flex items-start gap-1.5 rounded-md bg-amber-500/10 px-2 py-1.5 text-xs">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+          <span><span className="font-medium tabular-nums">{unmatched.join(", ")}</span> {unmatched.length === 1 ? "was" : "were"} not found in the data that was looked up. Check before relying on {unmatched.length === 1 ? "it" : "them"}.</span>
+        </p>
+      )}
+      {!active && !lookups.length && text && <p className="text-xs text-muted-foreground">Nothing was looked up in your budget for this answer.</p>}
+      {!active && message.metadata?.cutShort && <p role="note" className="text-xs text-muted-foreground">The model reached its limit on length, so this answer is not complete. Ask again, or ask for less at once.</p>}
+      {!active && steps >= MAX_STEPS && <p className="text-xs text-muted-foreground">This answer reached the limit of {MAX_STEPS} steps, so it may be incomplete.</p>}
+      {lookups.length > 0 && (
+        <div className="flex flex-wrap items-start gap-1.5">
+          {!active && <p className="py-1.5 text-[11px] text-muted-foreground">Sources</p>}
+          {lookups.map((part, i) => <Source key={part.toolCallId} part={part} view={sources} active={active} corrected={part.state === "output-error" && lookups.slice(i + 1).some((l) => l.state === "output-available" && lookupName(l) === lookupName(part))} />)}
+        </div>
+      )}
+      {!active && (text || onAgain) && (
+        <div className="-ml-1.5 flex flex-wrap items-center gap-x-1 gap-y-0.5">
+          {text && <CopyButton text={[text, ...visuals.map(visualText)].join("\n\n")} />}
+          {onAgain && <Button variant="ghost" size="xs" className="text-muted-foreground" title="Ask this again, with the model chosen below" onClick={onAgain}><RotateCcw aria-hidden />Ask again</Button>}
+          {usage && <p className="pl-1.5 text-[11px] text-muted-foreground tabular-nums">{usage}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Conversation({ session, blocked, notice, ideas, picker, sources, onPage = false, onAsked }: { /** On the full page: a new conversation starts in the middle, ready to type. */ onPage?: boolean; /** A question was sent. */ onAsked?: () => void; /** Picks the model, beside the question. */ picker?: React.ReactNode; sources?: SourceView; /** Questions to start with. */ ideas: string[]; session: AssistantSession; /** Why a question cannot be asked yet; the composer is off while set. */ blocked: React.ReactNode | null; notice?: string | null }) {
+  const { messages, status, error } = useChat({ chat: session.chat });
+  const { draft, setDraft } = useAssistantStore();
+  const [stopped, setStopped] = useState(session.wasStopped);
+  const listRef = useRef<HTMLDivElement>(null);
+  const followRef = useRef(true);
+  const fieldRef = useRef<HTMLDivElement>(null);
+  /** The newest is well out of sight. */
+  const [behind, setBehind] = useState(false);
+  const last = messages[messages.length - 1];
+  // Between two steps the chat reports "ready" while a lookup is still running.
+  const busy = !stopped && !error && (status === "submitted" || status === "streaming" || (last?.role === "assistant" && stepFollows(last) && session.isRunning(last.id)));
+  const unmatched = useMemo(() => (busy ? new Map<string, string[]>() : checkFigures(messages)), [busy, messages]);
+
+  const next = useMemo(() => (busy || error || blocked || stopped ? [] : followUps(messages)), [busy, error, blocked, stopped, messages]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || !followRef.current) return;
+    // To the newest, but never past the question: a tall chart must not push the start of its answer out of sight.
+    const question = [...list.querySelectorAll<HTMLElement>("[data-question]")].at(-1);
+    const top = question ? question.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop - 12 : Infinity;
+    list.scrollTop = Math.min(list.scrollHeight, top);
+  }, [messages, busy, error, next]);
+
+  // Ready to type, where there is a keyboard: on a phone this would cover half of the page.
+  const ready = onPage && !blocked;
+  useEffect(() => { if (ready && window.matchMedia("(pointer: fine)").matches) fieldRef.current?.querySelector("textarea")?.focus({ preventScroll: true }); }, [ready]);
+
+  const toLatest = () => { const list = listRef.current; if (!list) return; followRef.current = true; list.scrollTo({ top: list.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); };
+  function change(messageId: string, text: string) { if (busy || blocked) return; setStopped(false); followRef.current = true; void session.edit(messageId, text); }
+  function again() { if (busy || blocked) return; setStopped(false); followRef.current = true; void session.retry(); }
+  function ask(text: string) {
+    const question = text.trim();
+    if (!question || busy || blocked) return;
+    setDraft(""); setStopped(false); followRef.current = true;
+    void session.ask(question);
+    onAsked?.();
+  }
+
+  const empty = messages.length === 0, centred = empty && onPage && !blocked;
+  const lastQuestion = messages.findLast((m) => m.role === "user")?.id;
+  const starters = <div className={cn("flex flex-wrap gap-1.5", centred ? "justify-center" : "flex-col items-start")}>{ideas.map((idea) => <Button key={idea} variant="outline" size="sm" className="h-auto min-h-7 rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal" onClick={() => ask(idea)}>{idea}</Button>)}</div>;
+
+  return (
+    <div className={cn("relative flex min-h-0 flex-1 flex-col", centred && "overflow-y-auto [justify-content:safe_center] pb-[10vh]")}>
+      <div className={cn("relative flex min-h-0 flex-col", centred ? "shrink-0" : "flex-1")}>
+      <div ref={listRef} className={cn("min-h-0 flex-1 px-3 pt-4", centred ? "pb-4" : "overflow-y-auto pb-8 [scrollbar-gutter:stable_both-edges]")} onScroll={(e) => { const el = e.currentTarget, left = el.scrollHeight - el.scrollTop - el.clientHeight; followRef.current = left < 60; setBehind(left > 240); }}>
+        <div className="mx-auto max-w-3xl space-y-3">
+        {blocked}
+        {!blocked && empty && (
+          <div className={cn("space-y-3", centred && "text-center")}>
+            {centred && <h2 className="text-xl font-semibold">What would you like to know?</h2>}
+            <p className={cn("text-[13px]", centred && "text-muted-foreground")}>Ask about the budget that is open. The assistant looks things up and shows what each answer is based on.</p>
+            {!centred && starters}
+          </div>
+        )}
+        {messages.map((m) => m.role === "user"
+          ? <div key={m.id} data-question className="not-first:pt-4"><Question text={textOf(m)} onEdit={m.id === lastQuestion && !busy && !blocked ? (text) => change(m.id, text) : undefined} /></div>
+          : <AssistantTurn key={m.id} message={m} active={busy && m === last} unmatched={unmatched.get(m.id)} sources={sources} onAgain={m === last && !busy && !blocked && !error ? again : undefined} />)}
+        {next.length > 0 && <div role="group" aria-label="Next questions" className="flex flex-col items-start gap-1.5">{next.map((q) => <Button key={q} variant="outline" size="sm" className="h-auto min-h-7 rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal" onClick={() => ask(q)}>{q}</Button>)}</div>}
+        {busy && !(last?.role === "assistant" && last.parts.some((p) => isLookup(p) || p.type === "text")) && <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />Thinking…</p>}
+        {stopped && !busy && <p className="text-xs text-muted-foreground">Stopped. The answer above may be incomplete.</p>}
+        {error && !stopped && (
+          <div role="alert" className="space-y-2 rounded-md bg-destructive/10 px-3 py-2 text-xs">
+            <p>{errorText(error)}</p>
+            {!blocked && <Button variant="outline" size="xs" onClick={again}>Try again</Button>}
+          </div>
+        )}
+        </div>
+      </div>
+      {/* What is scrolled fades out above the question box instead of being cut off by it. */}
+      {!centred && <div aria-hidden className="pointer-events-none absolute inset-x-3 bottom-0 mx-auto h-6 max-w-3xl bg-linear-to-t from-background to-transparent" />}
+      {behind && !empty && <Button variant="outline" size="sm" className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-background shadow-md" onClick={toLatest}><ArrowDown aria-hidden />Jump to latest</Button>}
+      </div>
+      <p className="sr-only" role="status">{busy ? "The assistant is working" : messages.length && last?.role === "assistant" ? "The answer is ready" : ""}</p>
+      <form className={cn("shrink-0 px-3 pt-1 pb-3", /* The same room at both sides as the list above, so the two line up. */ !centred && "overflow-hidden [scrollbar-gutter:stable_both-edges]")} onSubmit={(e) => { e.preventDefault(); ask(draft); }}>
+        <div className="mx-auto max-w-3xl space-y-1.5">
+          {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
+          <div ref={fieldRef} className={FIELD_BOX}>
+          <GrowingField aria-label="Your question" placeholder={empty ? "Ask about your budget" : "Ask another question"} value={draft} disabled={!!blocked} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (sends(e)) { e.preventDefault(); ask(draft); } }} />
+          <div className="flex items-center justify-between gap-2 py-2 pr-2 pl-[3px]">
+            <div className="flex min-w-0 flex-1 items-center gap-2">{picker}</div>
+            {busy
+              ? <Button type="button" size="icon" variant="outline" className="rounded-full" aria-label="Stop" title="Stop" onClick={() => { setStopped(true); session.stop(); }}><Square className="h-3.5 w-3.5" /></Button>
+              : <Button type="submit" size="icon" className="rounded-full" aria-label="Ask" title="Ask" disabled={!draft.trim() || !!blocked}><ArrowUp className="h-4 w-4" /></Button>}
+          </div>
+          </div>
+          <p className="text-center text-[11px] text-muted-foreground">AI can make mistakes. Check the sources before you act on an answer.</p>
+        </div>
+      </form>
+      {centred && <div className="shrink-0 px-3"><div className="mx-auto max-w-3xl">{starters}</div></div>}
+    </div>
+  );
+}

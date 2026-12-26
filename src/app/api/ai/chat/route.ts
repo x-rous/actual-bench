@@ -1,0 +1,38 @@
+import { NextResponse } from "next/server";
+import { aiUnavailableResponse, openProvider, providerOffResponse } from "@/lib/ai/server/open";
+import { CHAT_MAX_BYTES, chatRequest, chatResponse } from "@/lib/ai/server/chat";
+import { languageModel } from "@/lib/ai/server/model";
+import { AppDbValidationError } from "@/lib/app-db/errors";
+import { appDbErrorResponse } from "@/lib/app-db/routeResponses";
+import { BodyTooLargeError, readBoundedBody } from "@/lib/http/boundedBody";
+
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
+async function readChat(request: Request) {
+  let body: unknown;
+  try {
+    body = JSON.parse(new TextDecoder().decode(await readBoundedBody(request, CHAT_MAX_BYTES)));
+  } catch (error) {
+    throw new AppDbValidationError(error instanceof BodyTooLargeError ? "This conversation is too long. Start a new one." : "Invalid JSON body");
+  }
+  const parsed = chatRequest.safeParse(body);
+  if (!parsed.success) throw new AppDbValidationError("The question could not be read");
+  return parsed.data;
+}
+
+/** One model step of the AI Assistant, streamed. The key is added here; the budget is read in the browser. */
+export async function POST(request: Request) {
+  const off = aiUnavailableResponse();
+  if (off) return off;
+  try {
+    const input = await readChat(request);
+    const opened = openProvider(input.providerId);
+    if (!opened) return NextResponse.json({ error: "This AI provider no longer exists. Choose another one in the AI Assistant's settings." }, { status: 404 });
+    const switchedOff = providerOffResponse(opened.provider);
+    if (switchedOff) return switchedOff;
+    return await chatResponse(input, opened.provider, languageModel(opened.provider, opened.apiKey, input.model), request.signal);
+  } catch (error) {
+    return appDbErrorResponse(error);
+  }
+}

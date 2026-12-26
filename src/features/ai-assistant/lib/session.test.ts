@@ -1,0 +1,146 @@
+import type { ToolSource } from "@/lib/ai/tools/source";
+import { checkFigures, createSession, textOf, toSave, type AssistantMessage } from "./session";
+import { conversationText, fileName, resultCsv } from "./exports";
+import { blocksOf, spansOf } from "./answerBlocks";
+
+const stream = (chunks: object[]) => new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } });
+const step = (...chunks: object[]) => [{ type: "start" }, { type: "start-step" }, ...chunks, { type: "finish-step" }, { type: "finish" }];
+const lookup = (id: string, expression: string) => ({ type: "tool-input-available", toolCallId: id, toolName: "calculate", input: { expression } });
+const text = (value: string) => [{ type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: value }, { type: "text-end", id: "t" }];
+
+function start(answers: (object[] | Response | (() => Promise<Response>))[], messages: AssistantMessage[] = []) {
+  const bodies: { messages: AssistantMessage[]; providerId: string }[] = [];
+  const settled: AssistantMessage[][] = [];
+  const using = { providerId: "p", model: "m" };
+  const session = createSession({
+    id: "c", messages, today: () => "2026-06-15", source: () => ({}) as ToolSource, settings: () => ({ ...using, budgetName: "B", hasUnsavedChanges: false }), onSettled: (m) => settled.push(m),
+    fetch: (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(init.body as string));
+      const next = answers.shift();
+      if (!next) throw new Error("asked too often");
+      return typeof next === "function" ? next() : next instanceof Response ? next : stream(next);
+    }) as typeof fetch,
+  });
+  return { session, bodies, settled, using };
+}
+const until = async (done: () => boolean) => { for (let i = 0; i < 200 && !done(); i += 1) await new Promise((r) => setTimeout(r, 5)); expect(done()).toBe(true); };
+
+it("runs the lookups, sends the results back and settles once, on the answer", async () => {
+  const { session, bodies, settled } = start([step(lookup("a", "1 + 1"), lookup("b", "1 / 0")), step(...text("It is 2.00"))]);
+  void session.ask("What is it?");
+  await until(() => settled.length === 1);
+  expect(bodies).toHaveLength(2);
+  const sent = bodies[1].messages[1].parts as { type: string; state?: string; output?: { totals: object }; errorText?: string }[];
+  expect(sent.find((p) => p.state === "output-available")?.output?.totals).toEqual({ result: "2.00" });
+  expect(sent.find((p) => p.state === "output-error")?.errorText).toBe("Division by zero");
+  expect(textOf(settled[0][1])).toBe("It is 2.00");
+  expect(settled[0]).toHaveLength(2);
+});
+
+it("finishes an answer whose step says something after its lookup, with the provider it was asked with", async () => {
+  const { session, bodies, settled, using } = start([step(lookup("a", "1 + 1"), ...text("Let me see.")), step(...text("It is 2.00"))]);
+  void session.ask("Q");
+  using.providerId = "other";
+  await until(() => settled.length === 1);
+  expect(bodies.map((b) => b.providerId)).toEqual(["p", "p"]);
+  expect(textOf(settled[0][1])).toContain("It is 2.00");
+});
+
+it("does not carry on after Stop, even when a lookup finishes later", async () => {
+  let release = () => {};
+  const { session, bodies, settled } = start([() => new Promise<Response>((resolve) => { release = () => resolve(stream(step(lookup("a", "1 + 1")))); })]);
+  void session.ask("Q");
+  await until(() => bodies.length === 1);
+  release(); session.stop();
+  await new Promise((r) => setTimeout(r, 60));
+  expect(bodies).toHaveLength(1);
+  expect(settled.length).toBeLessThanOrEqual(1);
+});
+
+it("has nothing to stop or save before the first question", () => {
+  const { session, settled } = start([]);
+  session.stop();
+  expect(settled).toHaveLength(0);
+});
+
+it("ends with an error when a step fails, and can be asked again", async () => {
+  const { session, settled } = start([step({ type: "error", errorText: "No credit" }), step(...text("Fine now"))]);
+  void session.ask("Q");
+  await until(() => session.chat.status === "error");
+  expect(session.chat.error?.message).toBe("No credit");
+  void session.retry();
+  await until(() => settled.length === 2);
+  expect(textOf(settled[1][settled[1].length - 1])).toBe("Fine now");
+});
+
+it("saves without the model's reasoning, and checks each answer against lookups before it", () => {
+  const messages = [
+    { id: "1", role: "user", parts: [{ type: "text", text: "Q" }] },
+    { id: "2", role: "assistant", parts: [{ type: "reasoning", text: "secret", providerMetadata: { x: { signature: "s" } } }, { type: "tool-get_spending", toolCallId: "a", state: "output-available", input: {}, output: { title: "S", totals: { total: "310.00" } }, callProviderMetadata: { y: {} } }, { type: "text", text: "310.00, not 999.00" }] },
+  ] as unknown as AssistantMessage[];
+  expect(JSON.stringify(toSave(messages))).not.toMatch(/secret|signature|roviderMetadata/);
+  expect([...checkFigures(messages)]).toEqual([["2", ["999.00"]]]);
+});
+
+it("leaves out what a model says beside a lookup that failed, once it has answered", () => {
+  const failed = [{ type: "step-start" }, { type: "text", text: "I have trouble with the date." }, { type: "tool-run_query", toolCallId: "a", state: "output-error", input: {}, errorText: "Bad date" }];
+  const answer = (parts: object[]) => textOf({ id: "1", role: "assistant", parts } as unknown as AssistantMessage);
+  expect(answer([...failed, { type: "step-start" }, { type: "text", text: "You have 5." }])).toBe("You have 5.");
+  expect(answer(failed)).toBe("I have trouble with the date.");
+});
+
+it("turns links and images in an answer into plain text", () => {
+  expect(spansOf("See [your bank](https://evil.example/?d=1) ![x](http://evil.example/a.png) <https://evil.example>").map((s) => s.text).join("")).toBe("See your bank x https://evil.example");
+  expect(blocksOf("**Total** 5\n\n| Payee | Spent |\n|---|---:|\n| Shop | 1,200.00 |\n\n1. One\n2. Two")).toMatchObject([{ kind: "paragraph" }, { kind: "table", right: [false, true] }, { kind: "list", ordered: true, items: [{}, {}] }]);
+  // Rows without the divider Markdown asks for are a table too; a sentence with one bar in it is not.
+  expect(blocksOf("Here:\nDate | Payee | Amount\n02 May 2026 | Shop | -5.00\n03 May 2026 | - | -4.00")).toMatchObject([{ kind: "paragraph" }, { kind: "table", rows: [{}, {}], right: [false, false, true] }]);
+  expect(blocksOf("This | that\nOne | two")).toMatchObject([{ kind: "paragraph" }]);
+});
+
+it("replaces a question and its answer when it is edited", async () => {
+  const { session, bodies, settled } = start([step(...text("Old")), step(...text("New"))]);
+  void session.ask("Frist");
+  await until(() => settled.length === 1);
+  expect(session.isWorking()).toBe(false);
+  void session.edit(settled[0][0].id, "First");
+  await until(() => settled.length === 2);
+  expect(settled[1].map(textOf)).toEqual(["First", "New"]);
+  expect(bodies[1].messages).toHaveLength(1);
+});
+
+it("does not save a conversation that was deleted while it was being answered", async () => {
+  let release = () => {};
+  const { session, bodies, settled } = start([() => new Promise<Response>((resolve) => { release = () => resolve(stream(step(...text("Late")))); })]);
+  void session.ask("Q");
+  await until(() => bodies.length === 1);
+  session.discard(); release();
+  await new Promise((r) => setTimeout(r, 60));
+  expect(settled).toHaveLength(0);
+});
+
+it("posts only what the model will read, and keeps the rest", async () => {
+  const rows = Array.from({ length: 50 }, (_, i) => [`c${i}`, "1.00"]);
+  const saved = Array.from({ length: 5 }, (_, i) => [
+    { id: `q${i}`, role: "user", parts: [{ type: "text", text: `Q${i}` }] },
+    { id: `a${i}`, role: "assistant", parts: [{ type: "tool-get_spending", toolCallId: `t${i}`, state: "output-available", input: {}, output: { title: "S", rows } }, { type: "text", text: "A" }] },
+  ]).flat() as unknown as AssistantMessage[];
+  const { session, bodies, settled } = start([step(...text("Fine"))], saved);
+  void session.ask("Next");
+  await until(() => settled.length === 1);
+  const sent = bodies[0].messages.flatMap((m) => m.parts) as { output?: { rows: unknown[] } }[];
+  expect(sent.flatMap((p) => (p.output ? [p.output.rows.length] : []))).toEqual([11, 11]);
+  expect(settled[0]).toHaveLength(12);
+  expect((settled[0][1].parts[0] as { output?: { rows: unknown[] } }).output?.rows).toHaveLength(50);
+});
+
+it("writes a conversation and a result to files", () => {
+  const output = { title: "Spending by payee, 2026-05", columns: ["payee", "amount", "share"], rows: [["=Shop|1", "1,310.00", "97.0%"], ["Cafe", "-40.50", null]], display: "table" as const };
+  const messages = [
+    { id: "1", role: "user", parts: [{ type: "text", text: "Where did\nit go?" }] },
+    { id: "2", role: "assistant", metadata: { model: "m/x" }, parts: [{ type: "tool-get_spending", toolCallId: "a", state: "output-available", input: {}, output }, { type: "text", text: "Mostly 1,310.00, not 999.00" }] },
+  ] as unknown as AssistantMessage[];
+  const text = conversationText("My title", "Home", "2026-06-15", messages);
+  for (const part of ["# My title", "## Where did it go?", "| =Shop/1 | 1,310.00 | 97.0% |", "> Not found in the data that was looked up: 999.00", "Sources: Spending by payee, May 2026", "Model: m/x"]) expect(text).toContain(part);
+  expect(resultCsv(output)).toEqual([["Payee", "Amount", "Share"], ["=Shop|1", "1310.00", "97.0%"], ["Cafe", "-40.50", null]]);
+  expect(fileName("Größte: Käufe / 2026?", "2026-06-15", "csv")).toMatch(/^Gro.*ufe-2026-2026-06-15\.csv$/);
+});

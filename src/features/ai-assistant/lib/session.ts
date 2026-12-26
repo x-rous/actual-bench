@@ -1,0 +1,166 @@
+import { Chat } from "@ai-sdk/react";
+import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls, type UIMessage } from "ai";
+import { MAX_STEPS, type AssistantMetadata, type SpendingLead } from "@/lib/ai/chatTypes";
+import { FigureCheck } from "@/lib/ai/figures";
+import type { ToolResult } from "@/lib/ai/tools/definitions";
+import { runAiTool } from "@/lib/ai/tools/run";
+import type { ToolSource } from "@/lib/ai/tools/source";
+import { messagesToSend } from "@/lib/ai/window";
+
+export type AssistantMessage = UIMessage<AssistantMetadata>;
+
+export type SessionOptions = {
+  id: string;
+  messages?: AssistantMessage[];
+  /** Read for every request, so unsaved work counts at once. The provider and the model stay those the question was asked with. */
+  settings: () => { providerId: string; model: string; budgetName: string; hasUnsavedChanges: boolean; /** The page that is open, by its name in the menu. */ page?: string; lead?: SpendingLead };
+  today: () => string;
+  source: (today: string) => ToolSource;
+  /** An answer is complete, or ended early: worth keeping either way. With the model that was asked. */
+  onSettled: (messages: AssistantMessage[], asked: { providerId: string; model: string }) => void;
+  fetch?: typeof fetch;
+};
+
+const stepsOf = (message: AssistantMessage | undefined) => message?.parts.filter((p) => p.type === "step-start").length ?? 0;
+
+/**
+ * One conversation. The model runs on the server one step at a time; its lookups run here, one after another, against the open
+ * budget. Stopping is final for a question: a lookup still under way is dropped, not sent.
+ */
+export function createSession(options: SessionOptions) {
+  let today = options.today();
+  let source = options.source(today);
+  // Goes up with every question and every stop, so late results of an earlier one are recognised.
+  let turn = 0;
+  let stopped = false;
+  // A question is being worked on. Only then is there anything to stop, or to save.
+  let working = false;
+  // Chosen when a question is asked: the rest of its answer never goes to a provider picked meanwhile.
+  let asked = { providerId: "", model: "" };
+  const settle = (messages: AssistantMessage[]) => { if (working) { working = false; options.onSettled(messages, asked); } };
+  const begin = () => {
+    turn += 1; stopped = false; working = true;
+    const { providerId, model } = options.settings();
+    asked = { providerId, model };
+    today = options.today(); source = options.source(today);
+  };
+  let queue: Promise<unknown> = Promise.resolve();
+
+  const goesOn = (messages: AssistantMessage[]) => !stopped && stepsOf(messages[messages.length - 1]) < MAX_STEPS && lastAssistantMessageIsCompleteWithToolCalls({ messages });
+
+  const chat = new Chat<AssistantMessage>({
+    id: options.id, messages: options.messages ?? [],
+    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => ({ body: { ...body, messages: messagesToSend(messages) } }), ...(options.fetch ? { fetch: options.fetch } : {}) }),
+    sendAutomaticallyWhen: ({ messages }) => goesOn(messages),
+    onToolCall: ({ toolCall }) => {
+      if (toolCall.dynamic) return;
+      const mine = turn, reader = source;
+      queue = queue.then(async () => {
+        if (mine !== turn) return;
+        const answer = await runAiTool(reader, toolCall.toolName, toolCall.input);
+        if (mine !== turn) return;
+        const call = { tool: toolCall.toolName as never, toolCallId: toolCall.toolCallId };
+        void chat.addToolOutput(answer.ok ? { ...call, output: answer.result as never } : { ...call, state: "output-error", errorText: answer.error });
+      });
+    },
+    onFinish: ({ messages, isAbort, isError }) => {
+      const last = messages[messages.length - 1];
+      const waiting = !stopped && last?.role === "assistant" && stepFollows(last);
+      if (isAbort || isError || !waiting) settle(messages);
+    },
+  });
+
+  const opened = new Set((options.messages ?? []).map((m) => m.id));
+
+  return {
+    chat,
+    /** The last answer was ended by the user. */
+    wasStopped: () => stopped,
+    /** An answer is being worked on, also between two steps. */
+    isWorking: () => working,
+    /** False for an answer loaded from history: nothing is running for it. */
+    isRunning: (messageId: string) => !stopped && !opened.has(messageId),
+    ask(text: string) {
+      begin();
+      return chat.sendMessage({ text });
+    },
+    /** Asks a question again in other words. What was answered to it goes, and so does everything after it. */
+    edit(messageId: string, text: string) {
+      begin();
+      return chat.sendMessage({ text, messageId });
+    },
+    /** Asks the last question again, after a failure or for another answer: with another model, for example. */
+    retry() {
+      begin();
+      return chat.regenerate();
+    },
+    stop() {
+      if (!working) return;
+      const streaming = chat.status === "streaming" || chat.status === "submitted";
+      turn += 1; stopped = true;
+      void chat.stop();
+      // Between two steps nothing is streaming, so nothing else would report the end.
+      if (!streaming) settle(chat.messages);
+    },
+    /** Ends it without saving, for a conversation that was deleted: saving it would bring it back. */
+    discard() {
+      turn += 1; stopped = true; working = false;
+      void chat.stop();
+    },
+  };
+}
+export type AssistantSession = ReturnType<typeof createSession>;
+
+/** Whether another step follows: the newest step asked for a lookup, also when words came after it, and there are steps left. */
+export function stepFollows(message: AssistantMessage): boolean {
+  const step = message.parts.slice(message.parts.findLastIndex((p) => p.type === "step-start") + 1);
+  return step.some(isLookup) && stepsOf(message) < MAX_STEPS;
+}
+
+export type LookupPart = { type: string; toolCallId: string; toolName?: string; state: string; input?: unknown; output?: unknown; errorText?: string };
+export const isLookup = (part: { type: string }): part is LookupPart => part.type.startsWith("tool-") || part.type === "dynamic-tool";
+export const lookupsOf = (message: AssistantMessage) => message.parts.filter(isLookup) as unknown as LookupPart[];
+export const lookupName = (part: LookupPart) => (part.type === "dynamic-tool" ? part.toolName ?? "" : part.type.slice(5));
+
+/** The words of a message. What a model says beside a lookup that failed is about its own trouble, so it goes once there are later words. */
+export function textOf(message: AssistantMessage): string {
+  const steps: { words: string[]; failed: boolean }[] = [{ words: [], failed: false }];
+  for (const part of message.parts) {
+    const step = steps[steps.length - 1];
+    if (part.type === "step-start") steps.push({ words: [], failed: false });
+    else if (part.type === "text") step.words.push(part.text);
+    else if (isLookup(part) && part.state === "output-error") step.failed = true;
+  }
+  const last = steps.findLastIndex((s) => s.words.some((w) => w.trim()));
+  return steps.flatMap((s, i) => (s.failed && i < last ? [] : s.words)).join("\n\n");
+}
+
+/** What is saved: everything but the model's reasoning, which is only of use while it works. */
+export function toSave(messages: readonly AssistantMessage[]) {
+  return messages.flatMap((m) => {
+    const parts = m.parts.filter((p) => p.type !== "reasoning").map((p) => Object.fromEntries(Object.entries(p).filter(([key]) => !/providerMetadata$/i.test(key))));
+    return parts.length ? [{ ...m, parts }] : [];
+  });
+}
+
+/** The figures of each finished answer that no lookup so far accounts for, by message id. */
+export function checkFigures(messages: readonly AssistantMessage[]): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  const figures = new FigureCheck();
+  // Today may always be named.
+  figures.question(new Date().toDateString());
+  for (const message of messages) {
+    if (message.role === "user") { figures.question(textOf(message)); continue; }
+    for (const part of message.parts) if (isLookup(part) && part.state === "output-available") figures.lookup({ name: lookupName(part), input: part.input, result: part.output as ToolResult });
+    const missing = figures.unmatched(textOf(message));
+    if (missing.length) found.set(message.id, missing);
+  }
+  return found;
+}
+
+/** The first question, cut to fit a list. */
+export function titleOf(messages: readonly AssistantMessage[]): string {
+  const first = messages.find((m) => m.role === "user");
+  const text = first ? textOf(first).replace(/\s+/g, " ").trim() : "";
+  return !text ? "Conversation" : text.length > 80 ? `${text.slice(0, 79)}…` : text;
+}

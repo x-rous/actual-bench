@@ -1,0 +1,105 @@
+import type { AccountClassRecordLike } from "@/lib/account-class";
+import { classMapsFromRecords, isAccountClassAllowed, resolveAccountClass } from "@/lib/account-class";
+import { accessOf } from "@/lib/account-class/access";
+import { accessOverrides, flagMapsFromRecords, isExcluded, type AccountFlag, type AccountFlagScope } from "@/lib/account-class/flags";
+import type { TransportBudgetMonth } from "@/lib/actual/transport";
+import type { CategoryInfo, PayeeRow } from "@/lib/financial-insights/breakdowns";
+import type { PlanDocument } from "@/lib/cashflow-planning/types";
+import type { Computed } from "@/lib/cashflow-planning/engine";
+import type { BufferSettings } from "@/lib/financial-insights/bufferScenario";
+import type { AccountFact, CashBuffer, FinancialFacts, Status } from "@/lib/financial-insights/measures";
+import type { ResolvedPeriod } from "@/lib/financial-insights/period";
+import type { AssetValueRow, HomeEquity } from "@/lib/financial-insights/wealth";
+import type { Account, AccountGroup, Payee, Rule, Schedule } from "@/types/entities";
+
+/**
+ * Everything the assistant's tools can reach. It has no way to write: the connection itself is never handed to a tool, so whatever
+ * a model asks for, the worst a tool can do is read.
+ */
+export type ToolSource = {
+  /** The user's calendar day, YYYY-MM-DD. */
+  today: string;
+  budgetName: string;
+  accounts(): Promise<Account[]>;
+  payees(): Promise<Payee[]>;
+  rules(): Promise<Rule[]>;
+  schedules(): Promise<Schedule[]>;
+  budgetType(): Promise<"envelope" | "tracking">;
+  budgetMonths(): Promise<string[]>;
+  budgetMonth(month: string): Promise<TransportBudgetMonth>;
+  /** The rows behind Financial Insights with the account facts they are counted by. Read once and kept, so every figure in an answer comes from the same moment. */
+  insights(): Promise<InsightsSnapshot>;
+  payeeRows(startDate: string, endDate: string): Promise<PayeeRow[]>;
+  query<T>(actualQL: Record<string, unknown>): Promise<T[]>;
+  /** What the Loans, Credit Cards, Assets, Financial Insights and Cashflow Planning pages work out, by their own calculators. */
+  loans(): Promise<LoanFact[]>;
+  cards(): Promise<CardFact[]>;
+  assets(period: ResolvedPeriod): Promise<{ rows: AssetValueRow[]; equity: HomeEquity }>;
+  cashBuffer(): Promise<{ buffer: Status<CashBuffer>; settings: BufferSettings }>;
+  /** The plans' names, the last one worked on first. */
+  planNames(): Promise<{ names: string[]; unreadable: number }>;
+  plan(name: string): Promise<{ doc: Pick<PlanDocument, "name" | "minimumCash" | "goals" | "useActuals">; computed: Computed; failedReads: readonly string[] }>;
+};
+
+/** One loan of the Loans page. All amounts are hundredths, and positive when owed or to be paid. */
+export type LoanFact = {
+  name: string; type: string; state: "active" | "paid off" | "draft" | "not usable"; accountId: string | null;
+  /** Money lent to somebody else: it is owed to the user, not by them. */
+  lent: boolean;
+  /** Follows its payments in Actual; otherwise everything but the balance is calculated from the terms. */
+  tracked: boolean;
+  owedMinor: number | null; originalMinor: number | null; ratePercent: number | null;
+  schedule: {
+    next: { date: string; amountMinor: number } | null; repaymentMinor: number | null; paymentsMade: number; totalPayments: number; interestPaidMinor: number; interestNext12Minor: number; interestLeftMinor: number;
+    payoffDate: string | null; overdue: { count: number; amountMinor: number } | null;
+  } | null;
+  problem: string | null;
+};
+
+/** One card of the Credit Cards page. Hundredths; positive when owed. */
+export type CardFact = {
+  name: string; accountId: string; owedMinor: number | null; /** Of what is owed, the part in instalment plans. */ inPlansMinor: number; limitMinor: number | null; aprPercent: number | null;
+  /** The last statement entered from the bank. */
+  bill: { closingDate: string; dueDate: string; balanceMinor: number; leftToPayMinor: number | null; minimumLeftMinor: number | null; status: string } | null;
+  statements: { closingDate: string; dueDate: string; balanceMinor: number; paidMinor: number | null; leftToPayMinor: number | null; status: string; estimate: boolean }[];
+  plans: { name: string; status: string; leftMinor: number | null }[];
+  problem: string | null;
+};
+
+export type InsightsSnapshot = { facts: FinancialFacts; categories: ReadonlyMap<string, CategoryInfo>; excluded: { id: string; name: string }[]; notes: string[] };
+
+/** A problem worth telling the model about, in words written here: safe to show and to send. */
+export class ToolError extends Error {}
+
+export type AccountFlagRecordLike = { scope: AccountFlagScope; targetId: string; flag: AccountFlag };
+
+/**
+ * The accounts as Financial Insights counts them. That page waits until every account has a type; a question should not have to, so
+ * an account without a usable type is counted as everyday money (on budget) or another asset (off budget), and a note says so.
+ */
+export function accountFacts(accounts: readonly Account[], groups: readonly AccountGroup[], classRecords: readonly AccountClassRecordLike[], flagRecords: readonly AccountFlagRecordLike[]): { facts: AccountFact[]; excluded: { id: string; name: string }[]; notes: string[] } {
+  const classMaps = classMapsFromRecords(classRecords);
+  const flagMaps = flagMapsFromRecords(flagRecords);
+  const groupNames = new Map(groups.map((g) => [g.id, g.name]));
+  const facts: AccountFact[] = [], excluded: { id: string; name: string }[] = [], assumed: string[] = [];
+  for (const account of accounts) {
+    const groupId = account.groupId && groupNames.has(account.groupId) ? account.groupId : null;
+    const resolved = resolveAccountClass(account.id, groupId, classMaps);
+    if (account.offBudget && isExcluded(account.id, groupId, flagMaps, resolved.source === "group")) { excluded.push({ id: account.id, name: account.name }); continue; }
+    const usable = resolved.accountClass && isAccountClassAllowed(resolved.accountClass, account.offBudget) ? resolved.accountClass : null;
+    if (!usable && !account.closed) assumed.push(account.name);
+    const accountClass = usable ?? (account.offBudget ? "other-asset" : "bank");
+    facts.push({
+      id: account.id, name: account.name, groupId, groupName: groupId ? groupNames.get(groupId) ?? null : null, accountClass, offBudget: account.offBudget, closed: account.closed,
+      access: accessOf(accountClass, account.offBudget, accessOverrides(account.id, accountClass, account.offBudget, flagMaps)),
+    });
+  }
+  const notes: string[] = [];
+  if (excluded.length) notes.push(`Left out by your Financial Insights settings: ${nameList(excluded.map((a) => a.name))}.`);
+  if (assumed.length) notes.push(`No account type is set for ${nameList(assumed)}. On-budget ones are counted as everyday money and off-budget ones as other assets.`);
+  return { facts, excluded, notes };
+}
+
+function nameList(names: string[]): string {
+  return names.length <= 5 ? names.join(", ") : `${names.slice(0, 5).join(", ")} and ${names.length - 5} more`;
+}

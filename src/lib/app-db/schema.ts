@@ -1463,3 +1463,33 @@ export const ASSET_REGISTRY_SQL = [
   `CREATE INDEX IF NOT EXISTS idx_asset_tx_account ON asset_transaction_metadata(budget_sync_id,actual_account_id,role)`,
   `CREATE INDEX IF NOT EXISTS idx_asset_tx_asset_role ON asset_transaction_metadata(asset_id,role)`,
 ] as const;
+
+/*
+ * AI providers and AI Assistant conversations (migration v73). A provider's key is not here: it is a row in `credentials`.
+ * A conversation holds what was asked, answered and looked up, so it does contain budget data; it belongs to one budget.
+ */
+export const AI_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS ai_providers (
+    id text PRIMARY KEY,
+    kind text NOT NULL,
+    label text NOT NULL,
+    base_url text NOT NULL,
+    model text NOT NULL DEFAULT '',
+    privacy text NOT NULL DEFAULT 'no-collection',
+    is_default integer NOT NULL DEFAULT 0,
+    created_at text NOT NULL,
+    updated_at text NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS ai_conversations (
+    budget_sync_id text NOT NULL,
+    id text NOT NULL,
+    title text NOT NULL,
+    provider_id text,
+    model text NOT NULL DEFAULT '',
+    messages text NOT NULL,
+    created_at text NOT NULL,
+    updated_at text NOT NULL,
+    PRIMARY KEY (budget_sync_id, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_conversations_recent ON ai_conversations(budget_sync_id, updated_at)`,
+] as const;

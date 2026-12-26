@@ -33,7 +33,9 @@ For how to report a security problem, and how the security design works, see
 - **Few outside connections, all listed below.** Apart from your Actual server, the app makes two
   kinds of outside request on its own: an update check to GitHub and, when you convert between
   currencies, an exchange-rate lookup. Neither request contains your financial data. Everything
-  else (backups to cloud storage, scheduled syncs) happens only after you set it up.
+  else (backups to cloud storage, scheduled syncs, the AI Assistant) happens only after you set it up.
+- **The AI Assistant sends budget data to the AI provider you choose.** It is off until you connect a
+  provider, and asks you to agree before the first question.
 - **Statements stay in your browser.** Bank statement files (PDF, CSV, OFX, QIF and others) are
   read in your browser. The file itself is never uploaded or kept.
 - **Passwords are encrypted, or not kept at all.** Saved credentials are encrypted. Bench never
@@ -74,8 +76,11 @@ budget amounts, rules, schedules, tags and notes.
 
 **What it does with the data.** All calculations (Financial Insights, loan schedules, cashflow
 plans, reconciliation matching, rule diagnostics and so on) run inside your own installation, in
-your browser or on your Actual Bench server. Nothing is sent elsewhere to be processed. Actual
-Bench does not use your data for advertising, profiling or training of any kind.
+your browser or on your Actual Bench server. Nothing is sent elsewhere to be processed, with one
+exception that is off until you set it up: the
+[AI Assistant](https://x-rous.github.io/actual-bench/user-guide/assistant/) sends your questions, and the
+budget data needed to answer them, to the AI provider you connect. What that provider does with them is
+governed by its own terms. Actual Bench does not use your data for advertising, profiling or training of any kind.
 
 **Changes to Actual.** Actual Bench writes to your budget only when you choose to: most edits wait
 for **Save**, reconciliation and Cross Budget Sync wait for **Apply**, and scheduled changes run only
@@ -114,6 +119,7 @@ private:
 - Cross Budget Sync flows, the record of which items were copied where, and exchange rates with the
   converted amounts of synced transactions.
 - Automations, backup rules and destinations, and the run history of each.
+- AI Assistant conversations: your questions, the answers and the budget data looked up for them.
 - Saved ActualQL queries and decisions such as dismissed diagnostics and payee suggestions.
 - The address, label and budget names of servers you chose to remember, and their credentials in
   encrypted form (see [section 6](#6-credential-storage-and-encryption)).
@@ -165,6 +171,7 @@ loaded from a third-party website.
 |---|---|---|
 | **Frankfurter** (`api.frankfurter.dev`), exchange rates | When a conversion between two currencies needs a rate that is not already stored, in [Exchange Rates](https://x-rous.github.io/actual-bench/user-guide/fx-rates/) or Cross Budget Sync | The two currency codes and the dates. No amounts, accounts or other budget data. The rate is then stored, so the same rate is not fetched again |
 | **Your bank, through Actual** | When you run or schedule [bank sync](https://x-rous.github.io/actual-bench/user-guide/bank-sync/) | Actual Bench only asks your Actual server to run the bank sync you already set up in Actual. Your Actual server contacts the bank-data provider. Actual Bench does not connect to banks or bank-data providers |
+| **The AI provider you choose** (OpenRouter, Anthropic, OpenAI, or a server address you enter) | Only if you set up the [AI Assistant](https://x-rous.github.io/actual-bench/user-guide/assistant/): when you ask a question, list its models or check one. Requests go from the Actual Bench server | Your question, the conversation so far, the name of the open budget, and the data looked up to answer: account names and balances, categories, payees, amounts, dates, notes, budgets, rules, schedules, loans, credit cards, assets and cashflow plans, and the name of the page you are on. Never your Actual password, API key or encryption password. Checking a model sends no budget data. OpenRouter passes requests on to the company that runs the model, within the privacy choice you make |
 | **S3-compatible storage** you add as a backup destination | When a backup runs or is checked | The backup files (see [section 8](#8-backups-and-automations)) |
 | **Other Actual servers or budgets** you add | When a Cross Budget Sync flow, backup or automation uses them | What is needed to read or write those budgets |
 
@@ -173,9 +180,9 @@ for their own credentials, even if such an address is typed in by mistake.
 
 ## 6. Credential storage and encryption
 
-Actual Bench handles four kinds of secret: your Actual server password or HTTP API key, budget
-encryption passwords, credentials for backup storage and backup encryption passphrases, and your
-Actual Bench sign-in password.
+Actual Bench handles five kinds of secret: your Actual server password or HTTP API key, budget
+encryption passwords, credentials for backup storage and backup encryption passphrases, API keys
+of AI providers, and your Actual Bench sign-in password.
 
 - **In your browser,** credentials are kept in memory only, for as long as the tab is open. They are
   never written to browser storage, put in web addresses, or included in error messages.
@@ -193,6 +200,8 @@ Actual Bench sign-in password.
   `ACTUAL_BENCH_VAULT_KEY`. Anyone who has both the database and the vault key can decrypt these
   credentials, so keep the `/data` volume private. Decrypted credentials are used only on the server
   and are never sent to the browser.
+- **API keys of AI providers** are kept in the same encrypted vault and sent only to the address they
+  were entered for. Changing the address removes the key.
 - **Backup encryption passphrases** are stored only if you choose to store them, so that scheduled
   backups can be encrypted and checked. They are kept in the same encrypted vault.
 
@@ -239,13 +248,14 @@ Backups and automations are **off until you set them up**.
 Deleting data in Actual Bench never deletes anything in Actual. Your budget stays in Actual.
 
 **Single items.** Loans, assets, cards, cashflow plans, reconciliation sessions, sync flows,
-automations, backup rules, saved queries and remembered servers can each be deleted in the app.
+automations, backup rules, saved queries, AI Assistant conversations and remembered servers can each be deleted in the app.
 Deleting a reconciliation session also deletes the statement rows imported into it.
 
 **Credentials.** Forget a remembered server from the connection screen. Remove a credential
 enrolled for automations from the **Connections** tab in
 [Automations](https://x-rous.github.io/actual-bench/user-guide/automations/). Forget a stored
-backup passphrase in [Backups](https://x-rous.github.io/actual-bench/user-guide/backups/).
+backup passphrase in [Backups](https://x-rous.github.io/actual-bench/user-guide/backups/). Remove an AI
+provider, with its key, in the AI Assistant's settings.
 
 **Everything on your server.** Stop Actual Bench and delete its data volume (`/data` in the
 Docker examples). That removes the database, the vault key and any temporary working copies.
@@ -286,6 +296,7 @@ server unless you forward them somewhere yourself. Logs contain:
 
 - Start-up and health messages (sign-in mode, vault status, database checks).
 - Automation and backup summaries: what ran, how many items, and any error message.
+- When an AI Assistant request fails: the kind of provider, the model name and a short error code.
 - In HTTP API mode, one line per request: the method, the address path (which contains budget and
   account IDs), the status code and how long it took.
 

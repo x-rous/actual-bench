@@ -1,0 +1,168 @@
+---
+title: AI Assistant
+description: Ask questions about your budget in your own words, using an AI provider you choose, and see the data behind every answer.
+---
+
+Ask the AI Assistant things like "How did my spending change last month?" or "Which payees did I spend
+the most on this year?". It looks the answer up in the budget you have open and shows what each
+answer is based on. It can only read: it cannot change anything in Actual or in Bench.
+
+It knows the pages of Bench as well as your transactions: ask what you owe on all your loans, what is due
+this month, how long your cash would last, or how to merge two payees.
+
+There are two ways to open it:
+
+- **AI Assistant** in the sidebar, or its box on the Overview page, is a full page, for longer work. It opens a new conversation, ready to type. Your
+  saved conversations are on the left, and a source you open is shown in full beside the answer.
+- **AI Assistant** in the top bar opens a panel beside the page you are on, for a quick question about what you see.
+  **Open full page** continues the conversation there.
+
+An answer that is still being worked on stays open, whichever way you go.
+
+It is off until you connect an AI provider, and it is marked experimental while it is shaped by feedback.
+
+## Choose a provider
+
+The AI Assistant uses a model from a provider you pick, on your own account with it. On the
+AI Assistant page, open **Settings** below the list of conversations, choose **Add provider**, enter its key, then choose a **Default model**. Bench
+then checks the model with one small question that contains no budget data.
+
+| Provider | What you need | Good to know |
+|---|---|---|
+| OpenRouter | An API key and some credit | One key for models from many companies. You choose who may process your questions |
+| Anthropic | An API key from the Claude Console | A Claude subscription does not include one |
+| OpenAI | An API key from the OpenAI platform | A ChatGPT subscription does not include one |
+| Ollama, LM Studio | The app running on your own computer or network | Your data stays on your network, as long as the model itself runs there |
+| Other | Any server with an OpenAI-compatible API | For example LiteLLM or vLLM |
+
+The address of a local server is the one that works **from the computer Bench runs on**. If Bench runs
+in Docker, `localhost` means the container, so use your computer's address instead. For Ollama, set
+`OLLAMA_CONTEXT_LENGTH` to 32000 or more: a small default cuts questions off without saying so.
+
+Choose a model that is good at using tools. If the check says a model did not use the lookup it was
+given, pick another one.
+
+### Switch between providers and models
+
+- Pick another model under your question at any time. The list has the models of every provider that is on. Your
+  choice lasts until you reload Bench; after that the default model is used again.
+- **Ask again** under the last answer puts the same question to the model picked there, which is a quick way to
+  compare two.
+- **Favourites** in **Settings** are listed first wherever you pick a model.
+- **Compare models** in **Settings** puts seven questions about a made-up budget to a model and checks the answers.
+  Test two models to see which is right more often, and what each costs. Nothing of yours is sent.
+- Switch a provider off with the switch in its row. Nothing is sent to it while it is off, and its key, name and
+  favourites stay. If it holds the default model, there is no default until you switch it on or choose another
+  model: Bench never moves your questions to another provider by itself.
+- **Edit** changes the name, address or key. **Remove** deletes the provider with its key.
+
+## What you can ask
+
+| About | For example |
+|---|---|
+| Spending and income | "Compare this year with last year" · "What did I spend on groceries in October?" · "How much did I spend at one shop this year?" |
+| Your accounts | "What did I spend on each credit card, by month, this year?" · "How did spending from my savings accounts change?" |
+| Balances and net worth | "Why did my net worth change in July?" · "What do I have in savings accounts?" |
+| The budget | "Which categories are overspent, and by how much?" · "What have I budgeted for next month?" |
+| What is coming | "What is due in the next 30 days?" · "What does my plan expect me to spend next March?" |
+| [Loans](../assets-debt/), [Credit Cards](../credit-cards/), [Assets](../asset-registry/) | "How much interest will I pay in the next 12 months?" · "What do I still have to pay on my cards?" |
+| Single entries | "Show my five largest purchases this month" |
+| Bench itself | "Where do I set an account's type?" · "How do I link a loan to Actual?" |
+| Anything else | It can write and run its own read-only [ActualQL](../actualql/) query, which can also use your account types |
+
+Questions about the future are answered from what you planned: your [cashflow plan](../cashflow-planning/),
+budget and schedules. The AI Assistant does not predict.
+
+It cannot see Bank Reconciliation sessions, Cross Budget Sync flows, backups, automations or exchange
+rates. It can only tell you how those pages work.
+
+## Spent and money out
+
+Paying off a loan is not spending: it lowers what you owe. For a household it is still money that is gone. So
+when you ask what you spent, you get both figures:
+
+- **Spent** is what things cost you, with loan interest. It is the same figure as in Financial Insights.
+- **Money out** adds the loan principal you repaid.
+
+Credit card payments are in neither, because the purchases are already counted. The same goes for repayments of
+an account that took over a card balance, such as an instalment plan. Money moved to savings or investments is
+shown apart, and money moved to another account of yours is named in the source.
+
+Choose which figure comes first in **Settings**, under **Spending**. You can also ask for money out by month, or
+by category, where each loan is a row of its own.
+
+## Charts, tables and next questions
+
+Answers based on several rows come with a chart or a table under them, a chart where one can be drawn. Ask for the
+other if you prefer it. The model only chooses what to show: the
+figures come straight from the data that was looked up, so it cannot mistype them. Switch between **Chart** and
+**Table** above it. Lists of single transactions are always tables.
+
+Below the answer are a few questions that follow from it. Select one to ask it.
+
+## Your conversations
+
+- **Edit** under your last question changes it and asks it again. The answer to it is replaced.
+- Conversations are listed by day. Pin one to keep it at the top, rename it, or delete it, with the buttons that appear
+  when you point at it (always shown on a touch screen). The list keeps the latest 200 of each budget, and pinned ones for as long as you want.
+- **Export** at the top saves the open conversation as a Markdown file: questions, answers with their tables, and
+  what each was based on. The download button on a table, chart or source saves its rows as CSV. Both files are made in
+  your browser and hold your budget data, so keep them somewhere safe.
+- Each conversation has an address of its own, so the browser's Back button returns to the one before.
+
+## Ask and check
+
+- **Sources** under an answer list every lookup. Open one to see the period, totals and rows the model
+  was given, and to go to the page that shows the same.
+- Figures come from the same calculations as [Financial Insights](../financial-insights/), so they
+  follow the same rules: transfers are not spending, refunds reduce it, and accounts you left out of
+  reports stay out. Loans, cards, assets and plans come from the calculations of their own pages.
+- **Your budget can show another total.** It counts every transfer with a category to an off-budget account.
+  When it differs, the source says what your budget shows and why. See [Why My budget can differ](../financial-insights/#why-my-budget-can-differ).
+- When a year or a longer period includes the current month, comparisons use complete months only.
+- Bench compares the amounts, percentages and dates in an answer with the data that was looked up. One it
+  cannot find is pointed out below the answer. This does not prove an answer right: a true figure can
+  still be used in the wrong place, so open the sources before you act on it.
+- Name an account, or a type of account such as "my credit cards". Types are the classes you set in
+  [Accounts](../accounts/), and an account's figure is what was paid from it.
+- Accounts without a class are still counted, as everyday money when on budget and as other assets when
+  off budget. The source says so. Setting classes in [Accounts](../accounts/) makes answers better.
+- Changes you have not saved are not seen. The AI Assistant says when you have some.
+
+Drag the panel's left edge to resize it, or open the full page for wide tables. **Jump to latest** appears when you have scrolled up. **Copy** takes the answer as text, with its tables.
+
+**Stop** ends an answer at once. An answer that reached the model's limit on length says so. A question can take up to 12 steps; an answer that reaches the limit
+says so.
+
+## What it costs
+
+Each answer shows the model, the tokens it used and, on OpenRouter, the price. A question usually takes two
+or more steps, and every step sends the instructions and the conversation again, so token counts look high.
+Most providers charge much less for the part they already know, shown as reused. Bench keeps the rest small:
+results are sent as short text, tables from earlier questions are shortened, and the AI Assistant reads up on a
+page or on ActualQL only when a question needs it. Starting a new conversation for a new subject also helps.
+
+## What is sent, and what is kept
+
+To answer, Bench sends your question and the results of its lookups to the provider you chose. That can
+include account names and balances, categories, payees, amounts, dates and notes, your
+budget, rules, schedules, loans, credit cards, assets and cashflow plans, and the name of the page you are
+on. Passwords and keys for Actual are never sent. You are asked to agree before your first question to each provider.
+
+Your provider key is encrypted on your Bench server and is never sent back to the browser.
+Conversations are saved on your Bench server, separately for each budget. Delete one
+from the list, or all of them in the AI Assistant's **Settings**.
+
+Bench cannot control what a provider does with what it receives. Read its privacy terms, and use a model
+on your own computer if the data should not leave your network.
+
+## If something goes wrong
+
+| Message | What to do |
+|---|---|
+| Did not accept the API key | Enter the key again in the AI Assistant's settings |
+| Not enough credit | Add credit with the provider |
+| No company on OpenRouter offers this model with your privacy setting | Choose another model, or a less strict setting |
+| Bench could not reach the provider | Check that it is running, and that its address works from the computer Bench runs on |
+| The provider is switched off | Switch it on in the AI Assistant's settings, or pick another model under your question |
+| The conversation is too long | Start a new conversation |

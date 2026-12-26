@@ -69,6 +69,7 @@ import {
   ACCOUNT_REPORTING_TABLE_SQL,
   CASH_BUFFER_SCENARIOS_TABLE_SQL,
   CASH_BUFFER_SETTINGS_TABLE_SQL,
+  AI_STATEMENTS,
   CASHFLOW_PLANS_TABLE_SQL,
   RECONCILIATION_TRANSFORMS_TABLE_SQL,
   CREDIT_CARD_INDEX_SQL,
@@ -79,7 +80,7 @@ import {
 import { KDF_VERSION_META_KEY, SALT_META_KEY, VERIFIER_META_KEY } from "./vaultMetaKeys";
 import { AppDbUnavailableError } from "./errors";
 
-export const LATEST_SCHEMA_VERSION = 72;
+export const LATEST_SCHEMA_VERSION = 75;
 
 type Migration = {
   version: number;
@@ -737,6 +738,12 @@ const MIGRATIONS: readonly Migration[] = [
   { version: 71, apply: (db) => { if (tableExists(db, "debts")) addColumnIfMissing(db, "debts", "overdue_catch_up", OVERDUE_CATCH_UP_COLUMN); } },
   // Credit cards: a close that falls a set number of days before a fixed due day. Additive; existing cards keep their closing day.
   { version: 72, apply: (db) => { if (tableExists(db, "credit_cards")) addColumnIfMissing(db, "credit_cards", "closing_days_before_due", CLOSING_DAYS_BEFORE_DUE_COLUMN); } },
+  // AI providers and AI Assistant conversations. New tables only.
+  { version: 73, statements: AI_STATEMENTS },
+  // AI providers: switched off without losing the key, and the models picked as favourites. Additive; existing providers stay on.
+  { version: 74, apply: (db) => { if (tableExists(db, "ai_providers")) { addColumnIfMissing(db, "ai_providers", "enabled", "integer NOT NULL DEFAULT 1"); addColumnIfMissing(db, "ai_providers", "favourites", "text NOT NULL DEFAULT '[]'"); } } },
+  // AI Assistant conversations: kept at the top of the list, and a title the user typed. Additive.
+  { version: 75, apply: (db) => { if (tableExists(db, "ai_conversations")) { addColumnIfMissing(db, "ai_conversations", "pinned", "integer NOT NULL DEFAULT 0"); addColumnIfMissing(db, "ai_conversations", "renamed", "integer NOT NULL DEFAULT 0"); } } },
 ];
 
 const CLOSING_DAYS_BEFORE_DUE_COLUMN =

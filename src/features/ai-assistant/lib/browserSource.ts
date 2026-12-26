@@ -1,0 +1,101 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { listDebts } from "@/features/assets-debt/lib/debtsApi";
+import { bufferSpendingGroups } from "@/features/financial-insights/hooks/useFinancialInsights";
+import { assetBookOf, heldAssets, loanRefs, tooManyEntries } from "@/features/financial-insights/lib/assetBooks";
+import { factsFromInsightsData, readInsightsData } from "@/features/financial-insights/lib/insightsData";
+import { getTransport } from "@/lib/actual";
+import { isAccountGroupsUnsupported } from "@/lib/api/accountGroups";
+import { fetchBudgetPreferences } from "@/lib/api/preferences";
+import { runQuery } from "@/lib/api/query";
+import { accountFacts, type AccountFlagRecordLike, type InsightsSnapshot, type ToolSource } from "@/lib/ai/tools/source";
+import { classMapsFromRecords, type AccountClassRecordLike } from "@/lib/account-class";
+import { flagMapsFromRecords } from "@/lib/account-class/flags";
+import { readBook } from "@/lib/asset-registry/ledger";
+import { DEFAULT_BUFFER_SETTINGS, parseBufferSettings } from "@/lib/financial-insights/bufferScenario";
+import { buildLedger, cashBuffer, type LoanScheduleInput } from "@/lib/financial-insights/measures";
+import { readPayeeRows } from "@/lib/financial-insights/reads";
+import { assetValues, homeEquity, type AssetBook } from "@/lib/financial-insights/wealth";
+import type { ConnectionInstance } from "@/store/connection";
+import { cardFacts, loanFacts, planReader } from "./pageReaders";
+
+async function readBench<T>(path: string, budgetSyncId: string): Promise<T> {
+  const response = await fetch(`${path}?budgetSyncId=${encodeURIComponent(budgetSyncId)}`);
+  if (!response.ok) throw new Error(`${path} answered ${response.status}`);
+  return (await response.json()) as T;
+}
+
+/**
+ * What the assistant can read of the open budget, in either connection mode. Each thing is read once and kept, so make a new one
+ * for each question: everything in one answer then comes from the same moment. A read that fails is tried again when next needed.
+ */
+export function createBrowserSource(connection: ConnectionInstance, today: string, queryClient: QueryClient): ToolSource {
+  const transport = () => getTransport(connection);
+  const kept = new Map<string, Promise<unknown>>();
+  const once = <T>(key: string, read: () => Promise<T>): Promise<T> => {
+    const known = kept.get(key) as Promise<T> | undefined;
+    if (known) return known;
+    const reading = read();
+    kept.set(key, reading);
+    reading.catch(() => kept.delete(key));
+    return reading;
+  };
+  const accounts = () => once("accounts", () => transport().getAccounts());
+
+  const records = () => once("records", async () => {
+    const [{ accountClasses }, { accountFlags }] = await Promise.all([
+      readBench<{ accountClasses: AccountClassRecordLike[] }>("/api/account-classes", connection.budgetSyncId), readBench<{ accountFlags: AccountFlagRecordLike[] }>("/api/account-flags", connection.budgetSyncId),
+    ]);
+    return { accountClasses, accountFlags };
+  });
+  const insights = () => once("insights", async () => {
+    const list = await accounts();
+    const groups = (await transport().getAccountGroups?.().catch((error: unknown) => { if (isAccountGroupsUnsupported(error)) return []; throw error; })) ?? [];
+    const { accountClasses, accountFlags } = await records();
+    const { facts, excluded, notes } = accountFacts(list, groups, accountClasses, accountFlags);
+    const excludedIds = excluded.map((a) => a.id);
+    const raw = await readInsightsData(connection, { today, excludedIds, loanAccountIds: new Set(facts.filter((a) => a.accountClass === "loan").map((a) => a.id)) });
+    const snapshot: InsightsSnapshot = {
+      facts: factsFromInsightsData(raw, facts, excludedIds), categories: new Map(raw.categories.map((c) => [c.id, c])), excluded,
+      notes: raw.registryRead ? notes : [...notes, "Bench's Assets records could not be read, so sales and value changes of assets may be counted as income or spending."],
+    };
+    return { raw, snapshot };
+  });
+  const plans = planReader(connection, queryClient, today, async () => { const { accountClasses, accountFlags } = await records(); return { classes: classMapsFromRecords(accountClasses), flags: flagMapsFromRecords(accountFlags) }; });
+
+  return {
+    today, budgetName: connection.label, accounts,
+    payees: () => once("payees", () => transport().getPayees()),
+    rules: () => once("rules", () => transport().getRules()),
+    schedules: () => once("schedules", () => transport().getSchedules()),
+    budgetType: () => once("budgetType", async () => (await fetchBudgetPreferences(connection)).budgetMode),
+    budgetMonths: () => once("months", async () => [...(await transport().getBudgetMonths())].sort()),
+    budgetMonth: (month) => once(`month:${month}`, () => transport().getBudgetMonth(month)),
+    insights: async () => (await insights()).snapshot,
+    payeeRows: (startDate, endDate) => once(`payees:${startDate}:${endDate}`, () => readPayeeRows(connection, startDate, endDate, today)),
+    loans: () => once("loans", () => loanFacts(connection, today)),
+    cards: () => once("cards", () => cardFacts(connection)),
+    assets: (period) => once(`assets:${period.startMonth}:${period.endMonth}`, async () => {
+      const { raw, snapshot } = await insights();
+      const ledger = buildLedger(snapshot.facts);
+      const assets = heldAssets(raw.registryAssets, ledger), accountIds = [...new Set(assets.map((a) => a.actualAccountId))].sort();
+      const unreadable = tooManyEntries(accountIds, ledger);
+      const books = new Map<string, AssetBook | null>();
+      for (const id of accountIds) if (!unreadable.has(id)) books.set(id, await once(`book:${id}`, () => readBook(transport(), id, today)).then((book) => assetBookOf(book, raw.registryAssets, raw.registryMetadata), () => null));
+      const held = new Set(assets.map((a) => a.id)), linked = [...new Set(raw.debtLinks.filter((l) => held.has(l.assetId)).map((l) => l.debtId))];
+      const loans = linked.length ? loanRefs(await listDebts(connection.budgetSyncId, true), linked) : [];
+      const rows = assetValues({ ledger, period, assets, books, links: raw.debtLinks, loans, unreadable, registryRead: raw.registryRead });
+      return { rows, equity: homeEquity(rows) };
+    }),
+    cashBuffer: () => once("buffer", async () => {
+      const { raw, snapshot } = await insights();
+      const settings = parseBufferSettings((await readBench<{ settings: unknown }>("/api/cash-buffer-settings", connection.budgetSyncId)).settings) ?? DEFAULT_BUFFER_SETTINGS;
+      const ledger = buildLedger(snapshot.facts, settings.cashBasis);
+      const schedules = new Map<string, LoanScheduleInput>(raw.loans.schedules.map((l) => [l.accountId, l.state === "ready" ? { state: "ready", monthlyMinor: l.monthlyMinor } : { state: "unavailable", reason: l.reason }]));
+      const spendingMinor = settings.method === "median" ? bufferSpendingGroups(ledger, today, snapshot.categories, settings)?.spendingMinor : undefined;
+      return { buffer: cashBuffer(ledger, today, schedules, { months: settings.averageMonths, method: settings.method, spendingMinor }), settings };
+    }),
+    planNames: () => plans.names(),
+    plan: (name) => once(`plan:${name}`, () => plans.compute(name)),
+    query: async <T,>(actualQL: Record<string, unknown>) => (await runQuery<{ data: T[] }>(connection, { ActualQLquery: actualQL })).data,
+  };
+}

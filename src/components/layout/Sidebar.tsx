@@ -6,13 +6,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   PanelLeftClose, PanelLeftOpen, LayoutDashboard,
-  ArrowUpCircle, Settings,
+  ArrowUpCircle, Settings, BotMessageSquare,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useVersionCheckContext } from "@/hooks/useVersionCheck";
 
 import { OverlayScrollArea } from "@/features/budget-management/components/OverlayScrollArea";
 
+import { useAiProviders } from "@/features/ai-assistant/api";
 import { FEATURE_SECTIONS, getFeatureForPath } from "@/lib/features/catalogue";
 
 const LS_KEY = "sidebar-collapsed";
@@ -34,9 +35,10 @@ type SidebarSection =
   | { type: "item"; item: NavItem }
   | { type: "group"; group: NavGroup };
 
-/** Overview is an application page; feature destinations come from the catalogue. */
+/** Overview and AI Assistant are application pages; feature destinations come from the catalogue. */
 export const SIDEBAR_SECTIONS: SidebarSection[] = [
   { type: "item", item: { id: "overview", label: "Overview", href: "/overview", icon: LayoutDashboard } },
+  { type: "item", item: { id: "assistant", label: "AI Assistant", href: "/assistant", icon: BotMessageSquare } },
   ...FEATURE_SECTIONS.map((group): SidebarSection => ({ type: "group", group })),
 ];
 
@@ -53,7 +55,7 @@ type SidebarNavLinkProps = {
 function SidebarNavLink({ item, collapsed, pathname }: SidebarNavLinkProps) {
   const isExactMatch = pathname === item.href;
   const feature = getFeatureForPath(pathname);
-  const isAncestorMatch = !isExactMatch && feature?.href === item.href;
+  const isAncestorMatch = !isExactMatch && (feature ? feature.href === item.href : pathname.startsWith(`${item.href}/`));
   const active = isExactMatch || isAncestorMatch;
   const ariaCurrent = isExactMatch ? "page" : isAncestorMatch ? "location" : undefined;
   const Icon = item.icon;
@@ -93,6 +95,10 @@ export function Sidebar() {
   const version = process.env.NEXT_PUBLIC_APP_VERSION;
   const { updateAvailable, latestVersion } = useVersionCheckContext();
 
+  // Hidden where AI is switched off, such as the public demo.
+  const assistantAvailable = !!useAiProviders().data?.available;
+  const sections = SIDEBAR_SECTIONS.filter((s) => s.type !== "item" || s.item.id !== "assistant" || assistantAvailable);
+
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     return localStorage.getItem(LS_KEY) === "1";
@@ -116,8 +122,8 @@ export function Sidebar() {
     >
       <OverlayScrollArea className="flex-1">
         <nav className="flex min-h-full flex-col p-2 pt-3">
-          {SIDEBAR_SECTIONS.map((section, index) => {
-            const sectionSpacing = index === 0 ? "" : collapsed ? "mt-3" : "mt-4";
+          {sections.map((section, index) => {
+            const sectionSpacing = index === 0 ? "" : section.type === "item" ? "mt-1" : collapsed ? "mt-3" : "mt-4";
 
             if (section.type === "item") {
               return (

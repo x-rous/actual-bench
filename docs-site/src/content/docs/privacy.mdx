@@ -32,7 +32,9 @@ transactions, payees, categories, budget amounts, rules, schedules, tags and not
   Bench server passes them on and does not keep them.
 
 Every calculation, from Financial Insights to loan schedules and reconciliation matching, runs
-inside your own installation. Bench writes to Actual only when you **Save**, **Apply**, confirm one
+inside your own installation. The one exception is the [AI Assistant](../user-guide/assistant/), which is
+off until you connect an AI provider: it sends your questions, and the budget data needed to answer
+them, to the provider you chose. Bench writes to Actual only when you **Save**, **Apply**, confirm one
 of the few immediate actions, or set up an automation. See [Work safely](../getting-started/core-concepts/).
 
 ## What Actual Bench stores
@@ -46,7 +48,7 @@ API keys and encryption keys are never written to browser storage.
 the settings it needs, **not a copy of your budget**. That includes account types, loans, assets,
 credit card details and statement figures, cashflow plans, reconciliation sessions with their
 imported statement rows, sync flows and exchange rates, automations, backup rules, run history,
-saved queries, and remembered servers. Some of this is financial information, so keep the `/data`
+saved queries, AI Assistant conversations, and remembered servers. Some of this is financial information, so keep the `/data`
 volume private.
 
 Your items stay until you delete them. Run history is trimmed to the latest 100 runs per automation
@@ -79,6 +81,7 @@ server log. The only cookie keeps you signed in.
 | Frankfurter (`api.frankfurter.dev`) | Only when a currency conversion needs a rate that is not stored | Two currency codes and dates; no amounts or accounts |
 | Your bank, through Actual | When you run or schedule [bank sync](../user-guide/bank-sync/) | Bench asks Actual to sync. Actual contacts the provider, not Bench |
 | S3-compatible storage | Only if you add it as a [backup](../user-guide/backups/) destination | Your backup files |
+| The AI provider you choose | Only if you set up the [AI Assistant](../user-guide/assistant/), when you ask a question, choose a model or check one | Your questions and the budget data looked up to answer them: account names and balances, categories, payees, amounts, dates, notes, budgets, rules, schedules, loans, credit cards, assets and cashflow plans, and the name of the page you are on. Never your Actual credentials |
 | Other Actual servers or budgets | Only if you add them to a flow, backup or automation | What those budgets need |
 
 The update check cannot be switched off. If your server cannot reach GitHub, the app simply shows no
@@ -91,7 +94,7 @@ update notice. App fonts and files are served by your own installation, never fr
 - **Remember this budget** (ticked by default when available) encrypts the credentials on the server
   with a key made from your Actual Bench password. The key exists only in server memory while you are
   signed in.
-- Credentials for automations and backups are encrypted with a separate vault key, stored at
+- Credentials for automations and backups, and the keys of AI providers, are encrypted with a separate vault key, stored at
   `/data/secrets/vault.key` or set with `ACTUAL_BENCH_VAULT_KEY`, so that scheduled work can run
   while nobody is signed in. They are never sent to the browser. See
   [Configuration](../administration/configuration/#the-credential-vault).
@@ -116,8 +119,9 @@ contain request contents, passwords, API keys or encryption keys. Redact logs be
 Deleting data in Bench never deletes anything in Actual.
 
 - **Single items:** delete loans, assets, cards, plans, reconciliation sessions, flows, automations,
-  backup rules and saved queries in the app.
-- **Credentials:** forget a remembered server on the connection screen, remove an automation
+  backup rules, saved queries and AI Assistant conversations in the app.
+- **Credentials:** forget a remembered server on the connection screen, remove an AI provider in the
+  AI Assistant's settings, remove an automation
   credential from the **Connections** tab in [Automations](../user-guide/automations/), and forget a
   stored passphrase in [Backups](../user-guide/backups/).
 - **Everything on your server:** stop Bench and delete its `/data` volume. Delete backups stored

@@ -24,6 +24,8 @@ jest.mock("../hooks/useBudgetOverview", () => ({
   useBudgetOverview: jest.fn(),
 }));
 
+jest.mock("@/features/ai-assistant/api", () => ({ useAiProviders: () => ({ data: undefined }) }));
+
 import { BudgetOverviewView } from "./BudgetOverviewView";
 import { useBudgetOverview } from "../hooks/useBudgetOverview";
 

@@ -103,6 +103,7 @@ export default defineConfig({
 					label: 'Financial Management',
 					items: [
 						{ label: 'Financial Insights', link: '/user-guide/financial-insights/' },
+						{ label: 'AI Assistant', link: '/user-guide/assistant/' },
 						{ label: 'Budget Cockpit', link: '/user-guide/budget-management/' },
 						{ label: 'Cashflow Planning', link: '/user-guide/cashflow-planning/' },
 						{ label: 'Bank Reconciliation', link: '/user-guide/bank-reconciliation/' },

@@ -12,28 +12,27 @@ import { accessOf } from "@/lib/account-class/access";
 import { accessOverrides, isExcluded } from "@/lib/account-class/flags";
 import { evaluateAccountReadiness, type AccountReadinessStatus } from "@/lib/account-class/reporting";
 import type { AssetDebtLink } from "@/lib/asset-registry/financing";
-import { CASHFLOW_TYPES, type Asset, type BookMetadata } from "@/lib/asset-registry/models";
+import type { Asset, BookMetadata } from "@/lib/asset-registry/models";
 import { useBudgetAvailability } from "./useBudgetPlan";
 import { useCashBufferSettings } from "./useCashBufferSettings";
-import { readLoanSchedules, type LoanSchedules } from "../lib/loanSchedules";
+import { factsFromInsightsData, readInsightsData, type InsightsData } from "../lib/insightsData";
 import type { AccountGroup } from "@/types/entities";
 import { useAccountClasses } from "@/features/accounts/hooks/useAccountClasses";
 import { useAccountFlags } from "@/features/accounts/hooks/useAccountFlags";
 import { useClosedAccountActivity } from "@/features/accounts/hooks/useClosedAccountActivity";
-import { registryRequest } from "@/features/asset-registry/api";
 import { useLocalToday } from "@/features/assets-debt/lib/useLocalToday";
 import { usePersistedFilters } from "@/hooks/usePersistedFilters";
 import type { PlanMode } from "@/lib/financial-insights/budget";
-import { ASSET_ROW_LIMIT, reviewAssetEntries, valueChangeRows, type AssetEntry, type ReviewEntry, type SavedClassification } from "@/lib/financial-insights/assetReview";
+import { reviewAssetEntries, type AssetEntry, type ReviewEntry, type SavedClassification } from "@/lib/financial-insights/assetReview";
 import { SPECIAL_ROW_ID, compositionSeries, debtRepayments, incomeBreakdown, monthlyFlows, netWorthSteps, payeeSpending, spendingBreakdown, spendingFacts, spendingGroups, type CategoryInfo, type DebtRepayments, type MonthlyPoint, type SpendingBreakdown, type SpendingFacts } from "@/lib/financial-insights/breakdowns";
 import type { ScheduleInput } from "@/lib/financial-insights/debt";
 import { UNCATEGORIZED_KEY, median, type BufferCategoryRow, type BufferSettings, type CashBasis } from "@/lib/financial-insights/bufferScenario";
 import { comparePeriods, type Comparison } from "@/lib/financial-insights/compare";
 import type { DrillContext } from "@/lib/financial-insights/drill";
 import { isFixedAssetAccount } from "@/lib/financial-insights/wealth";
-import { buildLedger, cashBuffer, loanCostRowsIn, loanCostsIn, summarize, type Ledger, type AccountFact, type AssetReview, type DatedAmount, type FinancialFacts, type LoanCostRow, type LoanScheduleInput, type MovementRow, type ReclassifiedRow } from "@/lib/financial-insights/measures";
+import { buildLedger, cashBuffer, loanCostRowsIn, loanCostsIn, summarize, type Ledger, type AccountFact, type AssetReview, type LoanScheduleInput } from "@/lib/financial-insights/measures";
 import { DEFAULT_PERIOD, lastCompleteMonths, resolvePeriod, type PeriodChoice, type ResolvedPeriod } from "@/lib/financial-insights/period";
-import { readAssetEntries, readLinkedSales, readPayeeRows, readLoanCostRows, readMovement, readStartingBalances, readTransfersIn, readUncategorizedIn } from "@/lib/financial-insights/reads";
+import { readPayeeRows } from "@/lib/financial-insights/reads";
 
 // ─── Gate ────────────────────────────────────────────────────────────────────
 
@@ -149,31 +148,6 @@ export function useFinancialInsightsGate(): Gate {
 
 // ─── Data ────────────────────────────────────────────────────────────────────
 
-type RawData = {
-  movement: MovementRow[];
-  startingBalances: DatedAmount[];
-  uncategorizedIn: DatedAmount[];
-  transfersIn: (DatedAmount & { transferAccountId: string })[];
-  incomeCategories: string[];
-  categories: CategoryInfo[];
-  /** Rows the Asset Registry links to an asset sale. */
-  linkedSales: ReclassifiedRow[];
-  /** The rows of the asset accounts registered in the Asset Registry; null when they are too many to read. */
-  assetEntries: AssetEntry[] | null;
-  /** How many rows those accounts hold. */
-  assetRowCount: number;
-  /** False when the Asset Registry could not be read, so nothing in an asset account can be called classified. */
-  registryRead: boolean;
-  savedClassifications: SavedClassification[];
-  /** The Asset Registry's assets, book metadata and loan links (empty when it could not be read). */
-  registryAssets: Asset[];
-  registryMetadata: BookMetadata[];
-  debtLinks: AssetDebtLink[];
-  loans: LoanSchedules;
-  loanCosts: LoanCostRow[];
-  readAt: string;
-};
-
 /** Everything the tabs render, from one read: the figures, the month-by-month series and the context links need. */
 export type ReadyData = {
   summary: ReturnType<typeof summarize>;
@@ -287,75 +261,17 @@ export function useFinancialInsights(): FinancialInsightsView {
     queryKey: ["financial-insights", "data", connection?.id, connection?.budgetSyncId, today, [...loanIds].sort().join(","), (excluded ?? []).map((a) => a.id).sort().join(",")],
     enabled: !!connection?.budgetSyncId && gate.state === "ready",
     refetchOnMount: "always",
-    queryFn: async (): Promise<RawData> => {
+    queryFn: async (): Promise<InsightsData> => {
       if (!connection?.budgetSyncId) throw new Error("No active connection");
-      const budget = connection.budgetSyncId;
-      // One request at a time: the transport queues them anyway, and this keeps a failure easy to place.
-      setStage("Reading transactions…");
-      const movement = await readMovement(connection, today);
-      const startingBalances = await readStartingBalances(connection, today);
-      const uncategorizedIn = await readUncategorizedIn(connection, today);
-      const transfersIn = await readTransfersIn(connection, today);
-      setStage("Reading categories…");
-      const groups = await getTransport(connection).getCategoryGroups();
-      const groupOf = new Map(groups.groups.map((g) => [g.id, g]));
-      // A category is income when its group is, as in Actual's budget; the category's own flag is only used when the group is unknown.
-      const isIncome = (c: (typeof groups.categories)[number]) => groupOf.get(c.groupId)?.isIncome ?? c.isIncome;
-      const incomeCategories = groups.categories.filter(isIncome).map((c) => c.id);
-      const groupIndex = new Map(groups.groups.map((g, i) => [g.id, i]));
-      const seen = new Map<string, number>();
-      const categories: CategoryInfo[] = groups.categories.map((c) => {
-        const within = seen.get(c.groupId) ?? 0;
-        seen.set(c.groupId, within + 1);
-        return {
-          id: c.id, name: c.name, groupId: c.groupId, groupName: groupOf.get(c.groupId)?.name ?? "Other", hidden: c.hidden || !!groupOf.get(c.groupId)?.hidden, isIncome: isIncome(c),
-          order: (groupIndex.get(c.groupId) ?? 9999) * 100_000 + within,
-        };
-      });
-
-      setStage("Reading the Asset Registry…");
-      let registryRead = true;
-      let savedClassifications: SavedClassification[] = [];
-      let linkedIds: string[] = [];
-      let registered: string[] = [];
-      let registryAssets: Asset[] = [], registryMetadata: BookMetadata[] = [], debtLinks: AssetDebtLink[] = [];
-      try {
-        const registry = await registryRequest(budget);
-        savedClassifications = registry.metadata.map((m) => ({ actualTransactionId: m.actualTransactionId, actualAccountId: m.actualAccountId, classification: m.classification }));
-        linkedIds = (registry.cashflows ?? []).filter((m) => m.classification && Object.hasOwn(CASHFLOW_TYPES, m.classification)).map((m) => m.actualTransactionId);
-        registered = [...new Set(registry.assets.map((asset) => asset.actualAccountId))];
-        registryAssets = registry.assets; registryMetadata = registry.metadata; debtLinks = registry.debtLinks ?? [];
-      } catch {
-        registryRead = false;
-      }
-      const linkedSales = await readLinkedSales(connection, linkedIds, today);
-
-      // Only the accounts registered as assets are read: they are the only ones the registry can classify.
-      // An account left out of Financial Insights affects no figure here, so it is neither counted against the row limit nor read.
-      const leftOut = new Set((excluded ?? []).map((a) => a.id));
-      registered = registered.filter((id) => !leftOut.has(id));
-      let count = 0;
-      const registeredSet = new Set(registered);
-      for (const row of movement) if (registeredSet.has(row.accountId) && !row.transferAccountId) count += row.count;
-      const assetEntries = count > ASSET_ROW_LIMIT ? null : await readAssetEntries(connection, registered, today);
-
-      setStage("Reading loan schedules…");
-      const loans = await readLoanSchedules(connection, { budgetSyncId: budget, today, loanAccountIds: loanIds });
-      const loanCosts = await readLoanCostRows(connection, loans.costRows, today);
-      return { movement, startingBalances, uncategorizedIn, transfersIn, incomeCategories, categories, linkedSales, assetEntries, assetRowCount: count, registryRead, savedClassifications, registryAssets, registryMetadata, debtLinks, loans, loanCosts, readAt: new Date().toISOString() };
+      return readInsightsData(connection, { today, excludedIds: (excluded ?? []).map((a) => a.id), loanAccountIds: loanIds, onStage: setStage });
     },
   });
 
   const raw = query.data;
   const ledger = useMemo(() => {
     if (!accounts || !excluded || !raw) return null;
-    const facts: FinancialFacts = {
-      accounts, excluded: new Set(excluded.map((a) => a.id)), incomeCategories: new Set(raw.incomeCategories), movement: raw.movement, startingBalances: raw.startingBalances,
-      uncategorizedIn: raw.uncategorizedIn, transfersIn: raw.transfersIn, loanCosts: raw.loanCosts,
-      reclassified: [...raw.linkedSales, ...(raw.assetEntries ? valueChangeRows(raw.assetEntries, raw.savedClassifications) : [])],
-    };
     // The ledger's roles follow the saved cash basis: every cash figure on the page (Summary, Money in & out, the cash buffer) uses it.
-    return buildLedger(facts, bufferSettings.cashBasis);
+    return buildLedger(factsFromInsightsData(raw, accounts, excluded.map((a) => a.id)), bufferSettings.cashBasis);
   }, [accounts, excluded, raw, bufferSettings.cashBasis]);
 
   const period = filters.period;

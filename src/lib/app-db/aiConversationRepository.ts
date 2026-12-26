@@ -1,0 +1,80 @@
+import { z } from "zod";
+import { AppDbValidationError } from "./errors";
+import type { SqliteDatabase } from "./types";
+
+/** AI Assistant conversations, each belonging to one budget. The messages are stored as the page sent them. */
+
+export type AiConversationSummary = { id: string; title: string; providerId: string | null; model: string; /** Kept at the top of the list, and never removed to make room. */ pinned: boolean; createdAt: string; updatedAt: string };
+export type AiConversation = AiConversationSummary & { messages: unknown[] };
+
+type Row = { budget_sync_id: string; id: string; title: string; provider_id: string | null; model: string; messages: string; pinned: number; created_at: string; updated_at: string };
+
+const MAX_PER_BUDGET = 200;
+export const CONVERSATION_MAX_BYTES = 4_000_000;
+
+const input = z.object({
+  title: z.string().trim().min(1).max(200),
+  providerId: z.string().max(100).nullable(),
+  model: z.string().max(200),
+  messages: z.array(z.looseObject({ id: z.string(), role: z.enum(["user", "assistant"]), parts: z.array(z.looseObject({ type: z.string() })) })).min(1).max(1000),
+});
+
+const patch = z.strictObject({ title: z.string().trim().min(1).max(200).optional(), pinned: z.boolean().optional() });
+
+const toSummary = (row: Omit<Row, "messages">): AiConversationSummary => ({ id: row.id, title: row.title, providerId: row.provider_id, model: row.model, pinned: row.pinned === 1, createdAt: row.created_at, updatedAt: row.updated_at });
+
+function requireId(value: string, name: string): string {
+  const id = value.trim();
+  if (!id || id.length > 200) throw new AppDbValidationError(`${name} is required`);
+  return id;
+}
+
+export function listAiConversations(db: SqliteDatabase, budgetSyncId: string): AiConversationSummary[] {
+  return db.prepare("SELECT budget_sync_id, id, title, provider_id, model, pinned, created_at, updated_at FROM ai_conversations WHERE budget_sync_id = ? ORDER BY updated_at DESC, id").all<Row>(requireId(budgetSyncId, "budgetSyncId")).map(toSummary);
+}
+
+export function getAiConversation(db: SqliteDatabase, budgetSyncId: string, id: string): AiConversation | null {
+  const row = db.prepare("SELECT * FROM ai_conversations WHERE budget_sync_id = ? AND id = ?").get<Row>(requireId(budgetSyncId, "budgetSyncId"), id);
+  return row ? { ...toSummary(row), messages: JSON.parse(row.messages) as unknown[] } : null;
+}
+
+/** Creates or replaces a conversation; a title the user typed stays. Past the limit, the ones used longest ago go first, but never a pinned one. */
+export function saveAiConversation(db: SqliteDatabase, budgetSyncId: string, id: string, body: unknown): AiConversationSummary {
+  const budget = requireId(budgetSyncId, "budgetSyncId");
+  const key = requireId(id, "id");
+  const parsed = input.safeParse(body);
+  if (!parsed.success) throw new AppDbValidationError("The conversation is not valid");
+  const { title, providerId, model, messages } = parsed.data;
+  const json = JSON.stringify(messages);
+  if (Buffer.byteLength(json) > CONVERSATION_MAX_BYTES) throw new AppDbValidationError("This conversation is too long to save. Start a new one.");
+  const now = new Date().toISOString();
+  db.transaction(() => {
+    db.prepare(
+      `INSERT INTO ai_conversations (budget_sync_id, id, title, provider_id, model, messages, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(budget_sync_id, id) DO UPDATE SET title = CASE WHEN renamed = 1 THEN title ELSE excluded.title END, provider_id = excluded.provider_id, model = excluded.model, messages = excluded.messages, updated_at = excluded.updated_at`
+    ).run(budget, key, title, providerId, model, json, now, now);
+    db.prepare(
+      "DELETE FROM ai_conversations WHERE budget_sync_id = ? AND pinned = 0 AND id NOT IN (SELECT id FROM ai_conversations WHERE budget_sync_id = ? AND pinned = 0 ORDER BY updated_at DESC, id LIMIT ?)"
+    ).run(budget, budget, MAX_PER_BUDGET);
+  })();
+  return toSummary(db.prepare("SELECT * FROM ai_conversations WHERE budget_sync_id = ? AND id = ?").get<Row>(budget, key)!);
+}
+
+/** Renames or pins a conversation. It keeps its place by date: nothing was asked in it. */
+export function updateAiConversation(db: SqliteDatabase, budgetSyncId: string, id: string, body: unknown): AiConversationSummary | null {
+  const budget = requireId(budgetSyncId, "budgetSyncId"), parsed = patch.safeParse(body);
+  if (!parsed.success) throw new AppDbValidationError("The title must have 1 to 200 characters");
+  const { title, pinned } = parsed.data;
+  if (title !== undefined) db.prepare("UPDATE ai_conversations SET title = ?, renamed = 1 WHERE budget_sync_id = ? AND id = ?").run(title, budget, id);
+  if (pinned !== undefined) db.prepare("UPDATE ai_conversations SET pinned = ? WHERE budget_sync_id = ? AND id = ?").run(pinned ? 1 : 0, budget, id);
+  const row = db.prepare("SELECT * FROM ai_conversations WHERE budget_sync_id = ? AND id = ?").get<Row>(budget, id);
+  return row ? toSummary(row) : null;
+}
+
+export function deleteAiConversation(db: SqliteDatabase, budgetSyncId: string, id: string): boolean {
+  return db.prepare("DELETE FROM ai_conversations WHERE budget_sync_id = ? AND id = ?").run(requireId(budgetSyncId, "budgetSyncId"), id).changes > 0;
+}
+
+export function deleteAllAiConversations(db: SqliteDatabase, budgetSyncId: string): number {
+  return db.prepare("DELETE FROM ai_conversations WHERE budget_sync_id = ?").run(requireId(budgetSyncId, "budgetSyncId")).changes;
+}

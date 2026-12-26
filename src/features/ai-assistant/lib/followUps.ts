@@ -1,0 +1,59 @@
+import type { ToolResult } from "@/lib/ai/tools/definitions";
+import { readableDates } from "@/lib/ai/tools/readable";
+import { lookupName, lookupsOf, textOf, type AssistantMessage } from "./session";
+
+/**
+ * Questions that follow from what was looked up. Bench writes them from the lookups, not the model: they cost nothing, and each is
+ * one the assistant can answer.
+ */
+function periodOf(result: ToolResult): string {
+  if (!result.period) return "in this period";
+  const from = result.period.from.slice(0, 7), to = result.period.to.slice(0, 7), year = from.slice(0, 4);
+  if (from === to) return `in ${readableDates(from)}`;
+  return from === `${year}-01` && (to === `${year}-12` || (result.period.partial && to.startsWith(year))) ? `in ${year}` : `from ${readableDates(from)} to ${readableDates(to)}`;
+}
+
+/** The accounts a result is limited to, in words that can be asked with: "my Credit Card accounts", or an account's name. */
+function accountsOf(result: ToolResult): string | null {
+  const label = / from (.+) by (?:category|group|payee|account|month)\b/.exec(result.title)?.[1];
+  return !label ? null : / accounts$/.test(label) ? `my ${label}` : label;
+}
+
+type Input = Record<string, unknown>;
+const NEXT: Record<string, (input: Input, result: ToolResult, period: string) => string[]> = {
+  get_spending: (input, result, period) => {
+    if (input.kind === "income") return [`Compare my income ${period} with the period before`, `How much of it did I keep ${period}?`];
+    if (input.payee || input.category || input.group) return [`Show my spending ${input.payee ? `at ${input.payee as string}` : `on ${(input.category ?? input.group) as string}`} by month for the last 12 months as a chart`, `List the largest transactions${input.payee ? ` at ${input.payee as string}` : ` in ${(input.category ?? input.group) as string}`} ${period}`];
+    const from = accountsOf(result);
+    if (from) return [
+      ...(input.group_by === "account" || input.group_by === "month" ? [`Which categories did I spend the most on from ${from} ${period}?`] : [`What did I spend from ${from} by month, this year?`]),
+      `List the largest purchases from ${from} ${period}`,
+      ...(input.group_by === "payee" ? [] : [`Which payees did I spend the most on from ${from} ${period}?`]),
+    ];
+    if (input.group_by === "account") return [...(input.monthly ? [] : ["What did I spend from each account, by month, this year?"]), "What did I spend on each credit card, by month, this year?", `List my largest purchases ${period}`];
+    const loose = result.rows?.some((r) => r[0] === "Uncategorized");
+    return [...(loose ? [`Which transactions ${period} have no category?`] : []), `What changed in my spending ${period} against the period before?`, input.group_by === "payee" ? `Which categories did I spend the most on ${period}?` : `Which payees did I spend the most on ${period}?`, ...(input.group_by === "month" ? [] : ["Show my spending by month for the last 12 months as a chart"])];
+  },
+  get_income_and_spending: (_i, _r, period) => [`What did I spend the most on ${period}?`, "How long would my cash last?"],
+  compare_periods: () => ["Which payees explain the largest change?", "Show my spending by month for the last 12 months as a chart"],
+  get_net_worth: () => ["What do I owe in total, and on what?", "What are my assets worth, less what I owe on them?"],
+  get_cash_buffer: () => ["What is due in the next 30 days?", "What is the lowest my cash will get in the next 12 months?"],
+  get_budget_month: (_i, _r, period) => [`Which categories are overspent ${period}?`, `Why does the budget show another total than Financial Insights ${period}?`],
+  get_upcoming: (_i, result) => [...(result.totals?.overdue_payments ? ["What is overdue, and since when?"] : []), "Do I have enough cash for what is due?", "What do my subscriptions cost in a year?"],
+  list_schedules: () => ["What is due in the next 30 days?", "What do my subscriptions cost in a year?"],
+  get_loans: () => ["How much interest will I pay in the next 12 months?", "When will each loan be paid off?", "How do extra payments work in Loans?"],
+  get_credit_cards: () => ["What did I spend on each credit card, by month, this year?", "What is due in the next 30 days?"],
+  get_assets: () => ["How has my net worth moved this year, and why?"],
+  get_cashflow_plan: () => ["What is due in the next 30 days?", "How long would my cash last?"],
+};
+
+export function followUps(messages: readonly AssistantMessage[], max = 3): string[] {
+  const last = messages[messages.length - 1];
+  if (last?.role !== "assistant") return [];
+  const asked = new Set(messages.filter((m) => m.role === "user").map((m) => textOf(m).trim().toLowerCase()));
+  const found = lookupsOf(last).filter((p) => p.state === "output-available").flatMap((p) => {
+    const result = p.output as ToolResult, next = NEXT[lookupName(p)];
+    return next ? next((p.input ?? {}) as Input, result, periodOf(result)) : [];
+  });
+  return [...new Set(found)].filter((q) => !asked.has(q.toLowerCase())).slice(0, max);
+}

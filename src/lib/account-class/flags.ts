@@ -60,3 +60,16 @@ export function accessOverrides(accountId: string, accountClass: AccountClass | 
 
 /** One saved flag change. */
 export type AccountFlagChange = { scope: AccountFlagScope; id: string; flag: AccountFlag; on: boolean };
+
+/** The saved flags as the maps the functions above read. */
+export function flagMapsFromRecords(records: readonly { scope: AccountFlagScope; targetId: string; flag: AccountFlag }[]): AccountFlagMaps {
+  const accounts = new Map<AccountFlag, Set<string>>();
+  const groups = new Set<string>();
+  for (const record of records) {
+    if (record.scope === "group") { if (record.flag === "excluded") groups.add(record.targetId); continue; }
+    const set = accounts.get(record.flag) ?? new Set<string>();
+    set.add(record.targetId);
+    accounts.set(record.flag, set);
+  }
+  return { accounts, groups };
+}

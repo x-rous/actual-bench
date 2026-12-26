@@ -1,0 +1,142 @@
+import { useState } from "react";
+import { Download } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { localToday } from "@/features/assets-debt/lib/calendarDate";
+import { downloadCsv } from "@/lib/csv";
+import { fileName, resultCsv } from "../lib/exports";
+import { BarChart, type BarSeries } from "@/features/financial-insights/components/charts/BarChart";
+import { LineChart } from "@/features/financial-insights/components/charts/LineChart";
+import { TipNote, TipProvider, TipRow, TipTitle } from "@/features/financial-insights/components/charts/Tip";
+import { PillGroup } from "@/components/ui/pill-group";
+import type { ToolCell, ToolResult } from "@/lib/ai/tools/definitions";
+import { readableCell, readableDates, readableLabel } from "@/lib/ai/tools/readable";
+import { cn } from "@/lib/utils";
+import { minorOf, moneyOutLine, putAside } from "../lib/visuals";
+
+/** Draws the result of a lookup: the same figures the model was given, never the model's own. */
+
+const isFigure = (cell: unknown) => typeof cell === "number" || (typeof cell === "string" && /^[-+]?[\d,]+(\.\d+)?%?$/.test(cell));
+/** Short values stay on one line; names and notes wrap, so the figures beside them are never pushed out of sight. */
+const isShort = (cell: unknown) => isFigure(cell) || (typeof cell === "string" && /^\d{4}-\d{2}(-\d{2})?$/.test(cell));
+/** Where there is less room, a table with more columns than this shows each row as a small list, so nothing is off to the side. */
+const MAX_COLUMNS = 6;
+
+function Rows({ columns, rows }: { columns: string[]; rows: ToolCell[][] }) {
+  return (
+    <ul className="divide-y divide-border/50">
+      {rows.map((row, i) => (
+        <li key={i} className="px-2 py-1.5">
+          <p className="break-words font-medium text-foreground">{readableCell(row[0])}</p>
+          <dl className="mt-0.5 grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5">
+            {columns.slice(1).map((c, n) => <div key={c} className="contents"><dt className="text-muted-foreground">{readableLabel(c)}</dt><dd className={cn("text-right", isFigure(row[n + 1]) && "tabular-nums")}>{readableCell(row[n + 1])}</dd></div>)}
+          </dl>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Saves the rows of a result as a CSV file. */
+export function SaveCsv({ result }: { result: ToolResult }) {
+  if (!result.columns || !result.rows?.length) return null;
+  const title = readableDates(result.title);
+  return <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={`Download "${title}" as CSV`} title="Download as CSV" onClick={() => downloadCsv(fileName(title, localToday(), "csv"), resultCsv(result), { includeBom: true })}><Download /></Button>;
+}
+
+export function ResultTable({ result, full }: { result: ToolResult; full?: boolean }) {
+  const { columns, rows } = result;
+  if (!columns || !rows?.length) return null;
+  // Months against accounts or categories only read as a grid, so that one scrolls instead.
+  const grid = columns[0] === "month";
+  const figures = columns.map((_, c) => rows.some((row) => isFigure(row[c])));
+  return (
+    <div className={cn("overflow-auto rounded-md border border-border", !full && "max-h-80")} tabIndex={0} role="region" aria-label={readableDates(result.title)}>
+      {columns.length > MAX_COLUMNS && !full && !grid ? <Rows columns={columns} rows={rows} /> : <table className="w-full">
+        <thead className="sticky top-0 bg-muted"><tr>{columns.map((c, i) => <th key={i} scope="col" className={cn("px-2 py-1 align-bottom font-medium", figures[i] ? "text-right" : "text-left")}>{readableLabel(c)}</th>)}</tr></thead>
+        <tbody>{rows.map((row, i) => <tr key={i} className="border-t border-border/50 align-top">{row.map((cell, c) => <td key={c} title={columns[c] === "notes" && !full ? readableCell(cell) : undefined} className={cn("px-2 py-1", isShort(cell) ? "whitespace-nowrap" : columns[c] === "notes" && !full ? "max-w-48 truncate" : "min-w-20 [overflow-wrap:anywhere]", figures[c] && "text-right", isFigure(cell) && "tabular-nums")}>{readableCell(cell)}</td>)}</tr>)}</tbody>
+      </table>}
+    </div>
+  );
+}
+
+const COLOURS: Record<string, string> = {
+  received: "var(--fi-income)", spent: "var(--fi-spend)", "money out": "var(--fi-spend)", "loan principal": "var(--fi-loan-principal, var(--chart-4))", "debts repaid": "var(--chart-4)", assets: "var(--fi-income)", debts: "var(--fi-spend)", "net worth": "var(--fi-networth)",
+};
+/** As many as a result can have columns (`MAX_SPLIT` and one more), so no two parts share a colour. */
+const OTHERS = ["var(--chart-1)", "var(--chart-5)", "var(--chart-2)", "var(--chart-4)", "var(--chart-rate-change)", "var(--fi-other-liability)", "var(--chart-3)"];
+
+/** The row that adds up the rest, as `withOthers` names it. */
+const isRest = (name: string) => /^All \d+ others$/.test(name);
+
+/** One bar for each row, for names rather than months: a long name keeps a line of its own. The rest together gets no bar, which would dwarf the others. */
+function RankedBars({ rows, series }: { rows: { name: string; cells: string[] }[]; series: BarSeries[] }) {
+  const top = Math.max(1, ...series.flatMap((s) => s.values.map((v, i) => (isRest(rows[i].name) ? 0 : Math.abs(v ?? 0)))));
+  return (
+    <ul className="space-y-2">
+      {rows.map((row, i) => isRest(row.name) ? <li key={i} className="flex justify-between gap-3 border-t border-border pt-2 text-muted-foreground"><span>{row.name}</span><span className="tabular-nums">{row.cells.map((c, n) => (series.length > 1 ? `${series[n].label} ${c}` : c)).join(", ")}</span></li> : (
+        <li key={i}>
+          <div className="flex justify-between gap-3"><span className="min-w-0 truncate" title={row.name}>{row.name}</span>{series.length === 1 && <span className="shrink-0 tabular-nums">{row.cells[0]}</span>}</div>
+          {series.map((s, n) => (
+            <div key={s.key} className="mt-0.5 flex items-center gap-2">
+              <span className="h-2 flex-1 overflow-hidden rounded-sm bg-muted/60" aria-hidden><span className="block h-full rounded-sm" style={{ width: `${(Math.abs(s.values[i] ?? 0) / top) * 100}%`, background: s.colour }} /></span>
+              {series.length > 1 && <span className="w-24 shrink-0 text-right tabular-nums"><span className="sr-only">{s.label} </span>{row.cells[n]}</span>}
+            </div>
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ResultChartView({ result }: { result: ToolResult }) {
+  const { chart, columns = [], rows = [] } = result;
+  if (!chart) return null;
+  const at = chart.columns.map((c) => columns.indexOf(c));
+  const series: BarSeries[] = chart.columns.map((c, n) => ({ key: c, label: readableLabel(c), colour: isRest(c) ? "var(--chart-3)" : COLOURS[c] ?? OTHERS[n % OTHERS.length], values: rows.map((r) => minorOf(r[at[n]])) }));
+  const labels = rows.map((r) => readableCell(r[0])), partial = result.period?.partial ? rows.length - 1 : null;
+  const sumAt = chart.type !== "stacked" ? -1 : Math.max(columns.indexOf("money out"), columns.lastIndexOf("total"));
+  const tip = (i: number) => (
+    <>
+      <TipTitle>{labels[i]}{i === partial ? " (not over yet)" : ""}</TipTitle>
+      {series.map((s, n) => <TipRow key={s.key} colour={s.colour} name={s.label} value={readableCell(rows[i][at[n]])} />)}
+      {sumAt >= 0 && <TipNote><TipRow strong name={readableLabel(columns[sumAt])} value={readableCell(rows[i][sumAt])} /></TipNote>}
+    </>
+  );
+  const title = readableDates(result.title);
+  return (
+    <div className="space-y-2">
+      {series.length > 1 && <ul className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">{series.map((s) => <li key={s.key} className="flex items-center gap-1.5"><span className="size-2 rounded-sm" style={{ background: s.colour }} aria-hidden />{s.label}</li>)}</ul>}
+      {chart.type === "ranked" ? <RankedBars rows={rows.map((r, i) => ({ name: labels[i], cells: at.map((c) => readableCell(r[c])) }))} series={series} />
+        : <TipProvider>{chart.type === "line"
+          ? <LineChart labels={labels} partialIndex={partial} series={series.map((s, n) => ({ ...s, primary: n === series.length - 1 }))} height={220} tip={tip} ariaLabel={title} />
+          : <BarChart labels={labels} partialIndex={partial} series={series} stacked={chart.type === "stacked"} totals={chart.type === "stacked"} valueLabels={series.length === 1} height={220} tip={tip} ariaLabel={title} />}</TipProvider>}
+      {partial !== null && chart.type !== "ranked" && <p className="text-[11px] text-muted-foreground">* Not over yet</p>}
+    </div>
+  );
+}
+
+/** What Bench shows under an answer: the household's two totals where there are two, and the chart or the table. */
+export function Visual({ result, withTotals }: { result: ToolResult; /** False when an earlier one already gave the same totals. */ withTotals: boolean }) {
+  const [view, setView] = useState(result.display);
+  const sum = withTotals ? moneyOutLine(result) : null, title = readableDates(result.title), apart = putAside(result);
+  if (result.display === "figures" && !sum) return null;
+  return (
+    <figure className="space-y-2.5 rounded-lg border border-border p-3 text-xs">
+      <div className="flex min-h-6 items-center justify-between gap-3">
+        <figcaption className="min-w-0 font-medium">{title}</figcaption>
+        <div className="flex shrink-0 items-center gap-1">
+          {result.chart && result.display !== "figures" && <PillGroup value={view as "chart" | "table"} onChange={setView} options={[{ value: "chart", label: "Chart" }, { value: "table", label: "Table" }]} />}
+          {result.display !== "figures" && <SaveCsv result={result} />}
+        </div>
+      </div>
+      {sum && (
+        <dl className="flex flex-wrap items-end gap-x-3 gap-y-1.5">
+          {sum.map((s) => <div key={s.label} className="flex items-end gap-3">{s.sign && <span className="pb-px text-muted-foreground" aria-hidden>{s.sign}</span>}<div><dt className="text-[11px] text-muted-foreground">{s.label}</dt><dd className={cn("text-sm tabular-nums", s.sign !== "+" && "font-semibold")}>{s.value}</dd></div></div>)}
+        </dl>
+      )}
+      {sum && apart.length > 0 && <p className="text-muted-foreground">Apart from these: {apart.join(", ")}.</p>}
+      {view === "chart" ? <ResultChartView result={result} /> : view === "table" ? <ResultTable result={result} /> : null}
+      {result.listed && view !== "figures" && <p className="text-muted-foreground">{result.listed.shown} of {result.listed.of} listed.</p>}
+    </figure>
+  );
+}
