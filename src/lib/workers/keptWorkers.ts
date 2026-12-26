@@ -91,6 +91,8 @@ async function retire(key: string, one: Kept): Promise<void> {
   const { kept } = state();
   if (kept.get(key) === one) kept.delete(key);
   if (one.idle) clearTimeout(one.idle);
+  // What it is working on is finished first; each task has a limit of its own.
+  await one.queue;
   if (await one.ready) await send(key, one, "mcp.close", null, CLOSE_LIMIT_MS);
   end(key, one, "Closed.");
 }

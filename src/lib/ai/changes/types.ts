@@ -85,7 +85,7 @@ export type ChangeOutcome = {
 };
 
 /** How far a change has come while it is being carried out: kept as it goes, so it can still be taken back when Bench is interrupted. */
-export type ChangeProgress = Pick<ChangeOutcome, "items" | "undo">;
+export type ChangeProgress = Pick<ChangeOutcome, "items" | "undo"> & { /** Lines that are written count as done only once the server has them, and it does not yet. */ unsent?: boolean };
 
 /** Where the way back starts from. */
 export const UNDO_FROM: readonly string[] = ["applied", "partly"];
