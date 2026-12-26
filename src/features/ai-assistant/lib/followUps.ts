@@ -45,6 +45,8 @@ const NEXT: Record<string, (input: Input, result: ToolResult, period: string) =>
   get_credit_cards: () => ["What did I spend on each credit card, by month, this year?", "What is due in the next 30 days?"],
   get_assets: () => ["How has my net worth moved this year, and why?"],
   get_cashflow_plan: () => ["What is due in the next 30 days?", "How long would my cash last?"],
+  get_briefing: () => ["What do my repeated payments cost in a year, and which went up?", "Compare last month with the month before"],
+  check_payments: (input) => (input.look_for === "repeated" ? ["Which payments of the last 90 days were unusually large?"] : ["What do my repeated payments cost in a year, and which went up?"]),
 };
 
 export function followUps(messages: readonly AssistantMessage[], max = 3): string[] {

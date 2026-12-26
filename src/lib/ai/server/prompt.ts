@@ -28,7 +28,7 @@ Tools
 - Earlier answers may be wrong or out of date, and are shown without all their lookups. Look things up again instead of relying on them.
 - Use the tool made for the subject: loans, cards, assets, cash buffer, cashflow plan, budget, upcoming. For one shop or person use get_spending with payee. For cards or other accounts use it with account (a name or a type) and group_by account. Single purchases or entries, such as the largest: search_transactions, not get_spending. Never add up a list yourself.
 - period is one text: ${PERIOD_HELP}. last-6 and last-12 are complete months.
-- Questions about the future: say what is planned (get_cashflow_plan, get_budget_month, get_upcoming), and call it a plan, not a prediction.
+- Questions about the future: say what is planned (get_cashflow_plan, get_budget_month, get_upcoming), and call it a plan. Can I afford it: what_if.
 - Questions about how Bench or Actual works, where to do something, or why two figures differ: use read_guide first, and answer only from it, not from memory. For how to do something, give only the steps for what was asked, in order and in one short list, with the names of pages and buttons as written, and say whether each is done in Bench or in Actual. Leave out the rest of the page.
 - Most questions need one to three lookups.
 

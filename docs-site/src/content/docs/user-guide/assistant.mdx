@@ -59,6 +59,25 @@ given, pick another one.
   model: Bench never moves your questions to another provider by itself.
 - **Edit** changes the name, address or key. **Remove** deletes the provider with its key.
 
+## Your month
+
+A new conversation on the full page shows how the open month stands. Bench works this out itself: no AI provider is
+needed, nothing is sent and it costs nothing.
+
+At the top are **Spent**, **Money out** and **Received**, each beside a usual month, which is the average of up to 6
+complete months before this one. The mark on a bar shows how far the month is. Below them are the things that need a look,
+where there are any:
+
+- a budget with no new payments for more than a week, so the figures are behind
+- payments that should have been made and are not recorded
+- more to pay before your next scheduled income than you have in bank and cash accounts
+- overspent categories
+- a payment that may have been made twice, or one far above what that payee usually gets
+- entries with no category
+
+After those come what is due in the next 14 days, repeated payments that went up, and categories that are already above a
+usual month. **Ask** puts a question about the line to the assistant.
+
 ## What you can ask
 
 | About | For example |
@@ -69,6 +88,8 @@ given, pick another one.
 | The budget | "Which categories are overspent, and by how much?" · "What have I budgeted for next month?" |
 | What is coming | "What is due in the next 30 days?" · "What does my plan expect me to spend next March?" |
 | [Loans](../assets-debt/), [Credit Cards](../credit-cards/), [Assets](../asset-registry/) | "How much interest will I pay in the next 12 months?" · "What do I still have to pay on my cards?" |
+| Repeated payments | "What do my subscriptions cost in a year, and which went up?" · "Which payments may have been made twice?" |
+| A purchase you have in mind | "Can I afford 2,000 in March?" · "What if I pay 150 more every month?" It is tried in your [cashflow plan](../cashflow-planning/), which is not changed |
 | Single entries | "Show my five largest purchases this month" |
 | Bench itself | "Where do I set an account's type?" · "How do I link a loan to Actual?" |
 | Anything else | It can write and run its own read-only [ActualQL](../actualql/) query, which can also use your account types |

@@ -407,3 +407,46 @@ describe("periods and text", () => {
     expect(readableDates("#2026-03 and 2026-03, item 2026-03-99")).toBe("#2026-03 and Mar 2026, item 2026-03-99");
   });
 });
+
+describe("briefing and patterns", () => {
+  const row = (id: string, date: string, amount: number, payee = "shop") => ({ id, date, amount, payee, "payee.name": payee === "shop" ? "Shop" : "Cafe", account: "card" });
+  const month = { categoryGroups: [{ name: "Living", is_income: false, categories: [{ name: "Groceries", balance: -5_000 }, { name: "Rent", balance: 0 }] }] };
+  const over: Partial<ToolSource> = {
+    budgetMonth: async () => month as never,
+    schedules: async () => [
+      { id: "s1", name: "Rent", amount: -900_000, nextDate: "2026-06-20", date: "2026-06-20", accountId: "bank" }, { id: "s2", name: "Salary", amount: 300_000, nextDate: "2026-06-28", date: "2026-06-28", accountId: "bank" }, { id: "s3", name: "Water", amount: -5_000, nextDate: "2026-06-10", date: "2026-06-10", accountId: "bank" },
+    ] as never,
+    query: (async () => [row("a", "2026-06-12", -4_200), row("b", "2026-06-13", -4_200)]) as ToolSource["query"],
+  };
+  it("says how the month stands and what needs a look, the most pressing first", async () => {
+    const result = await run("get_briefing", {}, over), lines = result.rows!.map((r) => r[1] as string);
+    // The usual is the average of the two complete months: 1,200.50 and 1,260.25.
+    expect(result.totals).toMatchObject({ days_gone: "15 of 30", spent: "75.00", usual_month_spent: "1,230.38", received: "0.00", usual_month_received: "3,000.00" });
+    expect(lines[0]).toContain("1 payment should have been made and is not recorded: Water");
+    expect(lines[1]).toBe("9,000.00 is due before the next income on 28 Jun 2026, and there is 4,289.50 in bank and cash accounts.");
+    expect(lines[2]).toContain("1 category is overspent, 50.00 in all. Most: Groceries 50.00");
+    expect(lines[3]).toContain("Shop was paid 42.00 twice, on 12 Jun 2026 and 13 Jun 2026");
+    expect(lines[4]).toBe("1 entry since May 2026 has no category.");
+    expect(result.rows!.slice(0, 5).every((r) => r[0] === "yes")).toBe(true);
+  });
+  it("names what could not be read, and still gives the rest", async () => {
+    const result = await run("get_briefing", {}, { ...over, budgetMonth: async () => { throw new Error("away"); }, query: async () => { throw new Error("away"); } });
+    expect(result.notes?.join(" ")).toContain("Could not be read, so not checked: the budget, payments.");
+    expect(result.rows?.length).toBeGreaterThan(2);
+  });
+  it("lists possible double payments of a period", async () => {
+    const result = await run("check_payments", { look_for: "double", period: "2026-06" }, over);
+    expect(result.rows).toEqual([["Shop", "42.00", "2026-06-12", "2026-06-13", "Visa", "Visa"]]);
+    expect((await run("check_payments", { look_for: "double", period: "2026-05" }, over)).totals?.possible_double_payments).toBe(0);
+  });
+  it("tries a purchase in the cashflow plan without changing it", async () => {
+    const zero = [0, 0, 0], computed = { months: ["2026-06", "2026-07", "2026-08"], kinds: ["current", "forecast", "forecast"], currentIndex: 0, net: zero, closing: [500_00, 300_00, 900_00], savings: null, goals: [], sectionTotals: { income: zero, expenses: zero, savings: zero, debt: zero }, kpis: { cashNow: 0, lowest12: null, endOfYear: null, endOfPlan: { month: "2026-08", amount: 900_00 }, firstBelow: null } };
+    const plan: Partial<ToolSource> = { planNames: async () => ({ names: ["Plan"], unreadable: 0 }), plan: async () => ({ doc: { name: "Plan", minimumCash: 100_00, goals: [], useActuals: true }, computed, failedReads: [] }) as never };
+    const once = await run("get_cashflow_plan", { what_if: { amount: "250", month: "2026-07" } }, plan), at = once.columns!.indexOf("cash at end with this");
+    expect(once.rows!.map((r) => r[at])).toEqual(["500.00", "50.00", "650.00"]);
+    expect(once.notes![0]).toContain("cash is below the minimum of 100.00 at the end of Jul 2026, and without it never in this plan");
+    const monthly = await run("get_cashflow_plan", { what_if: { amount: "-10", every_month: true } }, plan);
+    expect(monthly.rows!.map((r) => r[at])).toEqual(["510.00", "320.00", "930.00"]);
+    expect(await failure("get_cashflow_plan", { what_if: { amount: "1", month: "2025-01" } }, plan)).toContain("runs from Jun 2026 to Aug 2026");
+  });
+});

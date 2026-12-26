@@ -1,7 +1,9 @@
+import { getBriefing } from "../briefing";
 import { AI_TOOLS, isAiToolName, optionsOf, tidied, type AiToolName, type ToolResult } from "./definitions";
 import { calculateTool, find, listRules, listSchedules, readGuide, runQuery, searchTransactions } from "./detailTools";
 import { getAssets, getCashflowPlan, getCreditCards, getLoans, getUpcoming } from "./featureTools";
 import { comparePeriods, getBudgetMonth, getCashBuffer, getIncomeAndSpending, getNetWorth, getSpending, listAccounts } from "./moneyTools";
+import { checkPayments } from "./patternTools";
 import { presented } from "./present";
 import type { Runner } from "./shared";
 import { ToolError, type ToolSource } from "./source";
@@ -11,7 +13,7 @@ import { ToolError, type ToolSource } from "./source";
 const RUNNERS: { [N in AiToolName]: Runner<N> } = {
   list_accounts: listAccounts, find, get_spending: getSpending, get_income_and_spending: getIncomeAndSpending, compare_periods: comparePeriods, get_net_worth: getNetWorth, get_cash_buffer: getCashBuffer,
   get_budget_month: getBudgetMonth, get_upcoming: getUpcoming, list_schedules: listSchedules, get_loans: getLoans, get_credit_cards: getCreditCards, get_assets: getAssets, get_cashflow_plan: getCashflowPlan,
-  search_transactions: searchTransactions, list_rules: listRules, run_query: runQuery, calculate: calculateTool, read_guide: readGuide,
+  get_briefing: getBriefing, check_payments: checkPayments, search_transactions: searchTransactions, list_rules: listRules, run_query: runQuery, calculate: calculateTool, read_guide: readGuide,
 };
 
 export const TOOL_FAILED = "The budget could not be read. Tell the user this lookup failed; do not guess the figures.";

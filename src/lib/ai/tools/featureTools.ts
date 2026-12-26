@@ -1,14 +1,16 @@
 import { money } from "@/features/financial-insights/format";
 import { accountClassLabel } from "@/lib/account-class";
+import type { Computed } from "@/lib/cashflow-planning/engine";
 import { SECTIONS, SECTION_LABEL } from "@/lib/cashflow-planning/types";
 import { scheduleDates } from "@/lib/cashflow-planning/scheduleDates";
 import { buildLedger } from "@/lib/financial-insights/measures";
 import { formatDay, monthLabel, monthOf } from "@/lib/financial-insights/period";
 import type { Schedule } from "@/types/entities";
 import type { ToolCell, ToolResult } from "./definitions";
+import { toMinor } from "./detailTools";
 import { monthsPeriod, periodLabel } from "./periods";
 import { cut, listNames, moneyOrNull, percent, pick, range, sum, type Runner } from "./shared";
-import type { CardFact, LoanFact, ToolSource } from "./source";
+import { ToolError, type CardFact, type LoanFact, type ToolSource } from "./source";
 
 /** What the Loans, Credit Cards, Assets and Cashflow Planning pages show, and what is due next. */
 
@@ -123,6 +125,20 @@ export const getAssets: Runner<"get_assets"> = async (source, input): Promise<To
   };
 };
 
+/** What one more payment, or one every month, does to the cash of a plan. Money in is written with a minus. */
+function whatIf(input: { amount: string; month?: string; every_month?: boolean }, c: Computed, from: number, minimum: number | null) {
+  const start = input.month ? c.months.indexOf(input.month) : from;
+  if (start < from) throw new ToolError(`The plan has no ${monthLabel(input.month!)} from now on. It runs from ${monthLabel(c.months[from])} to ${monthLabel(c.months[c.months.length - 1])}.`);
+  const amount = toMinor(input.amount) * (input.amount.startsWith("-") ? -1 : 1), closing = c.closing.map((v, i) => (i < start ? v : v - amount * (input.every_month ? i - start + 1 : 1)));
+  const ahead = c.months.map((month, i) => ({ month, amount: closing[i], before: c.closing[i] })).slice(start), lowest = ahead.reduce((a, b) => (b.amount < a.amount ? b : a));
+  const floor = minimum ?? 0, below = ahead.find((m) => m.amount < floor), already = ahead.find((m) => m.before < floor);
+  const what = `${money(Math.abs(amount))} ${amount < 0 ? "more in" : "out"}${input.every_month ? " every month from" : " in"} ${monthLabel(c.months[start])}`, limit = minimum === null ? "zero" : `the minimum of ${money(minimum)}`;
+  return {
+    closing, totals: { with_this_lowest: `${money(lowest.amount)} in ${monthLabel(lowest.month)}`, with_this_end_of_plan: money(closing[closing.length - 1]) },
+    notes: [`With ${what}: ${below ? `cash is below ${limit} at the end of ${monthLabel(below.month)}${already ? `; without it, that happens at the end of ${monthLabel(already.month)}` : ", and without it never in this plan"}` : `cash stays at or above ${limit} at every month end of the plan`}. This is only worked out here; the plan is not changed. Cash within a month can be lower.`],
+  };
+}
+
 export const getCashflowPlan: Runner<"get_cashflow_plan"> = async (source, input): Promise<ToolResult> => {
   const { names, unreadable } = await source.planNames();
   const broken = unreadable ? [`${unreadable} saved ${unreadable === 1 ? "plan" : "plans"} could not be read.`] : [];
@@ -132,16 +148,18 @@ export const getCashflowPlan: Runner<"get_cashflow_plan"> = async (source, input
   const shown = c.months.map((month, i) => ({ month, i })).slice(from, from + input.months);
   const last = shown[shown.length - 1];
   const at = (point: { month: string; amount: number } | null) => (point ? `${money(point.amount)} in ${monthLabel(point.month)}` : null);
+  const idea = input.what_if ? whatIf(input.what_if, c, from, doc.minimumCash) : null;
   return {
     title: `Cashflow plan: ${doc.name}`, ...(last ? { period: { from: `${shown[0].month}-01`, to: last.month } } : {}),
     totals: {
       cash_now: money(c.kpis.cashNow), lowest_in_next_12_months: at(c.kpis.lowest12), end_of_this_year: at(c.kpis.endOfYear), end_of_plan: at(c.kpis.endOfPlan),
       ...(doc.minimumCash === null ? {} : { minimum_cash_wanted: money(doc.minimumCash), first_month_below_it: c.kpis.firstBelow }),
+      ...idea?.totals,
     },
-    columns: ["month", ...SECTIONS.map((s) => SECTION_LABEL[s].toLowerCase()), "net", "cash at end", ...(c.savings ? ["savings at end"] : [])],
-    rows: shown.map(({ month, i }) => [month, ...SECTIONS.map((s) => money(c.sectionTotals[s][i])), money(c.net[i]), money(c.closing[i]), ...(c.savings ? [money(c.savings[i])] : [])]),
+    columns: ["month", ...SECTIONS.map((s) => SECTION_LABEL[s].toLowerCase()), "net", "cash at end", ...(idea ? ["cash at end with this"] : []), ...(c.savings ? ["savings at end"] : [])],
+    rows: shown.map(({ month, i }) => [month, ...SECTIONS.map((s) => money(c.sectionTotals[s][i])), money(c.net[i]), money(c.closing[i]), ...(idea ? [money(idea.closing[i])] : []), ...(c.savings ? [money(c.savings[i])] : [])]),
     notes: [
-      "The user's own plan, not a prediction. Expenses, savings and debt are money out.", ...(c.currentIndex >= from && c.kinds[from] === "current" ? [`${monthLabel(c.months[from])} is what was recorded so far plus what the plan still expects.`] : []),
+      ...(idea?.notes ?? []), "The user's own plan, not a prediction. Expenses, savings and debt are money out.", ...(c.currentIndex >= from && c.kinds[from] === "current" ? [`${monthLabel(c.months[from])} is what was recorded so far plus what the plan still expects.`] : []),
       ...c.goals.map((g) => `Goal ${g.goal.name}: ${money(g.goal.amount)} by ${monthLabel(g.goal.month)}${g.projected === null ? "" : `, plan reaches ${money(g.projected)}${g.shortfall ? `, short by ${money(g.shortfall)}` : ""}`}.`),
       ...(names.length > 1 && !input.plan ? [`This is the plan worked on last. Other plans: ${listNames(names.slice(1))}.`] : []), ...(failedReads.length ? [`Could not be read, so left out of the plan: ${failedReads.join(", ")}.`] : []), ...broken,
     ],
@@ -152,11 +170,13 @@ export const getCashflowPlan: Runner<"get_cashflow_plan"> = async (source, input
 const aboutOf = ({ amount, amountOp }: Schedule): { about?: string } =>
   amount && typeof amount === "object" ? { about: [amount.num1, amount.num2].map(Math.abs).sort((a, b) => a - b).map(money).join(" to ") } : amountOp === "isapprox" ? { about: `about ${money(Math.abs(amount ?? 0))}` } : {};
 
-export const getUpcoming: Runner<"get_upcoming"> = async (source, input): Promise<ToolResult> => {
-  const until = new Date(Date.parse(`${source.today}T00:00:00Z`) + (input.days - 1) * 86_400_000).toISOString().slice(0, 10);
+export type DueItem = { date: string; what: string; kind: "bill" | "income" | "transfer" | "loan" | "card"; minor: number | null; /** The amount as the schedule has it, where that is not one exact figure. */ about?: string; account: string | null };
+
+/** Everything due in the next `days` days, with what is overdue, and what could not be read or worked out. */
+export async function readDue(source: ToolSource, days: number) {
+  const until = new Date(Date.parse(`${source.today}T00:00:00Z`) + (days - 1) * 86_400_000).toISOString().slice(0, 10);
   const schedules = await source.schedules(), payees = new Map((await source.payees()).map((p) => [p.id, p])), accounts = new Map((await source.accounts()).map((a) => [a.id, a.name]));
-  type Item = { date: string; what: string; kind: "bill" | "income" | "transfer" | "loan" | "card"; minor: number | null; /** The amount as the schedule has it, where that is not one exact figure. */ about?: string; account: string | null };
-  const items: Item[] = [], notes: string[] = [], unclear: string[] = [], paidTo = new Set<string>();
+  const items: DueItem[] = [], notes: string[] = [], unclear: string[] = [], paidTo = new Set<string>();
   for (const s of schedules) {
     if (s.completed) continue;
     const payee = s.payeeId ? payees.get(s.payeeId) : undefined, name = s.name?.trim() || payee?.name || "Unnamed schedule";
@@ -185,18 +205,23 @@ export const getUpcoming: Runner<"get_upcoming"> = async (source, input): Promis
   // Silence about a card would read as nothing to pay.
   const noBill = cards.filter((c) => c.owedMinor !== 0 && (!c.bill || c.bill.leftToPayMinor === null)).map((c) => c.name);
   if (noBill.length) notes.push(`No payment can be shown for ${listNames(noBill)}: the Credit Cards page has no statement to work it out from.`);
+  items.sort((a, b) => a.date.localeCompare(b.date));
+  return { until, items, notes, unclear, twice, cards, cardsRead };
+}
+
+export const getUpcoming: Runner<"get_upcoming"> = async (source, input): Promise<ToolResult> => {
+  const { until, items, notes, unclear, twice, cards, cardsRead } = await readDue(source, input.days);
   const settled = cards.filter((c) => c.bill?.leftToPayMinor === 0).map((c) => c.name), later = cards.filter((c) => c.bill?.leftToPayMinor && c.bill.dueDate > until);
   if (cardsRead) notes.push(...(await notAdded(source, "credit-card", new Set(cards.map((c) => c.accountId)), "Credit Cards").catch(() => [])));
   const missing = notes.length > 0;
   if (settled.length) notes.push(`Nothing is left to pay on the last statement of ${listNames(settled)}. What was bought since then comes with the next statement.`);
   if (later.length) notes.push(`Due after this time: ${later.map((c) => `${c.name} ${money(c.bill!.leftToPayMinor!)} on ${c.bill!.dueDate}`).join("; ")}.`);
-  items.sort((a, b) => a.date.localeCompare(b.date));
   // What should already have happened is told apart: it is not due in this time, and it may only be missing from the records.
-  const isLate = (i: Item) => i.date < source.today, late = items.filter(isLate), due = items.filter((i) => !isLate(i));
+  const isLate = (i: DueItem) => i.date < source.today, late = items.filter(isLate), due = items.filter((i) => !isLate(i));
   // Told in order, because a small model compares amounts that are close wrongly.
   const largest = due.filter((i) => i.minor && (i.kind === "bill" || i.kind === "loan" || i.kind === "card")).sort((a, b) => b.minor! - a.minor!).slice(0, 3);
-  const add = (from: Item[]) => moneyOrNull(from.length ? sum(from.map((i) => i.minor ?? 0)) : null);
-  const total = (kind: Item["kind"]) => add(due.filter((i) => i.kind === kind));
+  const add = (from: DueItem[]) => moneyOrNull(from.length ? sum(from.map((i) => i.minor ?? 0)) : null);
+  const total = (kind: DueItem["kind"]) => add(due.filter((i) => i.kind === kind));
   const lateIn = late.filter((i) => i.kind === "income"), lateOut = late.filter((i) => i.kind !== "income");
   const shown = cut(items, 80), label = { bill: "scheduled bill", income: "scheduled income", transfer: "scheduled transfer", loan: "loan payment", card: "card payment" };
   return {

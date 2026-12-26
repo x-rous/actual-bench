@@ -85,7 +85,18 @@ export const AI_TOOLS = {
   },
   get_cashflow_plan: {
     description: "The user's Cashflow Planning forecast: cash at each month end, lowest point, goals, planned income and expenses. The best source for questions about the future.",
-    input: z.strictObject({ plan: z.string().optional().describe("Plan name, if there are several"), months: limit(60, 12).describe("Months ahead"), show }),
+    input: z.strictObject({
+      plan: z.string().optional().describe("Plan name, if there are several"), months: limit(60, 12).describe("Months ahead"),
+      what_if: z.strictObject({ amount, month: z.string().regex(/^\d{4}-\d{2}$/, "Use YYYY-MM").optional(), every_month: z.boolean().optional() }).optional().describe("Can I afford it: tries one more payment"), show,
+    }),
+  },
+  get_briefing: {
+    description: "How this month stands and what needs attention, all pages together. Start here for a general question.",
+    input: z.strictObject({}),
+  },
+  check_payments: {
+    description: "repeated: subscriptions and bills found by their rhythm, cost a year, which went up or ended. double: possibly paid twice. unusual: far above what a payee usually gets.",
+    input: z.strictObject({ look_for: z.enum(["repeated", "double", "unusual"]), period: period.describe("Not for repeated; default the last 90 days"), show }),
   },
   search_transactions: {
     description: "Single transactions, such as the largest purchases (direction purchase, sort largest), with the count and total of all matches even when only some are listed.",

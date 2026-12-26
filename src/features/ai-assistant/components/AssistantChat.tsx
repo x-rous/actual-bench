@@ -53,7 +53,7 @@ export function AssistantChat({ session, providers, sources, onPage, onAsked }: 
     : null;
 
   return (
-    <Conversation key={session.chat.id} session={session} sources={sources} onPage={onPage} onAsked={onAsked} renderChange={(id) => connection && <ChangeCard id={id} connection={connection} />} ideas={ideasFor(feature?.href)}
+    <Conversation key={session.chat.id} session={session} sources={sources} onPage={onPage} onAsked={onAsked} renderChange={(id) => connection && <ChangeCard id={id} connection={connection} />} ideas={ideasFor(feature?.href)} briefingOf={connection}
       blocked={blocked && <div className="space-y-3 text-[13px]">{blocked}</div>}
       notice={unsaved || unsavedBudget ? "You have unsaved changes. Answers use only what is saved." : null}
       picker={anyOn ? <><div className="flex w-64 min-w-0"><ModelSelect quiet ariaLabel="Model" providers={providers} value={provider && model ? modelKey(provider.id, model) : ""} onChange={(key) => { const next = readModelKey(key); if (next) choose(next.providerId, next.model); }} /></div>{provider && providers.filter((p) => p.enabled).length > 1 && <span className="hidden max-w-28 shrink-0 truncate sm:block text-xs text-muted-foreground" title={provider.label}>{provider.label}</span>}</> : null} />

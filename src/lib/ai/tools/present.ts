@@ -17,7 +17,7 @@ const COLUMNS: Partial<Record<AiToolName, readonly string[]>> = {
 };
 const LINES = new Set<AiToolName>(["get_net_worth", "get_cashflow_plan"]);
 /** Entries one by one say little as bars. */
-const NO_CHART = new Set<AiToolName>(["search_transactions", "get_upcoming", "list_schedules", "list_rules", "find"]);
+const NO_CHART = new Set<AiToolName>(["search_transactions", "get_upcoming", "list_schedules", "list_rules", "find", "get_briefing"]);
 
 export function chartOf(name: AiToolName, result: ToolResult): ResultChart | null {
   const { columns = [], rows = [] } = result;
@@ -35,7 +35,7 @@ export function chartOf(name: AiToolName, result: ToolResult): ResultChart | nul
 }
 
 /** Drawn only when asked for: steps on the way to an answer, and lists that are far longer than most questions about them. All others are drawn, because small models forget to ask and then write the rows out. */
-const NOT_BY_ITSELF = new Set<AiToolName>(["list_accounts", "find", "get_budget_month", "get_cash_buffer", "calculate", "read_guide"]);
+const NOT_BY_ITSELF = new Set<AiToolName>(["list_accounts", "find", "get_budget_month", "get_cash_buffer", "get_briefing", "calculate", "read_guide"]);
 
 export function presented(name: AiToolName, show: unknown, result: ToolResult): ToolResult {
   const rows = result.rows?.length ?? 0, chart = chartOf(name, result);

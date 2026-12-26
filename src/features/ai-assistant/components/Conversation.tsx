@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowDown, ArrowUp, Check, Copy, Loader2, Pencil, Rotate
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import type { ConnectionInstance } from "@/store/connection";
 import { MAX_STEPS } from "@/lib/ai/chatTypes";
 import { useAssistantStore } from "../store";
 import { followUps } from "../lib/followUps";
@@ -14,6 +15,7 @@ import { PREPARE_TOOL } from "@/lib/ai/changes/tools";
 import { changeOf, checkFigures, isLookup, lookupName, lookupsOf, stepFollows, textOf, type AssistantMessage, type AssistantSession } from "../lib/session";
 import { Answer } from "./Answer";
 import { Visual } from "./ResultView";
+import { MonthBriefing } from "./MonthBriefing";
 import { Source } from "./Sources";
 
 /** Sources that open beside the conversation: which one is open, and what opens or closes it. */
@@ -111,7 +113,7 @@ function AssistantTurn({ message, active, unmatched, sources, onAgain, renderCha
   );
 }
 
-export function Conversation({ session, blocked, notice, ideas, picker, sources, onPage = false, onAsked, renderChange }: { /** Draws a change the assistant prepared, with the buttons to decide on it. */ renderChange?: RenderChange; /** On the full page: a new conversation starts in the middle, ready to type. */ onPage?: boolean; /** A question was sent. */ onAsked?: () => void; /** Picks the model, beside the question. */ picker?: React.ReactNode; sources?: SourceView; /** Questions to start with. */ ideas: string[]; session: AssistantSession; /** Why a question cannot be asked yet; the composer is off while set. */ blocked: React.ReactNode | null; notice?: string | null }) {
+export function Conversation({ session, blocked, notice, ideas, briefingOf, picker, sources, onPage = false, onAsked, renderChange }: { /** Draws a change the assistant prepared, with the buttons to decide on it. */ renderChange?: RenderChange; /** On the full page: a new conversation starts in the middle, ready to type. */ onPage?: boolean; /** A question was sent. */ onAsked?: () => void; /** Picks the model, beside the question. */ picker?: React.ReactNode; sources?: SourceView; /** The budget whose month is shown under a new conversation on the page. */ briefingOf?: ConnectionInstance | null; /** Questions to start with. */ ideas: string[]; session: AssistantSession; /** Why a question cannot be asked yet; the composer is off while set. */ blocked: React.ReactNode | null; notice?: string | null }) {
   const { messages, status, error } = useChat({ chat: session.chat });
   const { draft, setDraft } = useAssistantStore();
   const [stopped, setStopped] = useState(session.wasStopped);
@@ -153,14 +155,15 @@ export function Conversation({ session, blocked, notice, ideas, picker, sources,
 
   const empty = messages.length === 0, centred = empty && onPage && !blocked;
   const lastQuestion = messages.findLast((m) => m.role === "user")?.id;
-  const starters = <div className={cn("flex flex-wrap gap-1.5", centred ? "justify-center" : "flex-col items-start")}>{ideas.map((idea) => <Button key={idea} variant="outline" size="sm" className="h-auto min-h-7 rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal" onClick={() => ask(idea)}>{idea}</Button>)}</div>;
+  const starters = <div className={cn("flex flex-wrap gap-1.5", centred ? "justify-center" : "flex-col items-start")}>{ideas.map((idea) => <Button key={idea} variant="outline" size="sm" className="h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal" onClick={() => ask(idea)}>{idea}</Button>)}</div>;
 
   return (
-    <div className={cn("relative flex min-h-0 flex-1 flex-col", centred && "overflow-y-auto [justify-content:safe_center] pb-[10vh]")}>
+    <div className={cn("relative flex min-h-0 flex-1 flex-col", centred && "overflow-y-auto [justify-content:safe_center] py-6")}>
       <div className={cn("relative flex min-h-0 flex-col", centred ? "shrink-0" : "flex-1")}>
       <div ref={listRef} className={cn("min-h-0 flex-1 px-3 pt-4", centred ? "pb-4" : "overflow-y-auto pb-8 [scrollbar-gutter:stable_both-edges]")} onScroll={(e) => { const el = e.currentTarget, left = el.scrollHeight - el.scrollTop - el.clientHeight; followRef.current = left < 60; setBehind(left > 240); }}>
         <div className="mx-auto max-w-3xl space-y-3">
         {blocked}
+        {blocked && empty && onPage && briefingOf && <MonthBriefing connection={briefingOf} />}
         {!blocked && empty && (
           <div className={cn("space-y-3", centred && "text-center")}>
             {centred && <h2 className="text-xl font-semibold">What would you like to know?</h2>}
@@ -171,7 +174,7 @@ export function Conversation({ session, blocked, notice, ideas, picker, sources,
         {messages.map((m) => m.role === "user"
           ? <div key={m.id} data-question className="not-first:pt-4"><Question text={textOf(m)} onEdit={m.id === lastQuestion && !busy && !blocked ? (text) => change(m.id, text) : undefined} /></div>
           : <AssistantTurn key={m.id} message={m} active={busy && m === last} unmatched={unmatched.get(m.id)} sources={sources} renderChange={renderChange} onAgain={m === last && !busy && !blocked && !error ? again : undefined} />)}
-        {next.length > 0 && <div role="group" aria-label="Next questions" className="flex flex-col items-start gap-1.5">{next.map((q) => <Button key={q} variant="outline" size="sm" className="h-auto min-h-7 rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal" onClick={() => ask(q)}>{q}</Button>)}</div>}
+        {next.length > 0 && <div role="group" aria-label="Next questions" className="flex flex-col items-start gap-1.5">{next.map((q) => <Button key={q} variant="outline" size="sm" className="h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal" onClick={() => ask(q)}>{q}</Button>)}</div>}
         {busy && !(last?.role === "assistant" && last.parts.some((p) => isLookup(p) || p.type === "text")) && <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />Thinking…</p>}
         {stopped && !busy && <p className="text-xs text-muted-foreground">Stopped. The answer above may be incomplete.</p>}
         {error && !stopped && (
@@ -202,7 +205,7 @@ export function Conversation({ session, blocked, notice, ideas, picker, sources,
           <p className="text-center text-[11px] text-muted-foreground">AI can make mistakes. Check the sources before you act on an answer.</p>
         </div>
       </form>
-      {centred && <div className="shrink-0 px-3"><div className="mx-auto max-w-3xl">{starters}</div></div>}
+      {centred && <div className="shrink-0 px-3"><div className="mx-auto max-w-3xl space-y-6">{starters}{briefingOf && <MonthBriefing connection={briefingOf} onAsk={ask} />}</div></div>}
     </div>
   );
 }
