@@ -71,6 +71,7 @@ import {
   CASH_BUFFER_SETTINGS_TABLE_SQL,
   AI_STATEMENTS,
   AI_CHANGE_STATEMENTS,
+  AI_MEMORY_STATEMENTS,
   MCP_CLIENT_STATEMENTS,
   CASHFLOW_PLANS_TABLE_SQL,
   RECONCILIATION_TRANSFORMS_TABLE_SQL,
@@ -82,7 +83,7 @@ import {
 import { KDF_VERSION_META_KEY, SALT_META_KEY, VERIFIER_META_KEY } from "./vaultMetaKeys";
 import { AppDbUnavailableError } from "./errors";
 
-export const LATEST_SCHEMA_VERSION = 77;
+export const LATEST_SCHEMA_VERSION = 78;
 
 type Migration = {
   version: number;
@@ -750,6 +751,8 @@ const MIGRATIONS: readonly Migration[] = [
   { version: 76, statements: MCP_CLIENT_STATEMENTS },
   // Changes prepared by the AI Assistant or an AI app, and which conversations were deleted. New tables only.
   { version: 77, statements: AI_CHANGE_STATEMENTS },
+  // What the AI Assistant should know about a budget, and saved questions. New table only.
+  { version: 78, statements: AI_MEMORY_STATEMENTS },
 ];
 
 const CLOSING_DAYS_BEFORE_DUE_COLUMN =

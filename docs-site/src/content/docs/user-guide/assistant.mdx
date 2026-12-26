@@ -150,6 +150,21 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 Some steps stay on their own pages: instalment plans and statement reviews in Credit Cards, buying, selling and
 depreciation in Assets, and linking a loan to its payments in Loans. The assistant tells you where to go.
 
+## Tell it what it should know
+
+Some things are not in your data: the school fee is paid three times a year, or the rent on one account is not yours. Add
+them in **Settings** under **What the assistant knows**, or say "remember that…" in a conversation and press **Apply**.
+Each is one short sentence, for this budget only, and goes with every question. [Connected apps](../mcp-server/) get them
+too. An app can suggest one, but only you can accept it. Remove one in **Settings** at any time.
+
+## Saved questions
+
+**Save** beside your last question keeps it for next time. Saved questions come first when you start a conversation. Add or
+remove them in **Settings**.
+
+You can also ask from any page: press Ctrl+K (Cmd+K on a Mac), type your question and choose **Ask the AI Assistant**. It is
+put in the question box, so you can still change it before you send it.
+
 ## Charts, tables and next questions
 
 Answers based on several rows come with a chart or a table under them, a chart where one can be drawn. Ask for the
@@ -164,7 +179,7 @@ Below the answer are a few questions that follow from it. Select one to ask it.
 - **Edit** under your last question changes it and asks it again. The answer to it is replaced.
 - Conversations are listed by day. Pin one to keep it at the top, rename it, or delete it, with the buttons that appear
   when you point at it (always shown on a touch screen). The list keeps the latest 200 of each budget, and pinned ones for as long as you want.
-- **Export** at the top saves the open conversation as a Markdown file: questions, answers with their tables, and
+- **Export** under an answer saves that question and answer. **Export** at the top saves the open conversation as a Markdown file: questions, answers with their tables, and
   what each was based on. The download button on a table, chart or source saves its rows as CSV. Both files are made in
   your browser and hold your budget data, so keep them somewhere safe.
 - Each conversation has an address of its own, so the browser's Back button returns to the one before.
@@ -206,10 +221,10 @@ page or on ActualQL only when a question needs it. Starting a new conversation f
 To answer, Bench sends your question and the results of its lookups to the provider you chose. That can
 include account names and balances, categories, payees, amounts, dates and notes, your
 budget, rules, schedules, loans, credit cards, assets and cashflow plans, and the name of the page you are
-on. Passwords and keys for Actual are never sent. You are asked to agree before your first question to each provider.
+on, and the facts you asked it to remember. Passwords and keys for Actual are never sent. You are asked to agree before your first question to each provider.
 
 Your provider key is encrypted on your Bench server and is never sent back to the browser.
-Conversations and prepared changes are saved on your Bench server, separately for each budget. Delete one conversation
+Conversations, prepared changes, saved questions and what the assistant knows are kept on your Bench server, separately for each budget. Delete one conversation
 from the list, or all of them in the AI Assistant's **Settings**. That does not delete prepared changes: remove those
 that are over with **Clear finished** on the **Changes** page. One that still waits has to be applied or declined first.
 

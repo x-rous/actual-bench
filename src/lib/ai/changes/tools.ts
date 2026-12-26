@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { factText } from "../memory";
 import { ACCOUNT_CLASSES } from "@/lib/account-class";
 import { CHANGE_SUBJECTS, type ChangeSubject } from "./types";
 
@@ -100,13 +101,14 @@ export const CHANGE_TOOLS = {
   settings: {
     name: "change_settings",
     title: "Prepare Bench settings",
-    description: "Prepare account types, what Financial Insights leaves out, the cash buffer, or a saved query. Shows before and after; nothing is written until the user applies it.",
+    description: "Prepare account types, what Financial Insights leaves out, the cash buffer, a saved query, or what to remember about this budget. Shows before and after; nothing is written until the user applies it.",
     input: z.strictObject({
       account_types: z.array(z.strictObject({ account: name.optional(), account_group: name.optional(), type: z.enum([...ACCOUNT_CLASSES, "none"]) })).max(100).optional().describe("bank is a checking account"),
       leave_out: z.array(z.strictObject({ account: name.optional(), account_group: name.optional(), out: z.boolean() })).max(100).optional().describe("Leave off-budget accounts out of Financial Insights, or count them again"),
       access: z.array(z.strictObject({ account: name, usable_now: z.boolean() })).max(100).optional().describe("Whether the money in an off-budget account can be used now or is locked"),
       cash_buffer: z.strictObject({ goal_months: z.number().int().min(0).max(120).optional().describe("Months of spending to keep; 0 for no goal"), typical_month: z.enum(["3", "6", "12"]).optional().describe("Months a typical month is taken over"), typical_by: z.enum(["average", "median"]).optional(), count: z.enum(["cash", "cash-and-savings"]).optional() }).optional(),
       save_query: z.strictObject({ name: z.string().trim().min(1).max(120), query: z.string().max(20_000).describe("ActualQL as JSON text") }).optional(),
+      remember: z.array(factText).max(10).optional().describe("Facts to know in later conversations, one short sentence each"), forget: z.array(z.string().max(300)).max(40).optional().describe("Kept facts that no longer hold, word for word"),
     }),
     guidance: "Give one or more parts. An account's own type wins over its group's. Run a query first, then save it as it worked.",
   },

@@ -91,6 +91,10 @@ The **AI Assistant** (experimental) answers questions about the open budget in D
 - **Can I afford it:** one more payment, once or every month, is tried in the cashflow plan without changing it: the cash at each month end with it, the lowest point, and whether it falls below the plan's minimum.
 - **What stands out:** a split by month names the largest accounts or categories with their share and the highest month, worked out by Bench rather than the model.
 - **Next questions:** up to three that follow from the lookups, written by Bench without using tokens.
+- **What it knows:** up to 40 short facts about a budget that go with every question, also to connected apps. Added in the settings, or by saying "remember that…", which prepares a change you apply. A connected app can suggest one but never apply it.
+- **Saved questions:** up to 12, first among the questions a new conversation starts with. Saved under a question that was asked, or in the settings.
+- **From the search box:** what is typed in global search can be put to the assistant as a question. It is filled in, not sent.
+- **Export of one answer:** with its question, tables and sources, as Markdown.
 - **Compare models:** seven questions on a made-up budget, checked by Bench, with what each model got right, its tokens, price and time.
 - **ActualQL** queries can be limited to Bench account types, and listed accounts show their type. They take a period like the other lookups. Queries written with SQL habits (`count(*)`, sorting by a column's own name, a year as a date, a forgotten grouping or count) are put into Actual's form before they run.
 - **Built-in guide:** short pages on every feature with the steps of the main tasks, how figures are counted and ActualQL, read only when a question needs one.

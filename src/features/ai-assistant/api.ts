@@ -1,4 +1,5 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { AiMemory } from "@/lib/ai/memory";
 import type { AiModel, AiProvider, AiProviderInput, AiProviderPatch } from "@/lib/ai/providers";
 import type { ChangeOutcome, ChangePlan, ChangeProgress, ChangeRecord } from "@/lib/ai/changes/types";
 import type { McpClient, McpClientInput } from "@/lib/mcp/clients";
@@ -25,6 +26,9 @@ export const waitingKey = (budget: string) => ["aiChangesWaiting", budget];
 export const ASSISTANT_KEYS: readonly unknown[] = ["aiProviders", "aiModels", "aiConversations", "aiChanges", "aiChange", "aiChangesWaiting", "mcpClients"];
 export const conversationsKey = (budget: string) => ["aiConversations", budget];
 
+const memory = (budget: string) => `/api/ai/memory?budgetSyncId=${encodeURIComponent(budget)}`;
+export const memoryKey = (budget: string) => ["aiMemory", budget];
+
 export const aiApi = {
   providers: () => call<ProvidersAnswer>("/api/ai/providers"),
   addProvider: (input: AiProviderInput) => call<{ provider: AiProvider }>("/api/ai/providers", "POST", input),
@@ -47,11 +51,20 @@ export const aiApi = {
   finishChange: (budget: string, id: string, run: string, outcome: ChangeOutcome) => call<{ change: ChangeRecord }>(change(budget, id), "POST", { action: "finish", run, outcome }),
   reportChange: (budget: string, id: string, run: string, progress?: ChangeProgress) => call<{ kept: boolean }>(change(budget, id), "POST", { action: "progress", run, progress }),
   clearChanges: (budget: string) => call<{ deleted: number }>(change(budget), "DELETE"),
+  memory: (budget: string) => call<AiMemory>(memory(budget)),
+  saveMemory: (budget: string, change: Partial<AiMemory>) => call<AiMemory>(memory(budget), "PUT", change),
   /** `budget` is null when the budget is no longer enrolled. */
   apps: () => call<{ clients: (McpClient & { budget: string | null })[] }>("/api/mcp-clients"),
   connectApp: (input: McpClientInput) => call<{ client: McpClient; token: string }>("/api/mcp-clients", "POST", input),
   disconnectApp: (id: string) => call(`/api/mcp-clients/${encodeURIComponent(id)}`, "DELETE"),
 };
+
+/** What the assistant knows about a budget, and the saved questions. */
+export const useAiMemory = (budget: string | null | undefined) => useQuery({ queryKey: memoryKey(budget ?? ""), queryFn: () => aiApi.memory(budget!), enabled: !!budget, staleTime: 5 * 60_000 });
+export function useSaveAiMemory(budget: string) {
+  const queryClient = useQueryClient();
+  return useMutation({ mutationFn: (change: Partial<AiMemory>) => aiApi.saveMemory(budget, change), onSuccess: (saved) => queryClient.setQueryData(memoryKey(budget), saved) });
+}
 
 export const useAiProviders = () => useQuery({ queryKey: PROVIDERS_KEY, queryFn: aiApi.providers, staleTime: 5 * 60_000 });
 const modelsOf = (id: string) => ({ queryKey: ["aiModels", id], queryFn: () => aiApi.models(id), staleTime: 60 * 60_000, retry: false });

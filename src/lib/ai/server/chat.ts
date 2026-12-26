@@ -27,6 +27,7 @@ export const chatRequest = z.object({
   messages: z.array(z.looseObject({ id: z.string(), role: z.enum(["user", "assistant"]), parts: z.array(z.looseObject({ type: z.string() })) })).min(1).max(1000),
   today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   budgetName: z.string().max(300).default(""),
+  budgetSyncId: z.string().max(200).default(""),
   hasUnsavedChanges: z.boolean().default(false),
   page: z.string().max(100).optional(),
   lead: z.enum(SPENDING_LEADS).optional(),
@@ -92,7 +93,7 @@ function toolMistake(error: unknown): string | null {
   return `The input was not valid.${options}`;
 }
 
-export async function chatResponse(input: ChatRequest, provider: AiProvider, model: LanguageModel, signal: AbortSignal, timeout: { totalMs: number; chunkMs?: number } = TIME_LIMITS): Promise<Response> {
+export async function chatResponse(input: ChatRequest & { /** What the user wants known about this budget. */ facts?: readonly string[] }, provider: AiProvider, model: LanguageModel, signal: AbortSignal, timeout: { totalMs: number; chunkMs?: number } = TIME_LIMITS): Promise<Response> {
   const messages = messagesToSend(input.messages) as unknown as UIMessage[], tools = toolsFor({ changes: input.changes, messages: messages as unknown as ChatRequest["messages"] });
   const lastStep = stepsTaken(input.messages) >= MAX_STEPS - 1;
   const before = usageSoFar(input.messages);

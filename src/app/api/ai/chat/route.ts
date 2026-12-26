@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { aiUnavailableResponse, openProvider, providerOffResponse } from "@/lib/ai/server/open";
 import { CHAT_MAX_BYTES, chatRequest, chatResponse } from "@/lib/ai/server/chat";
 import { languageModel } from "@/lib/ai/server/model";
+import { readAiMemory } from "@/lib/app-db/aiMemoryRepository";
+import { getAppDb } from "@/lib/app-db/connection";
 import { AppDbValidationError } from "@/lib/app-db/errors";
 import { appDbErrorResponse } from "@/lib/app-db/routeResponses";
 import { BodyTooLargeError, readBoundedBody } from "@/lib/http/boundedBody";
@@ -33,7 +35,7 @@ export async function POST(request: Request) {
     if (switchedOff) return switchedOff;
     // Changed in another tab, also between two steps of one answer: nothing goes to an address nobody agreed to.
     if (input.baseUrl !== opened.provider.baseUrl) return NextResponse.json({ error: `The address of ${opened.provider.label} was changed. Reload the page and ask again.` }, { status: 409 });
-    return await chatResponse(input, opened.provider, languageModel(opened.provider, opened.apiKey, input.model), request.signal);
+    return await chatResponse({ ...input, facts: readAiMemory(getAppDb(), input.budgetSyncId).facts }, opened.provider, languageModel(opened.provider, opened.apiKey, input.model), request.signal);
   } catch (error) {
     return appDbErrorResponse(error);
   }

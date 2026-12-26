@@ -12,6 +12,7 @@ import type { AccountDirectory } from "@/lib/assets-debt/actual/ledgerPort";
 import type { PlanDocument, PlanGroup, PlanRecord, PlanRow, Goal } from "@/lib/cashflow-planning/types";
 import { inverseChanges, type ChangeSet } from "@/lib/credit-cards/changes";
 import type { BufferSettings } from "@/lib/financial-insights/bufferScenario";
+import type { AiMemory } from "../memory";
 import { same } from "./state";
 import type { BenchStep } from "./types";
 
@@ -105,6 +106,7 @@ export function createBench(budgetSyncId: string) {
   const flags = async () => (await call<{ accountFlags: { scope: AccountFlagScope; targetId: string; flag: AccountFlag }[] }>(`/api/account-flags?${query}`)).accountFlags;
   const buffer = async () => (await call<{ settings: BufferSettings }>(`/api/cash-buffer-settings?${query}`)).settings;
   const queries = async () => (await call<{ savedQueries: (QueryValue & { id: string })[] }>("/api/saved-queries")).savedQueries;
+  const facts = async () => (await call<AiMemory>(`/api/ai/memory?${query}`)).facts;
   const cards = async (): Promise<Workspace> => loadedWorkspace(await httpPersistence.read(budgetSyncId)).workspace;
   const plans = async (): Promise<PlanRecord[]> => (await listPlans(budgetSyncId)).plans;
   const registry = () => call<Registry>(`/api/assets-debt/assets?${query}`);
@@ -125,6 +127,7 @@ export function createBench(budgetSyncId: string) {
       case "accountFlag": { const [scope, flag, ...rest] = id.split(":"), key = rest.join(":"); return (await flags()).some((f) => f.scope === scope && f.flag === flag && f.targetId === key); }
       case "buffer": return buffer();
       case "query": { const found = id ? (await queries()).find((q) => q.id === id) : null; return found ? { name: found.name, query: found.query } : null; }
+      case "fact": return (await facts()).includes(id) ? id : null;
       // Its own rows carry revisions, and the route compares them.
       case "cards": return step.before;
       case "plan": return (await planOf(id))?.document ?? null;
@@ -142,6 +145,7 @@ export function createBench(budgetSyncId: string) {
       case "accountType": { const [scope, ...rest] = id.split(":"); await call("/api/account-classes", "PUT", { budgetSyncId, changes: [{ scope, id: rest.join(":"), accountClass: after as AccountClass | null }] }); return back(); }
       case "accountFlag": { const [scope, flag, ...rest] = id.split(":"); await call("/api/account-flags", "PUT", { budgetSyncId, changes: [{ scope, id: rest.join(":"), flag, on: after }] }); return back(); }
       case "buffer": await call("/api/cash-buffer-settings", "PUT", { budgetSyncId, settings: after }); return back();
+      case "fact": { const others = (await facts()).filter((f) => f !== id); await call(`/api/ai/memory?${query}`, "PUT", { facts: after === null ? others : [...others, id] }); return back(); }
       case "query":
         if (after === null) { await call(`/api/saved-queries/${encodeURIComponent(id)}`, "DELETE"); return back(null, ""); }
         return back(after, (await call<{ savedQuery: { id: string } }>("/api/saved-queries", "POST", after)).savedQuery.id);
@@ -186,6 +190,6 @@ export function createBench(budgetSyncId: string) {
     }
   }
 
-  return { budgetSyncId, classes, flags, buffer, queries, cards, plans, registry, debts, loan, current, write };
+  return { budgetSyncId, classes, flags, buffer, queries, facts, cards, plans, registry, debts, loan, current, write };
 }
 export type Bench = ReturnType<typeof createBench>;

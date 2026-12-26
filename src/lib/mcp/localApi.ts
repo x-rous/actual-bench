@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import * as accountClasses from "@/app/api/account-classes/route";
 import * as accountFlags from "@/app/api/account-flags/route";
+import * as aiMemory from "@/app/api/ai/memory/route";
 import * as assets from "@/app/api/assets-debt/assets/route";
 import * as debts from "@/app/api/assets-debt/debts/route";
 import * as debt from "@/app/api/assets-debt/debts/[id]/route";
@@ -26,7 +27,7 @@ const ROUTES: [pattern: string, route: Routes, writes: string][] = [
   ["/api/account-classes", accountClasses, "PUT"], ["/api/account-flags", accountFlags, "PUT"], ["/api/assets-debt/assets", assets, "POST PATCH DELETE"],
   ["/api/assets-debt/debts", debts, "POST"], ["/api/assets-debt/debts/:id", debt, "PATCH DELETE"], ["/api/assets-debt/debts/:id/tracking", debtTracking, ""],
   ["/api/cash-buffer-settings", cashBufferSettings, "PUT"], ["/api/cashflow-plans", cashflowPlans, "PUT DELETE"], ["/api/credit-cards", creditCards, "POST"],
-  ["/api/saved-queries", savedQueries, "POST"], ["/api/saved-queries/:id", savedQuery, "DELETE"],
+  ["/api/ai/memory", aiMemory, "PUT"], ["/api/saved-queries", savedQueries, "POST"], ["/api/saved-queries/:id", savedQuery, "DELETE"],
 ];
 
 let writing = false;

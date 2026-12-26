@@ -39,7 +39,7 @@ const plan = async (subject: ChangeSubject, input: unknown) => { const r = await
 const apply = (items: readonly ChangeItem[]) => whileWriting(() => applyItems(transport, items, { bench }));
 const applied = async (subject: ChangeSubject, input: unknown) => { const outcome = await apply(await plan(subject, input)); expect(outcome.items.filter((i) => !i.ok)).toEqual([]); return outcome; };
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value, (key, v) => (["revision", "currentRevision", "updatedAt", "createdAt"].includes(key) ? undefined : v)));
-const everything = async () => plain([await bench.classes(), await bench.flags(), await bench.buffer(), await bench.queries(), await bench.cards(), await bench.plans(), await bench.registry(), await bench.debts()]);
+const everything = async () => plain([await bench.classes(), await bench.flags(), await bench.buffer(), await bench.queries(), await bench.facts(), await bench.cards(), await bench.plans(), await bench.registry(), await bench.debts()]);
 
 const TYPES = { account_types: [{ account: "visa", type: "credit-card" }] };
 const CARD = { do: "add", card: "visa", limit: "8000", closing_day: 15, due_day: 5 };
@@ -81,6 +81,15 @@ it("changes a loan and what an asset is worth, and puts both back", async () => 
   for (const { undo } of [worth, loan]) expect((await apply(undo)).items.every((i) => i.ok)).toBe(true);
   expect(entries).toEqual([]);
   expect(await everything()).toEqual(before);
+});
+
+it("remembers and forgets facts, and puts them back in place", async () => {
+  await applied("settings", { remember: ["School fees come three times a year", " The  car is\nleased "] });
+  expect(await bench.facts()).toEqual(["School fees come three times a year", "The car is leased"]);
+  const change = await applied("settings", { remember: ["The car is ours now"], forget: ["the car is leased"] });
+  expect(await bench.facts()).toEqual(["School fees come three times a year", "The car is ours now"]);
+  expect((await apply(change.undo)).items.every((i) => i.ok)).toBe(true);
+  expect(await bench.facts()).toEqual(["School fees come three times a year", "The car is leased"]);
 });
 
 it("leaves alone what was changed after the change was prepared", async () => {

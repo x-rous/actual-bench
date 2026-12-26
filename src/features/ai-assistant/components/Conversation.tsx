@@ -2,13 +2,15 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
-import { AlertTriangle, ArrowDown, ArrowUp, Check, Copy, Loader2, Pencil, RotateCcw, Square } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, Check, Copy, Download, Loader2, Pencil, RotateCcw, Square, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { localToday } from "@/features/assets-debt/lib/calendarDate";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import type { ConnectionInstance } from "@/store/connection";
 import { MAX_STEPS } from "@/lib/ai/chatTypes";
 import { useAssistantStore } from "../store";
+import { answerText, downloadText, fileName } from "../lib/exports";
 import { followUps } from "../lib/followUps";
 import { visualText, visualsOf, withoutDrawnRows } from "../lib/visuals";
 import { PREPARE_TOOL } from "@/lib/ai/changes/tools";
@@ -49,7 +51,7 @@ const FIELD_BOX = "rounded-2xl border border-input bg-background transition-colo
 const sends = (e: React.KeyboardEvent) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing;
 
 /** What was asked. The last question can be put in other words, in its own place. */
-function Question({ text, onEdit }: { text: string; onEdit?: (text: string) => void }) {
+function Question({ text, onEdit, save }: { text: string; onEdit?: (text: string) => void; /** Keeps it among the questions to start with, or takes it out. */ save?: { on: boolean; toggle: () => void } }) {
   const [draft, setDraft] = useState<string | null>(null);
   const send = () => { const next = draft?.trim(); if (!next || !onEdit) return; setDraft(null); onEdit(next); };
   if (draft !== null && onEdit) return (
@@ -64,6 +66,7 @@ function Question({ text, onEdit }: { text: string; onEdit?: (text: string) => v
   );
   return (
     <div className="flex items-end justify-end gap-1">
+      {save && <Button variant="ghost" size="xs" className="mb-1.5 text-muted-foreground" aria-pressed={save.on} title={save.on ? "Take it out of your saved questions" : "Keep it among the questions a new conversation starts with"} onClick={save.toggle}><Star aria-hidden className={cn(save.on && "fill-current")} />{save.on ? "Saved" : "Save"}</Button>}
       {onEdit && <Button variant="ghost" size="xs" className="mb-1.5 text-muted-foreground" title="Change this question and ask it again" onClick={() => setDraft(text)}><Pencil aria-hidden />Edit</Button>}
       <div className="w-fit max-w-[85%] min-w-0 rounded-2xl bg-muted px-3.5 py-2 text-[13px] break-words whitespace-pre-wrap">{text}</div>
     </div>
@@ -72,7 +75,7 @@ function Question({ text, onEdit }: { text: string; onEdit?: (text: string) => v
 
 type RenderChange = (id: string) => React.ReactNode;
 
-function AssistantTurn({ message, active, unmatched, sources, onAgain, renderChange }: { renderChange?: RenderChange; sources?: SourceView; message: AssistantMessage; active: boolean; unmatched: string[] | undefined; /** Asks the same question again; only for the last one. */ onAgain?: () => void }) {
+function AssistantTurn({ message, active, unmatched, sources, onAgain, onSave, renderChange }: { /** Saves this answer and its question as a file. */ onSave?: () => void; renderChange?: RenderChange; sources?: SourceView; message: AssistantMessage; active: boolean; unmatched: string[] | undefined; /** Asks the same question again; only for the last one. */ onAgain?: () => void }) {
   const all = lookupsOf(message), changes = all.flatMap((p) => changeOf(p) ?? []);
   // A prepared change is shown as itself, and reading how to prepare one is nobody's source.
   const lookups = all.filter((p) => !changeOf(p) && !(lookupName(p) === PREPARE_TOOL && p.state === "output-available"));
@@ -105,6 +108,7 @@ function AssistantTurn({ message, active, unmatched, sources, onAgain, renderCha
       {!active && (text || onAgain) && (
         <div className="-ml-1.5 flex flex-wrap items-center gap-x-1 gap-y-0.5">
           {text && <CopyButton text={[text, ...visuals.map(visualText)].join("\n\n")} />}
+          {text && onSave && <Button variant="ghost" size="xs" className="text-muted-foreground" title="Save this question and answer as a Markdown file" onClick={onSave}><Download aria-hidden />Export</Button>}
           {onAgain && <Button variant="ghost" size="xs" className="text-muted-foreground" title="Ask this again, with the model chosen below" onClick={onAgain}><RotateCcw aria-hidden />Ask again</Button>}
           {usage && <p className="pl-1.5 text-[11px] text-muted-foreground tabular-nums">{usage}</p>}
         </div>
@@ -113,7 +117,7 @@ function AssistantTurn({ message, active, unmatched, sources, onAgain, renderCha
   );
 }
 
-export function Conversation({ session, blocked, notice, ideas, briefingOf, picker, sources, onPage = false, onAsked, renderChange }: { /** Draws a change the assistant prepared, with the buttons to decide on it. */ renderChange?: RenderChange; /** On the full page: a new conversation starts in the middle, ready to type. */ onPage?: boolean; /** A question was sent. */ onAsked?: () => void; /** Picks the model, beside the question. */ picker?: React.ReactNode; sources?: SourceView; /** The budget whose month is shown under a new conversation on the page. */ briefingOf?: ConnectionInstance | null; /** Questions to start with. */ ideas: string[]; session: AssistantSession; /** Why a question cannot be asked yet; the composer is off while set. */ blocked: React.ReactNode | null; notice?: string | null }) {
+export function Conversation({ session, blocked, notice, ideas, saved, connection, picker, sources, onPage = false, onAsked, renderChange }: { /** Draws a change the assistant prepared, with the buttons to decide on it. */ renderChange?: RenderChange; /** On the full page: a new conversation starts in the middle, ready to type. */ onPage?: boolean; /** A question was sent. */ onAsked?: () => void; /** Picks the model, beside the question. */ picker?: React.ReactNode; sources?: SourceView; /** The open budget: its month is shown under a new conversation on the page. */ connection?: ConnectionInstance | null; /** Whether a question is saved, and what changes that; nothing when it cannot be. */ saved?: (question: string) => { on: boolean; toggle: () => void } | undefined; /** Questions to start with. */ ideas: string[]; session: AssistantSession; /** Why a question cannot be asked yet; the composer is off while set. */ blocked: React.ReactNode | null; notice?: string | null }) {
   const { messages, status, error } = useChat({ chat: session.chat });
   const { draft, setDraft } = useAssistantStore();
   const [stopped, setStopped] = useState(session.wasStopped);
@@ -163,7 +167,7 @@ export function Conversation({ session, blocked, notice, ideas, briefingOf, pick
       <div ref={listRef} className={cn("min-h-0 flex-1 px-3 pt-4", centred ? "pb-4" : "overflow-y-auto pb-8 [scrollbar-gutter:stable_both-edges]")} onScroll={(e) => { const el = e.currentTarget, left = el.scrollHeight - el.scrollTop - el.clientHeight; followRef.current = left < 60; setBehind(left > 240); }}>
         <div className="mx-auto max-w-3xl space-y-3">
         {blocked}
-        {blocked && empty && onPage && briefingOf && <MonthBriefing connection={briefingOf} />}
+        {blocked && empty && onPage && connection && <MonthBriefing connection={connection} />}
         {!blocked && empty && (
           <div className={cn("space-y-3", centred && "text-center")}>
             {centred && <h2 className="text-xl font-semibold">What would you like to know?</h2>}
@@ -172,8 +176,8 @@ export function Conversation({ session, blocked, notice, ideas, briefingOf, pick
           </div>
         )}
         {messages.map((m) => m.role === "user"
-          ? <div key={m.id} data-question className="not-first:pt-4"><Question text={textOf(m)} onEdit={m.id === lastQuestion && !busy && !blocked ? (text) => change(m.id, text) : undefined} /></div>
-          : <AssistantTurn key={m.id} message={m} active={busy && m === last} unmatched={unmatched.get(m.id)} sources={sources} renderChange={renderChange} onAgain={m === last && !busy && !blocked && !error ? again : undefined} />)}
+          ? <div key={m.id} data-question className="not-first:pt-4"><Question text={textOf(m)} onEdit={m.id === lastQuestion && !busy && !blocked ? (text) => change(m.id, text) : undefined} save={m.id === lastQuestion && saved ? saved(textOf(m)) : undefined} /></div>
+          : <AssistantTurn key={m.id} message={m} active={busy && m === last} unmatched={unmatched.get(m.id)} sources={sources} renderChange={renderChange} onSave={connection ? () => { const today = localToday(), asked = messages.slice(0, messages.indexOf(m)).findLast((q) => q.role === "user"); downloadText(fileName(asked ? textOf(asked) : "answer", today, "md"), answerText(connection.label, today, messages, m.id)); } : undefined} onAgain={m === last && !busy && !blocked && !error ? again : undefined} />)}
         {next.length > 0 && <div role="group" aria-label="Next questions" className="flex flex-col items-start gap-1.5">{next.map((q) => <Button key={q} variant="outline" size="sm" className="h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal" onClick={() => ask(q)}>{q}</Button>)}</div>}
         {busy && !(last?.role === "assistant" && last.parts.some((p) => isLookup(p) || p.type === "text")) && <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />Thinking…</p>}
         {stopped && !busy && <p className="text-xs text-muted-foreground">Stopped. The answer above may be incomplete.</p>}
@@ -205,7 +209,7 @@ export function Conversation({ session, blocked, notice, ideas, briefingOf, pick
           <p className="text-center text-[11px] text-muted-foreground">AI can make mistakes. Check the sources before you act on an answer.</p>
         </div>
       </form>
-      {centred && <div className="shrink-0 px-3"><div className="mx-auto max-w-3xl space-y-6">{starters}{briefingOf && <MonthBriefing connection={briefingOf} onAsk={ask} />}</div></div>}
+      {centred && <div className="shrink-0 px-3"><div className="mx-auto max-w-3xl space-y-6">{starters}{connection && <MonthBriefing connection={connection} onAsk={ask} />}</div></div>}
     </div>
   );
 }

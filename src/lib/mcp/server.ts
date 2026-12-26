@@ -1,6 +1,9 @@
 import { createMcpHandler, McpServer, type AuthInfo } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { AI_TOOLS, type AiToolName } from "@/lib/ai/tools/definitions";
+import { readAiMemory } from "@/lib/app-db/aiMemoryRepository";
+import { getAppDb } from "@/lib/app-db/connection";
+import { listSyncCredentialMeta } from "@/lib/credentials/unattendedCredentials";
 import { runKeptTask } from "@/lib/workers/keptWorkers";
 import { registerChangeTools } from "./changeTools";
 import { dayIn, type McpClient } from "./clients";
@@ -32,8 +35,16 @@ async function answer(client: McpClient, tool: string, input: unknown) {
   return words(text, !ok);
 }
 
+/** What the user wants known about the app's budget. Without it an app still works, so a problem reading it is no reason to refuse. */
+function factsFor(client: McpClient): string[] {
+  try {
+    const db = getAppDb(), budget = listSyncCredentialMeta(db).find((b) => b.connectionFingerprint === client.connectionFingerprint)?.budgetSyncId;
+    return budget ? readAiMemory(db, budget).facts : [];
+  } catch { return []; }
+}
+
 function serverFor(client: McpClient): McpServer {
-  const server = new McpServer({ name: "actual-bench", title: "Actual Bench", version: process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0" }, { instructions: mcpInstructions(client.access) });
+  const server = new McpServer({ name: "actual-bench", title: "Actual Bench", version: process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0" }, { instructions: mcpInstructions(client.access, factsFor(client)) });
   for (const name of Object.keys(AI_TOOLS) as AiToolName[]) {
     server.registerTool(name, { title: TITLES[name], description: AI_TOOLS[name].description, inputSchema: inputOf(name), annotations: { readOnlyHint: true, openWorldHint: false } }, (input: unknown) => answer(client, name, input));
   }

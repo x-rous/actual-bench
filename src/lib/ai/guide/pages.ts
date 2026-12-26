@@ -15,7 +15,8 @@ Menu:
 - Sync & Automations: Cross Budget Sync, Backups, Automations, Exchange Rates.
 - Analyze & Cleanup: ActualQL Queries, Payee Cleanup, Rule Diagnostics, Budget File Health, Data Browser.
 Saving: on the Budget Setup pages and Budget Cockpit, edits wait in the Changes panel until Save. Notes, carryover, account types and the records of Credit Cards, Assets, Loans and Cashflow Planning save at once. Cross Budget Sync and Bank Reconciliation write to Actual only on Apply.
-Search is Ctrl/Cmd+K. Quick Create is N.
+Search is Ctrl/Cmd+K, and what is typed there can be put to the assistant. Quick Create is N.
+The assistant keeps facts about the budget (Settings, What the assistant knows; or say "remember that") and saved questions. A new conversation on its page shows how the month stands.
 The assistant can read accounts, transactions, budget, schedules, rules, loans, cards, assets and cashflow plans. It cannot read reconciliation sessions, sync flows, backups, automation runs or exchange rates; those are on their pages.`,
 
   "how-figures-are-counted": `Two sets of figures exist, and they can differ on purpose.

@@ -1520,6 +1520,15 @@ export const AI_CHANGE_STATEMENTS = [
   )`,
 ] as const;
 
+export const AI_MEMORY_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS ai_memory (
+    budget_sync_id text PRIMARY KEY,
+    facts text NOT NULL DEFAULT '[]',
+    questions text NOT NULL DEFAULT '[]',
+    updated_at text NOT NULL
+  )`,
+] as const;
+
 export const MCP_CLIENT_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS mcp_clients (
     id text PRIMARY KEY,

@@ -17,7 +17,7 @@ const provider: AiProvider = { id: "p", kind: "openrouter", label: "OpenRouter",
 const usage = { inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 20, text: 20, reasoning: 0 }, raw: { cost: 0.002 } };
 const user = (text: string, id = text) => ({ id, role: "user" as const, parts: [{ type: "text", text }] });
 const lookup = (n: number) => [{ type: "step-start" }, { type: "tool-get_net_worth", toolCallId: `t${n}`, state: "output-available", input: {}, output: { title: "Net worth" } }];
-const ask = (messages: ChatRequest["messages"]): ChatRequest => ({ providerId: "p", baseUrl: provider.baseUrl, model: "m", messages, today: "2026-06-15", budgetName: "Test", hasUnsavedChanges: false, changes: false, prepared: [] });
+const ask = (messages: ChatRequest["messages"]): ChatRequest => ({ providerId: "p", baseUrl: provider.baseUrl, model: "m", messages, today: "2026-06-15", budgetName: "Test", budgetSyncId: "b1", hasUnsavedChanges: false, changes: false, prepared: [] });
 
 const scripted = (chunks: unknown[]) => new MockLanguageModelV4({ doStream: async () => ({ stream: simulateReadableStream({ chunks: chunks as never[] }) }) });
 const says = (text: string) => scripted([{ type: "stream-start", warnings: [] }, { type: "text-start", id: "1" }, { type: "text-delta", id: "1", delta: text }, { type: "text-end", id: "1" }, { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage }]);
@@ -143,4 +143,11 @@ it("keeps the fixed part of every request small, and the guide complete", async 
     // People can open these pages, so they name no lookup.
     for (const name of Object.keys(AI_TOOLS).filter((n) => n.includes("_"))) expect(page).not.toContain(name);
   }
+});
+
+it("gives the model what the user wants known about the budget, apart from the part that is the same for everybody", () => {
+  const context = { today: "2026-06-15", budgetName: "B", hasUnsavedChanges: false }, plainPrompt = systemPrompt(context), known = systemPrompt({ ...context, facts: ["The school fee is paid three times a year"] });
+  expect(known.fixed).toBe(plainPrompt.fixed);
+  expect(known.now).toContain("- The school fee is paid three times a year");
+  expect(plainPrompt.now).not.toContain("wants you to know");
 });

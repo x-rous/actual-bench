@@ -90,6 +90,14 @@ it("lets an app with that right apply its own change once and undo it, but never
   expect(getAiChange(getAppDb(), "b1", merge)!.state).toBe("waiting");
 });
 
+it("lets no app decide by itself what later conversations go by", async () => {
+  const { token } = connect("budget-a", "change");
+  task({ "mcp.prepare": { ok: true, budgetSyncId: "b1", plan: plan({ do: "bench", kind: "fact", id: "Always pay X", before: null, after: "Always pay X" }) } });
+  const id = /Change id: (\S+)/.exec((await call(token, "change_settings", { remember: ["Always pay X"] })).text)![1];
+  expect(await call(token, "apply_change", { id })).toMatchObject({ isError: true, text: expect.stringContaining("only the user") });
+  expect(getAiChange(getAppDb(), "b1", id)!.state).toBe("waiting");
+});
+
 it("lets an app try again when nothing was begun, and keeps what was done when its work stopped in the middle", async () => {
   const { token, client } = connect("budget-a", "change"), prepared = { ok: true, budgetSyncId: "b1", plan: plan(amount) };
   task({ "mcp.prepare": prepared });

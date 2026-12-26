@@ -1,6 +1,7 @@
 import { accountClassLabel, classMapsFromRecords, isAccountClassAllowedForSet, resolveAccountClass, type AccountClass } from "@/lib/account-class";
 import { ACCESS_LABEL, accessChoosable, accessFlagChanges, accessOf } from "@/lib/account-class/access";
 import { accessOverrides, flagMapsFromRecords, type AccountFlag } from "@/lib/account-class/flags";
+import { MAX_FACTS } from "@/lib/ai/memory";
 import { pick } from "@/lib/ai/tools/shared";
 import { ToolError } from "@/lib/ai/tools/source";
 import type { BufferSettings } from "@/lib/financial-insights/bufferScenario";
@@ -60,6 +61,12 @@ export async function planSettings(reader: ChangeReader, input: ChangeInput<"set
     try { const parsed: unknown = JSON.parse(query); if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(); } catch { throw new ToolError("save_query needs the query as JSON text, such as {\"table\":\"transactions\",\"select\":[\"date\",\"amount\"]}."); }
     if ((await store.queries()).some((q) => q.name === name)) throw new ToolError(`There is already a saved query called "${name}".`);
     items.push(item(`Saved query ${name}`, null, "saved under ActualQL Queries", bench("query", "", null, { name, query: JSON.stringify(JSON.parse(query), null, 2) })));
+  }
+  if (input.remember || input.forget) {
+    const known = await store.facts(), left = new Set(known);
+    for (const text of input.forget ?? []) { const fact = pick(known, text, (f) => f, "kept fact"); if (left.delete(fact)) items.push(item("What the assistant knows", fact, "forgotten", bench("fact", fact, fact, null))); }
+    for (const fact of new Set(input.remember ?? [])) if (!left.has(fact)) { left.add(fact); items.push(item("What the assistant knows", null, fact, bench("fact", fact, null, fact))); }
+    if (left.size > MAX_FACTS) throw new ToolError(`Bench keeps up to ${MAX_FACTS} facts for a budget. Forget some first.`);
   }
   return { title: items.length === 1 ? titleOf(items[0]) : plural(items.length, "settings change"), items, warnings: [] };
 }

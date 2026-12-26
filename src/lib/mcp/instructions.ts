@@ -1,3 +1,4 @@
+import { factsText } from "@/lib/ai/memory";
 import { PERIOD_HELP } from "@/lib/ai/tools/periods";
 import type { McpAccess } from "./clients";
 
@@ -33,4 +34,4 @@ const CHANGE_ACCESS: Record<Exclude<McpAccess, "read">, string> = {
 };
 
 /** What every connected app's model is told once, before it sees a tool. The AI Assistant's own rules, for a place where Bench draws nothing. */
-export const mcpInstructions = (access: McpAccess): string => (access === "read" ? READING : `${READING}${CHANGING}${CHANGE_ACCESS[access]}`);
+export const mcpInstructions = (access: McpAccess, facts: readonly string[] = []): string => `${READING}${access === "read" ? "" : `${CHANGING}${CHANGE_ACCESS[access]}`}${facts.length ? `\n\n${factsText(facts)}` : ""}`;

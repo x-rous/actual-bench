@@ -39,7 +39,7 @@ export function useAssistant(connection: ConnectionInstance, active: boolean) {
     };
     const session = createSession({
       id, messages, today: () => localToday(), source: (today) => createBudgetSource(connection, today, queryClient),
-      settings: () => ({ ...using(), budgetName: connection.label, hasUnsavedChanges: hasUnsavedChanges(), lead: spendingLead(), changes: mayPrepareChanges(), page: getFeatureForPath(window.location.pathname)?.label }),
+      settings: () => ({ ...using(), budgetName: connection.label, budgetSyncId: budget, hasUnsavedChanges: hasUnsavedChanges(), lead: spendingLead(), changes: mayPrepareChanges(), page: getFeatureForPath(window.location.pathname)?.label }),
       prepare: (tool, input, source, today) => prepareChange(connection, queryClient, { tool, input, source, today }), stateOf: (ids) => knownStates(queryClient, budget, ids),
       onSettled: (all, asked) => {
         const body = { title: titleOf(all), providerId: asked.providerId || null, model: asked.model, messages: toSave(all) };
