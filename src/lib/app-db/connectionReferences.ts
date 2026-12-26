@@ -4,7 +4,7 @@ import type { SqliteDatabase } from "./types";
  * Move everything that names one connection to another (PR-071c): used when a
  * budget's single enrolment switches between HTTP API and Direct, so the
  * automations, flows and backup rules that used it keep working without being
- * edited one by one.
+ * edited one by one, and AI apps with access to the budget keep it.
  *
  * References are the `connectionFingerprint` inside JSON envelopes
  * (`{ version, data: { connectionFingerprint } }`) plus an automation's
@@ -32,6 +32,7 @@ export function repointConnectionReferences(db: SqliteDatabase, from: string, to
       envelope("automation_definitions", "target_ref_json");
     const flows = envelope("sync_flows", "source_ref_json") + envelope("sync_flows", "target_ref_json");
     const backupRules = envelope("backup_policies", "source_ref_json");
+    db.prepare("UPDATE mcp_clients SET connection_fingerprint = ? WHERE connection_fingerprint = ?").run(to, from);
     return { automations, flows, backupRules };
   });
   return move() as RepointSummary;

@@ -12,7 +12,7 @@ import type { ConnectionInstance } from "@/store/connection";
 import { selectHasChanges, useStagedStore } from "@/store/staged";
 import { aiApi, conversationsKey, PROVIDERS_KEY, type ProvidersAnswer } from "../api";
 import { ASSISTANT_HREF, conversationHref, spendingLead, useAssistantStore } from "../store";
-import { createBrowserSource } from "./browserSource";
+import { createBudgetSource } from "./budgetSource";
 import { choiceOf } from "./choice";
 import { createSession, titleOf, toSave, type AssistantMessage } from "./session";
 
@@ -34,7 +34,7 @@ export function useAssistant(connection: ConnectionInstance, active: boolean) {
       return { providerId: choice.provider?.id ?? "", model: choice.model };
     };
     show(connection.id, createSession({
-      id, messages, today: () => localToday(), source: (today) => createBrowserSource(connection, today, queryClient),
+      id, messages, today: () => localToday(), source: (today) => createBudgetSource(connection, today, queryClient),
       settings: () => ({ ...using(), budgetName: connection.label, hasUnsavedChanges: hasUnsavedChanges(), lead: spendingLead(), page: getFeatureForPath(window.location.pathname)?.label }),
       onSettled: (all, asked) => {
         const body = { title: titleOf(all), providerId: asked.providerId || null, model: asked.model, messages: toSave(all) };

@@ -1,7 +1,7 @@
 import { buildLedger, cashBuffer, type AccountFact, type FinancialFacts, type MovementRow } from "@/lib/financial-insights/measures";
 import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import { adjustedBuffer, type BufferSettings } from "@/lib/financial-insights/bufferScenario";
-import { bufferSpendingGroups } from "./useFinancialInsights";
+import { bufferSpendingGroups } from "../lib/bufferSpending";
 
 const chk: AccountFact = { id: "chk", name: "Checking", accountClass: "bank", offBudget: false };
 const spend = (month: string, categoryId: string, amountMinor: number): MovementRow => ({ month, accountId: "chk", categoryId, transferAccountId: null, amountMinor: -amountMinor, count: 1 });

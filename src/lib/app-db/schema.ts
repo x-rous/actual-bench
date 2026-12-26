@@ -1493,3 +1493,20 @@ export const AI_STATEMENTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_ai_conversations_recent ON ai_conversations(budget_sync_id, updated_at)`,
 ] as const;
+
+/*
+ * AI apps allowed to use one budget through Bench's MCP server (migration v76). Only the hash of an app's token is kept.
+ * `connection_fingerprint` names the unattended enrolment the budget is opened with.
+ */
+export const MCP_CLIENT_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS mcp_clients (
+    id text PRIMARY KEY,
+    label text NOT NULL,
+    token_hash text NOT NULL UNIQUE,
+    connection_fingerprint text NOT NULL,
+    access text NOT NULL DEFAULT 'read',
+    time_zone text NOT NULL DEFAULT '',
+    created_at text NOT NULL,
+    last_used_at text
+  )`,
+] as const;

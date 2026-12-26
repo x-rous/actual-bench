@@ -20,6 +20,7 @@ import { modelKey, readModelKey } from "../lib/choice";
 import { useAssistant } from "../lib/useAssistant";
 import { setSpendingLead, spendingLead, useAssistantStore } from "../store";
 import { WhatIsSent } from "./AssistantChat";
+import { ConnectedApps } from "./ConnectedApps";
 import { useConversations, useDeleteConversations } from "./History";
 import { ModelSelect } from "./ModelSelect";
 import { ModelTest } from "./ModelTest";
@@ -208,6 +209,7 @@ export function AssistantSettings({ connection, providers }: { connection: Conne
               <p className="text-muted-foreground">Card payments are in neither, because the purchases are counted. Money moved to savings or investments is shown apart. Kept in this browser.</p>
             </div>
           </Section>
+          <ConnectedApps connection={connection} />
           <Section title="Saved conversations" about="Kept on your Bench server, separately for each budget.">
             <div className="flex items-center gap-3 text-xs"><span>{saved ? `${saved} saved for this budget` : "None saved for this budget"}</span>
               {saved > 0 && <Button variant="outline" size="sm" disabled={removeAll.isPending} onClick={() => setConfirm({ title: "Delete all conversations?", message: `All ${saved} saved conversations of this budget are deleted from your Bench server.`, destructiveLabel: "Delete all", onConfirm: () => removeAll.mutate(null) })}><Trash2 />Delete all</Button>}</div>

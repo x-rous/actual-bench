@@ -16,16 +16,23 @@ const RUNNERS: { [N in AiToolName]: Runner<N> } = {
 
 export const TOOL_FAILED = "The budget could not be read. Tell the user this lookup failed; do not guess the figures.";
 
+export type RunOptions = {
+  /** False where nothing is drawn under the answer, so the model has to write the figures itself. */
+  drawn?: boolean;
+  /** Puts a failure of the connection in words, where the reader cannot see it otherwise. */
+  explain?: (error: unknown) => string | null;
+};
+
 /** Runs one tool. Never throws: a problem comes back as text the model can act on, written here or taken from a `ToolError`. */
-export async function runAiTool(source: ToolSource, name: string, input: unknown): Promise<{ ok: true; result: ToolResult } | { ok: false; error: string }> {
+export async function runAiTool(source: ToolSource, name: string, input: unknown, { drawn = true, explain }: RunOptions = {}): Promise<{ ok: true; result: ToolResult } | { ok: false; error: string }> {
   if (!isAiToolName(name)) return { ok: false, error: `There is no tool called ${name}` };
   const parsed = AI_TOOLS[name].input.safeParse(tidied(name, input));
   if (!parsed.success) return { ok: false, error: `Invalid input. ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ")}. ${optionsOf(name)}` };
   try {
     const result = await (RUNNERS[name] as Runner<AiToolName>)(source, parsed.data as never);
-    return { ok: true, result: presented(name, (parsed.data as { show?: unknown }).show, result) };
+    return { ok: true, result: !drawn ? result : presented(name, (parsed.data as { show?: unknown }).show, result) };
   } catch (error) {
-    return { ok: false, error: error instanceof ToolError ? error.message : TOOL_FAILED };
+    return { ok: false, error: error instanceof ToolError ? error.message : explain?.(error) ?? TOOL_FAILED };
   }
 }
 

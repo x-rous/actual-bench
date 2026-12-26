@@ -1,0 +1,63 @@
+---
+title: Connect AI apps (MCP)
+description: Use your budget from Claude, VS Code, Cursor and other AI apps through Actual Bench's own MCP server.
+---
+
+Actual Bench has an MCP server. MCP is the common way for AI apps to use outside data, so an app such as Claude can
+look things up in your budget while you talk to it there. It uses the same lookups and the same calculations as the
+[AI Assistant](../assistant/), and it needs no AI provider in Bench: the app brings its own.
+
+It is off until you connect an app.
+
+## Connect an app
+
+1. Open the budget the app may use, then open **AI Assistant** and choose **Settings**.
+2. Under **Connected apps**, choose **Connect an app** and give it a name.
+3. If you have not done so before, enrol the budget. The app asks your Bench server, not your browser, so the server
+   has to be able to open the budget by itself. This is the same enrolment that automations and backups use.
+4. Copy the setup for your app. It holds the app's access token, which is shown only once.
+
+| App | Where the setup goes |
+|---|---|
+| Claude Code | A command to run in a terminal |
+| Claude Desktop | Settings, Developer, Edit Config. It needs Node.js on that computer |
+| VS Code | The command **MCP: Open User Configuration** |
+| Cursor | The file `~/.cursor/mcp.json` |
+| Other apps | Any app that supports MCP over Streamable HTTP and lets you set a header |
+
+The address is your Bench address followed by `/mcp`. The app must be able to reach it. Claude on the web, on a phone
+and ChatGPT connect from the internet and need a sign-in method Bench does not have yet, so they cannot be used.
+
+## What an app can do
+
+Each app gets **one budget**. It cannot choose or see another.
+
+An app can read what the AI Assistant can: accounts, spending, income, net worth, the budget, loans, credit cards, assets,
+cashflow plans, schedules, rules and transactions, and it can run read-only [ActualQL](../actualql/) queries.
+It cannot change anything.
+
+Many apps also list four ready-made requests, often as slash commands: **Review my month**, **Find what I could spend
+less on**, **Check my debts** and **Can I afford it?**
+
+The first question after a while takes longer in Direct mode, because Bench opens the budget first. It then stays open
+for about five minutes. What was read is reused for up to 30 seconds, so a change you just made in Actual can take that long to show.
+
+## Safety
+
+- What an app reads goes to the AI provider behind it, under your agreement with that provider. Bench does not see your
+  conversation there.
+- A token works like a password for that budget. Keep it out of files you share. Bench stores only a hash
+  of it, so a copy of Bench's database does not open anything.
+- Use an `https` address unless Bench runs on the same computer. Over plain `http` others on the network can read the token.
+- **Disconnect** stops a token at once. The list shows when each app was last used.
+- Web pages cannot use the address, and signing in to Bench gives no access to it.
+- The public demo has no MCP server.
+
+## If something goes wrong
+
+| Message | What to do |
+|---|---|
+| Connect with the access token of an app set up in Actual Bench | The token is missing, mistyped or was disconnected. Connect the app again |
+| The budget is still being opened | Ask again in a little while. A large budget can take a few minutes the first time |
+| Bench can no longer open this budget for apps | The enrolment was removed. Enrol the budget again under **Connected apps** |
+| Bench is busy with other budgets | At most two budgets are kept open for apps. Try again in a moment |

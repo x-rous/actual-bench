@@ -15,8 +15,8 @@ import { detailToStates, type SimulationState } from "./simulatorModel";
 import { followsHistory, trackedHistory } from "./trackedSchedule";
 import { getTrackingBundle } from "./trackingApi";
 import { readTracking, ruleAccounts } from "./trackingReads";
-import { inputFor } from "./useLiveProjection";
-import { readWindowStart, trackingDebtOf, trackingDetail } from "./useLoanTracking";
+import { inputFor } from "./projectionInput";
+import { readWindowStart, trackingDebtOf, trackingDetail } from "./trackingSettings";
 
 /**
  * A loan tracked in Actual, read and planned the way the Loans page plans it: what really happened from the loan ledger,

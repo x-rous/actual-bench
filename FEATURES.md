@@ -98,6 +98,17 @@ The **AI Assistant** (experimental) answers questions about the open budget in D
 - **Safety:** you agree to what is sent before the first question to each provider address. Text from the budget is treated as data. Answers are drawn as plain text, lists and tables, never as links, images or HTML. Unsaved changes are not seen, and the AI Assistant says so. Errors use Bench's own words, never the provider's.
 - **Conversations** are saved on the Bench server for each budget (the latest 200, plus pinned ones), listed by day, and can be reopened, pinned, renamed or deleted, one or all.
 
+### Connected apps (MCP server)
+
+Bench has its own MCP server at `/mcp`, so Claude Code, Claude Desktop, VS Code, Cursor and other apps can use the AI Assistant's lookups. Off until an app is connected in the AI Assistant's settings, and not available on the public demo or Vercel.
+
+- **One app, one budget:** each app gets a token for a single enrolled budget. The token decides the budget; an app cannot name another.
+- **Read-only:** the same lookups, figures and guide as the AI Assistant, in Direct and HTTP API modes.
+- **Setup text** for each app, ready to copy. The token is shown once; Bench keeps only its hash. The list shows when each app was last used, and disconnecting stops its token at once.
+- **Ready-made requests:** Review my month, Find what I could spend less on, Check my debts, Can I afford it?
+- **Separate from the sign-in:** the address accepts only an app's token, never a browser session, and refuses requests from web pages.
+- **Budget kept open:** lookups run in a worker thread that stays for about five minutes, at most two budgets at a time, apart from the limit for automations. What was read is reused for up to 30 seconds.
+
 ## Cashflow Planning
 
 **Financial Management → Cashflow Planning** (experimental) is a month-by-month plan of your cash, up to 50 years ahead (from 6 months, ending in any month you choose), laid over what Actual recorded. It reads Actual through Direct or HTTP and never writes to it. Plans are saved in the Actual Bench app database as you edit.

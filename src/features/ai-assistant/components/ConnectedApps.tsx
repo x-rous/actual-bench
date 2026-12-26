@@ -1,0 +1,107 @@
+"use client";
+
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, Copy, Loader2, Plug, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog, type ConfirmState } from "@/components/ui/confirm-dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { PillGroup } from "@/components/ui/pill-group";
+import { EnrolConnection, useEnrolledFingerprints } from "@/features/automations/components/EnrolConnection";
+import { connectionFingerprint } from "@/lib/sync/connectionRef";
+import type { ConnectionInstance } from "@/store/connection";
+import { aiApi, MCP_CLIENTS_KEY } from "../api";
+import { appSetup, SETUP_APPS, type SetupApp } from "../lib/appSetup";
+
+function CopyBlock({ label, text }: { label: string; text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => void navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
+  return (
+    <div className="flex items-start gap-2 rounded-md border border-border bg-muted/40 p-2">
+      <pre aria-label={label} className="max-h-52 min-w-0 flex-1 overflow-auto font-mono text-[11px] leading-relaxed break-all whitespace-pre-wrap select-all">{text}</pre>
+      <Button variant="outline" size="xs" onClick={copy} aria-label={`Copy ${label.toLowerCase()}`}>{copied ? <Check aria-hidden /> : <Copy aria-hidden />}{copied ? "Copied" : "Copy"}</Button>
+    </div>
+  );
+}
+
+/** The token, for the only time, and how to give it to an app. */
+function Setup({ token }: { token: string }) {
+  const [app, setApp] = useState<SetupApp>("claude-code");
+  const { about, text } = appSetup(app, `${window.location.origin}/mcp`, token);
+  return (
+    <div className="min-w-0 space-y-3 text-xs">
+      <p role="status">Copy this now. The token is shown only once; if you lose it, disconnect the app and connect it again.</p>
+      <CopyBlock label="Access token" text={token} />
+      <div role="group" aria-label="App" className="flex"><PillGroup value={app} onChange={setApp} options={SETUP_APPS} /></div>
+      <p className="text-muted-foreground">{about}</p>
+      <CopyBlock label="Setup" text={text} />
+      <p className="text-muted-foreground">Anyone with this token can use the budget as this app can. Keep it out of files you share. Use an https address when Bench is not on this computer.</p>
+    </div>
+  );
+}
+
+function ConnectDialog({ connection, onClose }: { connection: ConnectionInstance; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const [label, setLabel] = useState("");
+  const enrolled = useEnrolledFingerprints(), fingerprint = connectionFingerprint(connection);
+  const ready = enrolled.data?.fingerprints.has(fingerprint) ?? false;
+  const create = useMutation({
+    mutationFn: () => aiApi.connectApp({ label: label.trim(), connectionFingerprint: fingerprint, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: MCP_CLIENTS_KEY }),
+  });
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{create.data ? `Set up ${create.data.client.label}` : "Connect an AI app"}</DialogTitle>
+          <DialogDescription>{create.data ? `It can read ${connection.label}.` : `The app gets access to ${connection.label} only, and can read it but not change it. What it reads goes to the AI provider behind that app.`}</DialogDescription>
+        </DialogHeader>
+        {create.data ? <Setup token={create.data.token} /> : (
+          <form id="connect-app" className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (label.trim() && ready) create.mutate(); }}>
+            <FormField label="Name" htmlFor="app-label" note="So you can tell your apps apart, such as Claude on my laptop."><Input id="app-label" value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} /></FormField>
+            {!ready && <><p className="text-xs">The app asks your Bench server, not this page, so the server has to be able to open the budget by itself.</p><EnrolConnection connection={connection} allowDirect /></>}
+            {create.error && <p role="alert" className="text-xs text-destructive">{create.error.message}</p>}
+          </form>
+        )}
+        <DialogFooter>
+          <Button variant={create.data ? "default" : "outline"} onClick={onClose}>{create.data ? "Done" : "Cancel"}</Button>
+          {!create.data && <Button type="submit" form="connect-app" disabled={!label.trim() || !ready || create.isPending}>{create.isPending ? <Loader2 className="animate-spin" /> : <Plug />}Connect</Button>}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const when = (iso: string | null) => (iso ? `last used ${new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "not used yet");
+
+/** The AI apps that may use a budget through Bench's MCP server. */
+export function ConnectedApps({ connection }: { connection: ConnectionInstance }) {
+  const queryClient = useQueryClient();
+  const [adding, setAdding] = useState(false);
+  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const { data, error } = useQuery({ queryKey: MCP_CLIENTS_KEY, queryFn: aiApi.apps });
+  const remove = useMutation({ mutationFn: aiApi.disconnectApp, onSuccess: () => void queryClient.invalidateQueries({ queryKey: MCP_CLIENTS_KEY }) });
+  const clients = data?.clients ?? [], problem = error ?? remove.error;
+  return (
+    <section aria-label="Connected apps" className="space-y-3">
+      <div className="flex items-start justify-between gap-3">
+        <div><h2 className="text-[13px] font-semibold">Connected apps</h2><p className="text-xs text-muted-foreground">Use your budget from Claude, VS Code and other apps that speak MCP, with the same lookups. No provider is needed here.</p></div>
+        <Button size="sm" variant="outline" onClick={() => setAdding(true)}><Plug />Connect an app</Button>
+      </div>
+      {clients.length > 0 && <ul className="divide-y divide-border rounded-md border border-border">
+        {clients.map((c) => (
+          <li key={c.id} className="flex items-center gap-3 px-3 py-2 text-xs">
+            <div className="min-w-0 flex-1"><p className="truncate font-medium">{c.label}</p><p className="truncate text-muted-foreground">{c.budget ? `Reads ${c.budget}` : "Its budget is no longer enrolled, so it cannot be used"}, {when(c.lastUsedAt)}</p></div>
+            <Button variant="ghost" size="icon-sm" aria-label={`Disconnect ${c.label}`} title="Disconnect" disabled={remove.isPending}
+              onClick={() => setConfirm({ title: `Disconnect ${c.label}?`, message: "Its token stops working at once. What it already read stays with that app and its AI provider.", destructiveLabel: "Disconnect", onConfirm: () => remove.mutate(c.id) })}><Trash2 aria-hidden /></Button>
+          </li>
+        ))}
+      </ul>}
+      {problem && <p role="alert" className="text-xs text-destructive">{problem.message}</p>}
+      {adding && <ConnectDialog connection={connection} onClose={() => setAdding(false)} />}
+      <ConfirmDialog open={!!confirm} onOpenChange={(open) => { if (!open) setConfirm(null); }} state={confirm} />
+    </section>
+  );
+}

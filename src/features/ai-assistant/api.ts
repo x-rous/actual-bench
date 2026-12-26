@@ -1,5 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AiModel, AiProvider, AiProviderInput, AiProviderPatch } from "@/lib/ai/providers";
+import type { McpClient, McpClientInput } from "@/lib/mcp/clients";
 import type { AiConversation, AiConversationSummary } from "@/lib/app-db/aiConversationRepository";
 
 async function call<T>(url: string, method = "GET", body?: unknown): Promise<T> {
@@ -14,6 +15,7 @@ const conversation = (budget: string, id?: string) => `/api/ai/conversations${id
 
 export type ProvidersAnswer = { available: boolean; providers: AiProvider[] };
 export const PROVIDERS_KEY = ["aiProviders"];
+export const MCP_CLIENTS_KEY = ["mcpClients"];
 export const conversationsKey = (budget: string) => ["aiConversations", budget];
 
 export const aiApi = {
@@ -29,6 +31,10 @@ export const aiApi = {
   changeConversation: (budget: string, id: string, patch: { title?: string; pinned?: boolean }) => call<{ conversation: AiConversationSummary }>(conversation(budget, id), "PATCH", patch),
   removeConversation: (budget: string, id: string) => call(conversation(budget, id), "DELETE"),
   removeAllConversations: (budget: string) => call(conversation(budget), "DELETE"),
+  /** `budget` is null when the budget is no longer enrolled. */
+  apps: () => call<{ clients: (McpClient & { budget: string | null })[] }>("/api/mcp-clients"),
+  connectApp: (input: McpClientInput) => call<{ client: McpClient; token: string }>("/api/mcp-clients", "POST", input),
+  disconnectApp: (id: string) => call(`/api/mcp-clients/${encodeURIComponent(id)}`, "DELETE"),
 };
 
 export const useAiProviders = () => useQuery({ queryKey: PROVIDERS_KEY, queryFn: aiApi.providers, staleTime: 5 * 60_000 });

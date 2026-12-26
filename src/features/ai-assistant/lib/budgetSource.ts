@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { listDebts } from "@/features/assets-debt/lib/debtsApi";
-import { bufferSpendingGroups } from "@/features/financial-insights/hooks/useFinancialInsights";
+import { bufferSpendingGroups } from "@/features/financial-insights/lib/bufferSpending";
 import { assetBookOf, heldAssets, loanRefs, tooManyEntries } from "@/features/financial-insights/lib/assetBooks";
 import { factsFromInsightsData, readInsightsData } from "@/features/financial-insights/lib/insightsData";
 import { getTransport } from "@/lib/actual";
@@ -28,7 +28,7 @@ async function readBench<T>(path: string, budgetSyncId: string): Promise<T> {
  * What the assistant can read of the open budget, in either connection mode. Each thing is read once and kept, so make a new one
  * for each question: everything in one answer then comes from the same moment. A read that fails is tried again when next needed.
  */
-export function createBrowserSource(connection: ConnectionInstance, today: string, queryClient: QueryClient): ToolSource {
+export function createBudgetSource(connection: ConnectionInstance, today: string, queryClient: QueryClient): ToolSource {
   const transport = () => getTransport(connection);
   const kept = new Map<string, Promise<unknown>>();
   const once = <T>(key: string, read: () => Promise<T>): Promise<T> => {
