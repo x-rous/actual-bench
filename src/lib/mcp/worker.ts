@@ -69,8 +69,6 @@ async function prepare(raw: unknown): Promise<McpPrepared> {
 }
 
 const applyInput = z.object({ connectionFingerprint: z.string().min(1), today: z.string(), items: z.array(z.unknown()), clientId: z.string().min(1), budgetSyncId: z.string().min(1), id: z.string().min(1), run: z.string().min(1) });
-/** How often the progress of a change is kept: often enough to lose little, not a write for every line. */
-const KEEP_EVERY_MS = 250;
 
 /** Carries out a change that was prepared here and kept by Bench; an app only ever names it. */
 async function apply(raw: unknown): Promise<ChangeOutcome> {
@@ -84,8 +82,7 @@ async function apply(raw: unknown): Promise<ChangeOutcome> {
     await sourceFor(connection, today);
     // It may have waited behind another task, and the user may have disconnected the app meanwhile.
     if (listMcpClients(getAppDb()).find((c) => c.id === clientId)?.access !== "change") throw new Error("This app is not connected any more.");
-    let keptAt = 0;
-    const onProgress = (progress: ChangeProgress) => { if (Date.now() - keptAt < KEEP_EVERY_MS) return; reportAiChange(getAppDb(), budgetSyncId, id, run, progress); keptAt = Date.now(); };
+    const onProgress = (progress: ChangeProgress) => { reportAiChange(getAppDb(), budgetSyncId, id, run, progress); };
     return await whileWriting(() => applyItems(openServerTransport(connection), items as ChangeItem[], { bench: createBench(connection.budgetSyncId), onProgress, mustArrive: true }));
   } finally { kept = null; }
 }

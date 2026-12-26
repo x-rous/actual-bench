@@ -184,6 +184,9 @@ it("does not delete what was edited since", async () => {
   b.db.schedules.at(-1)!.amount = -4500;
   expect((await b.apply(made.undo)).items).toEqual([{ ok: false, reason: expect.stringContaining("changed since") }]);
   expect(b.db.schedules).toHaveLength(2);
+  const payee = await b.apply((await b.planned("names", { items: [{ do: "create", kind: "payee", name: "Bakery" }] })).items);
+  b.transport.runQuery = (async () => ({ data: [{ count: 0 }] })) as never; b.db.payees.at(-1)!.categoryId = "food";
+  expect((await b.apply(payee.undo)).items).toEqual([{ ok: false, reason: expect.stringContaining("changed since") }]);
 });
 
 it("does not delete a group when moving a category out of it did not work", async () => {
@@ -217,8 +220,9 @@ it("keeps a way back from a write that stopped halfway, and lets a hold go when 
 
 it("reports how far it is with the way back so far, and counts nothing as done that the server never got", async () => {
   const b = budget(), plan = await b.planned("budget", { set: [{ category: "Food", amount: "10" }, { category: "Fun", amount: "20" }] }), seen: number[][] = [];
-  await applyItems(b.transport, plan.items, { onProgress: (p) => seen.push([p.items.length, p.undo.length]) });
-  expect(seen).toEqual([[0, 0], [1, 1], [2, 2]]);
+  await applyItems(b.transport, plan.items, { onProgress: async (p) => { await Promise.resolve(); seen.push([p.items.length, p.undo.length, b.db.writes.length]); } });
+  // Each line is kept before the next is written.
+  expect(seen).toEqual([[0, 0, 0], [1, 1, 1], [2, 2, 2]]);
 
   const offline = { ...b.transport, mode: "browser-api", sync: async () => { throw new Error("offline"); } } as unknown as ActualBenchTransport;
   jest.useFakeTimers();

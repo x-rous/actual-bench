@@ -136,7 +136,9 @@ export function reportAiChange(db: SqliteDatabase, budgetSyncId: string, id: str
   if (!row || row.decided_at !== run || !actionOf(row.state)) return false;
   const kept = keptOf(row), parsed = progress === undefined ? null : progressInput.safeParse(progress);
   if (parsed && !parsed.success) throw new AppDbValidationError("The progress is not valid");
-  const known = parsed ? (parsed.data as unknown as ChangeProgress) : kept?.running;
+  // One that was held up on its way must not take the place of a later one.
+  const late = !!parsed && (kept?.running?.items.length ?? 0) > parsed.data.items.length;
+  const known = parsed && !late ? (parsed.data as unknown as ChangeProgress) : kept?.running;
   if (known) store(db, id, row.state as ChangeState, { ...(kept ?? NOTHING), running: { items: known.items, undo: known.undo, at: new Date().toISOString() } });
   return true;
 }
