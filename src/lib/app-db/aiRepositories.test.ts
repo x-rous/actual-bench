@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAiProviderKey } from "@/lib/credentials/aiProviderSecrets";
 import { deleteAiConversation, deleteAllAiConversations, getAiConversation, listAiConversations, saveAiConversation, searchAiConversations, updateAiConversation } from "./aiConversationRepository";
-import { claimAiChange, clearAiChanges, countWaitingChanges, endAiChange, finishAiChange, getAiChange, getAppChange, listAiChanges, reportAiChange, saveAiChange } from "./aiChangeRepository";
+import { claimAiChange, clearAiChanges, countWaitingChanges, endAiChange, finishAiChange, getAiChange, getAppChange, isAiChangeRunning, listAiChanges, reportAiChange, saveAiChange } from "./aiChangeRepository";
 import { createAiProvider, deleteAiProvider, listAiProviders, updateAiProvider } from "./aiProviderRepository";
 import { getAppDb, resetAppDbForTests } from "./connection";
 import type { SqliteDatabase } from "./types";
@@ -146,7 +146,7 @@ describe("prepared changes", () => {
   });
 
   const ok = { ok: true }, all = { items: [ok, ok], undo: [item("b"), item("a")], wrote: true, notes: [] };
-  const longAgo = (id: string) => { const at = "2020-01-01T00:00:00.000Z", kept = JSON.parse(db.prepare("SELECT outcome FROM ai_changes WHERE id = ?").get<{ outcome: string }>(id)!.outcome ?? "null"); if (kept?.running) kept.running.at = at; db.prepare("UPDATE ai_changes SET decided_at = ?, outcome = ? WHERE id = ?").run(at, kept && JSON.stringify(kept), id); return at; };
+  const longAgo = (id: string) => { const at = "2020-01-01T00:00:00.000Z", kept = JSON.parse(db.prepare("SELECT outcome FROM ai_changes WHERE id = ?").get<{ outcome: string }>(id)!.outcome ?? "null"); if (kept?.running) kept.running.at = at; if (kept?.alive) kept.alive = at; db.prepare("UPDATE ai_changes SET decided_at = ?, outcome = ? WHERE id = ?").run(at, kept && JSON.stringify(kept), id); return at; };
 
   it("keeps what was done when nothing comes after it, and still takes a late report", () => {
     const { id } = saveAiChange(db, "b1", plan, null), run = claimAiChange(db, "b1", id, "apply")!.decidedAt!;
@@ -179,6 +179,40 @@ describe("prepared changes", () => {
     for (let i = 0; i < 501; i++) saveAiChange(db, "b1", plan, null);
     expect(finishAiChange(db, "b1", id, { items: undo.map(() => ok), undo: [], wrote: true, notes: [] })).toMatchObject({ state: "undone" });
     expect(listAiChanges(db, "b1")).toHaveLength(100); expect(listAiChanges(db, "b1", 500)).toHaveLength(500);
+  });
+
+  it("does not give up on a change that waits its turn, and stops a run that was given up on", () => {
+    const { id } = saveAiChange(db, "b1", plan, null), run = claimAiChange(db, "b1", id, "apply")!.decidedAt!;
+    db.prepare("UPDATE ai_changes SET decided_at = ?").run("2020-01-01T00:00:00.000Z");
+    const old = "2020-01-01T00:00:00.000Z";
+    expect(reportAiChange(db, "b1", id, run)).toBe(false);
+    expect(reportAiChange(db, "b1", id, old)).toBe(true);
+    expect(getAiChange(db, "b1", id)).toMatchObject({ state: "applying", outcome: null });
+    expect(isAiChangeRunning(db, "b1", id, old)).toBe(true);
+    // It only waited, so it goes back as it was.
+    expect(endAiChange(db, "b1", id, old)).toMatchObject({ state: "waiting", outcome: null, decidedAt: null });
+    expect([isAiChangeRunning(db, "b1", id, old), reportAiChange(db, "b1", id, old, { items: [ok], undo: [] })]).toEqual([false, false]);
+  });
+
+  it("does not count a line as done that the server had not confirmed", () => {
+    const { id } = saveAiChange(db, "b1", plan, null), run = claimAiChange(db, "b1", id, "apply")!.decidedAt!;
+    reportAiChange(db, "b1", id, run, { items: [ok, ok], undo: [item("b"), item("a")], unsent: true });
+    expect(endAiChange(db, "b1", id, run)).toMatchObject({ state: "partly", outcome: { items: [{ ok: false }, { ok: false, reason: expect.stringContaining("not confirmed") }], undo: [{ what: "b" }, { what: "a" }] } });
+  });
+
+  it("keeps a line that was stored between the reading and the writing of a heartbeat", () => {
+    const { id } = saveAiChange(db, "b1", plan, null), run = claimAiChange(db, "b1", id, "apply")!.decidedAt!;
+    let raced = false;
+    const slow = new Proxy(db, { get: (target, key) => key === "prepare" ? (sql: string) => { if (sql.startsWith("UPDATE") && !raced) { raced = true; reportAiChange(db, "b1", id, run, { items: [ok], undo: [item("a")] }); } return target.prepare(sql); } : Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key) });
+    expect(reportAiChange(slow, "b1", id, run)).toBe(true);
+    expect(raced).toBe(true);
+    expect(endAiChange(db, "b1", id, run)).toMatchObject({ outcome: { undo: [{ what: "a" }] } });
+  });
+
+  it("never removes somebody else's way back to make room for an app", () => {
+    const mine = saveAiChange(db, "b1", plan, null).id; claimAiChange(db, "b1", mine, "apply"); finishAiChange(db, "b1", mine, all);
+    for (let i = 0; i < 501; i++) { const { id } = saveAiChange(db, "b1", plan, { id: "app", label: "App" }); claimAiChange(db, "b1", id, "decline"); }
+    expect(getAiChange(db, "b1", mine)).toMatchObject({ state: "applied" });
   });
 });
 
