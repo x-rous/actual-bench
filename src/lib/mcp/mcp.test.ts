@@ -130,8 +130,14 @@ it("records what was done again when that fails, without doing it twice, and say
 
   id = await prepared();
   jest.mocked(runKeptTask).mockImplementation(async () => { away(); return { status: "done", output: done }; });
+  const timers = jest.spyOn(globalThis, "setTimeout");
   expect(await call(token, "apply_change", { id })).toMatchObject({ isError: true, text: expect.stringContaining("Do not repeat it") });
+  const later = timers.mock.calls.find(([, ms]) => ms === 30_000)![0] as () => void;
+  timers.mockRestore();
   back();
+  // The database is back later: the outcome is still there, with the way back.
+  later();
+  expect(getAiChange(db, "b1", id)).toMatchObject({ state: "applied", outcome: { undo: [{}] } });
   expect(applies()).toBe(2);
 }, 15_000);
 
