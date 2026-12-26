@@ -1,6 +1,6 @@
 import type { ActualBenchTransport, SyncSourceTransaction } from "@/lib/actual/transport";
 import type { ToolSource } from "@/lib/ai/tools/source";
-import { applyItems } from "./apply";
+import { applyItems, NotBegun } from "./apply";
 import { planChange } from "./plan";
 import { createState } from "./state";
 import type { ChangeSubject } from "./types";
@@ -222,6 +222,8 @@ it("keeps a way back from a write that stopped halfway, and lets a hold go when 
   expect(b.db.held).toBe(10000);
   b.db.held = 40000;
   expect(await b.prepare("budget", { hold_for_next_month: "0" })).toMatchObject({ ok: true });
+  // Less than now, but more than Actual would hold again after letting go of all of it.
+  expect(await b.prepare("budget", { hold_for_next_month: "350" })).toMatchObject({ ok: false, error: expect.stringContaining("can be held") });
 });
 
 it("reports how far it is with the way back so far, and counts nothing as done that the server never got", async () => {
@@ -230,12 +232,18 @@ it("reports how far it is with the way back so far, and counts nothing as done t
   // Each line is kept before the next is written.
   expect(seen).toEqual([[0, 0, 0], [1, 1, 1], [2, 2, 2]]);
 
-  const offline = { ...b.transport, mode: "browser-api", sync: async () => { throw new Error("offline"); } } as unknown as ActualBenchTransport;
+  const offline = { ...b.transport, mode: "browser-api", sync: jest.fn().mockResolvedValueOnce(undefined).mockRejectedValue(new Error("offline")) } as unknown as ActualBenchTransport, unsent: unknown[] = [];
   jest.useFakeTimers();
   try {
-    const running = applyItems(offline, (await b.planned("budget", { set: [{ category: "Food", amount: "30" }] })).items, { mustArrive: true });
+    const running = applyItems(offline, (await b.planned("budget", { set: [{ category: "Food", amount: "30" }] })).items, { mustArrive: true, onProgress: (p) => { unsent.push(p.unsent); } });
     await jest.advanceTimersByTimeAsync(10_000);
     expect(await running).toMatchObject({ items: [{ ok: false, reason: expect.stringContaining("did not confirm") }], undo: [{}], wrote: true });
+    expect(unsent).toEqual([undefined, true]);
+    // Without the latest state nothing is compared, and nothing is written or reported as begun.
+    const before = b.db.writes.length, begun = jest.fn(), blind = applyItems(offline, plan.items, { onProgress: begun }).catch((e: unknown) => e);
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(await blind).toBeInstanceOf(NotBegun);
+    expect([b.db.writes.length, begun.mock.calls.length]).toEqual([before, 0]);
   } finally { jest.useRealTimers(); }
 });
 
@@ -254,4 +262,12 @@ it("adds what a statement has and the account does not, once, with the payee and
   await b.apply(done.undo);
   expect(b.db.entries).toEqual(before);
   expect(b.db.payees.map((x) => x.name)).not.toContain("Cafe");
+});
+
+it("begins no other line once it may not write any more", async () => {
+  const b = budget(), plan = await b.planned("budget", { set: [{ category: "Food", amount: "10" }, { category: "Fun", amount: "20" }] });
+  let asked = 0;
+  const outcome = await applyItems(b.transport, plan.items, { mayWrite: () => { if ((asked += 1) > 1) throw new Error("this app is not connected any more."); } });
+  expect(b.db.writes).toHaveLength(1);
+  expect(outcome).toMatchObject({ items: [{ ok: true }, { ok: false, reason: "Not begun: this app is not connected any more." }], undo: [{}] });
 });
