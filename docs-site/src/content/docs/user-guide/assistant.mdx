@@ -153,6 +153,23 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 Some steps stay on their own pages: instalment plans and statement reviews in Credit Cards, buying, selling and
 depreciation in Assets, and linking a loan to its payments in Loans. The assistant tells you where to go.
 
+## Attach a bank statement
+
+Press the paper clip in the question box, or drop a file on it. CSV, TSV, OFX, QFX and QIF files work, up to 1,000 entries.
+You can also paste a few rows into your question.
+
+1. Attach the file and ask, for example "What is missing from my checking account?"
+2. The answer lists what is missing in Actual, what is in Actual and not in the file, and what it is not sure about.
+3. Say "add what is missing". The card shows every entry with its payee and category. Correct it in words, such as "put the
+   bakery under Eating out", then press **Apply**.
+
+Dates and amounts are taken from the file by Bench, not written by the AI. If the same text from the bank was in your budget
+before, the entry gets the payee and category it had last time. Payments to another account of yours are transfers: say which
+account they went to.
+
+For a PDF, for entries it is not sure about, or to mark a statement as reconciled, use
+[Bank Reconciliation](../bank-reconciliation/).
+
 ## Tell it what it should know
 
 Some things are not in your data: the school fee is paid three times a year, or the rent on one account is not yours. Add
@@ -223,8 +240,9 @@ page or on ActualQL only when a question needs it. Starting a new conversation f
 
 To answer, Bench sends your question and the results of its lookups to the provider you chose. That can
 include account names and balances, categories, payees, amounts, dates and notes, your
-budget, rules, schedules, loans, credit cards, assets and cashflow plans, and the name of the page you are
-on, and the facts you asked it to remember. Passwords and keys for Actual are never sent. You are asked to agree before your first question to each provider.
+budget, rules, schedules, loans, credit cards, assets and cashflow plans, the name of the page you are
+on, and the facts you asked it to remember. A file you attach is read in your browser and kept with the
+conversation. The provider gets its name, dates and totals, and the entries that a lookup lists. Passwords and keys for Actual are never sent. You are asked to agree before your first question to each provider.
 
 Your provider key is encrypted on your Bench server and is never sent back to the browser.
 Conversations, prepared changes, saved questions and what the assistant knows are kept on your Bench server, separately for each budget. Delete one conversation

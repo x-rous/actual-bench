@@ -7,6 +7,7 @@ import type { ChangeState } from "@/lib/ai/changes/types";
 import type { ToolResult } from "@/lib/ai/tools/definitions";
 import { runAiTool } from "@/lib/ai/tools/run";
 import type { ToolSource } from "@/lib/ai/tools/source";
+import { STATEMENT_PART, type StatementFile } from "@/lib/ai/statement";
 import { messagesToSend } from "@/lib/ai/window";
 
 export type AssistantMessage = UIMessage<AssistantMetadata>;
@@ -63,7 +64,7 @@ export function createSession(options: SessionOptions) {
     sendAutomaticallyWhen: ({ messages }) => goesOn(messages),
     onToolCall: ({ toolCall }) => {
       if (toolCall.dynamic) return;
-      const mine = turn, reader = source;
+      const mine = turn, reader: ToolSource = { ...source, statements: () => chat.messages.flatMap(filesOf) };
       queue = queue.then(async () => {
         if (mine !== turn) return;
         const change = isChangeTool(toolCall.toolName);
@@ -91,14 +92,15 @@ export function createSession(options: SessionOptions) {
     isWorking: () => working,
     /** False for an answer loaded from history: nothing is running for it. */
     isRunning: (messageId: string) => !stopped && !opened.has(messageId),
-    ask(text: string) {
+    ask(text: string, file?: StatementFile | null) {
       begin();
-      return chat.sendMessage({ text });
+      return chat.sendMessage(file ? { role: "user", parts: [{ type: "text", text }, { type: STATEMENT_PART, data: file }] } : { text });
     },
     /** Asks a question again in other words. What was answered to it goes, and so does everything after it. */
     edit(messageId: string, text: string) {
       begin();
-      return chat.sendMessage({ text, messageId });
+      const file = chat.messages.find((m) => m.id === messageId)?.parts.find((p) => p.type === STATEMENT_PART);
+      return chat.sendMessage(file ? { role: "user", messageId, parts: [{ type: "text", text }, file] } : { text, messageId });
     },
     /** Asks the last question again, after a failure or for another answer: with another model, for example. */
     retry() {
@@ -138,6 +140,9 @@ export const lookupName = (part: LookupPart) => (part.type === "dynamic-tool" ? 
 /** The id of the change a call prepared. */
 export const changeOf = (part: LookupPart): string | undefined => (part.state === "output-available" ? (part.output as ToolResult | undefined)?.change : undefined);
 const changesOf = (messages: readonly AssistantMessage[]): string[] => messages.flatMap((m) => lookupsOf(m).flatMap((p) => changeOf(p) ?? []));
+
+/** The statement files that came with a message. */
+export const filesOf = (message: AssistantMessage): StatementFile[] => message.parts.flatMap((p) => (p.type === STATEMENT_PART ? [(p as unknown as { data: StatementFile }).data] : []));
 
 /** The words of a message. What a model says beside a lookup that failed is about its own trouble, so it goes once there are later words. */
 export function textOf(message: AssistantMessage): string {

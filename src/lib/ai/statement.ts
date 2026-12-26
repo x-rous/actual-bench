@@ -1,0 +1,85 @@
+import { DEFAULT_MATCH_CONFIG } from "@/lib/reconciliation/match/config";
+import { match, shiftDate } from "@/lib/reconciliation/match/matcher";
+import { diagnoseInvertedSigns } from "@/lib/reconciliation/session/invertedSigns";
+import { detectParseConfig, hasAmbiguousDates, parseStatement } from "@/lib/reconciliation/statement/source";
+import type { ActualTransactionSnapshot, StatementRow } from "@/lib/reconciliation/types";
+
+/**
+ * A statement file given to the assistant: read by the same parser as Bank Reconciliation and compared with an account by the same
+ * matcher. The model never sees the file itself. It asks for a comparison, and Bench adds what is missing from its own rows.
+ */
+
+export const MAX_STATEMENT_ENTRIES = 1_000;
+export const STATEMENT_MAX_BYTES = 2_000_000;
+
+export type StatementEntry = { /** Its row in the file. */ n: number; date: string; /** Hundredths, negative is money out. */ minor: number; text: string; notes?: string; ref?: string };
+export type StatementFile = {
+  name: string; entries: StatementEntry[];
+  /** Rows that could not be read. */
+  unread: number;
+  /** Its dates can be read as day first or as month first; read as `dates`. */
+  eitherWay?: boolean;
+};
+/** The part of a message that holds a file. It stays in the conversation; only its summary is ever sent on. */
+export const STATEMENT_PART = "data-statement";
+
+export class StatementError extends Error {}
+
+/** Reads the text of a CSV, TSV, OFX, QFX or QIF file. */
+export function readStatement(name: string, text: string): StatementFile {
+  if (/^\s*%PDF/.test(text)) throw new StatementError("A PDF has to be checked row by row. Open it in Bank Reconciliation instead.");
+  const source = { text, fileName: name };
+  let parsed: ReturnType<typeof parseStatement>, eitherWay = false;
+  try {
+    const config = detectParseConfig(source);
+    parsed = parseStatement(source, config, (i) => String(i)); eitherWay = hasAmbiguousDates(source, config);
+  } catch { throw new StatementError("This file could not be read as a bank statement."); }
+  if (!parsed.rows.length) throw new StatementError("No entries with a date and an amount were found in this file. Bank Reconciliation lets you choose the columns yourself.");
+  if (parsed.rows.length > MAX_STATEMENT_ENTRIES) throw new StatementError(`This file has ${parsed.rows.length} entries, and the assistant takes up to ${MAX_STATEMENT_ENTRIES}. Use a shorter period, or Bank Reconciliation.`);
+  return {
+    name: name.replace(/\s+/g, " ").trim().slice(0, 120) || "statement", unread: parsed.errors.length, ...(eitherWay ? { eitherWay } : {}),
+    entries: parsed.rows.map((r) => ({ n: r.sourceRowNumber, date: r.postedDate, minor: r.amount, text: r.importedPayee.trim().slice(0, 300), ...(r.bankNotes?.trim() ? { notes: r.bankNotes.trim().slice(0, 500) } : {}), ...(r.externalId ?? r.bankReference ? { ref: (r.externalId ?? r.bankReference)!.slice(0, 200) } : {}) })),
+  };
+}
+
+export const spanOf = (entries: readonly StatementEntry[]) => { const days = entries.map((e) => e.date).sort(); return { from: days[0], to: days[days.length - 1] }; };
+
+export type Comparison = {
+  entries: StatementEntry[]; from: string; to: string;
+  inActual: number;
+  missing: StatementEntry[];
+  /** One entry in the file, and what in Actual may be it: a person has to say. */
+  unsure: { entry: StatementEntry; maybe: ActualTransactionSnapshot[] }[];
+  /** In the account during the statement's days, and not in the file. */
+  notInFile: ActualTransactionSnapshot[];
+  /** The file writes money out as positive, so its signs were turned around. */
+  turned: boolean;
+  /** Day and month were the other way round than first read. */
+  swapped: boolean;
+};
+
+const rowsOf = (entries: readonly StatementEntry[]): StatementRow[] => entries.map((e, i) => ({ id: String(i), sourceRowNumber: e.n, postedDate: e.date, amount: e.minor, importedPayee: e.text, bankNotes: e.notes, externalId: e.ref, raw: null, fingerprint: String(e.n) }));
+const swap = (day: string) => `${day.slice(0, 5)}${day.slice(8)}-${day.slice(5, 7)}`;
+const AROUND = DEFAULT_MATCH_CONFIG.dateToleranceDays + 1;
+
+export async function compareStatement(file: StatementFile, load: (from: string, to: string) => Promise<ActualTransactionSnapshot[]>): Promise<Comparison> {
+  const attempt = async (entries: StatementEntry[]) => {
+    const { from, to } = spanOf(entries), actual = await load(shiftDate(from, -AROUND), shiftDate(to, AROUND));
+    const one = (list: StatementEntry[]) => { const rows = rowsOf(list); return { rows, list, graph: match({ statementRows: rows, actualTransactions: actual, config: DEFAULT_MATCH_CONFIG }) }; };
+    const plain = one(entries), turned = !!diagnoseInvertedSigns({ statementRows: plain.rows, transactions: actual, matched: plain.graph.matched.length });
+    return { from, to, actual, turned, ...(turned ? one(entries.map((e) => ({ ...e, minor: -e.minor }))) : plain) };
+  };
+  let best = await attempt(file.entries), swapped = false;
+  // Only one of the two readings of 03/04 fits what is in the account.
+  if (file.eitherWay && best.graph.matched.length < file.entries.length) {
+    const other = await attempt(file.entries.map((e) => ({ ...e, date: swap(e.date) })));
+    if (other.graph.matched.length > best.graph.matched.length) { best = other; swapped = true; }
+  }
+  const { graph, list, from, to, actual, turned } = best, byId = new Map(actual.map((t) => [t.id, t])), offered = new Set(graph.ambiguous.flatMap((a) => a.candidates.map((c) => c.actualTransactionId)));
+  return {
+    entries: list, from, to, turned, swapped, inActual: graph.matched.length,
+    missing: graph.unmatchedStatementRowIds.map((id) => list[Number(id)]).sort((a, b) => a.date.localeCompare(b.date) || a.n - b.n),
+    unsure: graph.ambiguous.map((a) => ({ entry: list[Number(a.statementRowId)], maybe: a.candidates.flatMap((c) => byId.get(c.actualTransactionId) ?? []) })),
+    notInFile: graph.unmatchedActualTransactionIds.flatMap((id) => { const t = byId.get(id); return t && t.date >= from && t.date <= to && !offered.has(id) ? [t] : []; }).sort((a, b) => a.date.localeCompare(b.date)),
+  };
+}

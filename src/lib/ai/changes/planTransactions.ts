@@ -2,7 +2,8 @@ import { money } from "@/features/financial-insights/format";
 import { transactionFilters } from "@/lib/ai/tools/detailTools";
 import { fold, isUncategorized, shorten } from "@/lib/ai/tools/shared";
 import { ToolError } from "@/lib/ai/tools/source";
-import { item, plural, readDirectory, signed, type ChangeReader, type Directory } from "./directory";
+import { comparedStatement, readingNotes } from "@/lib/ai/tools/statementTools";
+import { item, payeeOrNew, plural, readDirectory, signed, type ChangeReader, type Directory } from "./directory";
 import { entryOf, linesToKeep, rowStateOf, type EntryNow } from "./state";
 import type { ChangeInput } from "./tools";
 import { MAX_ITEMS, type ChangeItem, type ChangePlan, type EntryValues, type SplitLine } from "./types";
@@ -25,7 +26,7 @@ export async function planTransactions(reader: ChangeReader, input: ChangeInput<
   const jobs = [input.set, input.split, input.delete || undefined].filter((j) => j !== undefined).length;
   if (jobs > 1) throw new ToolError("Give only one of set, split and delete at a time.");
   if (!!input.where !== (jobs === 1)) throw new ToolError("where and one of set, split or delete belong together.");
-  if (!jobs && !input.add?.length && !input.bank_sync) throw new ToolError("Give where with set, split or delete, or add, or bank_sync.");
+  if (!jobs && !input.add?.length && !input.add_missing && !input.bank_sync) throw new ToolError("Give where with set, split or delete, or add, or add_missing, or bank_sync.");
   const dir = await readDirectory(reader), items: ChangeItem[] = [], warnings: string[] = [];
   const titles: string[] = [];
 
@@ -60,12 +61,55 @@ export async function planTransactions(reader: ChangeReader, input: ChangeInput<
     if (input.add.some((l) => l.date > reader.today)) warnings.push("Some of these are dated in the future. A schedule is the usual way to plan a payment.");
   }
 
+  if (input.add_missing) {
+    const made = await planMissing(reader, dir, input.add_missing, warnings);
+    items.push(...made); titles.push(`Add ${plural(made.length, "transaction")} from the statement`);
+  }
+
   if (input.bank_sync) {
     const all = fold(input.bank_sync) === "all", account = all ? null : dir.openAccount(input.bank_sync);
     items.push(item(all ? "Bank sync of all linked accounts" : `Bank sync of ${account!.name}`, null, "new transactions from the bank", { do: "bankSync", accountId: account?.id ?? null }));
     titles.push("Bank sync"); warnings.push("What a bank sync brings in cannot be undone from here.");
   }
   return { title: titles.join(", "), items, warnings };
+}
+
+/** What the statement has and the account does not. Dates and amounts come from the file, never from the model. */
+async function planMissing({ source, state }: ChangeReader, dir: Directory, asked: NonNullable<ChangeInput<"transactions">["add_missing"]>, warnings: string[]): Promise<ChangeItem[]> {
+  const account = dir.openAccount(asked.account), { file, found } = await comparedStatement(source, { ...asked, account: account.name }), used = new Set<number>();
+  const said = (text: string) => { const i = (asked.as ?? []).findIndex((a) => fold(text).includes(fold(a.text))); if (i >= 0) used.add(i); return i < 0 ? null : asked.as![i]; };
+  const wanted = found.missing.map((e) => ({ e, words: e.text || e.notes || "", as: said([e.text, e.notes].filter(Boolean).join(" ")) })), rows = wanted.filter((w) => !w.as?.skip);
+  const unused = (asked.as ?? []).filter((_a, i) => !used.has(i));
+  if (unused.length) throw new ToolError(`No missing entry has the text ${unused.slice(0, 5).map((a) => `"${a.text}"`).join(", ")}. Use a part of the bank's text as check_statement shows it.`);
+  if (!rows.length) throw new ToolError(found.missing.length ? "All missing entries are to be skipped, so there is nothing to add." : "Nothing is missing: every entry of the file is in the account, or needs a look in Bank Reconciliation.");
+  if (rows.length > MAX_ITEMS) throw new ToolError(`${rows.length} entries are missing, and one change takes up to ${MAX_ITEMS}. Use Bank Reconciliation for this file.`);
+  const before = await knownTexts(source, [...new Set(rows.map((r) => r.e.text).filter(Boolean))]), alike = new Map<string, number>(), items: ChangeItem[] = [];
+  let bare = 0;
+  for (const { e, words, as } of rows) {
+    const known = before.get(fold(e.text)), knownPayee = known && dir.payees.find((p) => p.id === known.payeeId && !p.transferAccountId);
+    const name = as?.payee ?? knownPayee?.name ?? words, payee = as?.payee || !knownPayee ? (name ? payeeOrNew(dir, name) : null) : { id: knownPayee.id, steps: [] };
+    const categoryId = account.offBudget ? null : as?.category ? (isUncategorized(as.category) ? null : dir.category(as.category).id) : known?.categoryId && dir.categories.some((c) => c.id === known.categoryId) ? known.categoryId : null;
+    if (!categoryId && !account.offBudget) bare += 1;
+    const key = `${e.date} ${e.minor}`, there = alike.get(key) ?? (await state.alike(account.id, e.date, e.minor));
+    alike.set(key, there + 1);
+    items.push(item(`${name || "No payee"}, ${e.date}, in ${account.name}`, null, [money(e.minor), account.offBudget ? null : dir.categoryName(categoryId), payee?.steps.length ? "new payee" : null, name !== words ? `bank: ${shorten(words, 60)}` : null].filter(Boolean).join(", "), ...(payee?.steps ?? []), {
+      do: "addEntry", ref: dir.newRef(), accountId: account.id, bank: { text: e.text, alike: there },
+      values: { date: e.date, amount: e.minor, payeeId: payee?.id ?? null, categoryId, notes: e.notes || null, cleared: asked.cleared ?? true },
+    }));
+  }
+  if (bare) warnings.push(`${plural(bare, "entry has", "entries have")} no category.`);
+  if (found.unsure.length) warnings.push(`${plural(found.unsure.length, "entry", "entries")} of the file may be in the account already, with another date or amount, and ${found.unsure.length === 1 ? "is" : "are"} left out. Bank Reconciliation lets you decide.`);
+  warnings.push(...readingNotes(file, found));
+  return items;
+}
+
+/** The payee and category an entry with the same text from the bank had last time. */
+async function knownTexts(source: ChangeReader["source"], texts: string[]): Promise<Map<string, { payeeId: string | null; categoryId: string | null }>> {
+  const known = new Map<string, { payeeId: string | null; categoryId: string | null }>();
+  if (!texts.length) return known;
+  const rows = await source.query<{ imported_payee: string; payee: string | null; category: string | null }>({ table: "transactions", options: { splits: "all" }, filter: { $and: [{ imported_payee: { $oneof: texts } }, { is_child: false }, { is_parent: false }, { "payee.transfer_acct": null }] }, select: ["imported_payee", "payee", "category"], orderBy: [{ date: "desc" }], limit: 2_000 });
+  for (const r of rows) if (r.payee && !known.has(fold(r.imported_payee))) known.set(fold(r.imported_payee), { payeeId: r.payee, categoryId: r.category });
+  return known;
 }
 
 async function matching({ source, state }: ChangeReader, where: NonNullable<ChangeInput<"transactions">["where"]>): Promise<EntryNow[]> {

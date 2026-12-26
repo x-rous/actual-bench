@@ -102,6 +102,10 @@ export const AI_TOOLS = {
     description: "What needs tidying or has failed. rules: broken, double or useless rules. payees: the same shop under several names, and unused ones. automations: automations, backups, bank and budget syncs, open reconciliations.",
     input: z.strictObject({ of: z.enum(["rules", "payees", "automations"]) }),
   },
+  check_statement: {
+    description: "Compare a bank statement with an account: what is missing in Actual, what is not in the file, what is not sure. Uses the attached file, or rows the user pasted.",
+    input: z.strictObject({ account: z.string().max(200), file: z.string().max(200).optional().describe("Name, if several are attached"), text: z.string().max(200_000).optional().describe("Without a file: the rows as CSV, OFX or QIF, unchanged") }),
+  },
   search_transactions: {
     description: "Single transactions, such as the largest purchases (direction purchase, sort largest), with the count and total of all matches even when only some are listed.",
     input: z.strictObject({

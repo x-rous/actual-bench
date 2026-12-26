@@ -28,7 +28,7 @@ export function WhatIsSent({ provider }: { provider?: AiProvider }) {
   return (
     <>
       <p>To answer, the assistant sends your question, the conversation so far, what you asked it to remember and the budget data it looks up to {provider ? <><span className="font-medium">{provider.label}</span>{to}</> : "the provider of the model you use"}.</p>
-      <p>That can include account names and balances, categories, payees, amounts, dates and notes, the budget, rules and schedules, your loans, credit cards, assets and cashflow plans, and the name of the page you are on. Your Actual password, encryption password and API keys are never sent.</p>
+      <p>That can include account names and balances, categories, payees, amounts, dates and notes, the budget, rules and schedules, your loans, credit cards, assets and cashflow plans, the name of the page you are on, and entries of a bank statement you attach. Your Actual password, encryption password and API keys are never sent.</p>
       <p>Conversations, prepared changes and what the assistant knows are saved on your Bench server, where you can delete them.</p>
     </>
   );

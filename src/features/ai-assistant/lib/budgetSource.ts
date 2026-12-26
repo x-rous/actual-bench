@@ -17,6 +17,7 @@ import { readBook } from "@/lib/asset-registry/ledger";
 import { DEFAULT_BUFFER_SETTINGS, parseBufferSettings } from "@/lib/financial-insights/bufferScenario";
 import { buildLedger, cashBuffer, type LoanScheduleInput } from "@/lib/financial-insights/measures";
 import { readPayeeRows } from "@/lib/financial-insights/reads";
+import { createReconciliationTransport } from "@/lib/reconciliation/transportAdapter";
 import { assetValues, homeEquity, type AssetBook } from "@/lib/financial-insights/wealth";
 import type { ConnectionInstance } from "@/store/connection";
 import { cardFacts, loanFacts, planReader } from "./pageReaders";
@@ -100,6 +101,7 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
       const spendingMinor = settings.method === "median" ? bufferSpendingGroups(ledger, today, snapshot.categories, settings)?.spendingMinor : undefined;
       return { buffer: cashBuffer(ledger, today, schedules, { months: settings.averageMonths, method: settings.method, spendingMinor }), settings };
     }),
+    accountEntries: (accountId, from, to) => once(`entries:${accountId}:${from}:${to}`, async () => (await createReconciliationTransport(transport()).loadTransactions({ accountId, startDate: from, endDate: to })).transactions),
     status: () => once("status", () => readBench<BenchStatus>("/api/ai/status", connection.budgetSyncId)),
     upkeep: () => once("upkeep", async () => {
       const { categories, groups } = await transport().getCategoryGroups();

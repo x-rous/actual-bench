@@ -12,6 +12,8 @@ import type { ResolvedPeriod } from "@/lib/financial-insights/period";
 import type { AssetValueRow, HomeEquity } from "@/lib/financial-insights/wealth";
 import type { PayeeCleanupMetadata } from "@/features/payee-cleanup/types";
 import type { PayeeCleanupSuppressionRecord, RuleDiagnosticsDismissalRecord } from "@/lib/app-db/types";
+import type { ActualTransactionSnapshot } from "@/lib/reconciliation/types";
+import type { StatementFile } from "../statement";
 import type { BenchStatus } from "../status";
 import type { Account, AccountGroup, Category, CategoryGroup, Payee, Rule, Schedule } from "@/types/entities";
 
@@ -39,6 +41,10 @@ export type ToolSource = {
   cards(): Promise<{ cards: CardFact[]; /** Saved card records this version cannot read. */ unreadable: number }>;
   assets(period: ResolvedPeriod): Promise<{ rows: AssetValueRow[]; equity: HomeEquity }>;
   cashBuffer(): Promise<{ buffer: Status<CashBuffer>; settings: BufferSettings }>;
+  /** The entries of an account from one day to another, as Bank Reconciliation compares them. */
+  accountEntries(accountId: string, from: string, to: string): Promise<ActualTransactionSnapshot[]>;
+  /** Files attached in this conversation, the newest last. Nothing for a connected app. */
+  statements?(): StatementFile[];
   /** What Rule Diagnostics and Payee Cleanup look at besides the rules and payees, with what was dismissed there. */
   upkeep(): Promise<UpkeepFacts>;
   /** How the automations, backups and syncs of this budget are doing. */

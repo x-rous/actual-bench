@@ -81,7 +81,7 @@ export function useAddressedAssistant(connection: ConnectionInstance) {
 
   useLayoutEffect(() => {
     latest.current = wanted; leaving.current = false;
-    const { session: shown, connectionId, setDraft } = useAssistantStore.getState();
+    const { session: shown, connectionId, setDraft, setFile } = useAssistantStore.getState();
     const own = connectionId === connection.id ? shown : null;
     if (!wanted) {
       if (own?.isWorking()) window.history.replaceState(null, "", conversationHref(own));
@@ -91,7 +91,7 @@ export function useAddressedAssistant(connection: ConnectionInstance) {
     if (own?.chat.id === wanted) return;
     const startOver = () => { window.history.replaceState(null, "", ASSISTANT_HREF); start(); };
     // Another budget was opened on this page: the address still names a conversation of the one before.
-    if (shown && !own && shown.chat.id === wanted) { setDraft(""); startOver(); return; }
+    if (shown && !own && shown.chat.id === wanted) { setDraft(""); setFile(null); startOver(); return; }
     let current = true;
     read(wanted).then((messages) => { if (current && !leaving.current && latest.current === wanted) start(wanted, messages); }, () => {
       if (!current || leaving.current || latest.current !== wanted) return;

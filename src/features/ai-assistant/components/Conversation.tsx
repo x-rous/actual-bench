@@ -9,13 +9,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import type { ConnectionInstance } from "@/store/connection";
 import { MAX_STEPS } from "@/lib/ai/chatTypes";
+import type { StatementFile } from "@/lib/ai/statement";
 import { useAssistantStore } from "../store";
 import { answerText, downloadText, fileName } from "../lib/exports";
 import { followUps } from "../lib/followUps";
 import { visualText, visualsOf, withoutDrawnRows } from "../lib/visuals";
 import { PREPARE_TOOL } from "@/lib/ai/changes/tools";
-import { changeOf, checkFigures, isLookup, lookupName, lookupsOf, stepFollows, textOf, type AssistantMessage, type AssistantSession } from "../lib/session";
+import { changeOf, checkFigures, filesOf, isLookup, lookupName, lookupsOf, stepFollows, textOf, type AssistantMessage, type AssistantSession } from "../lib/session";
 import { Answer } from "./Answer";
+import { AttachButton, FileChip, takeFile } from "./AttachedFile";
 import { Visual } from "./ResultView";
 import { MonthBriefing } from "./MonthBriefing";
 import { Source } from "./Sources";
@@ -47,11 +49,13 @@ function GrowingField({ value, className, ...props }: React.ComponentProps<typeo
   useLayoutEffect(() => { const el = ref.current; if (!el) return; el.style.height = "auto"; el.style.height = `${Math.min(el.scrollHeight, 200)}px`; }, [value]);
   return <Textarea ref={ref} rows={1} maxLength={4000} value={value} className={cn("resize-none border-0 bg-transparent px-3 pt-2.5 pb-1 text-[13px] focus-visible:ring-0", className)} {...props} />;
 }
+/** Asked when a file is sent without words. */
+const FILE_QUESTION = "What is missing in Actual from this statement?";
 const FIELD_BOX = "rounded-2xl border border-input bg-background transition-colors focus-within:border-blue-300 focus-within:ring-2 focus-within:ring-blue-500/15 dark:focus-within:border-blue-400/70 dark:focus-within:ring-blue-400/20";
 const sends = (e: React.KeyboardEvent) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing;
 
 /** What was asked. The last question can be put in other words, in its own place. */
-function Question({ text, onEdit, save }: { text: string; onEdit?: (text: string) => void; /** Keeps it among the questions to start with, or takes it out. */ save?: { on: boolean; toggle: () => void } }) {
+function Question({ text, files, onEdit, save }: { text: string; files: StatementFile[]; onEdit?: (text: string) => void; /** Keeps it among the questions to start with, or takes it out. */ save?: { on: boolean; toggle: () => void } }) {
   const [draft, setDraft] = useState<string | null>(null);
   const send = () => { const next = draft?.trim(); if (!next || !onEdit) return; setDraft(null); onEdit(next); };
   if (draft !== null && onEdit) return (
@@ -68,7 +72,10 @@ function Question({ text, onEdit, save }: { text: string; onEdit?: (text: string
     <div className="flex items-end justify-end gap-1">
       {save && <Button variant="ghost" size="xs" className="mb-1.5 text-muted-foreground" aria-pressed={save.on} title={save.on ? "Take it out of your saved questions" : "Keep it among the questions a new conversation starts with"} onClick={save.toggle}><Star aria-hidden className={cn(save.on && "fill-current")} />{save.on ? "Saved" : "Save"}</Button>}
       {onEdit && <Button variant="ghost" size="xs" className="mb-1.5 text-muted-foreground" title="Change this question and ask it again" onClick={() => setDraft(text)}><Pencil aria-hidden />Edit</Button>}
-      <div className="w-fit max-w-[85%] min-w-0 rounded-2xl bg-muted px-3.5 py-2 text-[13px] break-words whitespace-pre-wrap">{text}</div>
+      <div className="flex max-w-[85%] min-w-0 flex-col items-end gap-1.5">
+        {files.map((f) => <FileChip key={f.name} file={f} />)}
+        <div className="w-fit max-w-full rounded-2xl bg-muted px-3.5 py-2 text-[13px] break-words whitespace-pre-wrap">{text}</div>
+      </div>
     </div>
   );
 }
@@ -119,7 +126,7 @@ function AssistantTurn({ message, active, unmatched, sources, onAgain, onSave, r
 
 export function Conversation({ session, blocked, notice, ideas, saved, connection, picker, sources, onPage = false, onAsked, renderChange }: { /** Draws a change the assistant prepared, with the buttons to decide on it. */ renderChange?: RenderChange; /** On the full page: a new conversation starts in the middle, ready to type. */ onPage?: boolean; /** A question was sent. */ onAsked?: () => void; /** Picks the model, beside the question. */ picker?: React.ReactNode; sources?: SourceView; /** The open budget: its month is shown under a new conversation on the page. */ connection?: ConnectionInstance | null; /** Whether a question is saved, and what changes that; nothing when it cannot be. */ saved?: (question: string) => { on: boolean; toggle: () => void } | undefined; /** Questions to start with. */ ideas: string[]; session: AssistantSession; /** Why a question cannot be asked yet; the composer is off while set. */ blocked: React.ReactNode | null; notice?: string | null }) {
   const { messages, status, error } = useChat({ chat: session.chat });
-  const { draft, setDraft } = useAssistantStore();
+  const { draft, setDraft, file, setFile } = useAssistantStore();
   const [stopped, setStopped] = useState(session.wasStopped);
   const listRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);
@@ -150,10 +157,10 @@ export function Conversation({ session, blocked, notice, ideas, saved, connectio
   function change(messageId: string, text: string) { if (busy || blocked) return; setStopped(false); followRef.current = true; void session.edit(messageId, text); }
   function again() { if (busy || blocked) return; setStopped(false); followRef.current = true; void session.retry(); }
   function ask(text: string) {
-    const question = text.trim();
+    const question = text.trim() || (file ? FILE_QUESTION : "");
     if (!question || busy || blocked) return;
-    setDraft(""); setStopped(false); followRef.current = true;
-    void session.ask(question);
+    setDraft(""); setFile(null); setStopped(false); followRef.current = true;
+    void session.ask(question, file);
     onAsked?.();
   }
 
@@ -176,7 +183,7 @@ export function Conversation({ session, blocked, notice, ideas, saved, connectio
           </div>
         )}
         {messages.map((m) => m.role === "user"
-          ? <div key={m.id} data-question className="not-first:pt-4"><Question text={textOf(m)} onEdit={m.id === lastQuestion && !busy && !blocked ? (text) => change(m.id, text) : undefined} save={m.id === lastQuestion && saved ? saved(textOf(m)) : undefined} /></div>
+          ? <div key={m.id} data-question className="not-first:pt-4"><Question files={filesOf(m)} text={textOf(m)} onEdit={m.id === lastQuestion && !busy && !blocked ? (text) => change(m.id, text) : undefined} save={m.id === lastQuestion && saved ? saved(textOf(m)) : undefined} /></div>
           : <AssistantTurn key={m.id} message={m} active={busy && m === last} unmatched={unmatched.get(m.id)} sources={sources} renderChange={renderChange} onSave={connection ? () => { const today = localToday(), asked = messages.slice(0, messages.indexOf(m)).findLast((q) => q.role === "user"); downloadText(fileName(asked ? textOf(asked) : "answer", today, "md"), answerText(connection.label, today, messages, m.id)); } : undefined} onAgain={m === last && !busy && !blocked && !error ? again : undefined} />)}
         {next.length > 0 && <div role="group" aria-label="Next questions" className="flex flex-col items-start gap-1.5">{next.map((q) => <Button key={q} variant="outline" size="sm" className="h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal" onClick={() => ask(q)}>{q}</Button>)}</div>}
         {busy && !(last?.role === "assistant" && last.parts.some((p) => isLookup(p) || p.type === "text")) && <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />Thinking…</p>}
@@ -194,16 +201,18 @@ export function Conversation({ session, blocked, notice, ideas, saved, connectio
       {behind && !empty && <Button variant="outline" size="sm" className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-background shadow-md" onClick={toLatest}><ArrowDown aria-hidden />Jump to latest</Button>}
       </div>
       <p className="sr-only" role="status">{busy ? "The assistant is working" : messages.length && last?.role === "assistant" ? "The answer is ready" : ""}</p>
-      <form className={cn("shrink-0 px-3 pt-1 pb-3", /* The same room at both sides as the list above, so the two line up. */ !centred && "overflow-hidden [scrollbar-gutter:stable_both-edges]")} onSubmit={(e) => { e.preventDefault(); ask(draft); }}>
+      <form className={cn("shrink-0 px-3 pt-1 pb-3", /* The same room at both sides as the list above, so the two line up. */ !centred && "overflow-hidden [scrollbar-gutter:stable_both-edges]")} onSubmit={(e) => { e.preventDefault(); ask(draft); }} onDragOver={(e) => { if (!blocked && e.dataTransfer.types.includes("Files")) e.preventDefault(); }} onDrop={async (e) => { const dropped = e.dataTransfer.files[0]; if (!dropped || blocked) return; e.preventDefault(); const read = await takeFile(dropped); if (read) setFile(read); }}>
         <div className="mx-auto max-w-3xl space-y-1.5">
           {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
           <div ref={fieldRef} className={FIELD_BOX}>
-          <GrowingField aria-label="Your question" placeholder={empty ? "Ask about your budget" : "Ask another question"} value={draft} disabled={!!blocked} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (sends(e)) { e.preventDefault(); ask(draft); } }} />
+          {file && <div className="px-2 pt-2"><FileChip file={file} onRemove={() => setFile(null)} /></div>}
+          <GrowingField aria-label="Your question" placeholder={file ? FILE_QUESTION : empty ? "Ask about your budget" : "Ask another question"} value={draft} disabled={!!blocked} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (sends(e)) { e.preventDefault(); ask(draft); } }} />
           <div className="flex items-center justify-between gap-2 py-2 pr-2 pl-[3px]">
-            <div className="flex min-w-0 flex-1 items-center gap-2">{picker}</div>
+            <div className="flex min-w-0 flex-1 items-center gap-1">{picker}</div>
+            <AttachButton disabled={!!blocked} onFile={setFile} />
             {busy
               ? <Button type="button" size="icon" variant="outline" className="rounded-full" aria-label="Stop" title="Stop" onClick={() => { setStopped(true); session.stop(); }}><Square className="h-3.5 w-3.5" /></Button>
-              : <Button type="submit" size="icon" className="rounded-full" aria-label="Ask" title="Ask" disabled={!draft.trim() || !!blocked}><ArrowUp className="h-4 w-4" /></Button>}
+              : <Button type="submit" size="icon" className="rounded-full" aria-label="Ask" title="Ask" disabled={!(draft.trim() || file) || !!blocked}><ArrowUp className="h-4 w-4" /></Button>}
           </div>
           </div>
           <p className="text-center text-[11px] text-muted-foreground">AI can make mistakes. Check the sources before you act on an answer.</p>

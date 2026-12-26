@@ -49,12 +49,13 @@ function budget() {
     createTransactionsForSync: async ([v]: Row[]) => { wrote("create entry"); const id = `entry-${(n += 1)}`; let payeeId = v.payeeId; if (!payeeId && v.payeeName) payeeId = (await payees.create({ name: v.payeeName })).id; db.entries.push({ id, accountId: v.accountId, date: v.date, amount: v.amount, payeeId, categoryId: v.categoryId, notes: v.notes, cleared: v.cleared }); return { created: [{ transactionId: id, applied: { categoryId: v.categoryId } }] }; },
     updateTransactionForSync: async ({ transactionId, payeeName, ...v }: Row) => { wrote("update entry"); delete v.accountId; delete v.returnApplied; if (payeeName) v.payeeId = (await payees.create({ name: payeeName })).id; Object.assign(db.entries.find((e) => e.id === transactionId)!, v); return null; },
     deleteTransactionForSync: async ({ transactionId }: { transactionId: string }) => { wrote("delete entry"); db.entries.splice(db.entries.findIndex((e) => e.id === transactionId), 1); },
-    runQuery: async () => ({ data: [{ count: db.entries.length }] }), sync: async () => {},
+    runQuery: async ({ ActualQLquery: { filter } }: { ActualQLquery: { filter: Row } }) => ({ data: [{ count: db.entries.filter((e) => (filter.date ? e.accountId === filter.account && e.date === filter.date && e.amount === filter.amount : !filter.payee || e.payeeId === filter.payee)).length }] }), sync: async () => {},
   } as unknown as ActualBenchTransport;
   const source = {
     today: "2026-06-15", budgetType: async () => "envelope", accounts: async () => copy(db.accounts),
     insights: async () => ({ facts: { accounts: [], reclassified: [] }, categories: new Map(db.categories.map((c) => [c.id, { ...c, groupName: String(db.groups.find((g) => g.id === c.groupId)?.name) }])), excluded: [], notes: [] }),
-    query: async () => db.entries.map((e) => ({ id: e.id })),
+    query: async (q: { select: string[] }) => (q.select.includes("imported_payee") ? [{ imported_payee: "SHOP 0042", payee: "shop", category: "food" }] : db.entries.map((e) => ({ id: e.id }))),
+    accountEntries: async (accountId: string) => db.entries.filter((e) => e.accountId === accountId).map((e) => ({ payeeName: null, importedPayee: null, importedId: null, transferId: null, isChild: false, splitLines: [], ...e })),
   } as unknown as ToolSource;
   const prepare = (subject: ChangeSubject, input: unknown) => planChange({ today: "2026-06-15", source, state: createState(transport) }, subject, input);
   const planned = async (subject: ChangeSubject, input: unknown) => { const r = await prepare(subject, input); if (!r.ok) throw new Error(r.error); return r.plan; };
@@ -231,4 +232,21 @@ it("reports how far it is with the way back so far, and counts nothing as done t
     await jest.advanceTimersByTimeAsync(10_000);
     expect(await running).toMatchObject({ items: [{ ok: false, reason: expect.stringContaining("did not confirm") }], undo: [{}], wrote: true });
   } finally { jest.useRealTimers(); }
+});
+
+it("adds what a statement has and the account does not, once, with the payee and category the bank's text had before", async () => {
+  const b = budget(), before = structuredClone(b.db.entries);
+  const text = "Date,Description,Amount\n2026-06-03,SHOP 0042,-25.00\n2026-06-10,SHOP 0042,-12.00\n2026-06-11,NEW CAFE 7,-4.50\n2026-06-11,NEW CAFE 7,-4.50\n2026-06-12,VISA PAYMENT,40.00\n";
+  const input = { add_missing: { account: "Card", text, as: [{ text: "cafe", payee: "Cafe", category: "Fun" }, { text: "visa payment", skip: true }] } };
+  const plan = await b.planned("transactions", input);
+  expect(plan.items.map((i) => i.next)).toEqual(["-12.00, Food, bank: SHOP 0042", "-4.50, Fun, new payee, bank: NEW CAFE 7", "-4.50, Fun, bank: NEW CAFE 7"]);
+  const done = await b.apply(plan.items);
+  expect(done.items.every((i) => i.ok)).toBe(true);
+  expect(b.db.entries.slice(2).map((e) => [e.date, e.amount, e.categoryId])).toEqual([["2026-06-10", -1200, "food"], ["2026-06-11", -450, "fun"], ["2026-06-11", -450, "fun"]]);
+  // Applied again, as after a bank sync that brought the same entries: none is made twice.
+  expect((await b.apply(plan.items)).items.every((i) => !i.ok)).toBe(true);
+  expect(await b.prepare("transactions", input)).toMatchObject({ ok: false });
+  await b.apply(done.undo);
+  expect(b.db.entries).toEqual(before);
+  expect(b.db.payees.map((x) => x.name)).not.toContain("Cafe");
 });

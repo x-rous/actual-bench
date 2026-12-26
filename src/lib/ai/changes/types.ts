@@ -43,7 +43,7 @@ export type Step =
   | { do: "close"; id: string; balance: number; moveTo: string | null; categoryId: string | null }
   | { do: "note"; on: "account" | "category" | "month"; id: string; before: string; after: string }
   /** `balance`: refused when the account holds something else by now, because the amount was worked out from it. */
-  | { do: "addEntry"; ref: string; accountId: string; values: EntryValues & { payeeName?: string }; split?: SplitLine[]; balance?: number }
+  | { do: "addEntry"; ref: string; accountId: string; values: EntryValues & { payeeName?: string }; split?: SplitLine[]; balance?: number; /** From a statement: the bank's own text, and refused when the account has more than this many entries of that day and amount by now. */ bank?: { text: string; alike: number } }
   | { do: "editEntry"; id: string; accountId: string; before: EntryValues; after: Partial<EntryValues> & { payeeName?: string } }
   /** `lines` are those of a split. `again`: it can be made again on undo. */
   | { do: "deleteEntry"; id: string; accountId: string; before: EntryValues; lines?: SplitLine[]; again: boolean }

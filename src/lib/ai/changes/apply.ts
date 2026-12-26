@@ -66,7 +66,7 @@ async function check(state: BudgetState, bench: Bench | null, step: Step): Promi
     }
     case "note": if (!same(await state.note(step.on, step.id), step.before)) throw new Refused(CHANGED); return;
     case "editEntry": case "deleteEntry": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (!same(entryOf(now), step.before) || (step.do === "deleteEntry" && !same(linesToKeep(now.row), step.lines))) throw new Refused(CHANGED); return; }
-    case "addEntry": { const account = await state.entity("account", step.accountId); if (!account) throw new Refused("The account is not in the budget any more."); if (account.closed) throw new Refused("The account is closed."); if (step.balance !== undefined && (await state.balance(step.accountId)) !== step.balance) throw new Refused("The account's balance changed since this was prepared."); return; }
+    case "addEntry": { const account = await state.entity("account", step.accountId); if (!account) throw new Refused("The account is not in the budget any more."); if (account.closed) throw new Refused("The account is closed."); if (step.balance !== undefined && (await state.balance(step.accountId)) !== step.balance) throw new Refused("The account's balance changed since this was prepared."); if (step.bank && (await state.alike(step.accountId, step.values.date, step.values.amount)) > step.bank.alike) throw new Refused("An entry of this day and amount was added since this was prepared."); return; }
     case "split": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (now.row.reconciled || !same(rowStateOf(now.row), step.before)) throw new Refused(CHANGED); return; }
     case "unsplit": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (!same(splitStateOf(now.row), step.before)) throw new Refused(CHANGED); return; }
     case "bankSync": return;
@@ -139,7 +139,7 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Exclude<
     case "addEntry": {
       const { payeeName, ...v } = step.values;
       const { created } = await t.createTransactionsForSync([{
-        accountId: step.accountId, date: v.date, amount: v.amount, payeeId: v.payeeId, payeeName: payeeName ?? null, categoryId: v.categoryId, notes: v.notes, cleared: v.cleared, importedId: `actual-bench:${generateId()}`,
+        accountId: step.accountId, date: v.date, amount: v.amount, payeeId: v.payeeId, payeeName: payeeName ?? null, categoryId: v.categoryId, notes: v.notes, cleared: v.cleared, importedId: `actual-bench:${generateId()}`, ...(step.bank?.text ? { importedPayee: step.bank.text } : {}),
         ...(step.split ? { subtransactions: step.split.map((s) => (s.payeeId === undefined ? { ...s, payeeId: v.payeeId, payeeName: payeeName ?? null } : { ...s, payeeId: s.payeeId, payeeName: null })) } : {}),
       }]);
       const made = created[0];

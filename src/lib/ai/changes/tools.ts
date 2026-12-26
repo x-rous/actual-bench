@@ -46,9 +46,13 @@ export const CHANGE_TOOLS = {
       add: z.array(z.strictObject({
         account: name, date: day, amount: amount.describe("Negative is money out"), payee: name.optional(), transfer_to: name.optional().describe("Another own account, instead of a payee"), category: name.optional(), notes: note.optional(), cleared: z.boolean().optional(), split: splitLines.optional(),
       })).max(100).optional(),
+      add_missing: z.strictObject({
+        account: name, file: z.string().max(200).optional(), text: z.string().max(200_000).optional().describe("Without a file: the same rows given to check_statement"), cleared: z.boolean().optional(),
+        as: z.array(z.strictObject({ text: z.string().min(1).max(200).describe("Part of the bank's text"), payee: name.optional(), category: name.optional(), skip: z.boolean().optional() })).max(200).optional().describe("Payee and category for entries Bench has not seen before, or to leave out"),
+      }).optional().describe("Add what check_statement found missing"),
       bank_sync: name.optional().describe("Fetch new transactions from the bank: an account, or 'all'"),
     }),
-    guidance: "Either where with one of set, split or delete, or add, or bank_sync. Search first with the same words, so you know what is meant. Up to 200 transactions at a time. date, amount and split need where to find exactly one. Amounts out are negative, in split lines too. A payee that does not exist yet is made.",
+    guidance: "Either where with one of set, split or delete, or add, or add_missing, or bank_sync. For a bank statement: check_statement first, then add_missing; Bench takes dates and amounts from the file and reuses the payee and category the same bank text had before, so give as only for the others, one line a shop. Payments to the user's own other account are transfers: skip them there and put them in add with transfer_to. Search first with the same words, so you know what is meant. Up to 200 transactions at a time. date, amount and split need where to find exactly one. Amounts out are negative, in split lines too. A payee that does not exist yet is made.",
   },
   names: {
     name: "change_names",
