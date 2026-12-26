@@ -137,10 +137,10 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Exclude<
       else await (step.after ? t.setBudgetMonthNote(step.id, step.after) : t.deleteBudgetMonthNote(step.id));
       return null;
     case "addEntry": {
-      const { payeeName, ...v } = step.values;
+      const v = step.values;
       const { created } = await t.createTransactionsForSync([{
-        accountId: step.accountId, date: v.date, amount: v.amount, payeeId: v.payeeId, payeeName: payeeName ?? null, categoryId: v.categoryId, notes: v.notes, cleared: v.cleared, importedId: `actual-bench:${generateId()}`,
-        ...(step.split ? { subtransactions: step.split.map((s) => (s.payeeId === undefined ? { ...s, payeeId: v.payeeId, payeeName: payeeName ?? null } : { ...s, payeeId: s.payeeId, payeeName: null })) } : {}),
+        accountId: step.accountId, date: v.date, amount: v.amount, payeeId: v.payeeId, payeeName: null, categoryId: v.categoryId, notes: v.notes, cleared: v.cleared, importedId: `actual-bench:${generateId()}`,
+        ...(step.split ? { subtransactions: step.split.map((s) => ({ ...s, payeeId: s.payeeId === undefined ? v.payeeId : s.payeeId, payeeName: null })) } : {}),
       }]);
       const made = created[0];
       if (!made?.transactionId) throw new Error("Actual did not confirm the new transaction. Look in the account before adding it again.");
@@ -148,12 +148,12 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Exclude<
       return made.transactionId;
     }
     case "editEntry": {
-      const { payeeName, ...changed } = step.after, full = { ...step.before, ...changed };
+      const changed = step.after, full = { ...step.before, ...changed };
       // Actual writes a line of a split anew, and what is not sent with it is lost.
       const after: Partial<EntryValues> = (await state.entry(step.id))?.parent ? full : changed;
       await t.updateTransactionForSync({
         transactionId: step.id, accountId: step.accountId, date: full.date, amount: full.amount, returnApplied: false,
-        ...(payeeName ? { payeeName } : after.payeeId !== undefined ? { payeeId: after.payeeId } : {}), ...(after.categoryId !== undefined ? { categoryId: after.categoryId } : {}), ...(after.notes !== undefined ? { notes: after.notes } : {}), ...(after.cleared !== undefined ? { cleared: after.cleared } : {}),
+        ...(after.payeeId !== undefined ? { payeeId: after.payeeId } : {}), ...(after.categoryId !== undefined ? { categoryId: after.categoryId } : {}), ...(after.notes !== undefined ? { notes: after.notes } : {}), ...(after.cleared !== undefined ? { cleared: after.cleared } : {}),
       });
       return null;
     }
@@ -232,8 +232,8 @@ async function landed(state: BudgetState, step: Exclude<Step, BenchStep>, id: st
     case "note": return yes(same(await state.note(step.on, step.id), step.after), { ...step, before: step.after, after: step.before });
     case "addEntry": { const now = await state.entry(id!); return yes(!!now, now && { do: "deleteEntry", id: id!, accountId: step.accountId, before: entryOf(now), lines: linesToKeep(now.row), again: true }); }
     case "editEntry": {
-      const now = await state.entry(step.id), { payeeName, ...after } = step.after;
-      return yes(!!now && holdsValues(entryOf(now) as unknown as Values, after as Values) && (!payeeName || !same(now.row.payeeId, null)), now && { do: "editEntry", id: step.id, accountId: step.accountId, before: entryOf(now), after: { ...pickFrom(step.before, Object.keys(after)), ...(payeeName ? { payeeId: step.before.payeeId } : {}) } });
+      const now = await state.entry(step.id);
+      return yes(!!now && holdsValues(entryOf(now) as unknown as Values, step.after as Values), now && { do: "editEntry", id: step.id, accountId: step.accountId, before: entryOf(now), after: pickFrom(step.before, Object.keys(step.after)) });
     }
     case "deleteEntry": return yes(!(await state.entry(step.id)), step.again ? { do: "addEntry", ref: `new:${step.id}`, accountId: step.accountId, values: step.before, ...(step.lines ? { split: step.lines } : {}) } : null);
     case "split": {

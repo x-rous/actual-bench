@@ -2,10 +2,10 @@ import { money } from "@/features/financial-insights/format";
 import { transactionFilters } from "@/lib/ai/tools/detailTools";
 import { fold, isUncategorized, shorten } from "@/lib/ai/tools/shared";
 import { ToolError } from "@/lib/ai/tools/source";
-import { item, plural, readDirectory, signed, type ChangeReader, type Directory } from "./directory";
+import { item, payeeOrNew, plural, readDirectory, signed, type ChangeReader, type Directory } from "./directory";
 import { entryOf, linesToKeep, rowStateOf, type EntryNow } from "./state";
 import type { ChangeInput } from "./tools";
-import { MAX_ITEMS, type ChangeItem, type ChangePlan, type EntryValues, type SplitLine } from "./types";
+import { MAX_ITEMS, type ChangeItem, type ChangePlan, type EntryValues, type SplitLine, type Step } from "./types";
 
 type Lines = NonNullable<ChangeInput<"transactions">["split"]>;
 
@@ -47,12 +47,12 @@ export async function planTransactions(reader: ChangeReader, input: ChangeInput<
     if (line.split && line.category) throw new ToolError("A split has its categories in its lines.");
     if (account.offBudget && (line.category || line.split?.some((l) => l.category)) && !other) throw new ToolError(`"${account.name}" is off budget, so its transactions have no category.`);
     const categoryId = line.category && !isUncategorized(line.category) ? dir.category(line.category).id : null, split = line.split && splitLines(dir, line.split, amount);
-    const payeeId = other ? dir.transferPayee(other).id : line.payee ? dir.exactPayee(line.payee)?.id ?? null : null;
-    const values: EntryValues & { payeeName?: string } = { date: line.date, amount, payeeId, categoryId, notes: line.notes || null, cleared: line.cleared ?? false, ...(line.payee && !payeeId ? { payeeName: line.payee } : {}) };
+    const payee = other ? { id: dir.transferPayee(other).id, steps: [] } : line.payee ? payeeOrNew(dir, line.payee) : null;
+    const values: EntryValues = { date: line.date, amount, payeeId: payee?.id ?? null, categoryId, notes: line.notes || null, cleared: line.cleared ?? false };
     items.push(item(
       `${other ? `Transfer ${amount < 0 ? "to" : "from"} ${other.name}` : line.payee ?? "New transaction"}, ${line.date}, in ${account.name}`, null,
-      [money(amount), split ? splitText(dir, split) : other && !categoryId ? null : dir.categoryName(categoryId), line.payee && !payeeId ? "new payee" : null, line.notes ? shorten(line.notes, 80) : null].filter(Boolean).join(", "),
-      { do: "addEntry", ref: dir.newRef(), accountId: account.id, values, ...(split ? { split } : {}) },
+      [money(amount), split ? splitText(dir, split) : other && !categoryId ? null : dir.categoryName(categoryId), payee?.steps.length ? "new payee" : null, line.notes ? shorten(line.notes, 80) : null].filter(Boolean).join(", "),
+      ...(payee?.steps ?? []), { do: "addEntry", ref: dir.newRef(), accountId: account.id, values, ...(split ? { split } : {}) },
     ));
   }
   if (input.add?.length) {
@@ -119,6 +119,7 @@ function planEdit(dir: Directory, found: EntryNow[], set: NonNullable<ChangeInpu
   if (set.date && !isDay(set.date)) throw new ToolError(`${set.date} is not on the calendar.`);
   const categoryId = set.category === undefined ? undefined : isUncategorized(set.category) || fold(set.category) === "none" ? null : dir.category(set.category).id;
   const payee = set.payee === undefined ? undefined : dir.exactPayee(set.payee);
+  let made: ReturnType<typeof payeeOrNew> | null = null;
   const offBudget = new Set(dir.accounts.filter((a) => a.offBudget).map((a) => a.id));
   const items: ChangeItem[] = [];
   let skipped = 0, already = 0;
@@ -127,17 +128,21 @@ function planEdit(dir: Directory, found: EntryNow[], set: NonNullable<ChangeInpu
     // Actual keeps a transfer's payee, amount and date the same on both sides, and a split's in its parent.
     const fixed = (row.transferId && set.payee !== undefined) || (row.isParent && (categoryId !== undefined || set.amount !== undefined)) || (parent && (set.date || set.amount !== undefined || set.cleared !== undefined)) || (categoryId && offBudget.has(row.accountId)) || (row.reconciled && (set.date || set.amount !== undefined || set.cleared !== undefined));
     if (fixed) { skipped += 1; continue; }
-    const after: Partial<EntryValues> & { payeeName?: string } = {}, was: string[] = [], will: string[] = [];
+    const after: Partial<EntryValues> = {}, steps: Step[] = [], was: string[] = [], will: string[] = [];
     const say = (from: string, to: string) => { was.push(from); will.push(to); };
     if (categoryId !== undefined && categoryId !== before.categoryId) { after.categoryId = categoryId; say(dir.categoryName(before.categoryId), dir.categoryName(categoryId)); }
-    if (set.payee !== undefined && (payee?.id ?? "") !== before.payeeId) { if (payee) after.payeeId = payee.id; else after.payeeName = set.payee; say(dir.payeeName(before.payeeId), payee ? payee.name : `${set.payee} (new payee)`); }
+    if (set.payee !== undefined && (payee?.id ?? "") !== before.payeeId) {
+      // The first entry that gets a new payee makes it, and is the last to be taken back.
+      if (!payee && !made) { made = payeeOrNew(dir, set.payee); steps.push(...made.steps); }
+      after.payeeId = payee?.id ?? made!.id; say(dir.payeeName(before.payeeId), payee ? payee.name : `${set.payee} (new payee)`);
+    }
     const notes = set.notes !== undefined ? set.notes || null : set.add_note && !(before.notes ?? "").includes(set.add_note) ? [before.notes, set.add_note].filter(Boolean).join(" ") : before.notes;
     if (notes !== before.notes) { after.notes = notes; say(before.notes ? `note "${shorten(before.notes, 80)}"` : "no note", notes ? `note "${shorten(notes, 120)}"` : "no note"); }
     if (set.cleared !== undefined && set.cleared !== before.cleared) { after.cleared = set.cleared; say(before.cleared ? "cleared" : "not cleared", set.cleared ? "cleared" : "not cleared"); }
     if (set.date && set.date !== before.date) { after.date = set.date; say(before.date, set.date); }
     if (set.amount !== undefined && signed(set.amount) !== before.amount) { after.amount = signed(set.amount); say(money(before.amount), money(after.amount)); }
     if (!will.length) { already += 1; continue; }
-    items.push(item(nameOf(dir, entry), was.join(", "), will.join(", "), { do: "editEntry", id: row.id, accountId: row.accountId, before, after }));
+    items.push(item(nameOf(dir, entry), was.join(", "), will.join(", "), ...steps, { do: "editEntry", id: row.id, accountId: row.accountId, before, after }));
   }
   if (already) warnings.push(`${plural(already, "transaction")} already ${already === 1 ? "is" : "are"} like this.`);
   if (skipped) warnings.push(`${plural(skipped, "transaction")} ${skipped === 1 ? "is" : "are"} left out: transfers, splits, reconciled entries or off-budget accounts where this cannot be changed.`);
