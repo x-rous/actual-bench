@@ -7,16 +7,14 @@ import { toast } from "sonner";
 import { localToday } from "@/features/assets-debt/lib/calendarDate";
 import { getFeatureForPath } from "@/lib/features/catalogue";
 import { generateId } from "@/lib/uuid";
-import { useBudgetEditsStore } from "@/store/budgetEdits";
 import type { ConnectionInstance } from "@/store/connection";
-import { selectHasChanges, useStagedStore } from "@/store/staged";
 import { aiApi, conversationsKey, PROVIDERS_KEY, type ProvidersAnswer } from "../api";
-import { ASSISTANT_HREF, conversationHref, spendingLead, useAssistantStore } from "../store";
+import { ASSISTANT_HREF, conversationHref, mayPrepareChanges, spendingLead, useAssistantStore } from "../store";
 import { createBudgetSource } from "./budgetSource";
+import { hasUnsavedChanges, knownStates, prepareChange } from "./changes";
 import { choiceOf } from "./choice";
 import { createSession, titleOf, toSave, type AssistantMessage } from "./session";
 
-const hasUnsavedChanges = () => { const { edits, holds } = useBudgetEditsStore.getState(); return selectHasChanges(useStagedStore.getState()) || Object.keys(edits).length + Object.keys(holds).length > 0; };
 
 /** The open conversation of this budget, shared by the page and the panel. `active`: it is on screen, so there has to be one. */
 export function useAssistant(connection: ConnectionInstance, active: boolean) {
@@ -41,7 +39,8 @@ export function useAssistant(connection: ConnectionInstance, active: boolean) {
     };
     const session = createSession({
       id, messages, today: () => localToday(), source: (today) => createBudgetSource(connection, today, queryClient),
-      settings: () => ({ ...using(), budgetName: connection.label, hasUnsavedChanges: hasUnsavedChanges(), lead: spendingLead(), page: getFeatureForPath(window.location.pathname)?.label }),
+      settings: () => ({ ...using(), budgetName: connection.label, hasUnsavedChanges: hasUnsavedChanges(), lead: spendingLead(), changes: mayPrepareChanges(), page: getFeatureForPath(window.location.pathname)?.label }),
+      prepare: (tool, input, source, today) => prepareChange(connection, queryClient, { tool, input, source, today }), stateOf: (ids) => knownStates(queryClient, budget, ids),
       onSettled: (all, asked) => {
         const body = { title: titleOf(all), providerId: asked.providerId || null, model: asked.model, messages: toSave(all) };
         saving = saving.then(async () => { if (session.isDiscarded()) return; await aiApi.saveConversation(budget, id, { ...body, isNew }); isNew = false; }).then(() => queryClient.invalidateQueries({ queryKey: conversationsKey(budget) }), (error: Error) => { toast.error(`This conversation could not be saved. ${error.message}`); });
@@ -59,8 +58,8 @@ export function useAssistant(connection: ConnectionInstance, active: boolean) {
     session, start, read,
     startNew: () => start(),
     open: async (id: string) => {
-      if (id === session?.chat.id) return;
       const mine = (opening.current += 1);
+      if (id === session?.chat.id) return;
       try { const messages = await read(id); if (mine === opening.current) start(id, messages); } catch (error) { if (mine === opening.current) toast.error((error as Error).message); }
     },
     /** One conversation was deleted; null when all were. */
@@ -77,9 +76,11 @@ export function useAddressedAssistant(connection: ConnectionInstance) {
   const wanted = useSearchParams().get("c");
   const { session, start, read, deleted } = useAssistant(connection, false);
   const latest = useRef(wanted);
+  // A new conversation was asked for: what is still being read must not take its place before the address has changed.
+  const leaving = useRef(false);
 
   useLayoutEffect(() => {
-    latest.current = wanted;
+    latest.current = wanted; leaving.current = false;
     const { session: shown, connectionId, setDraft } = useAssistantStore.getState();
     const own = connectionId === connection.id ? shown : null;
     if (!wanted) {
@@ -92,8 +93,8 @@ export function useAddressedAssistant(connection: ConnectionInstance) {
     // Another budget was opened on this page: the address still names a conversation of the one before.
     if (shown && !own && shown.chat.id === wanted) { setDraft(""); startOver(); return; }
     let current = true;
-    read(wanted).then((messages) => { if (current && latest.current === wanted) start(wanted, messages); }, () => {
-      if (!current || latest.current !== wanted) return;
+    read(wanted).then((messages) => { if (current && !leaving.current && latest.current === wanted) start(wanted, messages); }, () => {
+      if (!current || leaving.current || latest.current !== wanted) return;
       toast.error("This conversation is not saved for this budget. It may have been deleted.");
       startOver();
     });
@@ -103,7 +104,7 @@ export function useAddressedAssistant(connection: ConnectionInstance) {
   return {
     /** Null while a saved one is being read. */
     session: wanted && session?.chat.id !== wanted ? null : session,
-    startNew: () => { start(); if (wanted) router.push(ASSISTANT_HREF); },
+    startNew: () => { leaving.current = !!wanted; start(); if (wanted) router.push(ASSISTANT_HREF); },
     open: (id: string) => { if (id !== wanted) router.push(`${ASSISTANT_HREF}?c=${encodeURIComponent(id)}`); },
     /** The first question gives a new conversation its address. */
     asked: () => { if (!wanted && session) window.history.replaceState(null, "", `${ASSISTANT_HREF}?c=${encodeURIComponent(session.chat.id)}`); },

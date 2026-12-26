@@ -6,10 +6,10 @@ import { notStarting } from "@/lib/financial-insights/reads";
 import type { BaseEntity, Schedule } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
 import { ArithmeticError, calculate } from "./arithmetic";
-import type { ToolCell } from "./definitions";
+import type { AiToolInput, ToolCell } from "./definitions";
 import { daysPeriod } from "./periods";
 import { cut, fold, isUncategorized, pickAccounts, pickCategory, shorten, type Runner } from "./shared";
-import { ToolError } from "./source";
+import { ToolError, type ToolSource } from "./source";
 
 /** Single entries and lists: transactions, schedules, rules, names, free queries, sums and the guide. */
 
@@ -34,7 +34,7 @@ export const find: Runner<"find"> = async (source, input) => {
   };
 };
 
-const toMinor = (text: string): number => {
+export const toMinor = (text: string): number => {
   const [whole, decimals = ""] = text.replace("-", "").split(".");
   return Number(whole) * 100 + Number(decimals.padEnd(2, "0"));
 };
@@ -42,7 +42,10 @@ const toMinor = (text: string): number => {
 type FoundTransaction = { id: string; date: string; amount: number; notes: string | null; "payee.name": string | null; "category.name": string | null; "account.name": string | null };
 
 const MAX_NAMED = 300;
-export const searchTransactions: Runner<"search_transactions"> = async (source, input) => {
+/** Which transactions somebody means. A change to several of them is made with the same words as a search. */
+export type EntryFilter = Partial<Pick<AiToolInput<"search_transactions">, "text" | "payee" | "category" | "account" | "period" | "min_amount" | "max_amount" | "direction" | "transfers">>;
+
+export async function transactionFilters(source: ToolSource, input: EntryFilter) {
   const { categories, facts } = await source.insights();
   const filters: Record<string, unknown>[] = [];
   const said: string[] = [];
@@ -50,7 +53,7 @@ export const searchTransactions: Runner<"search_transactions"> = async (source, 
   const like = (text: string) => ({ $like: `%${text.replace(/[%?]/g, " ").trim()}%` });
   if (input.text) { filters.push({ $or: [{ "payee.name": like(input.text) }, { imported_payee: like(input.text) }, { notes: like(input.text) }] }); said.push(`containing "${input.text}"`); }
   if (input.payee) { filters.push({ "payee.name": like(input.payee) }); said.push(`payee "${input.payee}"`); }
-  let transfers = input.transfers, tooMany = false;
+  let transfers = input.transfers ?? "exclude";
   if (input.category) {
     if (isUncategorized(input.category)) { filters.push({ category: null }, { "account.offbudget": false }); said.push("uncategorized, in on-budget accounts"); }
     else {
@@ -80,13 +83,18 @@ export const searchTransactions: Runner<"search_transactions"> = async (source, 
     // What counts as spending: an opening balance or a change in value is money out of an account, but nothing was bought.
     transfers = "exclude";
     filters.push(notStarting, { $or: [{ category: { $ne: null } }, { "account.offbudget": false }] });
-    // What Assets records as a change in value or a sale is no purchase either. A very long list is said instead, or the query gets too large.
+    // What Assets records as a change in value or a sale is no purchase either. Too many to name in one query are refused, not counted in.
     const inRange = facts.reclassified.filter((r) => !days || (r.month >= days.from.slice(0, 7) && r.month <= days.to.slice(0, 7)));
-    if (inRange.length > MAX_NAMED) tooMany = true; else filters.push(...inRange.map((r) => ({ id: { $ne: r.id } })));
+    if (inRange.length > MAX_NAMED) throw new ToolError("Your assets have too many value changes in this time to tell them apart from purchases. Ask for a shorter period.");
+    filters.push(...inRange.map((r) => ({ id: { $ne: r.id } })));
   }
   if (transfers === "exclude") filters.push({ "payee.transfer_acct": null });
   if (transfers === "only") { filters.push({ "payee.transfer_acct": { $ne: null } }); said.push("transfers only"); }
+  return { filters, said, days, transfers };
+}
 
+export const searchTransactions: Runner<"search_transactions"> = async (source, input) => {
+  const { filters, said, days, transfers } = await transactionFilters(source, input);
   const base = { table: "transactions", options: { splits: "inline" } };
   const where = (extra: Record<string, unknown>[] = []) => { const all = [...filters, ...extra]; return all.length ? { filter: { $and: all } } : {}; };
   const [totals] = await source.query<{ total: number | null; count: number }>({ ...base, ...where(), select: [{ total: { $sum: "$amount" } }, { count: { $count: "$id" } }] });
@@ -111,7 +119,6 @@ export const searchTransactions: Runner<"search_transactions"> = async (source, 
     notes: [
       ...(input.sort === "largest" && rows.length > 1 ? [`Largest: ${rows.slice(0, 3).map((r) => `${money(Math.abs(r.amount))} on ${r.date}, ${r["payee.name"] || "no payee"}`).join("; ")}.`] : []),
       ...(input.direction === "purchase" ? ["Every payment that counts as spending is included, also bills and loan interest. Refunds are not taken off, so the total can be higher than what was spent."] : []),
-      ...(tooMany ? ["Changes in the value of assets are included, because there are too many to leave out."] : []),
       ...(transfers === "exclude" ? ["Transfers between accounts are not included."] : []),
       ...(!days ? ["No period was set, so all dates are included, also any in the future."] : []),
     ],

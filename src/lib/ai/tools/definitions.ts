@@ -165,6 +165,8 @@ export type ToolResult = {
   /** Drawn by Bench under the answer (`present.ts`). "figures" is only the totals. */
   display?: "chart" | "table" | "figures";
   chart?: ResultChart;
+  /** Set on a change that was prepared: Bench shows it with what to press, under this id. */
+  change?: string;
   /** A page of the guide, instead of figures. */
   text?: string;
 };

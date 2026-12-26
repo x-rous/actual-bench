@@ -121,13 +121,15 @@ private:
 - Automations, backup rules and destinations, and the run history of each.
 - The AI apps you connected: a name, the budget, when each was last used, and a hash of its token.
 - AI Assistant conversations: your questions, the answers and the budget data looked up for them.
+- Changes prepared by the AI Assistant or a connected app: each line before and after, and what became of it.
 - Saved ActualQL queries and decisions such as dismissed diagnostics and payee suggestions.
 - The address, label and budget names of servers you chose to remember, and their credentials in
   encrypted form (see [section 6](#6-credential-storage-and-encryption)).
 
 **How long it is kept.** Your own items stay until you delete them, except AI Assistant conversations:
 Bench keeps the latest 200 of each budget and every pinned one, and deletes older ones. Run history is
-trimmed automatically to the latest 100 runs for each automation and each sync flow.
+trimmed automatically to the latest 100 runs for each automation and each sync flow, and prepared changes
+to the latest 500 of each budget.
 
 ### Temporary working copies on your server
 

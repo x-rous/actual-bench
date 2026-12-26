@@ -3,7 +3,7 @@
 import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useChat } from "@ai-sdk/react";
-import { ArrowLeft, Download, History as HistoryIcon, Loader2, Plus, Settings } from "lucide-react";
+import { ArrowLeft, Download, History as HistoryIcon, ListChecks, Loader2, Plus, Settings } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { PageLayout } from "@/components/layout/PageLayout";
@@ -11,13 +11,14 @@ import { localToday } from "@/features/assets-debt/lib/calendarDate";
 import type { AiProvider } from "@/lib/ai/providers";
 import { cn } from "@/lib/utils";
 import { selectActiveInstance, useConnectionStore, type ConnectionInstance } from "@/store/connection";
-import { useAiProviders } from "../api";
+import { useAiProviders, useWaitingChanges } from "../api";
 import { conversationText, downloadText, fileName } from "../lib/exports";
 import { isLookup, titleOf, type AssistantSession } from "../lib/session";
 import { useAddressedAssistant } from "../lib/useAssistant";
-import { conversationHref, SETTINGS_HREF, useAssistantStore } from "../store";
+import { CHANGES_HREF, conversationHref, SETTINGS_HREF, useAssistantStore } from "../store";
 import { AssistantChat } from "./AssistantChat";
 import { AssistantSettings } from "./AssistantSettings";
+import { Changes } from "./Changes";
 import { History, useConversations } from "./History";
 import { SourceDetails } from "./Sources";
 
@@ -74,6 +75,8 @@ function Chat({ connection, providers }: { connection: ConnectionInstance; provi
   // On a narrow screen the list and the conversation take turns; from 1024px both are there.
   const [listOpen, setListOpen] = useState(false);
   const begin = () => { startNew(); setListOpen(false); };
+  const waiting = useWaitingChanges(connection.budgetSyncId);
+  const footLink = cn(buttonVariants({ variant: "ghost", size: "default" }), "w-full justify-start px-2 text-[13px]");
   return (
     <div className="flex min-h-0 flex-1">
       <div className={cn("min-h-0 w-full shrink-0 flex-col border-border lg:flex lg:w-64 lg:border-r xl:w-72 2xl:w-80", listOpen ? "flex" : "hidden")}>
@@ -82,7 +85,10 @@ function Chat({ connection, providers }: { connection: ConnectionInstance; provi
           <Button variant="outline" className="min-w-0 flex-1 text-[13px]" onClick={begin}><Plus /><span className="truncate">New conversation</span></Button>
         </div>
         <History budgetSyncId={connection.budgetSyncId} currentId={session?.chat.id} onOpen={(id) => { setListOpen(false); open(id); }} onDeleted={deleted} />
-        <div className="shrink-0 border-t border-border px-3 py-2"><Link href={SETTINGS_HREF} className={cn(buttonVariants({ variant: "ghost", size: "default" }), "w-full justify-start px-2 text-[13px]")}><Settings aria-hidden />Settings</Link></div>
+        <div className="shrink-0 border-t border-border px-3 py-2">
+          <Link href={CHANGES_HREF} className={footLink} title="What the assistant and connected apps prepared for this budget"><ListChecks aria-hidden />Changes{waiting > 0 && <Badge variant="status-warning" className="ml-auto h-5 px-1.5 text-[10px]">{waiting} waiting</Badge>}</Link>
+          <Link href={SETTINGS_HREF} className={footLink}><Settings aria-hidden />Settings</Link>
+        </div>
       </div>
       <div className={cn("min-h-0 min-w-0 flex-1 flex-col lg:flex", listOpen ? "hidden" : "flex")}>
         {session ? <>
@@ -97,26 +103,29 @@ function Chat({ connection, providers }: { connection: ConnectionInstance; provi
   );
 }
 
-export function AssistantPage({ settings = false }: { /** Its settings, in place of the conversation. */ settings?: boolean }) {
+const HEADINGS = { settings: "AI Assistant settings", changes: "Prepared changes" };
+
+export function AssistantPage({ view }: { /** Its settings or the prepared changes, in place of the conversation. */ view?: keyof typeof HEADINGS }) {
   const { data, error, refetch } = useAiProviders();
   const connection = useConnectionStore(selectActiveInstance);
   // From the settings, back to the conversation that was open.
   const current = useAssistantStore((s) => (s.connectionId === connection?.id ? s.session : null));
   const say = (text: string) => <p className="p-4 text-sm text-muted-foreground">{text}</p>;
   // The conversation brings a title bar of its own.
-  const own = !settings && data?.available && !!connection?.budgetSyncId;
+  const own = !view && data?.available && !!connection?.budgetSyncId;
   return (
     <PageLayout scrollManaged isError={!!error && !data} error={error} onRetry={() => void refetch()} header={own ? <></> : (
       <div className={cn(TOP_ROW, "flex-wrap px-4 py-1")}>
-        {settings && <Link href={conversationHref(current)} className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "-ml-2")}><ArrowLeft aria-hidden />Back to conversation</Link>}
-        <h1 className="text-sm font-semibold">{settings ? "AI Assistant settings" : "AI Assistant"}</h1>
-        {!settings && <Experimental />}
+        {view && <Link href={conversationHref(current)} className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "-ml-2")}><ArrowLeft aria-hidden />Back to conversation</Link>}
+        <h1 className="text-sm font-semibold">{view ? HEADINGS[view] : "AI Assistant"}</h1>
+        {!view && <Experimental />}
       </div>
     )}>
       {!data || !connection ? <p className="flex items-center gap-2 p-4 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Loading…</p>
         : !data.available ? say("The AI Assistant is switched off on this Bench server.")
         : !connection.budgetSyncId ? say("Open a budget to use the AI Assistant.")
-        : settings ? <AssistantSettings connection={connection} providers={data.providers} />
+        : view === "changes" ? <Changes key={connection.id} connection={connection} />
+        : view === "settings" ? <AssistantSettings connection={connection} providers={data.providers} />
         : <Chat key={connection.id} connection={connection} providers={data.providers} />}
     </PageLayout>
   );

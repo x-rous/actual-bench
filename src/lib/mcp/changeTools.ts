@@ -1,0 +1,80 @@
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import { planResult } from "@/lib/ai/changes/plan";
+import { CHANGE_TOOLS } from "@/lib/ai/changes/tools";
+import { canUndo, CHANGE_SUBJECTS, isReversible, type ChangeOutcome, type ChangeRecord, type ChangeSubject } from "@/lib/ai/changes/types";
+import { resultText } from "@/lib/ai/tools/readable";
+import { claimAiChange, finishAiChange, getAppChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
+import { getAppDb } from "@/lib/app-db/connection";
+import { AppDbValidationError } from "@/lib/app-db/errors";
+import { logger } from "@/lib/logger";
+import { runKeptTask } from "@/lib/workers/keptWorkers";
+import { inTime, words } from "./answers";
+import { dayIn, type McpClient } from "./clients";
+import { MCP_APPLY_TASK, MCP_PREPARE_TASK, type McpPrepared } from "./worker";
+
+/**
+ * Changes for connected apps. An app describes what it wants in names and gets back what Bench would do; it never sends a write of
+ * its own. What it may apply is only what Bench prepared and kept, by its id, and only what can be undone.
+ */
+
+const STATES: Record<ChangeRecord["state"], string> = {
+  waiting: "waiting for the user in Actual Bench", applying: "being applied", applied: "applied", partly: "partly applied", failed: "not applied", declined: "declined by the user", undoing: "being undone", undone: "undone",
+};
+
+function recordText(record: ChangeRecord): string {
+  const { items = [], notes = [] } = record.outcome ?? {};
+  const failed = items.flatMap((outcome, i) => (outcome.ok ? [] : [`Not done: ${record.plan.items[i]?.what ?? "one line"}. ${outcome.reason}`]));
+  return [`Change ${record.id}: ${record.plan.title}`, `State: ${STATES[record.state]}`, ...(items.length ? [`Done: ${items.filter((i) => i.ok).length} of ${items.length}`] : []), ...failed.slice(0, 30), ...notes.map((n) => `Note: ${n}`), ...(canUndo(record) ? ["It can be undone."] : [])].join("\n");
+}
+
+async function prepare(client: McpClient, subject: ChangeSubject, input: unknown) {
+  const outcome = await inTime(runKeptTask(client.connectionFingerprint, MCP_PREPARE_TASK, { connectionFingerprint: client.connectionFingerprint, today: dayIn(client.timeZone), subject, input }));
+  if (!outcome.ok) return words(outcome.text, true);
+  const prepared = outcome.output as McpPrepared;
+  if (!prepared.ok) return words(prepared.text, true);
+  const record = saveAiChange(getAppDb(), prepared.budgetSyncId, prepared.plan, { id: client.id, label: client.label });
+  const next = client.access === "change" && isReversible(record.plan) ? "Nothing is written yet. Show this to the user, and call apply_change with this id once they agree." : `Nothing is written yet.${client.access === "change" ? " This cannot be undone, so an app may not apply it." : ""} The user applies or declines it in Actual Bench, under AI Assistant, Changes.`;
+  return words(`${resultText(planResult(record.plan, STATES.waiting))}\nChange id: ${record.id}\n${next}`);
+}
+
+function ownChange(client: McpClient, id: string): ChangeRecord {
+  const record = getAppChange(getAppDb(), client.id, id);
+  if (!record) throw new AppDbValidationError("There is no change with this id from this app.");
+  return record;
+}
+
+async function carryOut(client: McpClient, id: string, action: "apply" | "undo") {
+  const db = getAppDb(), own = ownChange(client, id);
+  if (action === "apply" && !isReversible(own.plan)) return words("This change cannot be undone, so only the user can apply it, in Actual Bench, under AI Assistant, Changes.", true);
+  if (action === "undo" && !canUndo(own)) return words(`There is nothing to undo: this change is ${STATES[own.state]}.`, true);
+  const record = claimAiChange(db, own.budgetSyncId, id, action)!;
+  const items = action === "apply" ? record.plan.items : record.outcome!.undo;
+  const failed = (reason: string): ChangeOutcome => ({ items: items.map(() => ({ ok: false, reason })), undo: [], wrote: false, notes: [] });
+  // What came of it is recorded even when the app has stopped waiting for the answer.
+  const task = runKeptTask(client.connectionFingerprint, MCP_APPLY_TASK, { connectionFingerprint: client.connectionFingerprint, today: dayIn(client.timeZone), items }).then((outcome) => {
+    try { finishAiChange(db, record.budgetSyncId, id, outcome.status === "done" ? outcome.output : failed(outcome.status === "busy" ? "Bench was busy with other budgets." : "The budget's worker stopped. Check in Actual what was written.")); } catch (error) { logger.warn(`[mcp] the outcome of a change could not be recorded: ${error instanceof Error ? error.message : "unknown error"}`); }
+    return outcome;
+  });
+  const outcome = await inTime(task, `This takes longer than usual and is still going on. Use get_change with ${id} to see what came of it; do not ${action} it again.`);
+  if (!outcome.ok) return words(outcome.text, true);
+  const now = getAppChange(db, client.id, id);
+  return now ? words(recordText(now), now.state === "failed") : words("The change is not kept any more.", true);
+}
+
+/** Problems Bench has words for are answered; anything else goes to the server's own handling. */
+async function said<T>(work: () => Promise<T>) {
+  try { return await work(); } catch (error) { if (error instanceof AppDbValidationError) return words(error.message, true); throw error; }
+}
+
+export function registerChangeTools(server: McpServer, client: McpClient): void {
+  for (const subject of CHANGE_SUBJECTS) {
+    const { name, title, description, guidance, input } = CHANGE_TOOLS[subject];
+    server.registerTool(name, { title, description: `${description} ${guidance}`, inputSchema: input as z.ZodObject, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } }, (value: unknown) => said(() => prepare(client, subject, value)));
+  }
+  const id = z.strictObject({ id: z.string().min(1).max(100).describe("The change id a change_ tool returned") });
+  server.registerTool("get_change", { title: "See what became of a change", description: "Whether a prepared change was applied, declined or still waits, and what was not done.", inputSchema: id, annotations: { readOnlyHint: true, openWorldHint: false } }, (value) => said(async () => words(recordText(ownChange(client, value.id)))));
+  if (client.access !== "change") return;
+  server.registerTool("apply_change", { title: "Apply a change", description: "Write a prepared change to the budget, after the user agreed to it. Values that were changed meanwhile are left alone and reported.", inputSchema: id, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } }, (value) => said(() => carryOut(client, value.id, "apply")));
+  server.registerTool("undo_change", { title: "Undo a change", description: "Take back a change that was applied. What was changed again since then stays.", inputSchema: id, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } }, (value) => said(() => carryOut(client, value.id, "undo")));
+}

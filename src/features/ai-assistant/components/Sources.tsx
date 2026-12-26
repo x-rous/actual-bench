@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Check, ChevronRight, Loader2, Minus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CHANGE_TOOLS } from "@/lib/ai/changes/tools";
 import { AI_TOOLS, type ToolResult } from "@/lib/ai/tools/definitions";
 import { readableCell, readableDates, readableLabel } from "@/lib/ai/tools/readable";
 import { cn } from "@/lib/utils";
@@ -15,7 +16,7 @@ import { ResultTable, SaveCsv } from "./ResultView";
 
 const infoOf = (name: string) => (Object.hasOwn(LOOKUPS, name) ? LOOKUPS[name as keyof typeof LOOKUPS] : undefined);
 /** A refusal is written for the model. What is left for people is the sentences that name no lookup or option. */
-const FOR_THE_MODEL = new RegExp(`\\b(${Object.keys(AI_TOOLS).filter((n) => n.includes("_")).join("|")}|The accounts are|[Cc]all (?:it )?again|Counting looks like|actualql guide|Use find|Unrecognized key|input was not valid|Invalid input|guide and correct|Correct it)\\b`);
+const FOR_THE_MODEL = new RegExp(`\\b(${[...Object.keys(AI_TOOLS).filter((n) => n.includes("_")), ...Object.values(CHANGE_TOOLS).map((t) => t.name), "prepare_change"].join("|")}|The accounts are|[Cc]all (?:it )?again|Counting looks like|actualql guide|Use find|Give (?:where|set|either|only|more|notes)|belong together|Tell the user|Unrecognized key|input was not valid|Invalid input|guide and correct|Correct it)\\b`);
 function reasonFor(error: string): string {
   if (error.startsWith("The budget could not be read")) return "The data could not be read.";
   return readableDates(error.split(/(?<=[.?!])\s+/).filter((s) => !FOR_THE_MODEL.test(s)).join(" ")) || "It was asked for in a way this lookup does not support.";

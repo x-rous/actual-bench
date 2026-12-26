@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { PillGroup } from "@/components/ui/pill-group";
 import { EnrolConnection, useEnrolledFingerprints } from "@/features/automations/components/EnrolConnection";
 import { connectionFingerprint } from "@/lib/sync/connectionRef";
+import type { McpAccess } from "@/lib/mcp/clients";
 import type { ConnectionInstance } from "@/store/connection";
 import { aiApi, MCP_CLIENTS_KEY } from "../api";
 import { appSetup, SETUP_APPS, type SetupApp } from "../lib/appSetup";
@@ -42,13 +43,20 @@ function Setup({ token }: { token: string }) {
   );
 }
 
+const ACCESS: { value: McpAccess; label: string; about: string; short: string }[] = [
+  { value: "read", label: "Read", short: "Reads", about: "It can look things up, and nothing else." },
+  { value: "suggest", label: "Read and suggest", short: "Reads and suggests changes to", about: "It can also prepare changes. They wait here in Bench, under Changes, until you apply or decline them." },
+  { value: "change", label: "Read and change", short: "Reads and changes", about: "It can also apply the changes it prepared, and undo them. What cannot be undone still waits for you. Whether you are asked before each one is up to that app." },
+];
+
 function ConnectDialog({ connection, onClose }: { connection: ConnectionInstance; onClose: () => void }) {
   const queryClient = useQueryClient();
   const [label, setLabel] = useState("");
+  const [access, setAccess] = useState<McpAccess>("suggest"), chosen = ACCESS.find((a) => a.value === access)!;
   const enrolled = useEnrolledFingerprints(), fingerprint = connectionFingerprint(connection);
   const ready = enrolled.data?.fingerprints.has(fingerprint) ?? false;
   const create = useMutation({
-    mutationFn: () => aiApi.connectApp({ label: label.trim(), connectionFingerprint: fingerprint, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+    mutationFn: () => aiApi.connectApp({ label: label.trim(), connectionFingerprint: fingerprint, access, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: MCP_CLIENTS_KEY }),
   });
   return (
@@ -56,11 +64,12 @@ function ConnectDialog({ connection, onClose }: { connection: ConnectionInstance
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{create.data ? `Set up ${create.data.client.label}` : "Connect an AI app"}</DialogTitle>
-          <DialogDescription>{create.data ? `It can read ${connection.label}.` : `The app gets access to ${connection.label} only, and can read it but not change it. What it reads goes to the AI provider behind that app.`}</DialogDescription>
+          <DialogDescription>{create.data ? `${chosen.short} ${connection.label}.` : `The app gets access to ${connection.label} only. What it reads goes to the AI provider behind that app.`}</DialogDescription>
         </DialogHeader>
         {create.data ? <Setup token={create.data.token} /> : (
           <form id="connect-app" className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (label.trim() && ready) create.mutate(); }}>
             <FormField label="Name" htmlFor="app-label" note="So you can tell your apps apart, such as Claude on my laptop."><Input id="app-label" value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} /></FormField>
+            <div className="space-y-1.5"><p id="app-access" className="text-xs font-medium">What it may do</p><div role="group" aria-labelledby="app-access" className="flex"><PillGroup value={access} onChange={setAccess} options={ACCESS.map(({ value, label }) => ({ value, label }))} /></div><p className="text-xs text-muted-foreground">{chosen.about}</p></div>
             {!ready && <><p className="text-xs">The app asks your Bench server, not this page, so the server has to be able to open the budget by itself.</p><EnrolConnection connection={connection} allowDirect /></>}
             {create.error && <p role="alert" className="text-xs text-destructive">{create.error.message}</p>}
           </form>
@@ -87,13 +96,13 @@ export function ConnectedApps({ connection }: { connection: ConnectionInstance }
   return (
     <section aria-label="Connected apps" className="space-y-3">
       <div className="flex items-start justify-between gap-3">
-        <div><h2 className="text-[13px] font-semibold">Connected apps</h2><p className="text-xs text-muted-foreground">Use your budget from Claude, VS Code and other apps that speak MCP, with the same lookups. No provider is needed here.</p></div>
+        <div><h2 className="text-[13px] font-semibold">Connected apps</h2><p className="text-xs text-muted-foreground">Use your budget from Claude, VS Code and other apps that speak MCP, with the same lookups and changes. No provider is needed here.</p></div>
         <Button size="sm" variant="outline" onClick={() => setAdding(true)}><Plug />Connect an app</Button>
       </div>
       {clients.length > 0 && <ul className="divide-y divide-border rounded-md border border-border">
         {clients.map((c) => (
           <li key={c.id} className="flex items-center gap-3 px-3 py-2 text-xs">
-            <div className="min-w-0 flex-1"><p className="truncate font-medium">{c.label}</p><p className="truncate text-muted-foreground">{c.budget ? `Reads ${c.budget}` : "Its budget is no longer enrolled, so it cannot be used"}, {when(c.lastUsedAt)}</p></div>
+            <div className="min-w-0 flex-1"><p className="truncate font-medium">{c.label}</p><p className="truncate text-muted-foreground">{c.budget ? `${ACCESS.find((a) => a.value === c.access)?.short ?? "Reads"} ${c.budget}` : "Its budget is no longer enrolled, so it cannot be used"}, {when(c.lastUsedAt)}</p></div>
             <Button variant="ghost" size="icon-sm" aria-label={`Disconnect ${c.label}`} title="Disconnect" disabled={remove.isPending}
               onClick={() => setConfirm({ title: `Disconnect ${c.label}?`, message: "Its token stops working at once. What it already read stays with that app and its AI provider.", destructiveLabel: "Disconnect", onConfirm: () => remove.mutate(c.id) })}><Trash2 aria-hidden /></Button>
           </li>

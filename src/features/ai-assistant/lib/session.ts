@@ -2,6 +2,8 @@ import { Chat } from "@ai-sdk/react";
 import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls, type UIMessage } from "ai";
 import { MAX_STEPS, type AssistantMetadata, type SpendingLead } from "@/lib/ai/chatTypes";
 import { FigureCheck } from "@/lib/ai/figures";
+import { isChangeTool } from "@/lib/ai/changes/tools";
+import type { ChangeState } from "@/lib/ai/changes/types";
 import type { ToolResult } from "@/lib/ai/tools/definitions";
 import { runAiTool } from "@/lib/ai/tools/run";
 import type { ToolSource } from "@/lib/ai/tools/source";
@@ -13,7 +15,11 @@ export type SessionOptions = {
   id: string;
   messages?: AssistantMessage[];
   /** Read for every request, so unsaved work counts at once. The provider and the model stay those the question was asked with. */
-  settings: () => { providerId: string; model: string; /** Where the provider is, as the user agreed to it. */ baseUrl: string; budgetName: string; hasUnsavedChanges: boolean; /** The page that is open, by its name in the menu. */ page?: string; lead?: SpendingLead };
+  settings: () => { providerId: string; model: string; /** Where the provider is, as the user agreed to it. */ baseUrl: string; budgetName: string; hasUnsavedChanges: boolean; /** The page that is open, by its name in the menu. */ page?: string; lead?: SpendingLead; /** Changes may be prepared. */ changes?: boolean };
+  /** Prepares a change and keeps it for the user to decide on. Nothing is written to the budget. */
+  prepare?: (tool: string, input: unknown, source: ToolSource, today: string) => ReturnType<typeof runAiTool>;
+  /** What became of the changes with these ids, as far as it is known here. */
+  stateOf?: (ids: string[]) => { title: string; state: ChangeState }[];
   today: () => string;
   source: (today: string) => ToolSource;
   /** An answer is complete, or ended early: worth keeping either way. With the model that was asked. */
@@ -53,14 +59,14 @@ export function createSession(options: SessionOptions) {
 
   const chat = new Chat<AssistantMessage>({
     id: options.id, messages: options.messages ?? [],
-    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => ({ body: { ...body, messages: messagesToSend(messages) } }), ...(options.fetch ? { fetch: options.fetch } : {}) }),
+    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => ({ body: { ...body, prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages) } }), ...(options.fetch ? { fetch: options.fetch } : {}) }),
     sendAutomaticallyWhen: ({ messages }) => goesOn(messages),
     onToolCall: ({ toolCall }) => {
       if (toolCall.dynamic) return;
       const mine = turn, reader = source;
       queue = queue.then(async () => {
         if (mine !== turn) return;
-        const answer = await runAiTool(reader, toolCall.toolName, toolCall.input);
+        const answer = options.prepare && isChangeTool(toolCall.toolName) ? await options.prepare(toolCall.toolName, toolCall.input, reader, today) : await runAiTool(reader, toolCall.toolName, toolCall.input);
         if (mine !== turn) return;
         const call = { tool: toolCall.toolName as never, toolCallId: toolCall.toolCallId };
         void chat.addToolOutput(answer.ok ? { ...call, output: answer.result as never } : { ...call, state: "output-error", errorText: answer.error });
@@ -126,6 +132,10 @@ export type LookupPart = { type: string; toolCallId: string; toolName?: string; 
 export const isLookup = (part: { type: string }): part is LookupPart => part.type.startsWith("tool-") || part.type === "dynamic-tool";
 export const lookupsOf = (message: AssistantMessage) => message.parts.filter(isLookup) as unknown as LookupPart[];
 export const lookupName = (part: LookupPart) => (part.type === "dynamic-tool" ? part.toolName ?? "" : part.type.slice(5));
+
+/** The id of the change a call prepared. */
+export const changeOf = (part: LookupPart): string | undefined => (part.state === "output-available" ? (part.output as ToolResult | undefined)?.change : undefined);
+const changesOf = (messages: readonly AssistantMessage[]): string[] => messages.flatMap((m) => lookupsOf(m).flatMap((p) => changeOf(p) ?? []));
 
 /** The words of a message. What a model says beside a lookup that failed is about its own trouble, so it goes once there are later words. */
 export function textOf(message: AssistantMessage): string {

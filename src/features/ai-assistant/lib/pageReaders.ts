@@ -80,7 +80,9 @@ export function planReader(connection: ConnectionInstance, queryClient: QueryCli
     const { plans, unreadable } = await listPlans(connection.budgetSyncId);
     const names = plans.map((p) => p.document.name);
     // Two plans with one name are told apart by when they were changed, or the older one could never be asked for.
-    const named = plans.map((p) => ({ ...p, label: names.filter((n) => n === p.document.name).length > 1 ? `${p.document.name} (changed ${p.updatedAt.slice(0, 19).replace("T", " ")})` : p.document.name }));
+    const dated = plans.map((p) => (names.filter((n) => n === p.document.name).length > 1 ? `${p.document.name} (changed ${p.updatedAt.slice(0, 19).replace("T", " ")})` : p.document.name));
+    // Saved in the same second too: then they are numbered.
+    const named = plans.map((p, i) => { const twins = dated.flatMap((d, j) => (d === dated[i] ? [plans[j].id] : [])).sort(); return { ...p, label: twins.length > 1 ? `${dated[i]} no. ${twins.indexOf(p.id) + 1}` : dated[i] }; });
     return { plans: named.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), unreadable: unreadable.length };
   };
   return {

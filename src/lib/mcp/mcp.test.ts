@@ -5,20 +5,21 @@ import { join } from "node:path";
 import { proxy } from "@/proxy";
 import { NextRequest } from "next/server";
 import { AI_TOOLS } from "@/lib/ai/tools/definitions";
+import { getAiChange } from "@/lib/app-db/aiChangeRepository";
 import { getAppDb, resetAppDbForTests } from "@/lib/app-db/connection";
 import { repointConnectionReferences } from "@/lib/app-db/connectionReferences";
 import { createMcpClient, deleteMcpClient, listMcpClients } from "@/lib/app-db/mcpClientRepository";
 import { runKeptTask } from "@/lib/workers/keptWorkers";
 import { POST } from "@/app/mcp/route";
-import { dayIn } from "./clients";
+import { dayIn, type McpAccess } from "./clients";
 
-jest.mock("@/lib/workers/keptWorkers", () => ({ runKeptTask: jest.fn(async () => ({ status: "done", output: { ok: true, text: "Spent: 5.00" } })) }));
+jest.mock("@/lib/workers/keptWorkers", () => ({ runKeptTask: jest.fn() }));
 
 let root: string;
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), "bench-mcp-")); process.env.ACTUAL_BENCH_DB_PATH = join(root, "db.sqlite"); resetAppDbForTests(); jest.mocked(runKeptTask).mockClear(); });
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), "bench-mcp-")); process.env.ACTUAL_BENCH_DB_PATH = join(root, "db.sqlite"); resetAppDbForTests(); jest.mocked(runKeptTask).mockReset().mockImplementation(async () => ({ status: "done", output: { ok: true, text: "Spent: 5.00" } })); });
 afterEach(() => { resetAppDbForTests(); delete process.env.ACTUAL_BENCH_DB_PATH; rmSync(root, { recursive: true, force: true }); });
 
-const connect = (connectionFingerprint = "budget-a") => createMcpClient(getAppDb(), { label: "Laptop", connectionFingerprint, timeZone: "Asia/Dubai" });
+const connect = (connectionFingerprint = "budget-a", access: McpAccess = "read") => createMcpClient(getAppDb(), { label: "Laptop", connectionFingerprint, access, timeZone: "Asia/Dubai" });
 const send = (token: string | null, method: string, params: object = {}, headers: Record<string, string> = {}) => POST(new Request("http://bench.test/mcp", {
   method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
@@ -50,6 +51,40 @@ it("offers every lookup as read-only, and runs one on the app's own budget whate
   expect(result.content[0].text).toBe("Spent: 5.00");
   expect(runKeptTask).toHaveBeenCalledWith("budget-a", "mcp.lookup", expect.objectContaining({ connectionFingerprint: "budget-a", tool: "get_spending" }));
   expect((await resultOf(await send(token, "tools/call", { name: "get_spending", arguments: { connectionFingerprint: "budget-b" } }))).isError).toBe(true);
+});
+
+const plan = (step: object) => ({ title: "Budget", items: [{ what: "Food", now: "1.00", next: "2.00", steps: [step] }], warnings: [] });
+const amount = { do: "budget", month: "2026-06", categoryId: "food", before: 100, after: 200 };
+const task = (outputs: Record<string, unknown>) => jest.mocked(runKeptTask).mockImplementation(async (_key, kind) => ({ status: "done", output: outputs[kind] }));
+const names = async (token: string) => (await resultOf(await send(token, "tools/list"))).tools.map((t: { name: string }) => t.name) as string[];
+const call = async (token: string, name: string, args: object) => { const r = await resultOf(await send(token, "tools/call", { name, arguments: args })); return { text: r.content[0].text as string, isError: !!r.isError }; };
+
+it("lets an app that may suggest prepare a change, and nothing more", async () => {
+  const { token } = connect("budget-a", "suggest");
+  expect(await names(token)).toEqual(expect.arrayContaining(["change_budget", "get_change"]));
+  expect(await names(token)).not.toContain("apply_change");
+  task({ "mcp.prepare": { ok: true, budgetSyncId: "b1", plan: plan(amount) } });
+  const { text } = await call(token, "change_budget", { set: [{ category: "Food", amount: "2" }] }), id = /Change id: (\S+)/.exec(text)![1];
+  expect(text).toContain("Food | 1.00 | 2.00"); expect(text).toContain("user applies or declines");
+  expect(getAiChange(getAppDb(), "b1", id)).toMatchObject({ state: "waiting", app: "Laptop" });
+  expect(getAiChange(getAppDb(), "b1", id)!.state).toBe("waiting");
+});
+
+it("lets an app with that right apply its own change once and undo it, but never one that cannot be undone, nor another app's", async () => {
+  const { token } = connect("budget-a", "change"), other = connect("budget-a", "change");
+  const done = { items: [{ ok: true }], undo: plan({ ...amount, before: 200, after: 100 }).items, wrote: true, notes: [] };
+  task({ "mcp.prepare": { ok: true, budgetSyncId: "b1", plan: plan(amount) }, "mcp.apply": done });
+  const id = /Change id: (\S+)/.exec((await call(token, "change_budget", { set: [{ category: "Food", amount: "2" }] })).text)![1];
+  expect((await call(other.token, "apply_change", { id })).text).toContain("no change with this id");
+  expect((await call(token, "apply_change", { id })).text).toContain("State: applied");
+  expect(await call(token, "apply_change", { id })).toEqual({ isError: true, text: "This change is applied already." });
+  expect((await call(token, "undo_change", { id })).text).toContain("State: undone");
+  expect(jest.mocked(runKeptTask).mock.calls.filter(([, kind]) => kind === "mcp.apply")).toHaveLength(2);
+
+  task({ "mcp.prepare": { ok: true, budgetSyncId: "b1", plan: plan({ do: "merge", into: "a", ids: ["b"] }) } });
+  const merge = /Change id: (\S+)/.exec((await call(token, "change_names", { items: [{ do: "merge", kind: "payee", name: "B", to: "A" }] })).text)![1];
+  expect(await call(token, "apply_change", { id: merge })).toMatchObject({ isError: true, text: expect.stringContaining("only the user") });
+  expect(getAiChange(getAppDb(), "b1", merge)!.state).toBe("waiting");
 });
 
 it("follows its budget when the enrolment moves to the other connection mode", () => {

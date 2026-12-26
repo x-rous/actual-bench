@@ -6,7 +6,7 @@ import { BotMessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { AiProvider } from "@/lib/ai/providers";
 import type { ConnectionInstance } from "@/store/connection";
-import { useAiProviders } from "../api";
+import { useAiProviders, useWaitingChanges } from "../api";
 import { isAssistantPage, useAssistantStore } from "../store";
 
 type PanelProps = { connection: ConnectionInstance; providers: AiProvider[] };
@@ -34,15 +34,17 @@ function AssistantPanel(props: PanelProps) {
 }
 
 /** Opens and closes the assistant beside any page but its own. */
-export function AssistantButton() {
+export function AssistantButton({ budgetSyncId }: { budgetSyncId?: string }) {
   const { data } = useAiProviders();
   const { isOpen, setOpen } = useAssistantStore();
   const onPage = isAssistantPage(usePathname());
+  const waiting = useWaitingChanges(budgetSyncId, !!data?.available && !onPage);
   if (!data?.available || onPage) return null;
   return (
-    <Button id="assistant-toggle" variant="ghost" size="sm" className="h-7 gap-1.5 text-xs text-muted-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground" aria-pressed={isOpen} aria-label="AI Assistant" title="Ask about your budget" onClick={() => setOpen(!isOpen)}>
+    <Button id="assistant-toggle" variant="ghost" size="sm" className="h-7 gap-1.5 text-xs text-muted-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground" aria-pressed={isOpen} aria-label={waiting ? `AI Assistant, ${waiting} ${waiting === 1 ? "change" : "changes"} waiting` : "AI Assistant"} title={waiting ? "Changes from a connected app are waiting for you" : "Ask about your budget"} onClick={() => setOpen(!isOpen)}>
       <BotMessageSquare className="h-3.5 w-3.5" />
       <span className="hidden sm:inline">AI Assistant</span>
+      {waiting > 0 && <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-medium text-white tabular-nums" aria-hidden>{waiting}</span>}
     </Button>
   );
 }

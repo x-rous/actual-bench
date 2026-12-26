@@ -1,3 +1,4 @@
+import { isChangeTool } from "./changes/tools";
 import { AI_TOOLS, type ToolResult } from "./tools/definitions";
 
 /**
@@ -15,7 +16,7 @@ type Part = { type: string };
 type Message = { role: string; parts: Part[] };
 
 /** What may be sent on: text, lookups and the model's own reasoning. A file part would make the server fetch whatever address it names. */
-const isKnownPart = (type: string) => type === "text" || type === "reasoning" || type === "step-start" || /* a call the model got wrong, with its error */ type === "dynamic-tool" || (type.startsWith("tool-") && Object.hasOwn(AI_TOOLS, type.slice(5)));
+const isKnownPart = (type: string) => type === "text" || type === "reasoning" || type === "step-start" || /* a call the model got wrong, with its error */ type === "dynamic-tool" || (type.startsWith("tool-") && (Object.hasOwn(AI_TOOLS, type.slice(5)) || isChangeTool(type.slice(5))));
 
 function shortened(part: Part): Part {
   const output = (part as { output?: ToolResult }).output;

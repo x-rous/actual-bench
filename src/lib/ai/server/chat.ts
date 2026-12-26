@@ -1,5 +1,7 @@
 import { convertToModelMessages, jsonSchema, createUIMessageStreamResponse, InvalidToolInputError, NoSuchToolError, streamText, tool, toUIMessageStream, type LanguageModel, type ToolSet, type UIMessage, type UIMessageChunk } from "ai";
 import { z } from "zod";
+import { CHANGE_TOOLS, PREPARE, PREPARE_TOOL, subjectOfTool, subjectsIn } from "../changes/tools";
+import { CHANGE_STATES } from "../changes/types";
 import { AI_TOOLS, isAiToolName, optionsOf, tidied, type AiToolName, type ToolResult } from "../tools/definitions";
 import { resultText } from "../tools/readable";
 import { MAX_STEPS, SPENDING_LEADS, type AssistantMetadata } from "../chatTypes";
@@ -28,6 +30,9 @@ export const chatRequest = z.object({
   hasUnsavedChanges: z.boolean().default(false),
   page: z.string().max(100).optional(),
   lead: z.enum(SPENDING_LEADS).optional(),
+  /** Whether changes may be prepared, and what became of those of this conversation. */
+  changes: z.boolean().default(false),
+  prepared: z.array(z.object({ title: z.string().max(500), state: z.enum(CHANGE_STATES) })).max(20).default([]),
 });
 export type ChatRequest = z.infer<typeof chatRequest>;
 
@@ -38,11 +43,11 @@ export function stepsTaken(messages: ChatRequest["messages"]): number {
 }
 
 /** The options of a tool as every provider reads them, checked by the same rules on the way back. */
-function inputOf(name: AiToolName, schema: z.ZodType) {
+function inputOf(schema: z.ZodType, tidy: (value: unknown) => unknown) {
   const shape = z.toJSONSchema(schema, { io: "input" });
   delete shape.$schema;
   return jsonSchema(shape as Parameters<typeof jsonSchema>[0], {
-    validate: (value) => { const read = schema.safeParse(tidied(name, value)); return read.success ? { success: true, value: read.data } : { success: false, error: read.error }; },
+    validate: (value) => { const read = schema.safeParse(tidy(value)); return read.success ? { success: true, value: read.data } : { success: false, error: read.error }; },
   });
 }
 
@@ -52,8 +57,22 @@ function outputText(output: unknown): string {
 }
 
 export const lookups = Object.fromEntries(Object.entries(AI_TOOLS).map(([name, t]) => [
-  name, tool({ description: t.description, inputSchema: inputOf(name as AiToolName, t.input), toModelOutput: ({ output }: { output: unknown }) => ({ type: "text" as const, value: outputText(output) }) } as never),
+  name, tool({ description: t.description, inputSchema: inputOf(t.input, (value) => tidied(name as AiToolName, value)), toModelOutput: ({ output }: { output: unknown }) => ({ type: "text" as const, value: outputText(output) }) } as never),
 ])) as unknown as ToolSet;
+
+const asText = ({ output }: { output: unknown }) => ({ type: "text" as const, value: outputText(output) });
+/** Preparing a change is checked again where it runs (`plan.ts`), which also has the better words for a mistake. */
+const prepare = tool({ description: PREPARE.description, inputSchema: inputOf(PREPARE.input, (v) => v), toModelOutput: asText } as never);
+const changeTools = Object.fromEntries(Object.values(CHANGE_TOOLS).map((t) => {
+  const shape = z.toJSONSchema(t.input, { io: "input" }); delete shape.$schema;
+  return [t.name, tool({ description: t.description, inputSchema: jsonSchema(shape as Parameters<typeof jsonSchema>[0]), toModelOutput: asText } as never)];
+})) as unknown as ToolSet;
+
+/** What goes along with this step: the lookups, the way to a change, and the tools of the changes this conversation is about. */
+export function toolsFor({ changes, messages }: Pick<ChatRequest, "changes" | "messages">): ToolSet {
+  if (!changes) return lookups;
+  return { ...lookups, [PREPARE_TOOL]: prepare as ToolSet[string], ...Object.fromEntries(subjectsIn(messages).map((s) => [CHANGE_TOOLS[s].name, changeTools[CHANGE_TOOLS[s].name]])) };
+}
 
 function usageSoFar(messages: ChatRequest["messages"]): AssistantMetadata {
   const last = messages[messages.length - 1];
@@ -64,7 +83,7 @@ function usageSoFar(messages: ChatRequest["messages"]): AssistantMetadata {
 
 /** A lookup the model asked for wrongly, in words it can correct itself by; null for any other error. */
 function toolMistake(error: unknown): string | null {
-  if (NoSuchToolError.isInstance(error)) return "This lookup is not available now.";
+  if (NoSuchToolError.isInstance(error)) return subjectOfTool(error.toolName) ? `Call ${PREPARE_TOOL} first.` : "This lookup is not available now.";
   if (!InvalidToolInputError.isInstance(error)) return null;
   const options = isAiToolName(error.toolName) ? ` ${optionsOf(error.toolName)}` : "";
   for (let e: unknown = error; e; e = (e as { cause?: unknown }).cause) {
@@ -74,21 +93,21 @@ function toolMistake(error: unknown): string | null {
 }
 
 export async function chatResponse(input: ChatRequest, provider: AiProvider, model: LanguageModel, signal: AbortSignal, timeout: { totalMs: number; chunkMs?: number } = TIME_LIMITS): Promise<Response> {
-  const messages = messagesToSend(input.messages) as unknown as UIMessage[];
+  const messages = messagesToSend(input.messages) as unknown as UIMessage[], tools = toolsFor({ changes: input.changes, messages: messages as unknown as ChatRequest["messages"] });
   const lastStep = stepsTaken(input.messages) >= MAX_STEPS - 1;
   const before = usageSoFar(input.messages);
   const prompt = systemPrompt(input);
   const now = `${prompt.now}${lastStep ? "\n\nYou have used all the lookups for this question. Answer now with what you have, and say what is missing." : ""}`;
   // Anthropic remembers up to a mark: one after what never changes, and one after the conversation so far, for the next step.
   const remember = { anthropic: { cacheControl: { type: "ephemeral" } } };
-  const conversation = await convertToModelMessages(messages, { tools: lookups, ignoreIncompleteToolCalls: true });
+  const conversation = await convertToModelMessages(messages, { tools: { ...lookups, [PREPARE_TOOL]: prepare as ToolSet[string], ...changeTools }, ignoreIncompleteToolCalls: true });
   if (provider.kind === "anthropic" && conversation.length) conversation[conversation.length - 1] = { ...conversation[conversation.length - 1], providerOptions: remember };
   const result = streamText({
     model, abortSignal: signal, maxRetries: 2, maxOutputTokens: 16_000, timeout,
     // Two parts only for Anthropic: some local models accept a single instruction message.
     instructions: provider.kind === "anthropic" ? [{ role: "system", content: prompt.fixed, providerOptions: remember }, { role: "system", content: now }] : `${prompt.fixed}\n\n${now}`,
     messages: conversation,
-    ...(lastStep && !supportsToolChoice(provider) ? {} : { tools: lookups, ...(lastStep ? { toolChoice: "none" as const } : {}) }),
+    ...(lastStep && !supportsToolChoice(provider) ? {} : { tools, ...(lastStep ? { toolChoice: "none" as const } : {}) }),
     onError: ({ error }) => console.warn(`[ai] ${provider.kind} ${input.model}: ${describeAiError(error, provider).code}`),
   });
   // A time limit ends the stream like Stop does, without a word. Only the page's own Stop may do that.

@@ -1498,6 +1498,28 @@ export const AI_STATEMENTS = [
  * AI apps allowed to use one budget through Bench's MCP server (migration v76). Only the hash of an app's token is kept.
  * `connection_fingerprint` names the unattended enrolment the budget is opened with.
  */
+/** Changes an AI prepared, with what became of them; and the ids of deleted conversations, so a late save does not bring one back. */
+export const AI_CHANGE_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS ai_changes (
+    id text PRIMARY KEY,
+    budget_sync_id text NOT NULL,
+    client_id text,
+    app text,
+    state text NOT NULL,
+    plan text NOT NULL,
+    outcome text,
+    created_at text NOT NULL,
+    decided_at text
+  )`,
+  "CREATE INDEX IF NOT EXISTS ai_changes_budget ON ai_changes (budget_sync_id, created_at)",
+  `CREATE TABLE IF NOT EXISTS ai_conversation_deletions (
+    budget_sync_id text NOT NULL,
+    id text NOT NULL,
+    deleted_at text NOT NULL,
+    PRIMARY KEY (budget_sync_id, id)
+  )`,
+] as const;
+
 export const MCP_CLIENT_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS mcp_clients (
     id text PRIMARY KEY,

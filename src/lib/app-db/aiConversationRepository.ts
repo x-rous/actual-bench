@@ -49,6 +49,8 @@ export function saveAiConversation(db: SqliteDatabase, budgetSyncId: string, id:
   const json = JSON.stringify(messages);
   if (Buffer.byteLength(json) > CONVERSATION_MAX_BYTES) throw new AppDbValidationError("This conversation is too long to save. Start a new one.");
   if (!isNew && !db.prepare("SELECT 1 AS ok FROM ai_conversations WHERE budget_sync_id = ? AND id = ?").get(budget, key)) return null;
+  // The page may not know that its first save arrived, and then still calls it new.
+  if (db.prepare("SELECT 1 AS ok FROM ai_conversation_deletions WHERE budget_sync_id = ? AND id = ?").get(budget, key)) return null;
   const now = new Date().toISOString();
   db.transaction(() => {
     db.prepare(
@@ -74,9 +76,19 @@ export function updateAiConversation(db: SqliteDatabase, budgetSyncId: string, i
 }
 
 export function deleteAiConversation(db: SqliteDatabase, budgetSyncId: string, id: string): boolean {
-  return db.prepare("DELETE FROM ai_conversations WHERE budget_sync_id = ? AND id = ?").run(requireId(budgetSyncId, "budgetSyncId"), id).changes > 0;
+  return deleted(db, requireId(budgetSyncId, "budgetSyncId"), "AND id = ?", id) > 0;
 }
 
 export function deleteAllAiConversations(db: SqliteDatabase, budgetSyncId: string): number {
-  return db.prepare("DELETE FROM ai_conversations WHERE budget_sync_id = ?").run(requireId(budgetSyncId, "budgetSyncId")).changes;
+  return deleted(db, requireId(budgetSyncId, "budgetSyncId"), "");
+}
+
+/** Only the ids of deleted conversations are kept, for a month: no page has a save waiting for longer. */
+function deleted(db: SqliteDatabase, budget: string, which: "" | "AND id = ?", ...id: string[]): number {
+  const now = new Date();
+  return db.transaction(() => {
+    db.prepare("DELETE FROM ai_conversation_deletions WHERE deleted_at < ?").run(new Date(now.getTime() - 30 * 86_400_000).toISOString());
+    db.prepare(`INSERT OR REPLACE INTO ai_conversation_deletions (budget_sync_id, id, deleted_at) SELECT budget_sync_id, id, ? FROM ai_conversations WHERE budget_sync_id = ? ${which}`).run(now.toISOString(), budget, ...id);
+    return db.prepare(`DELETE FROM ai_conversations WHERE budget_sync_id = ? ${which}`).run(budget, ...id).changes;
+  })();
 }

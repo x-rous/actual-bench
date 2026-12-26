@@ -156,9 +156,9 @@ An Actual budget has no currency of its own, so its figures carry no currency.`,
 Rule Diagnostics finds rules that are broken, never run, contradict themselves, are too broad, or repeat each other.
 Budget File Health checks an export of the budget file for damage. Data Browser shows its raw tables. ActualQL Queries runs read-only queries with examples and saved queries.
 To clean up payees: 1. Payee Cleanup, scan. 2. Accept, correct or dismiss each suggestion. 3. Stage cleanup. 4. Read Changes, then Save.
-Uncategorised transactions: the assistant can list them; they are categorised in Actual, or by a rule for new ones.`,
+Uncategorised transactions: the assistant can list them and prepare their categories; or categorise them in Actual, or by a rule for new ones.`,
 
   "connections-and-privacy": `Bench opens a budget in one of two ways. Direct talks to the Actual server from the browser, with the server password or an Actual API key. HTTP API goes through a separate actual-http-api server.
 Saved connections are encrypted with the Bench password.
-The assistant sends the question and the budget data it looks up to the AI provider you chose, with your own key. Passwords and keys are never sent. It cannot change anything. Conversations are kept on your Bench server and can be deleted on the AI Assistant page. Its Settings, below the list of conversations, have whether spent or money out comes first, the providers, which can be switched off without losing the key, the default model, favourite models and what is sent.`,
+The assistant sends the question and the budget data it looks up to the AI provider you chose, with your own key. Passwords and keys are never sent. It can prepare changes to the budget, transactions, names, schedules and rules; nothing is written until the user presses Apply on the card, and Undo takes it back. The Changes page, below the list of conversations, lists them all. Conversations are kept on your Bench server and can be deleted on the AI Assistant page. Its Settings, next to it, have whether spent or money out comes first, whether changes may be prepared, connected apps, the providers, which can be switched off without losing the key, the default model, favourite models and what is sent.`,
 };

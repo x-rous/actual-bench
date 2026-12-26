@@ -1,0 +1,85 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { describeRiskyChange, shouldTakeRecoveryPoint, takeRecoveryPoint } from "@/features/backups/lib/safetyPoint";
+import { getTransport } from "@/lib/actual";
+import { applyItems } from "@/lib/ai/changes/apply";
+import { planChange, planResult } from "@/lib/ai/changes/plan";
+import { createState } from "@/lib/ai/changes/state";
+import { prepareText, PREPARE, PREPARE_TOOL, subjectOfTool } from "@/lib/ai/changes/tools";
+import type { ChangeItem, ChangeRecord } from "@/lib/ai/changes/types";
+import type { ToolResult } from "@/lib/ai/tools/definitions";
+import type { ToolSource } from "@/lib/ai/tools/source";
+import { useBudgetEditsStore } from "@/store/budgetEdits";
+import type { ConnectionInstance } from "@/store/connection";
+import { selectHasChanges, useStagedStore } from "@/store/staged";
+import { aiApi, ASSISTANT_KEYS, changeKey, changesKey, waitingKey } from "../api";
+
+/** Preparing changes for the open budget and carrying them out, in the browser and with the page's own connection. */
+
+export const hasUnsavedChanges = () => { const { edits, holds } = useBudgetEditsStore.getState(); return selectHasChanges(useStagedStore.getState()) || Object.keys(edits).length + Object.keys(holds).length > 0; };
+
+type Answer = { ok: true; result: ToolResult } | { ok: false; error: string };
+
+/** What the model's call to a change tool does: it says how, or prepares the change and keeps it. It writes nothing to the budget. */
+export async function prepareChange(connection: ConnectionInstance, queryClient: QueryClient, { tool, input, source, today }: { tool: string; input: unknown; source: ToolSource; today: string }): Promise<Answer> {
+  if (tool === PREPARE_TOOL) {
+    const asked = PREPARE.input.safeParse(input);
+    return asked.success ? { ok: true, result: { title: `How to prepare a change: ${asked.data.subject}`, text: prepareText(asked.data.subject) } } : { ok: false, error: "Give subject: budget, transactions, names, schedules or rules." };
+  }
+  const subject = subjectOfTool(tool);
+  if (!subject) return { ok: false, error: `There is no tool called ${tool}` };
+  const answer = await planChange({ today, source, state: createState(getTransport(connection)) }, subject, input);
+  if (!answer.ok) return answer;
+  try {
+    const { change } = await aiApi.saveChange(connection.budgetSyncId, answer.plan);
+    queryClient.setQueryData(changeKey(connection.budgetSyncId, change.id), { change });
+    void queryClient.invalidateQueries({ queryKey: changesKey(connection.budgetSyncId) });
+    return { ok: true, result: { ...planResult(answer.plan, "prepared, not applied: the user decides"), change: change.id } };
+  } catch (error) {
+    return { ok: false, error: `The change could not be kept, so it cannot be applied. ${(error as Error).message}` };
+  }
+}
+
+/** What the page knows about changes, for the model: it never sees the button being pressed. */
+export const knownStates = (queryClient: QueryClient, budget: string, ids: string[]) => ids.flatMap((id) => { const known = queryClient.getQueryData<{ change: ChangeRecord }>(changeKey(budget, id))?.change; return known ? [{ title: known.plan.title, state: known.state }] : []; });
+
+/** A recovery point could not be taken. The user decides whether to go on without one. */
+export class NoRecoveryPoint extends Error {}
+
+const riskOf = (items: readonly ChangeItem[]) => {
+  const steps = items.flatMap((i) => i.steps);
+  return { itemCount: steps.length, deleteCount: steps.filter((s) => s.do === "delete" || s.do === "deleteEntry").length, mergeCount: steps.filter((s) => s.do === "merge").length };
+};
+
+/**
+ * Applies a change or takes it back. The server lets only one tab take it up, and what came of it is recorded there. Unsaved edits
+ * have to be saved or discarded first: everything is read again afterwards, and they could be about the same things.
+ */
+export async function carryOut(connection: ConnectionInstance, queryClient: QueryClient, record: ChangeRecord, action: "apply" | "undo", { withoutRecoveryPoint = false, onProgress }: { withoutRecoveryPoint?: boolean; onProgress?: (done: number, of: number) => void } = {}): Promise<{ change: ChangeRecord; recoveryPoint: string | null }> {
+  const budget = connection.budgetSyncId;
+  if (hasUnsavedChanges()) throw new Error("You have unsaved changes in Bench. Save or discard them first.");
+  const risk = riskOf(record.plan.items);
+  let recoveryPoint: string | null = null;
+  if (action === "apply" && !withoutRecoveryPoint && shouldTakeRecoveryPoint(risk)) {
+    const outcome = await takeRecoveryPoint(describeRiskyChange(risk), connection);
+    if (outcome.status === "failed") throw new NoRecoveryPoint(outcome.message);
+    if (outcome.status === "taken" || outcome.status === "reused" || outcome.status === "unavailable") recoveryPoint = outcome.message;
+  }
+  const { change: taken } = await aiApi.decideChange(budget, record.id, action);
+  const items = action === "apply" ? taken.plan.items : taken.outcome?.undo ?? [];
+  const leaving = (event: BeforeUnloadEvent) => event.preventDefault();
+  window.addEventListener("beforeunload", leaving);
+  try {
+    const outcome = await applyItems(getTransport(connection), items, (done) => onProgress?.(done, items.length)).catch((error: unknown) => ({
+      items: items.map(() => ({ ok: false as const, reason: error instanceof Error ? error.message.slice(0, 300) : "The budget could not be reached." })), undo: [], wrote: false, notes: [],
+    }));
+    const { change } = await aiApi.finishChange(budget, record.id, outcome);
+    queryClient.setQueryData(changeKey(budget, record.id), { change });
+    return { change, recoveryPoint };
+  } finally {
+    window.removeEventListener("beforeunload", leaving);
+    void queryClient.invalidateQueries({ queryKey: changesKey(budget) });
+    void queryClient.invalidateQueries({ queryKey: waitingKey(budget) });
+    // Every page reads the budget again. Its own conversations and settings are not part of the budget.
+    void queryClient.invalidateQueries({ predicate: ({ queryKey }) => !ASSISTANT_KEYS.includes(queryKey[0]) });
+  }
+}

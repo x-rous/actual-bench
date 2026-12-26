@@ -1,5 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AiModel, AiProvider, AiProviderInput, AiProviderPatch } from "@/lib/ai/providers";
+import type { ChangeOutcome, ChangePlan, ChangeRecord } from "@/lib/ai/changes/types";
 import type { McpClient, McpClientInput } from "@/lib/mcp/clients";
 import type { AiConversation, AiConversationSummary } from "@/lib/app-db/aiConversationRepository";
 
@@ -16,6 +17,12 @@ const conversation = (budget: string, id?: string) => `/api/ai/conversations${id
 export type ProvidersAnswer = { available: boolean; providers: AiProvider[] };
 export const PROVIDERS_KEY = ["aiProviders"];
 export const MCP_CLIENTS_KEY = ["mcpClients"];
+const change = (budget: string, id?: string) => `/api/ai/changes${id ? `/${encodeURIComponent(id)}` : ""}?budgetSyncId=${encodeURIComponent(budget)}`;
+export const changesKey = (budget: string) => ["aiChanges", budget];
+export const changeKey = (budget: string, id: string) => ["aiChange", budget, id];
+export const waitingKey = (budget: string) => ["aiChangesWaiting", budget];
+/** What the assistant itself keeps, apart from the budget's own data. */
+export const ASSISTANT_KEYS: readonly unknown[] = ["aiProviders", "aiModels", "aiConversations", "aiChanges", "aiChange", "aiChangesWaiting", "mcpClients"];
 export const conversationsKey = (budget: string) => ["aiConversations", budget];
 
 export const aiApi = {
@@ -31,6 +38,13 @@ export const aiApi = {
   changeConversation: (budget: string, id: string, patch: { title?: string; pinned?: boolean }) => call<{ conversation: AiConversationSummary }>(conversation(budget, id), "PATCH", patch),
   removeConversation: (budget: string, id: string) => call(conversation(budget, id), "DELETE"),
   removeAllConversations: (budget: string) => call(conversation(budget), "DELETE"),
+  changes: (budget: string) => call<{ waiting: number; changes: ChangeRecord[] }>(change(budget)),
+  waitingChanges: (budget: string) => call<{ waiting: number }>(`${change(budget)}&count=1`),
+  change: (budget: string, id: string) => call<{ change: ChangeRecord }>(change(budget, id)),
+  saveChange: (budget: string, plan: ChangePlan) => call<{ change: ChangeRecord }>(change(budget), "POST", plan),
+  decideChange: (budget: string, id: string, action: "apply" | "undo" | "decline") => call<{ change: ChangeRecord }>(change(budget, id), "POST", { action }),
+  finishChange: (budget: string, id: string, outcome: ChangeOutcome) => call<{ change: ChangeRecord }>(change(budget, id), "POST", { action: "finish", outcome }),
+  clearChanges: (budget: string) => call<{ deleted: number }>(change(budget), "DELETE"),
   /** `budget` is null when the budget is no longer enrolled. */
   apps: () => call<{ clients: (McpClient & { budget: string | null })[] }>("/api/mcp-clients"),
   connectApp: (input: McpClientInput) => call<{ client: McpClient; token: string }>("/api/mcp-clients", "POST", input),
@@ -42,6 +56,10 @@ const modelsOf = (id: string) => ({ queryKey: ["aiModels", id], queryFn: () => a
 export const useAiModels = (id: string, enabled = true) => useQuery({ ...modelsOf(id), enabled });
 /** The models of several providers, in the same order. */
 export const useAllAiModels = (ids: string[]) => useQueries({ queries: ids.map(modelsOf) });
+
+/** How many changes of connected apps wait for an answer. Looked at now and then, because an app can add one at any time. */
+export const useWaitingChanges = (budget: string | undefined, enabled = true): number =>
+  useQuery({ queryKey: waitingKey(budget ?? ""), queryFn: () => aiApi.waitingChanges(budget!), enabled: enabled && !!budget, refetchInterval: 60_000, staleTime: 30_000, retry: false }).data?.waiting ?? 0;
 
 /** A change to the providers: afterwards the list is read again, and the models of the one that changed too, unless it is switched off. */
 export function useProviderChange<I, O>(run: (input: I) => Promise<O>, after?: (result: O) => void) {

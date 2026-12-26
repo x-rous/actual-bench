@@ -20,7 +20,7 @@ const MAX_VISUALS = 4;
 /** Titles leave out the period, and that of a query says only its table: neither alone tells two lookups apart. */
 function sameLookup(part: LookupPart, result: ToolResult): string {
   const name = lookupName(part), asked = Object.fromEntries(Object.entries((part.input ?? {}) as Record<string, unknown>).filter(([key]) => key !== "show" && key !== "limit"));
-  return JSON.stringify([name, result.title, result.period, name === "run_query" ? asked : asked.sort]);
+  return JSON.stringify([name, result.title, result.period, name === "run_query" || name === "search_transactions" ? asked : null]);
 }
 
 /** What Bench draws under an answer: each result once, the latest where the same thing was looked up twice, and the same totals only once. */

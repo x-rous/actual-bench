@@ -9,8 +9,9 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import type { AiProvider } from "@/lib/ai/providers";
 import { cn } from "@/lib/utils";
 import type { ConnectionInstance } from "@/store/connection";
+import { useWaitingChanges } from "../api";
 import { useAssistant } from "../lib/useAssistant";
-import { conversationHref, PANEL_MAX, PANEL_MIN, SETTINGS_HREF, useAssistantStore } from "../store";
+import { CHANGES_HREF, conversationHref, PANEL_MAX, PANEL_MIN, SETTINGS_HREF, useAssistantStore } from "../store";
 import { AssistantChat } from "./AssistantChat";
 import { History } from "./History";
 
@@ -22,6 +23,7 @@ export function AssistantPanel({ connection, providers }: { connection: Connecti
   const { session, startNew, open, deleted } = useAssistant(connection, true);
   const [view, setView] = useState<"chat" | "history">("chat");
   const router = useRouter();
+  const waiting = useWaitingChanges(connection.budgetSyncId);
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { closeRef.current?.focus({ preventScroll: true }); }, []);
 
@@ -48,6 +50,7 @@ export function AssistantPanel({ connection, providers }: { connection: Connecti
         <Link href={conversationHref(session)} onClick={(e) => { /* The first question may have come after this was drawn. */ if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); router.push(conversationHref(session)); }} className={headerLink} aria-label="Open full page" title="Open full page"><Maximize2 /></Link>
         <Button ref={closeRef} variant="ghost" size="icon-sm" aria-label="Close assistant" title="Close" onClick={() => { setOpen(false); document.getElementById("assistant-toggle")?.focus(); }}><X /></Button>
       </div>
+      {waiting > 0 && <p className="shrink-0 border-b border-border bg-amber-500/10 px-3 py-1.5 text-xs"><Link href={CHANGES_HREF} className="font-medium underline underline-offset-2">{waiting === 1 ? "1 change from a connected app is" : `${waiting} changes from connected apps are`} waiting for you</Link></p>}
       {view === "history" && <History budgetSyncId={connection.budgetSyncId} currentId={session?.chat.id} onOpen={(id) => { setView("chat"); void open(id); }} onDeleted={deleted} />}
       <div className={cn("min-h-0 flex-1 flex-col", view === "chat" ? "flex" : "hidden")}>
         {session && <AssistantChat session={session} providers={providers} />}

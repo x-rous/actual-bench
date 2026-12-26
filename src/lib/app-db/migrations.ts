@@ -70,6 +70,7 @@ import {
   CASH_BUFFER_SCENARIOS_TABLE_SQL,
   CASH_BUFFER_SETTINGS_TABLE_SQL,
   AI_STATEMENTS,
+  AI_CHANGE_STATEMENTS,
   MCP_CLIENT_STATEMENTS,
   CASHFLOW_PLANS_TABLE_SQL,
   RECONCILIATION_TRANSFORMS_TABLE_SQL,
@@ -81,7 +82,7 @@ import {
 import { KDF_VERSION_META_KEY, SALT_META_KEY, VERIFIER_META_KEY } from "./vaultMetaKeys";
 import { AppDbUnavailableError } from "./errors";
 
-export const LATEST_SCHEMA_VERSION = 76;
+export const LATEST_SCHEMA_VERSION = 77;
 
 type Migration = {
   version: number;
@@ -747,6 +748,8 @@ const MIGRATIONS: readonly Migration[] = [
   { version: 75, apply: (db) => { if (tableExists(db, "ai_conversations")) { addColumnIfMissing(db, "ai_conversations", "pinned", "integer NOT NULL DEFAULT 0"); addColumnIfMissing(db, "ai_conversations", "renamed", "integer NOT NULL DEFAULT 0"); } } },
   // AI apps allowed to use a budget through the MCP server. New table only.
   { version: 76, statements: MCP_CLIENT_STATEMENTS },
+  // Changes prepared by the AI Assistant or an AI app, and which conversations were deleted. New tables only.
+  { version: 77, statements: AI_CHANGE_STATEMENTS },
 ];
 
 const CLOSING_DAYS_BEFORE_DUE_COLUMN =

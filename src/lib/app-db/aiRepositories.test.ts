@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAiProviderKey } from "@/lib/credentials/aiProviderSecrets";
 import { deleteAiConversation, deleteAllAiConversations, getAiConversation, listAiConversations, saveAiConversation, updateAiConversation } from "./aiConversationRepository";
+import { claimAiChange, clearAiChanges, countWaitingChanges, finishAiChange, getAppChange, listAiChanges, saveAiChange } from "./aiChangeRepository";
 import { createAiProvider, deleteAiProvider, listAiProviders, updateAiProvider } from "./aiProviderRepository";
 import { getAppDb, resetAppDbForTests } from "./connection";
 import type { SqliteDatabase } from "./types";
@@ -68,6 +69,8 @@ it("does not bring a deleted conversation back", () => {
   expect(saveAiConversation(db, "b", "c", body(true))).not.toBeNull();
   deleteAiConversation(db, "b", "c");
   expect(saveAiConversation(db, "b", "c", body(false))).toBeNull();
+  // The page may still call it new, when it never heard that the first save arrived.
+  expect(saveAiConversation(db, "b", "c", body(true))).toBeNull();
   expect(listAiConversations(db, "b")).toEqual([]);
 });
 
@@ -93,4 +96,48 @@ it("keeps a typed title and a pin when the conversation goes on", () => {
   expect(all.find((c) => c.id === "c1")).toMatchObject({ title: "Card spending", pinned: true });
   expect(() => updateAiConversation(db, "b", "c1", { title: " " })).toThrow("title");
   expect(updateAiConversation(db, "other", "c1", { pinned: false })).toBeNull();
+});
+
+describe("prepared changes", () => {
+  const item = (what: string) => ({ what, now: "1", next: "2", steps: [{ do: "budget", month: "2026-01", categoryId: what, before: 1, after: 2 }] });
+  const plan = { title: "Two lines", items: [item("a"), item("b")], warnings: [] };
+  const no = { ok: false, reason: "It was changed since this was prepared." };
+
+  it("is taken up once only, whoever asks", () => {
+    const { id } = saveAiChange(db, "b1", plan, null);
+    expect(claimAiChange(db, "b2", id, "apply")).toBeNull();
+    expect(claimAiChange(db, "b1", id, "apply")).toMatchObject({ state: "applying" });
+    expect(() => claimAiChange(db, "b1", id, "apply")).toThrow("being applied already");
+    expect(() => claimAiChange(db, "b1", id, "decline")).toThrow("being applied already");
+    expect(finishAiChange(db, "b1", id, { items: [{ ok: true }, { ok: true }], undo: [item("b"), item("a")], wrote: true, notes: [] })).toMatchObject({ state: "applied" });
+    expect(() => finishAiChange(db, "b1", id, { items: [], undo: [], wrote: false, notes: [] })).toThrow("not being worked on");
+  });
+
+  it("keeps what could not be undone, to try again", () => {
+    const { id } = saveAiChange(db, "b1", plan, null);
+    claimAiChange(db, "b1", id, "apply");
+    finishAiChange(db, "b1", id, { items: [{ ok: true }, { ok: true }], undo: [item("b"), item("a")], wrote: true, notes: [] });
+    claimAiChange(db, "b1", id, "undo");
+    expect(finishAiChange(db, "b1", id, { items: [{ ok: true }, no], undo: [], wrote: true, notes: [] })).toMatchObject({ state: "partly", outcome: { undo: [{ what: "a" }] } });
+    claimAiChange(db, "b1", id, "undo");
+    expect(finishAiChange(db, "b1", id, { items: [{ ok: true }], undo: [], wrote: true, notes: [] })).toMatchObject({ state: "undone" });
+  });
+
+  it("shows an app only its own, and limits how many may wait", () => {
+    const app = { id: "app1", label: "Desk app" };
+    const own = saveAiChange(db, "b1", plan, app), other = saveAiChange(db, "b1", plan, null);
+    expect(getAppChange(db, "app1", own.id)).toMatchObject({ app: "Desk app" });
+    expect(getAppChange(db, "app1", other.id)).toBeNull();
+    for (let i = 1; i < 25; i++) saveAiChange(db, "b1", plan, app);
+    expect(countWaitingChanges(db, "b1")).toBe(25);
+    expect(() => saveAiChange(db, "b1", plan, app)).toThrow("25 changes");
+  });
+
+  it("clears what is over or was lost, never what waits or may still run", () => {
+    const [waiting, declined, running, lost] = [0, 1, 2, 3].map(() => saveAiChange(db, "b1", plan, null).id);
+    claimAiChange(db, "b1", declined, "decline"); claimAiChange(db, "b1", running, "apply"); claimAiChange(db, "b1", lost, "apply");
+    db.prepare("UPDATE ai_changes SET decided_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", lost);
+    expect(clearAiChanges(db, "b1")).toBe(2);
+    expect(listAiChanges(db, "b1").map((c) => c.id).sort()).toEqual([waiting, running].sort());
+  });
 });

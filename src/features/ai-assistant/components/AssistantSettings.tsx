@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useMutation } from "@tanstack/react-query";
 import { CheckCircle2, Loader2, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,7 +19,7 @@ import type { ConnectionInstance } from "@/store/connection";
 import { aiApi, useAiModels, useProviderChange } from "../api";
 import { modelKey, readModelKey } from "../lib/choice";
 import { useAssistant } from "../lib/useAssistant";
-import { setSpendingLead, spendingLead, useAssistantStore } from "../store";
+import { CHANGES_HREF, mayPrepareChanges, setMayPrepareChanges, setSpendingLead, spendingLead, useAssistantStore } from "../store";
 import { WhatIsSent } from "./AssistantChat";
 import { ConnectedApps } from "./ConnectedApps";
 import { useConversations, useDeleteConversations } from "./History";
@@ -188,6 +189,7 @@ export function AssistantSettings({ connection, providers }: { connection: Conne
   const [editing, setEditing] = useState<AiProvider | "new" | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [lead, setLead] = useState(spendingLead);
+  const [prepares, setPrepares] = useState(mayPrepareChanges);
   const { deleted } = useAssistant(connection, false);
   const saved = useConversations(connection.budgetSyncId).data?.conversations.length ?? 0;
   const removeAll = useDeleteConversations(connection.budgetSyncId, (id) => { if (useAssistantStore.getState().session) deleted(id); });
@@ -207,6 +209,12 @@ export function AssistantSettings({ connection, providers }: { connection: Conne
               <div role="group" aria-label="Figure that comes first" className="flex"><PillGroup value={lead} onChange={(next) => { setSpendingLead(next); setLead(next); }} options={[{ value: "spent", label: "Spent" }, { value: "money-out", label: "Money out" }]} /></div>
               <p><span className="font-medium">Spent</span> is what things cost you, with loan interest, as in Financial Insights. <span className="font-medium">Money out</span> adds the loan principal you repaid: everything that left your household.</p>
               <p className="text-muted-foreground">Card payments are in neither, because the purchases are counted. Money moved to savings or investments is shown apart. Kept in this browser.</p>
+            </div>
+          </Section>
+          <Section title="Changes" about="The assistant can prepare changes to your budget. It never applies one itself.">
+            <div className="space-y-2 text-xs">
+              <label className="flex items-center gap-2"><Switch checked={prepares} onCheckedChange={(on) => { setMayPrepareChanges(on); setPrepares(on); }} aria-label="Let the assistant prepare changes" />Let the assistant prepare changes</label>
+              <p className="text-muted-foreground">You see every line before and after, and press Apply yourself. What was prepared, applied and undone is listed under <Link href={CHANGES_HREF} className="underline underline-offset-2">Changes</Link>. This switch is kept in this browser.</p>
             </div>
           </Section>
           <ConnectedApps connection={connection} />

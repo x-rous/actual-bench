@@ -10,7 +10,8 @@ import { MAX_STEPS } from "@/lib/ai/chatTypes";
 import { useAssistantStore } from "../store";
 import { followUps } from "../lib/followUps";
 import { visualText, visualsOf, withoutDrawnRows } from "../lib/visuals";
-import { checkFigures, isLookup, lookupName, lookupsOf, stepFollows, textOf, type AssistantMessage, type AssistantSession } from "../lib/session";
+import { PREPARE_TOOL } from "@/lib/ai/changes/tools";
+import { changeOf, checkFigures, isLookup, lookupName, lookupsOf, stepFollows, textOf, type AssistantMessage, type AssistantSession } from "../lib/session";
 import { Answer } from "./Answer";
 import { Visual } from "./ResultView";
 import { Source } from "./Sources";
@@ -67,8 +68,12 @@ function Question({ text, onEdit }: { text: string; onEdit?: (text: string) => v
   );
 }
 
-function AssistantTurn({ message, active, unmatched, sources, onAgain }: { sources?: SourceView; message: AssistantMessage; active: boolean; unmatched: string[] | undefined; /** Asks the same question again; only for the last one. */ onAgain?: () => void }) {
-  const lookups = lookupsOf(message);
+type RenderChange = (id: string) => React.ReactNode;
+
+function AssistantTurn({ message, active, unmatched, sources, onAgain, renderChange }: { renderChange?: RenderChange; sources?: SourceView; message: AssistantMessage; active: boolean; unmatched: string[] | undefined; /** Asks the same question again; only for the last one. */ onAgain?: () => void }) {
+  const all = lookupsOf(message), changes = all.flatMap((p) => changeOf(p) ?? []);
+  // A prepared change is shown as itself, and reading how to prepare one is nobody's source.
+  const lookups = all.filter((p) => !changeOf(p) && !(lookupName(p) === PREPARE_TOOL && p.state === "output-available"));
   const written = textOf(message);
   const usage = usageText(message);
   // Drawn once there is something to read above it, so the page does not jump while the answer is still being looked up.
@@ -79,13 +84,14 @@ function AssistantTurn({ message, active, unmatched, sources, onAgain }: { sourc
     <div className="space-y-3">
       {text && <Answer text={text} />}
       {visuals.map((v) => <Visual key={v.id} result={v.result} withTotals={v.withTotals} />)}
+      {(!active || written) && renderChange && changes.map((id) => <div key={id}>{renderChange(id)}</div>)}
       {!active && unmatched && (
         <p role="note" className="flex items-start gap-1.5 rounded-md bg-amber-500/10 px-2 py-1.5 text-xs">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
           <span><span className="font-medium tabular-nums">{unmatched.join(", ")}</span> {unmatched.length === 1 ? "was" : "were"} not found in the data that was looked up. Check before relying on {unmatched.length === 1 ? "it" : "them"}.</span>
         </p>
       )}
-      {!active && !lookups.length && text && <p className="text-xs text-muted-foreground">Nothing was looked up in your budget for this answer.</p>}
+      {!active && !all.length && text && <p className="text-xs text-muted-foreground">Nothing was looked up in your budget for this answer.</p>}
       {!active && message.metadata?.cutShort && <p role="note" className="text-xs text-muted-foreground">The model reached its limit on length, so this answer is not complete. Ask again, or ask for less at once.</p>}
       {!active && steps >= MAX_STEPS && <p className="text-xs text-muted-foreground">This answer reached the limit of {MAX_STEPS} steps, so it may be incomplete.</p>}
       {lookups.length > 0 && (
@@ -105,7 +111,7 @@ function AssistantTurn({ message, active, unmatched, sources, onAgain }: { sourc
   );
 }
 
-export function Conversation({ session, blocked, notice, ideas, picker, sources, onPage = false, onAsked }: { /** On the full page: a new conversation starts in the middle, ready to type. */ onPage?: boolean; /** A question was sent. */ onAsked?: () => void; /** Picks the model, beside the question. */ picker?: React.ReactNode; sources?: SourceView; /** Questions to start with. */ ideas: string[]; session: AssistantSession; /** Why a question cannot be asked yet; the composer is off while set. */ blocked: React.ReactNode | null; notice?: string | null }) {
+export function Conversation({ session, blocked, notice, ideas, picker, sources, onPage = false, onAsked, renderChange }: { /** Draws a change the assistant prepared, with the buttons to decide on it. */ renderChange?: RenderChange; /** On the full page: a new conversation starts in the middle, ready to type. */ onPage?: boolean; /** A question was sent. */ onAsked?: () => void; /** Picks the model, beside the question. */ picker?: React.ReactNode; sources?: SourceView; /** Questions to start with. */ ideas: string[]; session: AssistantSession; /** Why a question cannot be asked yet; the composer is off while set. */ blocked: React.ReactNode | null; notice?: string | null }) {
   const { messages, status, error } = useChat({ chat: session.chat });
   const { draft, setDraft } = useAssistantStore();
   const [stopped, setStopped] = useState(session.wasStopped);
@@ -158,13 +164,13 @@ export function Conversation({ session, blocked, notice, ideas, picker, sources,
         {!blocked && empty && (
           <div className={cn("space-y-3", centred && "text-center")}>
             {centred && <h2 className="text-xl font-semibold">What would you like to know?</h2>}
-            <p className={cn("text-[13px]", centred && "text-muted-foreground")}>Ask about the budget that is open. The assistant looks things up and shows what each answer is based on.</p>
+            <p className={cn("text-[13px]", centred && "text-muted-foreground")}>Ask about the budget that is open. The assistant looks things up, shows what each answer is based on, and can prepare changes for you to apply.</p>
             {!centred && starters}
           </div>
         )}
         {messages.map((m) => m.role === "user"
           ? <div key={m.id} data-question className="not-first:pt-4"><Question text={textOf(m)} onEdit={m.id === lastQuestion && !busy && !blocked ? (text) => change(m.id, text) : undefined} /></div>
-          : <AssistantTurn key={m.id} message={m} active={busy && m === last} unmatched={unmatched.get(m.id)} sources={sources} onAgain={m === last && !busy && !blocked && !error ? again : undefined} />)}
+          : <AssistantTurn key={m.id} message={m} active={busy && m === last} unmatched={unmatched.get(m.id)} sources={sources} renderChange={renderChange} onAgain={m === last && !busy && !blocked && !error ? again : undefined} />)}
         {next.length > 0 && <div role="group" aria-label="Next questions" className="flex flex-col items-start gap-1.5">{next.map((q) => <Button key={q} variant="outline" size="sm" className="h-auto min-h-7 rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal" onClick={() => ask(q)}>{q}</Button>)}</div>}
         {busy && !(last?.role === "assistant" && last.parts.some((p) => isLookup(p) || p.type === "text")) && <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />Thinking…</p>}
         {stopped && !busy && <p className="text-xs text-muted-foreground">Stopped. The answer above may be incomplete.</p>}

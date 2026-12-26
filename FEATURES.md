@@ -79,7 +79,7 @@
 
 ## AI Assistant
 
-The **AI Assistant** (experimental) answers questions about the open budget in Direct and HTTP API modes. It has its own page, with saved conversations, sources beside the answer and its settings below them, and **AI Assistant** in the top bar opens the same conversation beside any other page. It reads only: its lookups have no way to write.
+The **AI Assistant** (experimental) answers questions about the open budget in Direct and HTTP API modes. It has its own page, with saved conversations, sources beside the answer and its settings below them, and **AI Assistant** in the top bar opens the same conversation beside any other page. Its lookups have no way to write. It can prepare changes, which are written only when you press Apply.
 
 - **Providers:** OpenRouter, Anthropic, OpenAI, Ollama, LM Studio, or any server with an OpenAI-compatible API, each with its own name and key. A provider can be switched off without losing its key, and nothing is sent to it while it is off. One default model, favourites listed first in every model list, and another model can be picked under the question at any time. Off until one is connected, and not available on the public demo or Vercel. Keys are encrypted in the vault, never returned to the browser, and dropped when a provider's address changes. For OpenRouter, a choice of which companies may process questions (keep nothing, do not train, any). Choosing a model checks it with a small question, without budget data, that it can only pass by using a lookup.
 - **Lookups:** accounts by type, finding names, spending and income by category, group, payee or month, monthly income and spending, spending at one payee (by category or month, with every payee a part of a name fits), net worth and what moved it, comparing two periods, the cash buffer, a past or future budget month, overspent categories (largest first, with the part from earlier months), what is due in the next days (with anything overdue kept apart, in its own totals, the largest payments named, and cards with no statement to work from pointed out), transaction search (also the largest purchases, without transfers and opening balances), schedules, rules, exact arithmetic and read-only ActualQL. Loans, Credit Cards, Assets and Cashflow Planning are read through those pages' own calculations, and accounts missing from Loans or Credit Cards are named. All lookups for one question use the same reading of the data. Accounts without a usable class are counted as everyday money (on budget) or other assets (off budget), and a note says so.
@@ -98,12 +98,26 @@ The **AI Assistant** (experimental) answers questions about the open budget in D
 - **Safety:** you agree to what is sent before the first question to each provider address. Text from the budget is treated as data. Answers are drawn as plain text, lists and tables, never as links, images or HTML. Unsaved changes are not seen, and the AI Assistant says so. Errors use Bench's own words, never the provider's.
 - **Conversations** are saved on the Bench server for each budget (the latest 200, plus pinned ones), listed by day, and can be reopened, pinned, renamed or deleted, one or all.
 
+### Prepared changes
+
+Ask for a change in your own words and the assistant prepares it: a card lists every line as it is now and as it will be. Nothing is written until you press **Apply**. **Undo** takes it back. The assistant has no way to apply a change itself, and a switch in its settings turns preparing changes off.
+
+- **Budget:** set or add to amounts, move between categories, fill many categories (last month, the average spent in 3, 6 or 12 months, cover overspending, zero), for up to 24 months, rollover of overspending, and holding money for next month.
+- **Transactions:** find a set of entries by the same filters as the search, then change category, payee, notes, date, amount or cleared; split, add new entries (also transfers and splits), delete, or run a bank sync. Up to 200 at a time.
+- **Names:** accounts, account groups, categories, category groups, payees, tags and notes: create, rename, move, hide, close, reopen, merge and delete.
+- **Schedules and rules:** create, change and delete, with the recurrence and conditions written out in words.
+- **Checks:** each line is compared with the budget again right before it is written. A line that changed in the meantime is left alone and reported; the others go ahead. What was written is read back.
+- **What cannot be undone** (merging payees, deleting an account, category, group or payee, closing an account that still holds money, a bank sync) is said before you apply. A recovery point is taken first for deletes, merges and large changes when backups are set up.
+- **Refused:** deleting reconciled entries, an account with transactions, or a payee in use, and a filter that would match everything.
+- **Changes page:** everything that was prepared for the budget, by the assistant or a connected app, with what became of each line (the latest 500). A badge on **AI Assistant** in the top bar counts what connected apps are waiting on.
+
 ### Connected apps (MCP server)
 
-Bench has its own MCP server at `/mcp`, so Claude Code, Claude Desktop, VS Code, Cursor and other apps can use the AI Assistant's lookups. Off until an app is connected in the AI Assistant's settings, and not available on the public demo or Vercel.
+Bench has its own MCP server at `/mcp`, so Claude Code, Claude Desktop, VS Code, Cursor and other apps can use the AI Assistant's lookups and prepare changes. Off until an app is connected in the AI Assistant's settings, and not available on the public demo or Vercel.
 
 - **One app, one budget:** each app gets a token for a single enrolled budget. The token decides the budget; an app cannot name another.
-- **Read-only:** the same lookups, figures and guide as the AI Assistant, in Direct and HTTP API modes.
+- **Same lookups,** figures and guide as the AI Assistant, in Direct and HTTP API modes.
+- **Three levels, chosen for each app:** read only; suggest changes (the default), which wait on the Changes page until you apply or decline them; or make changes, where the app may apply and undo its own changes. A change that cannot be undone always waits for you. An app sees only the changes it prepared, and may have 25 waiting.
 - **Setup text** for each app, ready to copy. The token is shown once; Bench keeps only its hash. The list shows when each app was last used, and disconnecting stops its token at once.
 - **Ready-made requests:** Review my month, Find what I could spend less on, Check my debts, Can I afford it?
 - **Separate from the sign-in:** the address accepts only an app's token, never a browser session, and refuses requests from web pages.

@@ -1,7 +1,8 @@
+import { PREPARE_TOOL, type ChangeToolName } from "@/lib/ai/changes/tools";
 import type { AiToolName } from "@/lib/ai/tools/definitions";
 
 /** What each lookup is called while it runs, and the page that shows the same thing. Links are made here, never by a model. */
-export const LOOKUPS: Record<AiToolName, { doing: string; page?: { label: string; href: string } }> = {
+export const LOOKUPS: Record<AiToolName | ChangeToolName | typeof PREPARE_TOOL, { doing: string; page?: { label: string; href: string } }> = {
   list_accounts: { doing: "Reading accounts", page: { label: "Accounts", href: "/accounts" } },
   find: { doing: "Looking for a name" },
   get_spending: { doing: "Adding up spending", page: { label: "Financial Insights", href: "/financial-insights" } },
@@ -21,6 +22,12 @@ export const LOOKUPS: Record<AiToolName, { doing: string; page?: { label: string
   run_query: { doing: "Running a query", page: { label: "ActualQL Queries", href: "/query" } },
   calculate: { doing: "Calculating" },
   read_guide: { doing: "Reading the guide" },
+  prepare_change: { doing: "Reading how to prepare a change" },
+  change_budget: { doing: "Preparing a budget change", page: { label: "Budget Cockpit", href: "/budget-management" } },
+  change_transactions: { doing: "Preparing transactions" },
+  change_names: { doing: "Preparing a change" },
+  change_schedules: { doing: "Preparing schedules", page: { label: "Schedules", href: "/schedules" } },
+  change_rules: { doing: "Preparing rules", page: { label: "Rules", href: "/rules" } },
 };
 
 const GENERAL = ["How did my spending change last month?", "Compare this year with last year", "What is due in the next 30 days?", "How long would my cash last?"];

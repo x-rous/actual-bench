@@ -5,7 +5,8 @@ description: Ask questions about your budget in your own words, using an AI prov
 
 Ask the AI Assistant things like "How did my spending change last month?" or "Which payees did I spend
 the most on this year?". It looks the answer up in the budget you have open and shows what each
-answer is based on. It can only read: it cannot change anything in Actual or in Bench.
+answer is based on. It can also [prepare changes](#make-changes): you see every line first, and nothing is
+written until you press **Apply**.
 
 It knows the pages of Bench as well as your transactions: ask what you owe on all your loans, what is due
 this month, how long your cash would last, or how to merge two payees.
@@ -93,6 +94,33 @@ shown apart, and money moved to another account of yours is named in the source.
 Choose which figure comes first in **Settings**, under **Spending**. You can also ask for money out by month, or
 by category, where each loan is a row of its own.
 
+## Make changes
+
+Ask for a change the way you would ask a person. The assistant prepares it and shows a card with every line, as it is
+now and as it will be. Read it, then choose **Apply** or **Decline**. The assistant cannot apply a change itself.
+
+| About | For example |
+|---|---|
+| The budget | "Budget the average of the last 3 months for everything in Food" · "Move 50 from Fuel to Groceries" · "Cover what is overspent" |
+| Transactions | "Put last month's Amazon orders under Household" · "Split yesterday's supermarket entry: 20 for Gifts, the rest Groceries" · "Add 12.50 cash for lunch today" |
+| Categories, payees, accounts, tags and notes | "Merge these two payees" · "Hide the categories I have not used this year" |
+| [Schedules](../schedules/) | "Add my gym, 30 on the last Friday of every month" |
+| [Rules](../rules/) | "Always put this shop under Groceries" |
+
+- **Undo** on the same card takes the change back. A few things cannot be undone: merging payees, deleting an account,
+  category, group or payee, closing an account that still holds money, and a bank sync. The card says so before you apply, and Bench takes a recovery point first when
+  [backups](../backups/) are set up.
+- Right before writing, Bench compares each line with your budget again. A line that has changed since is left as it is
+  and the card tells you; the others go ahead.
+- Save or discard your own unsaved changes first. Bench does not apply a prepared change on top of them.
+- One change can cover up to 200 transactions. Deleting reconciled entries, or an account that has transactions, is
+  refused.
+- **Changes**, below the list of conversations, lists everything prepared for this budget and what became of it,
+  including what [connected apps](../mcp-server/) suggested.
+- To keep the assistant to questions only, switch off **Let the assistant prepare changes** in **Settings**.
+
+Loans, credit cards, assets and cashflow plans are changed on their own pages.
+
 ## Charts, tables and next questions
 
 Answers based on several rows come with a chart or a table under them, a chart where one can be drawn. Ask for the
@@ -129,7 +157,7 @@ Below the answer are a few questions that follow from it. Select one to ask it.
   [Accounts](../accounts/), and an account's figure is what was paid from it.
 - Accounts without a class are still counted, as everyday money when on budget and as other assets when
   off budget. The source says so. Setting classes in [Accounts](../accounts/) makes answers better.
-- Changes you have not saved are not seen. The AI Assistant says when you have some.
+- Changes you have not saved in Bench are not seen. The AI Assistant says when you have some.
 
 Drag the panel's left edge to resize it, or open the full page for wide tables. **Jump to latest** appears when you have scrolled up. **Copy** takes the answer as text, with its tables.
 
@@ -152,7 +180,7 @@ budget, rules, schedules, loans, credit cards, assets and cashflow plans, and th
 on. Passwords and keys for Actual are never sent. You are asked to agree before your first question to each provider.
 
 Your provider key is encrypted on your Bench server and is never sent back to the browser.
-Conversations are saved on your Bench server, separately for each budget. Delete one
+Conversations and prepared changes are saved on your Bench server, separately for each budget. Delete one
 from the list, or all of them in the AI Assistant's **Settings**.
 
 Bench cannot control what a provider does with what it receives. Read its privacy terms, and use a model
@@ -167,4 +195,6 @@ on your own computer if the data should not leave your network.
 | No company on OpenRouter offers this model with your privacy setting | Choose another model, or a less strict setting |
 | Bench could not reach the provider | Check that it is running, and that its address works from the computer Bench runs on |
 | The provider is switched off | Switch it on in the AI Assistant's settings, or pick another model under your question |
+| You have unsaved changes in Bench | Save or discard them, then apply the prepared change |
+| It was changed since this was prepared | Ask for the change again, so it starts from how things are now |
 | The conversation is too long | Start a new conversation |

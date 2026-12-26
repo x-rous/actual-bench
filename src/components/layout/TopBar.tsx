@@ -524,7 +524,7 @@ export function TopBar() {
               </kbd>
             </Button>
           )}
-          {activeInstance && <AssistantButton />}
+          {activeInstance && <AssistantButton budgetSyncId={activeInstance.budgetSyncId} />}
           <Button
             variant="ghost"
             size="icon"

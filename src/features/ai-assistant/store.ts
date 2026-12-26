@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { SPENDING_LEADS, type SpendingLead } from "@/lib/ai/chatTypes";
 import type { AssistantSession } from "./lib/session";
 
-export const ASSISTANT_HREF = "/assistant", SETTINGS_HREF = "/assistant/settings";
+export const ASSISTANT_HREF = "/assistant", SETTINGS_HREF = "/assistant/settings", CHANGES_HREF = "/assistant/changes";
 /** Each conversation has an address of its own; the page without one is a new conversation. */
 export const conversationHref = (session: AssistantSession | null) => (session?.chat.messages.length ? `${ASSISTANT_HREF}?c=${encodeURIComponent(session.chat.id)}` : ASSISTANT_HREF);
 export const isAssistantPage = (pathname: string) => pathname === ASSISTANT_HREF || pathname.startsWith(`${ASSISTANT_HREF}/`);
@@ -65,6 +65,15 @@ export function spendingLead(): SpendingLead {
 }
 export function setSpendingLead(lead: SpendingLead): void {
   try { localStorage.setItem(LEAD, lead); } catch { /* Storage is off: the usual order is used. */ }
+}
+
+const CHANGES = "actual-bench:ai-changes";
+/** Whether the assistant may prepare changes. It never applies one. Kept in this browser. */
+export function mayPrepareChanges(): boolean {
+  try { return localStorage.getItem(CHANGES) !== "off"; } catch { return true; }
+}
+export function setMayPrepareChanges(on: boolean): void {
+  try { localStorage.setItem(CHANGES, on ? "on" : "off"); } catch { /* Storage is off: the usual setting is used. */ }
 }
 
 /** Change the number when more kinds of data can be sent: everyone is then asked again. */
