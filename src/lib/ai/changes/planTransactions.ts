@@ -3,7 +3,7 @@ import { transactionFilters } from "@/lib/ai/tools/detailTools";
 import { fold, isUncategorized, shorten } from "@/lib/ai/tools/shared";
 import { ToolError } from "@/lib/ai/tools/source";
 import { item, plural, readDirectory, signed, type ChangeReader, type Directory } from "./directory";
-import { entryOf, rowStateOf, type EntryNow } from "./state";
+import { entryOf, linesToKeep, rowStateOf, type EntryNow } from "./state";
 import type { ChangeInput } from "./tools";
 import { MAX_ITEMS, type ChangeItem, type ChangePlan, type EntryValues, type SplitLine } from "./types";
 
@@ -103,8 +103,10 @@ function planDelete(dir: Directory, found: EntryNow[], warnings: string[]): Chan
     return true;
   }).map((e) => item(nameOf(dir, e), dir.categoryName(e.row.categoryId), "deleted", {
     do: "deleteEntry", id: e.row.id, accountId: e.row.accountId, before: entryOf(e),
-    again: { values: entryOf(e), ...(e.row.isParent ? { split: e.row.splitLines.map((l) => ({ amount: l.amount, categoryId: l.categoryId, notes: l.notes })) } : {}) },
+    // A line that is a transfer has another side, which would not come back with it.
+    again: !e.row.splitLines.some((l) => l.transferId), ...(e.row.isParent ? { lines: linesToKeep(e.row) } : {}),
   }));
+  if (items.some((i) => i.steps.some((s) => s.do === "deleteEntry" && !s.again))) warnings.push("Deleting a split with a transfer in it cannot be undone.");
   if (found.some((e) => e.row.transferId)) warnings.push("A transfer is deleted in both accounts.");
   if (found.some((e) => e.row.importedId)) warnings.push("Some of these came from a bank or a file. Undoing makes them again, without the bank's own number.");
   return items;

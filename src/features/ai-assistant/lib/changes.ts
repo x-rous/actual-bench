@@ -5,7 +5,7 @@ import { applyItems } from "@/lib/ai/changes/apply";
 import { planChange, planResult } from "@/lib/ai/changes/plan";
 import { createState } from "@/lib/ai/changes/state";
 import { prepareText, PREPARE, PREPARE_TOOL, subjectOfTool } from "@/lib/ai/changes/tools";
-import type { ChangeItem, ChangeRecord } from "@/lib/ai/changes/types";
+import type { ChangeItem, ChangeOutcome, ChangeProgress, ChangeRecord } from "@/lib/ai/changes/types";
 import type { ToolResult } from "@/lib/ai/tools/definitions";
 import type { ToolSource } from "@/lib/ai/tools/source";
 import { useBudgetEditsStore } from "@/store/budgetEdits";
@@ -45,6 +45,24 @@ export const knownStates = (queryClient: QueryClient, budget: string, ids: strin
 /** A recovery point could not be taken. The user decides whether to go on without one. */
 export class NoRecoveryPoint extends Error {}
 
+/** The budget was written, but Bench's server could not be told what came of it. `again` tells it once more and writes nothing. */
+export class NotRecorded extends Error { constructor(readonly again: () => Promise<ChangeRecord>) { super("The change was carried out, but Bench could not record what came of it, so it cannot be undone from here yet. Keep this page open and record it again."); } }
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Tells the server how far a change is: one report at a time, always the latest, and now and then that it still goes on. */
+function reporter(budget: string, id: string, run: string) {
+  let next: { progress?: ChangeProgress } | null = null, sending = false;
+  const send = async () => {
+    if (sending) return;
+    sending = true;
+    while (next) { const { progress } = next; next = null; await aiApi.reportChange(budget, id, run, progress).catch(() => undefined); }
+    sending = false;
+  };
+  const alive = setInterval(() => { next ??= {}; void send(); }, 60_000);
+  return { report: (progress: ChangeProgress) => { next = { progress }; void send(); }, end: () => { clearInterval(alive); next = null; } };
+}
+
 const riskOf = (items: readonly ChangeItem[]) => {
   const steps = items.flatMap((i) => i.steps);
   return { itemCount: steps.length, deleteCount: steps.filter((s) => s.do === "delete" || s.do === "deleteEntry").length, mergeCount: steps.filter((s) => s.do === "merge").length };
@@ -66,16 +84,26 @@ export async function carryOut(connection: ConnectionInstance, queryClient: Quer
   }
   const { change: taken } = await aiApi.decideChange(budget, record.id, action);
   const items = action === "apply" ? taken.plan.items : taken.outcome?.undo ?? [];
+  const run = taken.decidedAt!, { report, end } = reporter(budget, record.id, run);
+  const recorded = async (outcome: ChangeOutcome) => {
+    const { change } = await aiApi.finishChange(budget, record.id, run, outcome);
+    queryClient.setQueryData(changeKey(budget, record.id), { change });
+    void queryClient.invalidateQueries({ queryKey: changesKey(budget) });
+    return change;
+  };
   const leaving = (event: BeforeUnloadEvent) => event.preventDefault();
   window.addEventListener("beforeunload", leaving);
   try {
-    const outcome = await applyItems(getTransport(connection), items, (done) => onProgress?.(done, items.length)).catch((error: unknown) => ({
-      items: items.map(() => ({ ok: false as const, reason: error instanceof Error ? error.message.slice(0, 300) : "The budget could not be reached." })), undo: [], wrote: false, notes: [],
+    const outcome = await applyItems(getTransport(connection), items, { onProgress: (progress) => { report(progress); onProgress?.(progress.items.length, items.length); } }).catch((error: unknown): ChangeOutcome => ({
+      items: items.map(() => ({ ok: false, reason: error instanceof Error ? error.message.slice(0, 300) : "The budget could not be reached." })), undo: [], wrote: false, notes: [],
     }));
-    const { change } = await aiApi.finishChange(budget, record.id, outcome);
-    queryClient.setQueryData(changeKey(budget, record.id), { change });
-    return { change, recoveryPoint };
+    end();
+    for (const pause of [1_000, 3_000, 0]) {
+      try { return { change: await recorded(outcome), recoveryPoint }; } catch { if (pause) await wait(pause); }
+    }
+    throw new NotRecorded(() => recorded(outcome));
   } finally {
+    end();
     window.removeEventListener("beforeunload", leaving);
     void queryClient.invalidateQueries({ queryKey: changesKey(budget) });
     void queryClient.invalidateQueries({ queryKey: waitingKey(budget) });

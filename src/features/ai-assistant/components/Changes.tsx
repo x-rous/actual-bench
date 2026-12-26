@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, type ConfirmState } from "@/components/ui/confirm-dialog";
@@ -10,10 +10,13 @@ import type { ConnectionInstance } from "@/store/connection";
 import { aiApi, changesKey } from "../api";
 import { changeTime, ChangeDetails, StateBadge } from "./ChangeCard";
 
+const STEP = 100;
+
 /** Everything the assistant and connected apps have prepared for this budget, with what became of it. */
 export function Changes({ connection }: { connection: ConnectionInstance }) {
   const queryClient = useQueryClient(), budget = connection.budgetSyncId;
-  const { data, error, isLoading } = useQuery({ queryKey: changesKey(budget), queryFn: () => aiApi.changes(budget), staleTime: 0, refetchInterval: 60_000 });
+  const [shown, setShown] = useState(STEP);
+  const { data, error, isLoading } = useQuery({ queryKey: [...changesKey(budget), shown], queryFn: () => aiApi.changes(budget, shown), staleTime: 0, refetchInterval: 60_000, placeholderData: keepPreviousData });
   const [picked, setPicked] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const clear = useMutation({ mutationFn: () => aiApi.clearChanges(budget), onSuccess: () => queryClient.invalidateQueries({ queryKey: changesKey(budget) }) });
@@ -40,6 +43,7 @@ export function Changes({ connection }: { connection: ConnectionInstance }) {
               </button>
             </li>
           ))}
+          {changes.length >= shown && <li className="p-2"><Button variant="ghost" size="sm" onClick={() => setShown(shown + STEP)}>Show older ones</Button></li>}
         </ul>
         {over > 0 && <div className="flex shrink-0 items-center gap-2 border-t border-border px-3 py-2">
           <Button variant="ghost" size="sm" disabled={clear.isPending} onClick={() => setConfirm({ title: "Clear the finished changes?", message: "The list of what was applied, declined or undone is deleted from Bench, and those changes can no longer be undone from here. Your budget stays as it is.", destructiveLabel: "Clear", onConfirm: () => clear.mutate() })}><Trash2 />Clear finished</Button>

@@ -1,4 +1,4 @@
-import type { RowState } from "@/lib/actual/transactionStructure";
+import type { RowState, TransactionPreflight } from "@/lib/actual/transactionStructure";
 import type { ScheduleWriteInput } from "@/lib/actual/transport";
 import type { Rule } from "@/types/entities";
 
@@ -12,29 +12,34 @@ export type Values = Record<string, unknown>;
 
 /** Hundredths; negative is money out. */
 export type EntryValues = { date: string; amount: number; payeeId: string | null; categoryId: string | null; notes: string | null; cleared: boolean };
-export type SplitLine = { amount: number; categoryId: string | null; notes: string | null };
+export type SplitLine = { amount: number; categoryId: string | null; notes: string | null; /** The same as the whole entry's when left out. */ payeeId?: string | null };
+/** A split as it is: the entry and its lines. */
+export type SplitState = { parent: TransactionPreflight; children: TransactionPreflight[] };
+/** Months in which a flag is no longer what it was the month before, with what it is from then on. */
+export type Turns = [month: string, on: boolean][];
 
 export type Step =
   | { do: "budget"; month: string; categoryId: string; before: number; after: number }
   /** Both sides at once, so money is never missing in between. */
   | { do: "move"; month: string; from: string; to: string; amount: number; before: [from: number, to: number] }
-  | { do: "carryover"; month: string; categoryId: string; before: boolean; after: boolean }
+  /** Actual sets it from the month on, so what later months had is kept with it. */
+  | { do: "carryover"; month: string; categoryId: string; before: boolean; after: boolean; later: { before: Turns; after: Turns } }
   | { do: "hold"; month: string; before: number; after: number }
   /** `ref` stands for the id until there is one: a later step can use it. */
   | { do: "create"; kind: EntityKind; ref: string; values: Values }
   | { do: "update"; kind: EntityKind; id: string; before: Values; after: Values }
-  /** `moveTo`: the category that takes what a category or group held. `uses`: refused when more transactions than this use it by now. */
-  | { do: "delete"; kind: EntityKind; id: string; before: Values; moveTo?: string | null; uses?: number }
+  /** `moveTo`: the category that takes what a category or group held. `uses`: refused when more transactions than this use it by now. `inside`: the categories a group is to be deleted with. */
+  | { do: "delete"; kind: EntityKind; id: string; before: Values; moveTo?: string | null; uses?: number; inside?: string[] }
   | { do: "merge"; into: string; ids: string[] }
   | { do: "close"; id: string; balance: number; moveTo: string | null; categoryId: string | null }
   | { do: "note"; on: "account" | "category" | "month"; id: string; before: string; after: string }
   | { do: "addEntry"; ref: string; accountId: string; values: EntryValues & { payeeName?: string }; split?: SplitLine[] }
   | { do: "editEntry"; id: string; accountId: string; before: EntryValues; after: Partial<EntryValues> & { payeeName?: string } }
-  /** `again` brings it back on undo; without it, that is not possible. */
-  | { do: "deleteEntry"; id: string; accountId: string; before: EntryValues; again?: { values: EntryValues; split?: SplitLine[] } }
+  /** `lines` are those of a split. `again`: it can be made again on undo. */
+  | { do: "deleteEntry"; id: string; accountId: string; before: EntryValues; lines?: SplitLine[]; again: boolean }
   | { do: "split"; id: string; accountId: string; before: RowState; lines: SplitLine[] }
   /** Only ever the way back from a split. */
-  | { do: "unsplit"; id: string; accountId: string; children: string[]; restoreTo: RowState }
+  | { do: "unsplit"; id: string; accountId: string; before: SplitState; restoreTo: RowState }
   | { do: "bankSync"; accountId: string | null };
 
 export type RuleValues = Omit<Rule, "id">;
@@ -68,13 +73,16 @@ export type ChangeOutcome = {
   notes: string[];
 };
 
+/** How far a change has come while it is being carried out: kept as it goes, so it can still be taken back when Bench is interrupted. */
+export type ChangeProgress = Pick<ChangeOutcome, "items" | "undo">;
+
 /** Where the way back starts from. */
 export const UNDO_FROM: readonly string[] = ["applied", "partly"];
 
 /** Items a single change may hold: more than this nobody reads before saying yes. */
 export const MAX_ITEMS = 200;
 
-/** Where a change stands. `applying` stays when Bench was closed in the middle: what happened is then not known. */
+/** Where a change stands. */
 export const CHANGE_STATES = ["waiting", "applying", "applied", "partly", "failed", "declined", "undoing", "undone"] as const;
 export type ChangeState = (typeof CHANGE_STATES)[number];
 
@@ -92,6 +100,6 @@ export type ChangeRecord = {
 
 /** Whether every step of it can be taken back. What cannot is only ever applied by a person, in Bench. */
 export const isReversible = (plan: ChangePlan): boolean => plan.items.every((i) => i.steps.every((s) =>
-  s.do === "delete" ? s.kind === "tag" || s.kind === "rule" || s.kind === "schedule" : s.do === "merge" || s.do === "bankSync" || s.do === "unsplit" ? false : s.do === "close" ? !s.moveTo : s.do === "deleteEntry" ? !!s.again : true));
+  s.do === "delete" ? s.kind === "tag" || s.kind === "rule" || s.kind === "schedule" : s.do === "merge" || s.do === "bankSync" || s.do === "unsplit" ? false : s.do === "close" ? !s.moveTo : s.do === "deleteEntry" ? s.again : true));
 
 export const canUndo = (r: Pick<ChangeRecord, "state" | "outcome">) => (r.state === "applied" || r.state === "partly") && !!r.outcome?.undo.length;

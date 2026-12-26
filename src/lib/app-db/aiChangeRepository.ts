@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CHANGE_STATES, MAX_ITEMS, UNDO_FROM, type ChangeOutcome, type ChangePlan, type ChangeRecord, type ChangeState } from "@/lib/ai/changes/types";
+import { CHANGE_STATES, MAX_ITEMS, UNDO_FROM, type ChangeOutcome, type ChangePlan, type ChangeProgress, type ChangeRecord, type ChangeState } from "@/lib/ai/changes/types";
 import { generateId } from "@/lib/uuid";
 import { AppDbValidationError } from "./errors";
 import type { SqliteDatabase } from "./types";
@@ -7,6 +7,9 @@ import type { SqliteDatabase } from "./types";
 /**
  * Changes an AI prepared for a budget: what waits for a yes, and afterwards the record of what was done and by whose request. The
  * state only moves forward through `claim`, so one change is never carried out twice, whichever tab or app asks.
+ *
+ * Whoever carries one out reports how far it is. When nothing is heard any more, what is known until then becomes the outcome, with its
+ * way back; a report that still comes later replaces it.
  */
 
 type Row = { id: string; budget_sync_id: string; client_id: string | null; app: string | null; state: string; plan: string; outcome: string | null; created_at: string; decided_at: string | null };
@@ -18,30 +21,44 @@ const MAX_WAITING_PER_APP = 25;
 
 const item = z.object({ what: z.string().max(1000), now: z.string().max(5000).nullable(), next: z.string().max(5000).nullable(), steps: z.array(z.looseObject({ do: z.string().max(20) })).min(1).max(50) });
 const planInput = z.object({ title: z.string().trim().min(1).max(500), items: z.array(item).min(1).max(MAX_ITEMS), warnings: z.array(z.string().max(1000)).max(50) });
-const outcomeInput = z.object({
-  items: z.array(z.union([z.object({ ok: z.literal(true) }), z.object({ ok: z.literal(false), reason: z.string().max(1000) })])).max(MAX_ITEMS),
-  undo: z.array(item).max(MAX_ITEMS * 50), wrote: z.boolean(), notes: z.array(z.string().max(1000)).max(50),
-});
+/** One line can take several steps, and each has a way back of its own. */
+const MAX_UNDO = MAX_ITEMS * 50;
+const progressInput = z.object({ items: z.array(z.union([z.object({ ok: z.literal(true) }), z.object({ ok: z.literal(false), reason: z.string().max(1000) })])).max(MAX_UNDO), undo: z.array(item).max(MAX_UNDO) });
+const outcomeInput = progressInput.extend({ wrote: z.boolean(), notes: z.array(z.string().max(1000)).max(50) });
+
+type Action = "apply" | "undo";
+/** What is kept in `outcome`. `running` while it is carried out; `lost` once that ended without word, with what was there before it. */
+type Kept = ChangeOutcome & { running?: ChangeProgress & { at: string }; lost?: { action: Action; before: ChangeOutcome | null } };
+const NOTHING: ChangeOutcome = { items: [], undo: [], wrote: false, notes: [] };
+const keptOf = (row: Row): Kept | null => (row.outcome ? (JSON.parse(row.outcome) as Kept) : null);
+/** Without what only the bookkeeping needs. */
+const plainOutcome = (kept: Kept | null): ChangeOutcome | null => (kept?.items.length || kept?.undo.length ? { items: kept.items, undo: kept.undo, wrote: kept.wrote, notes: kept.notes } : null);
 
 const toRecord = (row: Row): ChangeRecord => ({
   id: row.id, budgetSyncId: row.budget_sync_id, app: row.app, state: (CHANGE_STATES as readonly string[]).includes(row.state) ? (row.state as ChangeState) : "failed",
-  plan: JSON.parse(row.plan) as ChangePlan, outcome: row.outcome ? (JSON.parse(row.outcome) as ChangeOutcome) : null, createdAt: row.created_at, decidedAt: row.decided_at,
+  plan: JSON.parse(row.plan) as ChangePlan, outcome: plainOutcome(keptOf(row)), createdAt: row.created_at, decidedAt: row.decided_at,
 });
 
 const requireBudget = (value: string): string => { const id = value.trim(); if (!id || id.length > 200) throw new AppDbValidationError("budgetSyncId is required"); return id; };
 
+export const CHANGES_AT_ONCE = 100;
 /** The newest first, and what still waits before everything else. */
-export function listAiChanges(db: SqliteDatabase, budgetSyncId: string, limit = 100): ChangeRecord[] {
-  return db.prepare("SELECT * FROM ai_changes WHERE budget_sync_id = ? ORDER BY state = 'waiting' DESC, created_at DESC, id LIMIT ?").all<Row>(requireBudget(budgetSyncId), limit).map(toRecord);
+export function listAiChanges(db: SqliteDatabase, budgetSyncId: string, limit = CHANGES_AT_ONCE): ChangeRecord[] {
+  settleLost(db);
+  return db.prepare("SELECT * FROM ai_changes WHERE budget_sync_id = ? ORDER BY state = 'waiting' DESC, created_at DESC, id LIMIT ?").all<Row>(requireBudget(budgetSyncId), Math.min(Math.max(Math.trunc(limit) || CHANGES_AT_ONCE, 1), MAX_PER_BUDGET)).map(toRecord);
 }
 
+const rowOf = (db: SqliteDatabase, budgetSyncId: string, id: string) => db.prepare("SELECT * FROM ai_changes WHERE budget_sync_id = ? AND id = ?").get<Row>(requireBudget(budgetSyncId), id);
+
 export function getAiChange(db: SqliteDatabase, budgetSyncId: string, id: string): ChangeRecord | null {
-  const row = db.prepare("SELECT * FROM ai_changes WHERE budget_sync_id = ? AND id = ?").get<Row>(requireBudget(budgetSyncId), id);
+  settleLost(db);
+  const row = rowOf(db, budgetSyncId, id);
   return row ? toRecord(row) : null;
 }
 
 /** A change this app prepared itself: an app sees and touches no others. */
 export function getAppChange(db: SqliteDatabase, clientId: string, id: string): ChangeRecord | null {
+  settleLost(db);
   const row = db.prepare("SELECT * FROM ai_changes WHERE id = ? AND client_id = ?").get<Row>(id, clientId);
   return row ? toRecord(row) : null;
 }
@@ -62,7 +79,8 @@ export function saveAiChange(db: SqliteDatabase, budgetSyncId: string, plan: unk
   const id = generateId();
   db.transaction(() => {
     db.prepare("INSERT INTO ai_changes (id, budget_sync_id, client_id, app, state, plan, created_at) VALUES (?, ?, ?, ?, 'waiting', ?, ?)").run(id, budget, client?.id ?? null, client?.label ?? null, json, new Date().toISOString());
-    db.prepare("DELETE FROM ai_changes WHERE budget_sync_id = ? AND id NOT IN (SELECT id FROM ai_changes WHERE budget_sync_id = ? ORDER BY created_at DESC, id LIMIT ?)").run(budget, budget, MAX_PER_BUDGET);
+    // What is being carried out stays, however old: its outcome is still to come.
+    db.prepare("DELETE FROM ai_changes WHERE budget_sync_id = ? AND state NOT IN ('applying', 'undoing') AND id NOT IN (SELECT id FROM ai_changes WHERE budget_sync_id = ? ORDER BY created_at DESC, id LIMIT ?)").run(budget, budget, MAX_PER_BUDGET);
   })();
   return getAiChange(db, budget, id)!;
 }
@@ -79,27 +97,81 @@ export function claimAiChange(db: SqliteDatabase, budgetSyncId: string, id: stri
 }
 const WORDS: Record<ChangeState, string> = { waiting: "waiting", applying: "being applied", applied: "applied", partly: "partly applied", failed: "tried", declined: "declined", undoing: "being undone", undone: "undone" };
 
-/** Records what came of it. Only for a change that was taken up. */
-export function finishAiChange(db: SqliteDatabase, budgetSyncId: string, id: string, outcome: unknown): ChangeRecord | null {
-  const record = getAiChange(db, budgetSyncId, id), parsed = outcomeInput.safeParse(outcome);
-  if (!parsed.success) throw new AppDbValidationError("The outcome is not valid");
-  if (!record) return null;
-  if (record.state !== "applying" && record.state !== "undoing") throw new AppDbValidationError("This change is not being worked on.");
-  const done = parsed.data.items.filter((i) => i.ok).length, all = parsed.data.items.length;
-  let state: ChangeState = done === all ? "applied" : parsed.data.wrote && (done > 0 || parsed.data.undo.length > 0) ? "partly" : "failed", kept: unknown = parsed.data;
-  if (record.state === "undoing") {
-    state = done === all ? "undone" : done === 0 && record.outcome?.items.every((i) => i.ok) ? "applied" : "partly";
-    // What could not be taken back stays there to try again; the rest is done with.
-    kept = { ...record.outcome, undo: (record.outcome?.undo ?? []).filter((_, i) => !parsed.data.items[i]?.ok), notes: parsed.data.items.flatMap((i) => (i.ok ? [] : [i.reason])).filter((r, i, l) => l.indexOf(r) === i).slice(0, 10) };
-  }
-  db.prepare("UPDATE ai_changes SET state = ?, outcome = ? WHERE budget_sync_id = ? AND id = ?").run(state, JSON.stringify(kept), record.budgetSyncId, id);
-  return getAiChange(db, budgetSyncId, id);
+const actionOf = (state: string): Action | null => (state === "applying" ? "apply" : state === "undoing" ? "undo" : null);
+const store = (db: SqliteDatabase, id: string, state: ChangeState, kept: Kept | null) => db.prepare("UPDATE ai_changes SET state = ?, outcome = ? WHERE id = ?").run(state, kept && JSON.stringify(kept), id);
+/** Where a change stands when nothing of an undo was done. */
+const beforeUndo = (outcome: ChangeOutcome | null): ChangeState => (outcome?.items.every((i) => i.ok) ? "applied" : "partly");
+
+/** The state and record that an outcome leaves behind. `before`: what an undo started from. */
+function settled(action: Action, before: ChangeOutcome | null, outcome: ChangeOutcome): [ChangeState, ChangeOutcome] {
+  const done = outcome.items.filter((i) => i.ok).length, all = outcome.items.length;
+  if (action === "apply") return [done === all ? "applied" : outcome.wrote && (done > 0 || outcome.undo.length > 0) ? "partly" : "failed", outcome];
+  // What could not be taken back stays there to try again; the rest is done with.
+  const reasons = outcome.items.flatMap((i) => (i.ok ? [] : [i.reason]));
+  return [done === all ? "undone" : done === 0 ? beforeUndo(before) : "partly", { ...(before ?? NOTHING), undo: (before?.undo ?? []).filter((_, i) => !outcome.items[i]?.ok), notes: [...new Set([...reasons, ...outcome.notes])].slice(0, 10) }];
 }
 
-/** After this long without word, whatever was carrying a change out is gone. */
-const LOST_AFTER_MS = 60 * 60_000;
+/**
+ * Records what came of it. `run` is the time it was taken up: with it, the same report can be sent again when its answer got lost, and
+ * one that was given up on can still report.
+ */
+export function finishAiChange(db: SqliteDatabase, budgetSyncId: string, id: string, outcome: unknown, run?: string): ChangeRecord | null {
+  const row = rowOf(db, budgetSyncId, id), parsed = outcomeInput.safeParse(outcome);
+  if (!parsed.success) throw new AppDbValidationError("The outcome is not valid");
+  if (!row) return null;
+  const kept = keptOf(row), mine = run === undefined || run === row.decided_at, running = actionOf(row.state), action = running ?? kept?.lost?.action ?? null;
+  if (!mine || (!action && run === undefined)) throw new AppDbValidationError("This change is not being worked on.");
+  // It was recorded already: this is the same report again.
+  if (!action) return toRecord(row);
+  const before = running ? plainOutcome(kept) : kept!.lost!.before;
+  if (parsed.data.items.length !== (action === "apply" ? toRecord(row).plan.items : before?.undo ?? []).length) throw new AppDbValidationError("The outcome does not fit this change.");
+  const [state, next] = settled(action, before, parsed.data as unknown as ChangeOutcome);
+  store(db, id, state, next);
+  return toRecord(rowOf(db, budgetSyncId, id)!);
+}
 
-/** Forgets what is over. What waits stays, and so does what may still be running. */
+/** Keeps how far it is; without `progress`, only that it still goes on. False when nobody waits for this any more. */
+export function reportAiChange(db: SqliteDatabase, budgetSyncId: string, id: string, run: string, progress?: unknown): boolean {
+  const row = rowOf(db, budgetSyncId, id);
+  if (!row || row.decided_at !== run || !actionOf(row.state)) return false;
+  const kept = keptOf(row), parsed = progress === undefined ? null : progressInput.safeParse(progress);
+  if (parsed && !parsed.success) throw new AppDbValidationError("The progress is not valid");
+  const known = parsed ? (parsed.data as unknown as ChangeProgress) : kept?.running;
+  if (known) store(db, id, row.state as ChangeState, { ...(kept ?? NOTHING), running: { items: known.items, undo: known.undo, at: new Date().toISOString() } });
+  return true;
+}
+
+const LOST = "Bench was interrupted before this was confirmed. Check it in Actual.";
+/** Ends a change that will not report any more. When its work never began, it is as if it had not been taken up. */
+export function endAiChange(db: SqliteDatabase, budgetSyncId: string, id: string, run: string): ChangeRecord | null {
+  const row = rowOf(db, budgetSyncId, id);
+  if (row && row.decided_at === run && actionOf(row.state)) end(db, row);
+  return getAiChange(db, budgetSyncId, id);
+}
+function end(db: SqliteDatabase, row: Row): void {
+  const kept = keptOf(row), action = actionOf(row.state)!, before = plainOutcome(kept);
+  if (!kept?.running) { if (action === "undo") store(db, row.id, beforeUndo(before), before); else db.prepare("UPDATE ai_changes SET state = 'waiting', decided_at = NULL WHERE id = ?").run(row.id); return; }
+  const { items, undo } = kept.running, all = (action === "apply" ? toRecord(row).plan.items : before?.undo ?? []).length;
+  const outcome: ChangeOutcome = { items: [...items, ...Array.from({ length: Math.max(0, all - items.length) }, () => ({ ok: false as const, reason: LOST }))], undo, wrote: true, notes: action === "apply" ? [LOST] : [] };
+  const [state, next] = settled(action, before, outcome);
+  // Never "not applied": the line it stopped at may have been written.
+  store(db, row.id, state === "failed" ? "partly" : state, { ...next, lost: { action, before } });
+}
+
+/** Whoever carries a change out says so at least every minute; after this long without word they are gone. */
+const LOST_AFTER_MS = 10 * 60_000;
+/** One whose page or server ended without a last report: a page that never got as far as the first may still have begun. */
+function settleLost(db: SqliteDatabase): void {
+  const since = new Date(Date.now() - LOST_AFTER_MS).toISOString();
+  for (const row of db.prepare("SELECT * FROM ai_changes WHERE state IN ('applying', 'undoing') AND decided_at < ?").all<Row>(since)) {
+    const kept = keptOf(row);
+    if (!kept?.running) end(db, { ...row, outcome: JSON.stringify({ ...(kept ?? NOTHING), running: { items: [], undo: [], at: since } }) });
+    else if (kept.running.at < since) end(db, row);
+  }
+}
+
+/** Forgets what is over. What waits stays, and so does what is being carried out. */
 export function clearAiChanges(db: SqliteDatabase, budgetSyncId: string): number {
-  return db.prepare("DELETE FROM ai_changes WHERE budget_sync_id = ? AND state <> 'waiting' AND (state NOT IN ('applying', 'undoing') OR decided_at < ?)").run(requireBudget(budgetSyncId), new Date(Date.now() - LOST_AFTER_MS).toISOString()).changes;
+  settleLost(db);
+  return db.prepare("DELETE FROM ai_changes WHERE budget_sync_id = ? AND state NOT IN ('waiting', 'applying', 'undoing')").run(requireBudget(budgetSyncId)).changes;
 }

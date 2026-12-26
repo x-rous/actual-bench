@@ -2,7 +2,7 @@ import type { RowState, TransactionPreflight } from "@/lib/actual/transactionStr
 import type { ActualBenchTransport, SyncSourceTransaction, TransportBudgetMonth, TransportBudgetMonthCategory } from "@/lib/actual/transport";
 import { toAccountNoteId, toBudgetNoteId } from "@/lib/api/noteIds";
 import type { BaseEntity } from "@/types/entities";
-import type { EntityKind, EntryValues, Step, Values } from "./types";
+import type { EntityKind, EntryValues, SplitLine, SplitState, Step, Turns, Values } from "./types";
 
 /**
  * The budget as it is now, as far as the steps of a change need it. Each thing is read once, when first needed, and forgotten after a
@@ -31,7 +31,9 @@ const preflightOf = (t: SyncSourceTransaction): TransactionPreflight => ({
 });
 export const rowStateOf = (t: SyncSourceTransaction): RowState => ({ ...preflightOf(t), cleared: t.cleared, importedId: t.importedId, importedPayee: t.importedPayee ?? null });
 /** A split and its lines, as Actual's own guards want to see them. */
-export const splitStateOf = (t: SyncSourceTransaction) => ({ parent: preflightOf(t), children: linesOf(t).map(preflightOf) });
+export const splitStateOf = (t: SyncSourceTransaction): SplitState => ({ parent: preflightOf(t), children: linesOf(t).map(preflightOf).sort((a, b) => a.id.localeCompare(b.id)) });
+/** The lines of a split as they would be made again; undefined for an entry that is not one. */
+export const linesToKeep = (t: SyncSourceTransaction): SplitLine[] | undefined => (t.isParent ? t.splitLines.map((l) => ({ amount: l.amount, categoryId: l.categoryId, notes: l.notes || null, payeeId: l.payeeId ?? null })) : undefined);
 
 const linesOf = (t: SyncSourceTransaction): SyncSourceTransaction[] => t.splitLines.flatMap((l) => (l.id ? [{ ...t, ...l, id: l.id, isParent: false, isChild: true, parentId: t.id, splitLines: [], transferId: l.transferId ?? null }] : []));
 function indexed(found: readonly SyncSourceTransaction[]): Map<string, EntryNow> {
@@ -64,9 +66,17 @@ export function createState(transport: ActualBenchTransport) {
   };
   const cell = async (m: string, id: string): Promise<TransportBudgetMonthCategory | null> => (await month(m)).categoryGroups.flatMap((g) => g.categories).find((c) => c.id === id) ?? null;
 
+  const months = () => once("months", () => transport.getBudgetMonths());
+
   return {
-    months: () => once("months", () => transport.getBudgetMonths()),
-    month, cell,
+    months, month, cell,
+    /** Where the rollover of a category turns after a month. */
+    async turnsAfter(from: string, id: string): Promise<Turns> {
+      let on = !!(await cell(from, id))?.carryover;
+      const turns: Turns = [];
+      for (const m of [...(await months())].filter((x) => x > from).sort()) { const next = !!(await cell(m, id))?.carryover; if (next !== on) turns.push([m, next]); on = next; }
+      return turns;
+    },
     entity: async (kind: EntityKind, id: string) => ((await READ[kind]()).find((e) => e.id === id) as (BaseEntity & Values) | undefined) ?? null,
     entities: (kind: EntityKind) => READ[kind](),
     /** Hundredths, as Actual adds them up. */

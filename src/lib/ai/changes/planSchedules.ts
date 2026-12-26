@@ -47,7 +47,7 @@ const valuesOf = (s: Schedule): ScheduleValues => ({ name: s.name, postsTransact
 
 export async function planSchedules(reader: ChangeReader, input: ChangeInput<"schedules">): Promise<ChangePlan> {
   const dir = await readDirectory(reader), all = [...((await reader.state.entities("schedule")) as Schedule[])], items: ChangeItem[] = [], warnings = new Set<string>();
-  const about = (s: ScheduleValues, d: Directory) => [amountText(s), recurSummary(s.date), s.payeeId ? d.payeeName(s.payeeId) : null, s.accountId ? `in ${d.accountName(s.accountId)}` : null, s.postsTransaction ? "added automatically" : null].filter(Boolean).join(", ");
+  const about = (s: ScheduleValues, d: Directory) => [amountText(s), recurSummary(s.date), typeof s.date === "object" ? `from ${s.date.start}` : null, s.payeeId ? d.payeeName(s.payeeId) : null, s.accountId ? `in ${d.accountName(s.accountId)}` : null, s.postsTransaction ? "added automatically" : null].filter(Boolean).join(", ");
   const label = (s: Schedule) => s.name || dir.payeeName(s.payeeId);
   for (const line of input.items) {
     const old = line.do === "create" ? null : pick(all, line.schedule, label, "schedule");

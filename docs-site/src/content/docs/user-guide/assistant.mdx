@@ -108,8 +108,10 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 | [Rules](../rules/) | "Always put this shop under Groceries" |
 
 - **Undo** on the same card takes the change back. A few things cannot be undone: merging payees, deleting an account,
-  category, group or payee, closing an account that still holds money, and a bank sync. The card says so before you apply, and Bench takes a recovery point first when
-  [backups](../backups/) are set up.
+  category, group or payee, closing an account that still holds money, and a bank sync. The card says so before you apply.
+- Bench takes a recovery point first when a change deletes or merges something, or has 25 steps or more, and
+  [backups](../backups/) are set up. A single bank sync or closing an account does not take one.
+- If Bench is closed in the middle of a change, it shows within about 10 minutes which lines were done, and those can still be undone.
 - Right before writing, Bench compares each line with your budget again. A line that has changed since is left as it is
   and the card tells you; the others go ahead.
 - Save or discard your own unsaved changes first. Bench does not apply a prepared change on top of them.
@@ -180,8 +182,9 @@ budget, rules, schedules, loans, credit cards, assets and cashflow plans, and th
 on. Passwords and keys for Actual are never sent. You are asked to agree before your first question to each provider.
 
 Your provider key is encrypted on your Bench server and is never sent back to the browser.
-Conversations and prepared changes are saved on your Bench server, separately for each budget. Delete one
-from the list, or all of them in the AI Assistant's **Settings**.
+Conversations and prepared changes are saved on your Bench server, separately for each budget. Delete one conversation
+from the list, or all of them in the AI Assistant's **Settings**. That does not delete prepared changes: remove those
+that are over with **Clear finished** on the **Changes** page. One that still waits has to be applied or declined first.
 
 Bench cannot control what a provider does with what it receives. Read its privacy terms, and use a model
 on your own computer if the data should not leave your network.

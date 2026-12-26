@@ -157,6 +157,6 @@ export async function planNames(reader: ChangeReader, input: ChangeInput<"names"
     if (to && (to.id === id || to.groupId === id)) throw new ToolError("The category that takes over is being deleted too.");
     if (to) settled(to.id, to.name);
     warnings.add("Deleting a category or group cannot be undone, and its budgeted amounts go with it.");
-    return item(title, [inside.length ? plural(inside.length, "category", "categories") : null, plural(used, "transaction")].filter(Boolean).join(", "), to ? `deleted, its transactions go to ${to.name}` : "deleted", { do: "delete", kind, id, before: { name }, ...(to ? { moveTo: to.id } : kind === "category" ? { uses: 0 } : {}) });
+    return item(title, [inside.length ? plural(inside.length, "category", "categories") : null, plural(used, "transaction")].filter(Boolean).join(", "), to ? `deleted, its transactions go to ${to.name}` : "deleted", { do: "delete", kind, id, before: { name }, ...(to ? { moveTo: to.id } : kind === "category" ? { uses: 0 } : {}), ...(kind === "categoryGroup" ? { inside: inside.map((c) => c.id) } : {}) });
   }
 }

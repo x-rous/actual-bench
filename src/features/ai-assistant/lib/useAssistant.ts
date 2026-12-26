@@ -76,7 +76,7 @@ export function useAddressedAssistant(connection: ConnectionInstance) {
   const wanted = useSearchParams().get("c");
   const { session, start, read, deleted } = useAssistant(connection, false);
   const latest = useRef(wanted);
-  // A new conversation was asked for: what is still being read must not take its place before the address has changed.
+  // Another conversation was asked for, or a new one: what is still being read must not take its place before the address has changed.
   const leaving = useRef(false);
 
   useLayoutEffect(() => {
@@ -105,7 +105,7 @@ export function useAddressedAssistant(connection: ConnectionInstance) {
     /** Null while a saved one is being read. */
     session: wanted && session?.chat.id !== wanted ? null : session,
     startNew: () => { leaving.current = !!wanted; start(); if (wanted) router.push(ASSISTANT_HREF); },
-    open: (id: string) => { if (id !== wanted) router.push(`${ASSISTANT_HREF}?c=${encodeURIComponent(id)}`); },
+    open: (id: string) => { if (id === wanted) return; leaving.current = true; router.push(`${ASSISTANT_HREF}?c=${encodeURIComponent(id)}`); },
     /** The first question gives a new conversation its address. */
     asked: () => { if (!wanted && session) window.history.replaceState(null, "", `${ASSISTANT_HREF}?c=${encodeURIComponent(session.chat.id)}`); },
     deleted: (id: string | null) => { if (id === null || id === wanted) { window.history.replaceState(null, "", ASSISTANT_HREF); deleted(id); } },

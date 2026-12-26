@@ -12,13 +12,13 @@ export const runtime = "nodejs";
 const query = (request: Request) => new URL(request.url).searchParams;
 const budgetOf = (request: Request) => query(request).get("budgetSyncId") ?? "";
 
-/** The changes prepared for one budget. With `count`, only how many suggestions of apps wait. */
+/** The changes prepared for one budget, `limit` of them. With `count`, only how many suggestions of apps wait. */
 export function GET(request: Request) {
   const off = aiUnavailableResponse();
   if (off) return off;
   try {
     const waiting = countWaitingChanges(getAppDb(), budgetOf(request));
-    return NextResponse.json(query(request).has("count") ? { waiting } : { waiting, changes: listAiChanges(getAppDb(), budgetOf(request)) });
+    return NextResponse.json(query(request).has("count") ? { waiting } : { waiting, changes: listAiChanges(getAppDb(), budgetOf(request), Number(query(request).get("limit")) || undefined) });
   } catch (error) {
     return appDbErrorResponse(error);
   }

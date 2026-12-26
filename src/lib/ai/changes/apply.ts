@@ -1,11 +1,11 @@
 import type { AccountCloseTransfer, Account, Category, CategoryGroup, Payee, Tag } from "@/types/entities";
 import { syncTransportAfterChanges, type ActualBenchTransport } from "@/lib/actual/transport";
 import { generateId } from "@/lib/uuid";
-import { createState, entryOf, holdsValues, rowStateOf, same, splitStateOf, type BudgetState } from "./state";
-import type { ChangeItem, ChangeOutcome, EntryValues, ItemOutcome, RuleValues, ScheduleValues, Step, Values } from "./types";
+import { createState, entryOf, holdsValues, linesToKeep, rowStateOf, same, splitStateOf, type BudgetState } from "./state";
+import type { ChangeItem, ChangeOutcome, ChangeProgress, EntryValues, ItemOutcome, RuleValues, ScheduleValues, Step, Values } from "./types";
 
 /**
- * Carries a change out: each step is compared with the budget as it is now, written, and read back at the end. A value that is not
+ * Carries a change out: each step is compared with the budget as it is now, written, and read back before the next. A value that is not
  * what was shown any more is left alone and reported, never overwritten. Steps run one after another, in both connection modes.
  */
 
@@ -31,7 +31,7 @@ async function check(state: BudgetState, step: Step): Promise<void> {
   const cellOf = async (month: string, id: string) => { const cell = await state.cell(month, id); if (!cell) throw new Refused("The category is not in that month of the budget."); return cell; };
   switch (step.do) {
     case "budget": if (((await cellOf(step.month, step.categoryId)).budgeted ?? 0) !== step.before) throw new Refused(CHANGED); return;
-    case "carryover": if (!!(await cellOf(step.month, step.categoryId)).carryover !== step.before) throw new Refused(CHANGED); return;
+    case "carryover": if (!!(await cellOf(step.month, step.categoryId)).carryover !== step.before || !same(await state.turnsAfter(step.month, step.categoryId), step.later.before)) throw new Refused(CHANGED); return;
     case "move": {
       const from = await cellOf(step.month, step.from), to = await cellOf(step.month, step.to);
       if ((from.budgeted ?? 0) !== step.before[0] || (to.budgeted ?? 0) !== step.before[1]) throw new Refused(CHANGED);
@@ -49,6 +49,11 @@ async function check(state: BudgetState, step: Step): Promise<void> {
       if (!now) throw new Refused(GONE);
       if (!holdsValues(now, step.before)) throw new Refused(CHANGED);
       if (step.uses !== undefined && (await state.uses(step.kind, step.id)) > step.uses) throw new Refused("It has transactions by now.");
+      if (step.inside) {
+        const inside = ((await state.entities("category")) as Category[]).filter((c) => c.groupId === step.id).map((c) => c.id);
+        if (!same(inside.sort(), [...step.inside].sort())) throw new Refused("Other categories are in it than when this was prepared.");
+        if (!step.moveTo) for (const id of inside) if (await state.uses("category", id)) throw new Refused("It has transactions by now.");
+      }
       return;
     }
     case "merge": for (const id of [step.into, ...step.ids]) if (!(await state.entity("payee", id))) throw new Refused(GONE); return;
@@ -59,10 +64,10 @@ async function check(state: BudgetState, step: Step): Promise<void> {
       return;
     }
     case "note": if (!same(await state.note(step.on, step.id), step.before)) throw new Refused(CHANGED); return;
-    case "editEntry": case "deleteEntry": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (!same(entryOf(now), step.before)) throw new Refused(CHANGED); return; }
+    case "editEntry": case "deleteEntry": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (!same(entryOf(now), step.before) || (step.do === "deleteEntry" && !same(linesToKeep(now.row), step.lines))) throw new Refused(CHANGED); return; }
     case "addEntry": { const account = await state.entity("account", step.accountId); if (!account) throw new Refused("The account is not in the budget any more."); if (account.closed) throw new Refused("The account is closed."); return; }
     case "split": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (now.row.reconciled || !same(rowStateOf(now.row), step.before)) throw new Refused(CHANGED); return; }
-    case "unsplit": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (!same(splitStateOf(now.row).children.map((c) => c.id).sort(), [...step.children].sort())) throw new Refused(CHANGED); return; }
+    case "unsplit": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (!same(splitStateOf(now.row), step.before)) throw new Refused(CHANGED); return; }
     case "bankSync": return;
   }
 }
@@ -113,7 +118,7 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Step, no
   switch (step.do) {
     case "budget": await t.setBudgetAmount(step.month, step.categoryId, step.after); return null;
     case "move": await t.transferBudget(step.month, { fromCategoryId: step.from, toCategoryId: step.to, amount: step.amount }); return null;
-    case "carryover": await t.setBudgetCarryover(step.month, step.categoryId, step.after); return null;
+    case "carryover": for (const [month, on] of [[step.month, step.after] as const, ...step.later.after]) await t.setBudgetCarryover(month, step.categoryId, on); return null;
     case "hold":
       // Actual adds to what is held, so more is the difference and less starts again from nothing.
       if (step.after > step.before) await t.holdBudgetForNextMonth(step.month, step.after - step.before);
@@ -133,7 +138,7 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Step, no
       const { payeeName, ...v } = step.values;
       const { created } = await t.createTransactionsForSync([{
         accountId: step.accountId, date: v.date, amount: v.amount, payeeId: v.payeeId, payeeName: payeeName ?? null, categoryId: v.categoryId, notes: v.notes, cleared: v.cleared, importedId: `actual-bench:${generateId()}`,
-        ...(step.split ? { subtransactions: step.split.map((s) => ({ ...s, payeeId: v.payeeId, payeeName: payeeName ?? null })) } : {}),
+        ...(step.split ? { subtransactions: step.split.map((s) => (s.payeeId === undefined ? { ...s, payeeId: v.payeeId, payeeName: payeeName ?? null } : { ...s, payeeId: s.payeeId, payeeName: null })) } : {}),
       }]);
       const made = created[0];
       if (!made?.transactionId) throw new Error("Actual did not confirm the new transaction. Look in the account before adding it again.");
@@ -141,7 +146,9 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Step, no
       return made.transactionId;
     }
     case "editEntry": {
-      const { payeeName, ...after } = step.after, full = { ...step.before, ...after };
+      const { payeeName, ...changed } = step.after, full = { ...step.before, ...changed };
+      // Actual writes a line of a split anew, and what is not sent with it is lost.
+      const after: Partial<EntryValues> = (await state.entry(step.id))?.parent ? full : changed;
       await t.updateTransactionForSync({
         transactionId: step.id, accountId: step.accountId, date: full.date, amount: full.amount, returnApplied: false,
         ...(payeeName ? { payeeName } : after.payeeId !== undefined ? { payeeId: after.payeeId } : {}), ...(after.categoryId !== undefined ? { categoryId: after.categoryId } : {}), ...(after.notes !== undefined ? { notes: after.notes } : {}), ...(after.cleared !== undefined ? { cleared: after.cleared } : {}),
@@ -155,9 +162,8 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Step, no
       return null;
     }
     case "unsplit": {
-      const now = await state.entry(step.id);
-      if (!t.restoreSplit || !now) throw new Refused("This connection cannot put a split together again.");
-      const { differences, leftovers } = await t.restoreSplit({ ...splitStateOf(now.row), restoreTo: step.restoreTo, counterpartAccountIds: [] });
+      if (!t.restoreSplit) throw new Refused("This connection cannot put a split together again.");
+      const { differences, leftovers } = await t.restoreSplit({ ...step.before, restoreTo: step.restoreTo, counterpartAccountIds: [] });
       if (differences.length || leftovers.length) throw new Error("The transaction is not split any more, but it is not quite as it was. Check it in Actual.");
       return null;
     }
@@ -182,12 +188,19 @@ async function landed(state: BudgetState, step: Step, id: string | null): Promis
       const from = await state.cell(step.month, step.from), to = await state.cell(step.month, step.to);
       return yes(from?.budgeted === now[0] && to?.budgeted === now[1], { ...step, from: step.to, to: step.from, before: [now[1], now[0]] });
     }
-    case "carryover": return yes(!!(await state.cell(step.month, step.categoryId))?.carryover === step.after, { ...step, before: step.after, after: step.before });
+    case "carryover": {
+      const on = !!(await state.cell(step.month, step.categoryId))?.carryover, turns = await state.turnsAfter(step.month, step.categoryId);
+      return yes(on === step.after && same(turns, step.later.after), { ...step, before: on, after: step.before, later: { before: turns, after: step.later.before } });
+    }
     case "hold": {
       const held = (await state.month(step.month)).forNextMonth;
       return yes(held === step.after, { ...step, before: held, after: step.before }, "Actual held less: a hold cannot be more than what is left to budget.");
     }
-    case "create": return yes(!!(await state.entity(step.kind, id!)), { do: "delete", kind: step.kind, id: id!, before: {}, ...(step.kind === "account" || step.kind === "category" || step.kind === "payee" ? { /* The starting balance is a transaction too. */ uses: step.values.initialBalance ? 1 : 0 } : {}) });
+    case "create": {
+      const now = await state.entity(step.kind, id!);
+      // As Actual keeps it: what was changed in it afterwards is not deleted with it.
+      return yes(!!now, now && { do: "delete", kind: step.kind, id: id!, before: Object.fromEntries(Object.keys(step.values).map((k) => [k, now[k] ?? null])), ...(step.kind === "account" || step.kind === "category" || step.kind === "payee" ? { /* The starting balance is a transaction too. */ uses: step.values.initialBalance ? 1 : 0 } : {}) });
+    }
     case "update": {
       // Actual may write a value in its own way, so what is there now is what an undo has to find.
       const now = await state.entity(step.kind, step.id), keys = Object.keys(step.after);
@@ -200,15 +213,15 @@ async function landed(state: BudgetState, step: Step, id: string | null): Promis
     case "merge": { const left = await Promise.all(step.ids.map((p) => state.entity("payee", p))); return yes(left.every((p) => !p), null); }
     case "close": return yes((await state.entity("account", step.id))?.closed === true, step.moveTo ? null : { do: "update", kind: "account", id: step.id, before: { closed: true }, after: { closed: false } });
     case "note": return yes(same(await state.note(step.on, step.id), step.after), { ...step, before: step.after, after: step.before });
-    case "addEntry": { const now = await state.entry(id!); return yes(!!now, now && { do: "deleteEntry", id: id!, accountId: step.accountId, before: entryOf(now) }); }
+    case "addEntry": { const now = await state.entry(id!); return yes(!!now, now && { do: "deleteEntry", id: id!, accountId: step.accountId, before: entryOf(now), lines: linesToKeep(now.row), again: true }); }
     case "editEntry": {
       const now = await state.entry(step.id), { payeeName, ...after } = step.after;
       return yes(!!now && holdsValues(entryOf(now) as unknown as Values, after as Values) && (!payeeName || !same(now.row.payeeId, null)), now && { do: "editEntry", id: step.id, accountId: step.accountId, before: entryOf(now), after: { ...pickFrom(step.before, Object.keys(after)), ...(payeeName ? { payeeId: step.before.payeeId } : {}) } });
     }
-    case "deleteEntry": return yes(!(await state.entry(step.id)), step.again ? { do: "addEntry", ref: `new:${step.id}`, accountId: step.accountId, ...step.again } : null);
+    case "deleteEntry": return yes(!(await state.entry(step.id)), step.again ? { do: "addEntry", ref: `new:${step.id}`, accountId: step.accountId, values: step.before, ...(step.lines ? { split: step.lines } : {}) } : null);
     case "split": {
       const now = await state.entry(step.id), lines = now ? splitStateOf(now.row).children : [];
-      return yes(lines.length === step.lines.length && step.lines.every((l) => lines.some((n) => n.amount === l.amount && same(n.categoryId, l.categoryId))), lines.length ? { do: "unsplit", id: step.id, accountId: step.accountId, children: lines.map((l) => l.id), restoreTo: step.before } : null);
+      return yes(lines.length === step.lines.length && step.lines.every((l) => lines.some((n) => n.amount === l.amount && same(n.categoryId, l.categoryId))), lines.length ? { do: "unsplit", id: step.id, accountId: step.accountId, before: splitStateOf(now!.row), restoreTo: step.before } : null);
     }
     case "unsplit": return yes((await state.entry(step.id))?.row.isParent === false, null);
     case "bankSync": return yes(true, null);
@@ -219,56 +232,74 @@ const pickFrom = (values: EntryValues, keys: string[]): Partial<EntryValues> => 
 /** What went wrong, for the person who asked. A server's own words can hold addresses, so they are cut to one short line. */
 const reasonOf = (error: unknown): string => (error instanceof Error && error.message ? error.message.replace(/https?:\/\/\S+/g, "the server").replace(/\s+/g, " ").slice(0, 200) : "Actual refused it.");
 
+/**
+ * The way back from a step that did not work out, when it left something behind all the same: more than one thing is written for some,
+ * and a write can arrive although its answer did not.
+ */
+async function leftBehind(state: BudgetState, step: Step, id: string | null): Promise<Step | null> {
+  if ((step.do === "create" || step.do === "addEntry") && !id) return null;
+  try { await check(state, step); return null; } catch (error) { if (!(error instanceof Refused)) return null; }
+  return landed(state, step, id).then((r) => r.undo, () => null);
+}
+
+const TRIES = 3, BETWEEN_TRIES_MS = 2_000;
+const UNSENT = "It is written in Bench's copy of the budget, but the Actual server did not confirm it. Check it in Actual.";
+/** Sends what was written to the server. In a tab the copy stays, and a later sync sends it. */
+async function sent(transport: ActualBenchTransport, tries: number): Promise<boolean> {
+  for (let left = tries; left > 0; left--) {
+    try { await syncTransportAfterChanges(transport, true); return true; } catch { if (left > 1) await new Promise((resolve) => setTimeout(resolve, BETWEEN_TRIES_MS)); }
+  }
+  return false;
+}
+
+export type ApplyOptions = {
+  /** After every item, and once before the first. Kept somewhere, it is enough to take back what was done when nothing comes after it. */
+  onProgress?: (progress: ChangeProgress) => void;
+  /** The copy of the budget is thrown away afterwards, so nothing counts as done until the server has it. */
+  mustArrive?: boolean;
+};
+
 /** Applies a change, or undoes one: the way back is a change like any other. */
-export async function applyItems(transport: ActualBenchTransport, items: readonly ChangeItem[], onProgress?: (done: number) => void): Promise<ChangeOutcome> {
-  const state = createState(transport), ids: Ids = new Map(), notes: string[] = [];
+export async function applyItems(transport: ActualBenchTransport, items: readonly ChangeItem[], { onProgress, mustArrive = false }: ApplyOptions = {}): Promise<ChangeOutcome> {
+  const state = createState(transport), ids: Ids = new Map(), notes: string[] = [], undo: ChangeItem[] = [];
+  let outcomes: ItemOutcome[] = [], wrote = false;
+  const progress = () => onProgress?.({ items: [...outcomes], undo: [...undo] });
+  progress();
   // What was changed on another device meanwhile has to be here before anything is compared.
   await transport.sync().catch(() => undefined);
   const entries = items.flatMap((i) => i.steps.flatMap((s) => entryIds(s)));
   if (entries.length > 1) await state.preload(entries);
-  const outcomes: ItemOutcome[] = [], done: { item: number; step: Step; id: string | null }[] = [];
-  let wrote = false;
-  for (const [i, item] of items.entries()) {
+  for (const item of items) {
+    const keep = (step: Step | null) => { if (step) undo.unshift({ what: item.what, now: item.next, next: item.now, steps: [step] }); };
     let outcome: ItemOutcome = { ok: true };
     for (const step of item.steps) {
+      let started: Step | null = null, id: string | null = null;
       try {
         assertRefs(ids, step);
         const ready = resolved(ids, step.do === "create" || step.do === "addEntry" ? { ...step, ref: "" } : step) as Step;
         await check(state, ready);
-        wrote = true;
-        let id: string | null;
+        started = ready; wrote = true;
         try { id = await write(transport, state, ready, notes); } finally { state.forget(ready); }
         if (id && (step.do === "create" || step.do === "addEntry")) ids.set(step.ref, id);
-        done.push({ item: i, step: ready, id });
+        // Read back from Actual, not from what was sent, and before a later step goes on from it.
+        const result = await landed(state, ready, id).catch(() => null);
+        if (!result) { started = null; throw new Error("It was written, but could not be read back. Check it in Actual."); }
+        if (!result.ok) throw new Error(result.reason ?? "It was sent, but the budget does not show it. Check it in Actual.");
+        keep(result.undo);
       } catch (error) {
+        if (started) keep(await leftBehind(state, started, id));
         outcome = { ok: false, reason: reasonOf(error) };
         break;
       }
     }
     outcomes.push(outcome);
-    onProgress?.(i + 1);
+    progress();
   }
-  // Read back from Actual, not from what was sent.
-  state.forgetAll();
-  const undo: ChangeItem[] = [];
-  if (done.length > 1) await state.preload(done.flatMap((d) => (d.step.do === "addEntry" && d.id ? [d.id] : entryIds(d.step)))).catch(() => undefined);
-  for (const [n, { item, step, id }] of done.entries()) {
-    // Only the last word on a value can be read back: a later step of the same change may have gone on from it.
-    const later = done.slice(n + 1).some((d) => cellsOf(d.step).some((c) => cellsOf(step).includes(c)));
-    try {
-      const result = await landed(state, step, id);
-      if (!result.ok && !later && outcomes[item].ok) outcomes[item] = { ok: false, reason: result.reason ?? "It was sent, but the budget does not show it. Check it in Actual." };
-      const back = later ? simpleUndo(step) : result.undo;
-      if (back && (result.ok || later || step.do === "hold")) undo.unshift({ what: items[item].what, now: items[item].next, next: items[item].now, steps: [back] });
-    } catch { if (outcomes[item].ok) notes.push(`${items[item].what} was written, but could not be read back.`); }
+  if (wrote && !(await sent(transport, mustArrive ? TRIES : 1))) {
+    if (mustArrive) outcomes = outcomes.map((o) => (o.ok ? { ok: false, reason: UNSENT } : o));
+    else notes.push("The change is in this copy of the budget, but could not be sent to the server yet. It goes with the next sync.");
   }
-  if (wrote) await syncTransportAfterChanges(transport, true).catch(() => { notes.push("The change is in this copy of the budget, but could not be sent to the server yet. It goes with the next sync."); });
-  return { items: outcomes, undo, wrote, notes: [...new Set(notes)] };
+  return { items: outcomes, undo, wrote, notes: [...new Set(notes)].slice(0, 20).map((n) => n.slice(0, 1000)) };
 }
 
 const entryIds = (step: Step): string[] => (step.do === "editEntry" || step.do === "deleteEntry" || step.do === "split" || step.do === "unsplit" ? [step.id] : []);
-
-/** The budgeted amounts a step writes: two steps can be about the same one. */
-const cellsOf = (step: Step): string[] => (step.do === "budget" ? [`${step.month} ${step.categoryId}`] : step.do === "move" ? [`${step.month} ${step.from}`, `${step.month} ${step.to}`] : []);
-const simpleUndo = (step: Step): Step | null =>
-  step.do === "budget" ? { ...step, before: step.after, after: step.before } : step.do === "move" ? { ...step, from: step.to, to: step.from, before: [step.before[1] + step.amount, step.before[0] - step.amount] } : null;

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { proxy } from "@/proxy";
 import { NextRequest } from "next/server";
 import { AI_TOOLS } from "@/lib/ai/tools/definitions";
-import { getAiChange } from "@/lib/app-db/aiChangeRepository";
+import { getAiChange, reportAiChange } from "@/lib/app-db/aiChangeRepository";
 import { getAppDb, resetAppDbForTests } from "@/lib/app-db/connection";
 import { repointConnectionReferences } from "@/lib/app-db/connectionReferences";
 import { createMcpClient, deleteMcpClient, listMcpClients } from "@/lib/app-db/mcpClientRepository";
@@ -85,6 +85,22 @@ it("lets an app with that right apply its own change once and undo it, but never
   const merge = /Change id: (\S+)/.exec((await call(token, "change_names", { items: [{ do: "merge", kind: "payee", name: "B", to: "A" }] })).text)![1];
   expect(await call(token, "apply_change", { id: merge })).toMatchObject({ isError: true, text: expect.stringContaining("only the user") });
   expect(getAiChange(getAppDb(), "b1", merge)!.state).toBe("waiting");
+});
+
+it("lets an app try again when nothing was begun, and keeps what was done when its work stopped in the middle", async () => {
+  const { token, client } = connect("budget-a", "change"), prepared = { ok: true, budgetSyncId: "b1", plan: plan(amount) };
+  task({ "mcp.prepare": prepared });
+  const id = /Change id: (\S+)/.exec((await call(token, "change_budget", { set: [{ category: "Food", amount: "2" }] })).text)![1];
+  jest.mocked(runKeptTask).mockResolvedValue({ status: "busy" });
+  expect(await call(token, "apply_change", { id })).toMatchObject({ isError: true, text: expect.stringContaining("Try again") });
+  expect(getAiChange(getAppDb(), "b1", id)!.state).toBe("waiting");
+
+  jest.mocked(runKeptTask).mockImplementation(async (_key, _kind, input) => { reportAiChange(getAppDb(), "b1", id, (input as { run: string }).run, { items: [{ ok: true }], undo: plan(amount).items }); return { status: "failed", message: "stopped" }; });
+  expect((await call(token, "apply_change", { id })).text).toContain("It can be undone.");
+
+  // Disconnected while its request was still waiting: nothing is kept for it.
+  jest.mocked(runKeptTask).mockImplementation(async () => { deleteMcpClient(getAppDb(), client.id); return { status: "done", output: prepared }; });
+  expect(await call(token, "change_budget", { set: [{ category: "Food", amount: "2" }] })).toMatchObject({ isError: true, text: expect.stringContaining("not connected") });
 });
 
 it("follows its budget when the enrolment moves to the other connection mode", () => {

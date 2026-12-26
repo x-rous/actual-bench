@@ -21,7 +21,7 @@ function budget() {
       { id: "e1", accountId: "card", date: "2026-06-03", amount: -2500, payeeId: "shop", categoryId: null, notes: null, cleared: true },
       { id: "e2", accountId: "card", date: "2026-06-04", amount: -4000, payeeId: "shop", categoryId: "fun", notes: "old", cleared: true },
     ] as Row[],
-    notes: new Map<string, string>(), held: 0, writes: [] as string[], failOn: "",
+    notes: new Map<string, string>(), held: 0, rollover: {} as Record<string, boolean>, writes: [] as string[], failOn: "",
   };
   const wrote = (what: string) => { db.writes.push(what); if (db.failOn === what) { db.failOn = ""; throw new Error("no connection to https://secret.example/x"); } };
   const crud = (list: () => Row[], what: string) => ({
@@ -40,8 +40,9 @@ function budget() {
     createRule: rules.create, updateRule: rules.update, deleteRule: rules.remove, createSchedule: schedules.create, updateSchedule: schedules.update, deleteSchedule: schedules.remove,
     mergePayees: async (into: string, ids: string[]) => { wrote("merge"); db.entries.forEach((e) => { if (ids.includes(e.payeeId as string)) e.payeeId = into; }); db.payees = db.payees.filter((p) => !ids.includes(p.id)); },
     getBudgetMonths: async () => Object.keys(db.budgeted),
-    getBudgetMonth: async (month: string) => ({ month, toBudget: 30000 - db.held, forNextMonth: db.held, categoryGroups: [{ id: "living", categories: ["food", "fun"].map((id) => ({ id, name: id, budgeted: db.budgeted[month][id], spent: id === "food" ? -45000 : -12000, balance: db.budgeted[month][id] - (id === "food" ? 45000 : 12000), carryover: false })) }] }),
+    getBudgetMonth: async (month: string) => ({ month, toBudget: 30000 - db.held, forNextMonth: db.held, categoryGroups: [{ id: "living", categories: ["food", "fun"].map((id) => ({ id, name: id, budgeted: db.budgeted[month][id], spent: id === "food" ? -45000 : -12000, balance: db.budgeted[month][id] - (id === "food" ? 45000 : 12000), carryover: !!db.rollover[`${month} ${id}`] })) }] }),
     setBudgetAmount: async (m: string, c: string, v: number) => { wrote(`budget ${c}`); db.budgeted[m][c] = v; }, transferBudget: async (m: string, i: { fromCategoryId: string; toCategoryId: string; amount: number }) => { wrote("move"); db.budgeted[m][i.fromCategoryId] -= i.amount; db.budgeted[m][i.toCategoryId] += i.amount; },
+    setBudgetCarryover: async (from: string, id: string, on: boolean) => { wrote("rollover"); for (const m of Object.keys(db.budgeted)) if (m >= from) db.rollover[`${m} ${id}`] = on; },
     holdBudgetForNextMonth: async (_: string, v: number) => { wrote("hold"); db.held += v; }, resetBudgetHold: async () => { db.held = 0; },
     setCategoryNote: async (id: string, v: string) => { wrote("note"); db.notes.set(id, v); }, deleteCategoryNote: async (id: string) => { db.notes.delete(id); },
     queryTransactionsForSync: async ({ ids }: { ids: string[] }) => db.entries.filter((e) => ids.includes(e.id)).map(entry),
@@ -149,7 +150,7 @@ it("refuses what would lose data, and says what cannot be undone", async () => {
 it("writes schedules and rules the way Actual keeps them", async () => {
   const b = budget();
   const schedules = await b.planned("schedules", { items: [{ do: "create", schedule: "Gym", payee: "Gym Club", account: "Card", amount: "-30", about: true, date: "2026-07-03", unit: "month", on: "last friday" }, { do: "change", schedule: "Rent", amount: "-1100" }] });
-  expect(schedules.items[0].next).toBe("about -30.00, Monthly on the last Friday, Gym Club, in Card");
+  expect(schedules.items[0].next).toBe("about -30.00, Monthly on the last Friday, from 2026-07-03, Gym Club, in Card");
   expect(schedules.items[1]).toMatchObject({ now: expect.stringContaining("-1,000.00"), next: expect.stringContaining("-1,100.00") });
   const done = await b.apply(schedules.items);
   expect(b.db.schedules.at(-1)).toMatchObject({ amount: -3000, amountOp: "isapprox", payeeId: b.db.payees.at(-1)!.id, date: { frequency: "monthly", patterns: [{ value: -1, type: "FR" }] } });
@@ -161,4 +162,69 @@ it("writes schedules and rules the way Actual keeps them", async () => {
   expect(b.db.rules[0]).toMatchObject({ stage: "default", conditionsOp: "and", conditions: [{ field: "imported_payee", op: "contains", value: "BAKERY" }, { field: "amount", op: "lt", value: 20, options: { outflow: true } }], actions: [{ op: "set", field: "category", value: "food" }] });
   expect(await b.prepare("rules", { items: [rule] })).toMatchObject({ error: expect.stringContaining("there already") });
   expect(await b.prepare("rules", { items: [{ do: "create", when: [{ field: "payee", op: "contains", value: "x" }], then: rule.then }] })).toMatchObject({ error: expect.stringContaining("imported_payee contains") });
+});
+
+it("undoes two changes to the same thing back to where it started", async () => {
+  const b = budget(), plan = await b.planned("names", { items: [{ do: "rename", kind: "category", name: "Food", to: "Groceries" }, { do: "rename", kind: "category", name: "Groceries", to: "Meals" }] });
+  const done = await b.apply(plan.items);
+  expect(done.items).toEqual([{ ok: true }, { ok: true }]); expect(b.db.categories[0].name).toBe("Meals");
+  await b.apply(done.undo);
+  expect(b.db.categories[0].name).toBe("Food");
+});
+
+it("does not delete what was edited since", async () => {
+  const b = budget(), split = b.db.entries[0];
+  Object.assign(split, { isParent: true, splitLines: [{ id: "l1", amount: -1000, categoryId: "food", notes: null, payeeId: "shop" }, { id: "l2", amount: -1500, categoryId: "fun", notes: null, payeeId: "shop" }] });
+  const plan = await b.planned("transactions", { where: { payee: "Shop" }, delete: true });
+  (split.splitLines as Row[])[1].notes = "checked by hand";
+  expect((await b.apply(plan.items)).items).toEqual([{ ok: false, reason: expect.stringContaining("changed since") }, { ok: true }]);
+
+  // Nor something a change made, on undo.
+  const made = await b.apply((await b.planned("schedules", { items: [{ do: "create", schedule: "Gym", account: "Card", amount: "-30", date: "2026-07-03" }] })).items);
+  b.db.schedules.at(-1)!.amount = -4500;
+  expect((await b.apply(made.undo)).items).toEqual([{ ok: false, reason: expect.stringContaining("changed since") }]);
+  expect(b.db.schedules).toHaveLength(2);
+});
+
+it("does not delete a group when moving a category out of it did not work", async () => {
+  const b = budget();
+  b.db.groups.push({ id: "old", name: "Old", isIncome: false, hidden: false }); b.db.categories.push({ id: "keep", name: "Keep", groupId: "old", isIncome: false, hidden: false });
+  b.transport.runQuery = (async () => ({ data: [{ count: 0 }] })) as never;
+  const plan = await b.planned("names", { items: [{ do: "move", kind: "category", name: "Keep", to: "Living" }, { do: "delete", kind: "category-group", name: "Old" }] });
+  b.db.failOn = "update category";
+  expect((await b.apply(plan.items)).items).toEqual([{ ok: false, reason: expect.any(String) }, { ok: false, reason: expect.stringContaining("Other categories") }]);
+  expect(b.db.groups.some((g) => g.id === "old")).toBe(true);
+});
+
+it("gives rollover back to every later month as it was", async () => {
+  const b = budget(); b.db.rollover = { "2026-07 food": true };
+  const done = await b.apply((await b.planned("budget", { rollover: [{ category: "Food", on: true }] })).items);
+  expect(b.db.rollover).toMatchObject({ "2026-06 food": true, "2026-07 food": true });
+  await b.apply(done.undo);
+  expect(b.db.rollover).toMatchObject({ "2026-06 food": false, "2026-07 food": true });
+});
+
+it("keeps a way back from a write that stopped halfway, and lets a hold go when too much is budgeted", async () => {
+  const b = budget(); b.db.held = 10000;
+  const plan = await b.planned("budget", { hold_for_next_month: "50" }); b.db.failOn = "hold";
+  const done = await b.apply(plan.items);
+  expect(done.items[0].ok).toBe(false); expect(b.db.held).toBe(0);
+  await b.apply(done.undo);
+  expect(b.db.held).toBe(10000);
+  b.db.held = 40000;
+  expect(await b.prepare("budget", { hold_for_next_month: "0" })).toMatchObject({ ok: true });
+});
+
+it("reports how far it is with the way back so far, and counts nothing as done that the server never got", async () => {
+  const b = budget(), plan = await b.planned("budget", { set: [{ category: "Food", amount: "10" }, { category: "Fun", amount: "20" }] }), seen: number[][] = [];
+  await applyItems(b.transport, plan.items, { onProgress: (p) => seen.push([p.items.length, p.undo.length]) });
+  expect(seen).toEqual([[0, 0], [1, 1], [2, 2]]);
+
+  const offline = { ...b.transport, mode: "browser-api", sync: async () => { throw new Error("offline"); } } as unknown as ActualBenchTransport;
+  jest.useFakeTimers();
+  try {
+    const running = applyItems(offline, (await b.planned("budget", { set: [{ category: "Food", amount: "30" }] })).items, { mustArrive: true });
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(await running).toMatchObject({ items: [{ ok: false, reason: expect.stringContaining("did not confirm") }], undo: [{}], wrote: true });
+  } finally { jest.useRealTimers(); }
 });

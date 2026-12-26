@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CHANGE_SUBJECTS, type ChangeItem, type ChangeOutcome, type ChangePlan } from "@/lib/ai/changes/types";
+import { CHANGE_SUBJECTS, type ChangeItem, type ChangeOutcome, type ChangePlan, type ChangeProgress } from "@/lib/ai/changes/types";
 import type { ToolSource } from "@/lib/ai/tools/source";
 import { classifyActualError, actualErrorMessage } from "@/lib/actual/runtime/errors";
 import { getAppDb } from "@/lib/app-db/connection";
@@ -16,6 +16,8 @@ export const MCP_KEPT_TASK = "mcp.lookup";
 /** Prepares a change without writing; carries one out. */
 export const MCP_PREPARE_TASK = "mcp.prepare";
 export const MCP_APPLY_TASK = "mcp.apply";
+/** After these the budget stays open for the next one: closing it means signing in and downloading it again. */
+export const MCP_OPEN_TASKS: ReadonlySet<string> = new Set([MCP_KEPT_TASK, MCP_PREPARE_TASK, MCP_APPLY_TASK]);
 
 export const mcpLookupInput = z.object({ connectionFingerprint: z.string().min(1), today: z.string(), tool: z.string(), input: z.unknown() });
 export type McpAnswer = { ok: boolean; text: string };
@@ -66,17 +68,26 @@ async function prepare(raw: unknown): Promise<McpPrepared> {
   }
 }
 
-const applyInput = z.object({ connectionFingerprint: z.string().min(1), today: z.string(), items: z.array(z.unknown()) });
+const applyInput = z.object({ connectionFingerprint: z.string().min(1), today: z.string(), items: z.array(z.unknown()), clientId: z.string().min(1), budgetSyncId: z.string().min(1), id: z.string().min(1), run: z.string().min(1) });
+/** How often the progress of a change is kept: often enough to lose little, not a write for every line. */
+const KEEP_EVERY_MS = 250;
 
 /** Carries out a change that was prepared here and kept by Bench; an app only ever names it. */
 async function apply(raw: unknown): Promise<ChangeOutcome> {
-  const { connectionFingerprint, today, items } = applyInput.parse(raw);
+  const { connectionFingerprint, today, items, clientId, budgetSyncId, id, run } = applyInput.parse(raw);
   const { resolveServerConnection, openServerTransport } = await import("@/lib/actual/serverTransport");
   const connection = resolveServerConnection(getAppDb(), connectionFingerprint);
   if (!connection) throw new Error(GONE);
-  const { applyItems } = await import("@/lib/ai/changes/apply");
+  const [{ applyItems }, { reportAiChange }, { listMcpClients }] = await Promise.all([import("@/lib/ai/changes/apply"), import("@/lib/app-db/aiChangeRepository"), import("@/lib/app-db/mcpClientRepository")]);
   kept = null;
-  try { await sourceFor(connection, today); return await applyItems(openServerTransport(connection), items as ChangeItem[]); } finally { kept = null; }
+  try {
+    await sourceFor(connection, today);
+    // It may have waited behind another task, and the user may have disconnected the app meanwhile.
+    if (listMcpClients(getAppDb()).find((c) => c.id === clientId)?.access !== "change") throw new Error("This app is not connected any more.");
+    let keptAt = 0;
+    const onProgress = (progress: ChangeProgress) => { if (Date.now() - keptAt < KEEP_EVERY_MS) return; reportAiChange(getAppDb(), budgetSyncId, id, run, progress); keptAt = Date.now(); };
+    return await applyItems(openServerTransport(connection), items as ChangeItem[], { onProgress, mustArrive: true });
+  } finally { kept = null; }
 }
 
 async function lookup(raw: unknown): Promise<McpAnswer> {

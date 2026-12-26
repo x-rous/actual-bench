@@ -83,12 +83,10 @@ export function deleteAllAiConversations(db: SqliteDatabase, budgetSyncId: strin
   return deleted(db, requireId(budgetSyncId, "budgetSyncId"), "");
 }
 
-/** Only the ids of deleted conversations are kept, for a month: no page has a save waiting for longer. */
+/** Only the ids of deleted conversations are kept, and for good: a page left open can save at any later time. */
 function deleted(db: SqliteDatabase, budget: string, which: "" | "AND id = ?", ...id: string[]): number {
-  const now = new Date();
   return db.transaction(() => {
-    db.prepare("DELETE FROM ai_conversation_deletions WHERE deleted_at < ?").run(new Date(now.getTime() - 30 * 86_400_000).toISOString());
-    db.prepare(`INSERT OR REPLACE INTO ai_conversation_deletions (budget_sync_id, id, deleted_at) SELECT budget_sync_id, id, ? FROM ai_conversations WHERE budget_sync_id = ? ${which}`).run(now.toISOString(), budget, ...id);
+    db.prepare(`INSERT OR REPLACE INTO ai_conversation_deletions (budget_sync_id, id, deleted_at) SELECT budget_sync_id, id, ? FROM ai_conversations WHERE budget_sync_id = ? ${which}`).run(new Date().toISOString(), budget, ...id);
     return db.prepare(`DELETE FROM ai_conversations WHERE budget_sync_id = ? ${which}`).run(budget, ...id).changes;
   })();
 }

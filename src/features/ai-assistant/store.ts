@@ -68,12 +68,15 @@ export function setSpendingLead(lead: SpendingLead): void {
 }
 
 const CHANGES = "actual-bench:ai-changes";
+/** Set when the browser could not keep the choice: it then holds until the page is loaded again. */
+let chosenHere: boolean | null = null;
 /** Whether the assistant may prepare changes. It never applies one. Kept in this browser. */
 export function mayPrepareChanges(): boolean {
+  if (chosenHere !== null) return chosenHere;
   try { return localStorage.getItem(CHANGES) !== "off"; } catch { return true; }
 }
 export function setMayPrepareChanges(on: boolean): void {
-  try { localStorage.setItem(CHANGES, on ? "on" : "off"); } catch { /* Storage is off: the usual setting is used. */ }
+  try { localStorage.setItem(CHANGES, on ? "on" : "off"); chosenHere = null; } catch { chosenHere = on; }
 }
 
 /** Change the number when more kinds of data can be sent: everyone is then asked again. */
