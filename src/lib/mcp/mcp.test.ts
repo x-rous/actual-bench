@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { proxy } from "@/proxy";
 import { NextRequest } from "next/server";
 import { AI_TOOLS } from "@/lib/ai/tools/definitions";
-import { claimAiChange, getAiChange, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
+import { claimAiChange, endAiChange, getAiChange, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
 import { getAppDb, resetAppDbForTests } from "@/lib/app-db/connection";
 import { repointConnectionReferences } from "@/lib/app-db/connectionReferences";
 import { createMcpClient, deleteMcpClient, listMcpClients } from "@/lib/app-db/mcpClientRepository";
@@ -19,6 +19,7 @@ let transport: Record<string, unknown> = {};
 jest.mock("@/lib/actual/serverTransport", () => ({ resolveServerConnection: () => ({ id: "c", mode: "browser-api", budgetSyncId: "b1" }), openServerTransport: () => transport }));
 
 let root: string;
+type Db = ReturnType<typeof getAppDb>;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "bench-mcp-")); process.env.ACTUAL_BENCH_DB_PATH = join(root, "db.sqlite"); resetAppDbForTests(); jest.mocked(runKeptTask).mockReset().mockImplementation(async () => ({ status: "done", output: { ok: true, text: "Spent: 5.00" } })); });
 afterEach(() => { resetAppDbForTests(); delete process.env.ACTUAL_BENCH_DB_PATH; rmSync(root, { recursive: true, force: true }); });
 
@@ -114,16 +115,19 @@ it("lets an app try again when nothing was begun, and keeps what was done when i
   expect(await call(token, "change_budget", { set: [{ category: "Food", amount: "2" }] })).toMatchObject({ isError: true, text: expect.stringContaining("not connected") });
 });
 
-it("keeps every finished line before the next is written, and begins no other when it cannot", async () => {
+it.each([
+  ["it cannot keep them", (db: Db) => db.exec("ALTER TABLE ai_changes RENAME TO away"), "Not begun"],
+  ["somebody gave up on this run", (db: Db, id: string, run: string) => endAiChange(db, "b1", id, run), "Not begun"],
+  ["the app was disconnected", (db: Db, _id: string, _run: string, client: string) => deleteMcpClient(db, client), "not connected"],
+])("keeps every finished line before the next is written, and begins no other when %s", async (_when, happens, reason) => {
   const { client } = connect("budget-a", "change"), db = getAppDb(), tags = ["a", "b", "c"].map((id) => ({ id, name: id })), seen: unknown[] = [];
   const items = tags.map(({ id, name }) => ({ what: name, now: name, next: `${name}!`, steps: [{ do: "update" as const, kind: "tag" as const, id, before: { name }, after: { name: `${name}!` } }] }));
   const record = saveAiChange(db, "b1", { title: "Tags", items, total: 3, warnings: [] } as never, { id: client.id, label: client.label }), run = claimAiChange(db, "b1", record.id, "apply")!.decidedAt!;
   const kept = () => JSON.parse((db.prepare("SELECT outcome FROM ai_changes WHERE id = ?").get(record.id) as { outcome: string }).outcome).running;
-  transport = { sync: async () => undefined, getTags: async () => tags.map((t) => ({ ...t })), updateTag: async (id: string, after: object) => { const { items: done, undo } = kept(); seen.push([id, done.length, undo.length]); Object.assign(tags.find((t) => t.id === id)!, after); if (id === "b") db.exec("ALTER TABLE ai_changes RENAME TO away"); } };
+  transport = { sync: async () => undefined, getTags: async () => tags.map((t) => ({ ...t })), updateTag: async (id: string, after: object) => { const { items: done, undo } = kept(); seen.push([id, done.length, undo.length]); Object.assign(tags.find((t) => t.id === id)!, after); if (id === "b") happens(db, record.id, run, client.id); } };
   const outcome = await mcpTaskHandlers["mcp.apply"]({ connectionFingerprint: "budget-a", today: "2026-06-10", items, clientId: client.id, budgetSyncId: "b1", id: record.id, run });
-  db.exec("ALTER TABLE away RENAME TO ai_changes");
   expect(seen).toEqual([["a", 0, 0], ["b", 1, 1]]);
-  expect(outcome).toMatchObject({ items: [{ ok: true }, { ok: true }, { ok: false, reason: expect.stringContaining("Not begun") }], undo: [{ what: "b" }, { what: "a" }] });
+  expect(outcome).toMatchObject({ items: [{ ok: true }, { ok: true }, { ok: false, reason: expect.stringContaining(reason) }], undo: [{ what: "b" }, { what: "a" }] });
 });
 
 it("records what was done again when that fails, without doing it twice, and says so when it cannot", async () => {
