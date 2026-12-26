@@ -2,7 +2,7 @@ import type { AccountFact, FinancialFacts, MovementRow } from "@/lib/financial-i
 import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import type { Account } from "@/types/entities";
 import { calculate } from "./arithmetic";
-import { daysPeriod, monthsPeriod, oneMonth } from "./periods";
+import { comparedPeriods, daysPeriod, monthsPeriod, oneMonth } from "./periods";
 import { readyFilter, readyQuery } from "./detailTools";
 import { readableDates, resultText } from "./readable";
 import { runAiTool } from "./run";
@@ -35,7 +35,7 @@ function source(over: Partial<ToolSource> = {}): ToolSource {
     today: TODAY, budgetName: "Test", accounts: async () => accounts, payees: async () => [{ id: "shop", name: "Shop" }, { id: "cafe", name: "Cafe" }] as never, rules: async () => [], schedules: async () => [],
     budgetType: async () => "envelope", budgetMonths: async () => ["2026-04", "2026-05", "2026-06"], budgetMonth: async () => { throw new Error("not used"); },
     insights: async () => ({ facts: insights, categories, excluded: [], notes: [] }), payeeRows: async () => [], query: async () => [],
-    loans: async () => [], cards: async () => [], assets: async () => ({ rows: [], equity: { state: "notLinked" } }), cashBuffer: async () => { throw new Error("not used"); }, planNames: async () => ({ names: [], unreadable: 0 }), plan: async () => { throw new Error("not used"); }, ...over,
+    loans: async () => [], cards: async () => ({ cards: [], unreadable: 0 }), assets: async () => ({ rows: [], equity: { state: "notLinked" } }), cashBuffer: async () => { throw new Error("not used"); }, planNames: async () => ({ names: [], unreadable: 0 }), plan: async () => { throw new Error("not used"); }, ...over,
   };
 }
 const run = async (name: string, input: unknown, over?: Partial<ToolSource>) => {
@@ -261,9 +261,10 @@ describe("Bench's own pages", () => {
   it("names the largest payment, and the cards no payment is known for", async () => {
     const card = { name: "Gold", accountId: "gold", owedMinor: 5_000, inPlansMinor: 0, limitMinor: null, aprPercent: null, bill: null, statements: [], plans: [], problem: null };
     const second = { ...loan, name: "Car", accountId: "l3", schedule: { ...loan.schedule, next: { date: "2026-06-20", amountMinor: 79_990 } } };
-    const result = await run("get_upcoming", { days: 30 }, { loans: async () => [second, loan], cards: async () => [card] }), notes = result.notes?.join(" ");
+    const result = await run("get_upcoming", { days: 30 }, { loans: async () => [second, loan], cards: async () => ({ cards: [card], unreadable: 1 }) }), notes = result.notes?.join(" ");
     expect(notes).toContain("Largest to pay: Home 800.00 on 2026-07-01; Car 799.90 on 2026-06-20.");
     expect(notes).toContain("No payment can be shown for Gold");
+    expect(notes).toContain("1 saved credit card record could not be read");
     expect(notes).toMatch(/not added to the Credit Cards page.*Visa/);
   });
   it("lists what is due by date, with a total for each kind and never one for all", async () => {
@@ -276,6 +277,31 @@ describe("Bench's own pages", () => {
     expect(result.rows?.map((r) => [r[1], r[3]])).toEqual([["Missed", "overdue scheduled bill"], ["Gym", "scheduled bill"], ["Pay", "scheduled income"], ["Mortgage", "scheduled transfer"], ["Home", "loan payment"]]);
     expect(result.notes?.join(" ")).toContain("listed twice: Home");
   });
+});
+
+it("says which amounts due are estimates", async () => {
+  const schedule = (id: string, over: object) => ({ id, name: id, payeeId: "shop", accountId: "bank", nextDate: "2026-06-20", date: "2026-06-20", completed: false, ...over });
+  const result = await run("get_upcoming", { days: 30 }, { schedules: async () => [schedule("Power", { amount: { num1: -20_000, num2: -10_000 }, amountOp: "isbetween" }), schedule("Water", { amount: -5_000, amountOp: "isapprox" })] as never });
+  expect(result.rows?.map((r) => r[2])).toEqual(["100.00 to 200.00", "about 50.00"]);
+  expect(result.notes?.join(" ")).toContain("estimates");
+});
+
+it("gives two categories with one name a column each", async () => {
+  const twins = new Map([["food", { ...categories.get("food")!, name: "Other", groupName: "Living" }], ["fun", { ...categories.get("fun")!, name: "Other", groupName: "Leisure" }]]);
+  const result = await run("get_spending", { period: "2026-04 to 2026-06", group_by: "category", monthly: true, category: undefined }, { insights: async () => ({ facts: insights, categories: new Map([...categories, ...twins]), excluded: [], notes: [] }) });
+  expect(result.columns).toEqual(expect.arrayContaining(["Other (Living)", "Other (Leisure)"]));
+});
+
+it("leaves what Assets records as a change in value out of purchases and of what was paid to a payee", async () => {
+  const changed = { ...insights, reclassified: [{ id: "worn", payeeId: "shop", month: "2026-05", accountId: "bank", categoryId: null, amountMinor: -1_000, to: "assetSale" as const }] };
+  const withThem = { insights: async () => ({ facts: changed, categories, excluded: [], notes: ["Assets could not be read."] }) };
+  const asked: string[] = [];
+  await run("search_transactions", { direction: "purchase", period: "2026" }, { ...withThem, query: (async (q: object) => { asked.push(JSON.stringify(q)); return [{ total: 0, count: 0 }]; }) as ToolSource["query"] });
+  expect(asked[0]).toContain('{"id":{"$ne":"worn"}}');
+  const paid = await run("get_spending", { period: "2026-05", payee: "Shop" }, { ...withThem, query: (async () => [{ payee: "shop", account: "bank", total: -3_000, count: 2 }]) as ToolSource["query"] });
+  expect(paid.totals).toEqual({ total: "20.00", transactions: 1 });
+  // A limit of the data is said for one account too.
+  expect((await run("get_spending", { period: "2026-05", account: "Visa" }, withThem)).notes).toContain("Assets could not be read.");
 });
 
 describe("transactions", () => {
@@ -363,6 +389,10 @@ describe("periods and text", () => {
 
   it.each([["2026-02-30", "could not be read"], ["the good years", "could not be read"], ["2026-05 to 2026-01", "ends before it starts"], ["2027-03", "in the future"], ["2026-11-05 to 2026-11-20", "whole month"]])("refuses %s with a reason", (text, reason) => expect(() => months(text)).toThrow(reason));
 
+  it("compares a year with the year before, in January too", () => {
+    const january = monthsPeriod("this-year", "2027-01-15", null), before = (text: string) => comparedPeriods(undefined, january, "2027-01-15", null, text).earlier.startMonth;
+    expect([before("this-year"), before("this-month")]).toEqual(["2026-01", "2026-12"]);
+  });
   it("reads days for transactions, also ahead of today", () => {
     expect(daysPeriod("last 7 days", DAY)).toEqual({ from: "2026-12-20", to: DAY });
     expect(daysPeriod("5 Nov 2026 to 2026-11-20", DAY)).toEqual({ from: "2026-11-05", to: "2026-11-20" });

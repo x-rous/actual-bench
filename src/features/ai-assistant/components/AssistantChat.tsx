@@ -43,6 +43,7 @@ export function AssistantChat({ session, providers, sources, onPage, onAsked }: 
   const blocked = !providers.length
     ? <><p>Ask questions about your budget in your own words. Every answer lists the data it is based on, and the assistant cannot change anything.</p><p>It needs an AI provider: OpenRouter, Anthropic, OpenAI, or a model on your own computer with Ollama or LM Studio.</p>{settingsLink("Set up a provider")}</>
     : !anyOn ? <><p>{providers.length === 1 ? `${providers[0].label} is` : "All your AI providers are"} switched off. Switch one on to ask a question.</p>{settingsLink("Open settings")}</>
+    : !provider && providerId && picked ? <p>The model you picked is from a provider that is switched off or removed. Pick another model below.</p>
     : !provider && standard?.model ? <><p>Your default model is from {standard.label}, which is switched off. Pick another model below, or change the default.</p>{settingsLink("Open settings")}</>
     : !provider || !model ? <><p>Choose a model to start.</p>{settingsLink("Choose a model")}</>
     : agreed !== `${provider.id} ${provider.baseUrl}` && !hasAgreed(provider) ? <><p className="font-medium">Before your first question</p><WhatIsSent provider={provider} /><Button size="sm" onClick={() => { agree(provider); setAgreed(`${provider.id} ${provider.baseUrl}`); }}>Agree and continue</Button></>

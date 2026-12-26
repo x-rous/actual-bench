@@ -51,8 +51,9 @@ imported statement rows, sync flows and exchange rates, automations, backup rule
 saved queries, AI Assistant conversations, and remembered servers. Some of this is financial information, so keep the `/data`
 volume private.
 
-Your items stay until you delete them. Run history is trimmed to the latest 100 runs per automation
-and per sync flow.
+Your items stay until you delete them, except AI Assistant conversations: Bench keeps the latest 200 of
+each budget and every pinned one. Run history is trimmed to the latest 100 runs per automation and per
+sync flow.
 
 **Temporary copies:** an automation that runs on the server downloads the budget into a temporary
 folder and deletes it when the run ends.

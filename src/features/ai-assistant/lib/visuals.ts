@@ -1,6 +1,6 @@
 import type { ToolCell, ToolResult } from "@/lib/ai/tools/definitions";
 import { readableCell, readableDates, readableLabel } from "@/lib/ai/tools/readable";
-import { lookupsOf, type AssistantMessage } from "./session";
+import { lookupName, lookupsOf, type AssistantMessage, type LookupPart } from "./session";
 
 /** An amount as written in a result, in hundredths; null for anything else. */
 export const minorOf = (cell: ToolCell | undefined): number | null => (typeof cell === "string" && /^-?[\d,]+\.\d{2}$/.test(cell) ? Number(cell.replace(/[,.]/g, "")) : null);
@@ -17,16 +17,23 @@ export function moneyOutLine({ totals }: ToolResult): SumPart[] | null {
 export const putAside = ({ totals = {} }: ToolResult): string[] => ["moved_to_investments", "taken_from_investments", "moved_to_savings", "taken_from_savings"].flatMap((key) => (totals[key] ? [`${readableLabel(key).toLowerCase()} ${readableCell(totals[key])}`] : []));
 
 const MAX_VISUALS = 4;
+/** Titles leave out the period, and that of a query says only its table: neither alone tells two lookups apart. */
+function sameLookup(part: LookupPart, result: ToolResult): string {
+  const name = lookupName(part), asked = Object.fromEntries(Object.entries((part.input ?? {}) as Record<string, unknown>).filter(([key]) => key !== "show" && key !== "limit"));
+  return JSON.stringify([name, result.title, result.period, name === "run_query" ? asked : asked.sort]);
+}
 
 /** What Bench draws under an answer: each result once, the latest where the same thing was looked up twice, and the same totals only once. */
 export function visualsOf(message: AssistantMessage): { id: string; result: ToolResult; withTotals: boolean }[] {
-  const byTitle = new Map<string, { id: string; result: ToolResult }>();
+  const found = new Map<string, { id: string; result: ToolResult }>();
   for (const part of lookupsOf(message)) {
     const result = part.state === "output-available" ? (part.output as ToolResult | undefined) : undefined;
-    if (result?.display) { byTitle.delete(result.title); byTitle.set(result.title, { id: part.toolCallId, result }); }
+    if (!result?.display) continue;
+    const key = sameLookup(part, result);
+    found.delete(key); found.set(key, { id: part.toolCallId, result });
   }
   const seen = new Set<string>();
-  return [...byTitle.values()].slice(-MAX_VISUALS).map(({ id, result }) => {
+  return [...found.values()].slice(-MAX_VISUALS).map(({ id, result }) => {
     const sum = JSON.stringify([result.period, moneyOutLine(result)]), withTotals = !seen.has(sum);
     seen.add(sum);
     return { id, result, withTotals };
@@ -50,7 +57,7 @@ export function withoutDrawnRows(text: string, visuals: { result: ToolResult }[]
     const group = lines.slice(i, end), sure = writing && end === lines.length ? group.slice(0, -1) : group;
     const copied = drawn.some(({ names, rows }) => sure.every((line) => {
       const cells = cellsIn(line), amounts = cells.filter((c) => minorOf(c) !== null);
-      return /^[\s|:-]+$/.test(line) || cells.every((c) => names.includes(c.toLowerCase())) || rows.some((r) => r[0] === cells[0] && amounts.length > 0 && amounts.every((a) => r.includes(a)));
+      return /^[\s|:-]+$/.test(line) || cells.every((c) => names.includes(c.toLowerCase())) || rows.some((r) => r[0] === cells[0] && amounts.length > 0 && cells.every((c) => !c || r.includes(c)));
     }));
     if (!copied) kept.push(...group);
     i = end - 1;

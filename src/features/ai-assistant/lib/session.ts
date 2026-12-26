@@ -13,7 +13,7 @@ export type SessionOptions = {
   id: string;
   messages?: AssistantMessage[];
   /** Read for every request, so unsaved work counts at once. The provider and the model stay those the question was asked with. */
-  settings: () => { providerId: string; model: string; budgetName: string; hasUnsavedChanges: boolean; /** The page that is open, by its name in the menu. */ page?: string; lead?: SpendingLead };
+  settings: () => { providerId: string; model: string; /** Where the provider is, as the user agreed to it. */ baseUrl: string; budgetName: string; hasUnsavedChanges: boolean; /** The page that is open, by its name in the menu. */ page?: string; lead?: SpendingLead };
   today: () => string;
   source: (today: string) => ToolSource;
   /** An answer is complete, or ended early: worth keeping either way. With the model that was asked. */
@@ -35,16 +35,19 @@ export function createSession(options: SessionOptions) {
   let stopped = false;
   // A question is being worked on. Only then is there anything to stop, or to save.
   let working = false;
-  // Chosen when a question is asked: the rest of its answer never goes to a provider picked meanwhile.
-  let asked = { providerId: "", model: "" };
+  let queue: Promise<unknown> = Promise.resolve();
+  let discarded = false;
+  // Chosen when a question is asked: the rest of its answer never goes to a provider picked meanwhile, or to another address of the same one.
+  let asked = { providerId: "", model: "", baseUrl: "" };
   const settle = (messages: AssistantMessage[]) => { if (working) { working = false; options.onSettled(messages, asked); } };
   const begin = () => {
     turn += 1; stopped = false; working = true;
-    const { providerId, model } = options.settings();
-    asked = { providerId, model };
+    const { providerId, model, baseUrl } = options.settings();
+    asked = { providerId, model, baseUrl };
+    // A lookup of an earlier question that never ends must not hold this one up.
+    queue = Promise.resolve();
     today = options.today(); source = options.source(today);
   };
-  let queue: Promise<unknown> = Promise.resolve();
 
   const goesOn = (messages: AssistantMessage[]) => !stopped && stepsOf(messages[messages.length - 1]) < MAX_STEPS && lastAssistantMessageIsCompleteWithToolCalls({ messages });
 
@@ -102,9 +105,11 @@ export function createSession(options: SessionOptions) {
       // Between two steps nothing is streaming, so nothing else would report the end.
       if (!streaming) settle(chat.messages);
     },
+    /** It was deleted: a save still waiting must not bring it back. */
+    isDiscarded: () => discarded,
     /** Ends it without saving, for a conversation that was deleted: saving it would bring it back. */
     discard() {
-      turn += 1; stopped = true; working = false;
+      turn += 1; stopped = true; working = false; discarded = true;
       void chat.stop();
     },
   };

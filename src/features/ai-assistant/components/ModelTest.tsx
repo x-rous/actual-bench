@@ -23,8 +23,9 @@ export function ModelTest({ providers, standard }: { providers: AiProvider[]; /*
   useEffect(() => () => running.current?.abort(), []);
 
   async function start() {
-    const control = new AbortController(), using = readModelKey(modelKey);
-    if (!using) return;
+    const control = new AbortController(), picked = readModelKey(modelKey), provider = providers.find((p) => p.id === picked?.providerId);
+    if (!picked || !provider) return;
+    const using = { ...picked, baseUrl: provider.baseUrl };
     running.current = control;
     setState({ outcomes: [], of: 0, running: true, error: null });
     let error: string | null = null;

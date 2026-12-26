@@ -1,5 +1,6 @@
 import { AI_PRIVACY_LEVELS, AI_PROVIDER_KINDS, AI_PROVIDER_PRESETS, aiProviderInput, aiProviderPatch, type AiPrivacyLevel, type AiProvider, type AiProviderKind } from "@/lib/ai/providers";
 import { deleteAiProviderKey, hasAiProviderKey, putAiProviderKey } from "@/lib/credentials/aiProviderSecrets";
+import { isLocalHost } from "@/lib/security/outboundGuard";
 import { generateId } from "@/lib/uuid";
 import type { z } from "zod";
 import { AppDbValidationError } from "./errors";
@@ -36,6 +37,12 @@ function toProvider(db: SqliteDatabase, row: Row): AiProvider | null {
   };
 }
 
+/** A key sent over plain HTTP can be read on the way, so that is only for a server at home. */
+function assertKeyIsSafe(baseUrl: string): void {
+  const { protocol, hostname } = new URL(baseUrl);
+  if (protocol === "http:" && !isLocalHost(hostname)) throw new AppDbValidationError("Use an https:// address: over http:// your API key could be read on the way. Plain http:// works for a server on your own network, or without a key.");
+}
+
 const normalizeUrl = (url: string) => url.trim().replace(/\/+$/, "");
 
 export function listAiProviders(db: SqliteDatabase): AiProvider[] {
@@ -53,6 +60,7 @@ export function createAiProvider(db: SqliteDatabase, input: unknown): AiProvider
   const baseUrl = normalizeUrl(preset.fixedUrl ? preset.baseUrl : value.baseUrl ?? preset.baseUrl);
   if (!baseUrl) throw new AppDbValidationError("Enter the server's address");
   if (preset.key === "required" && !value.apiKey) throw new AppDbValidationError(`${preset.label} needs an API key`);
+  if (value.apiKey) assertKeyIsSafe(baseUrl);
   const id = generateId();
   const now = new Date().toISOString();
   db.transaction(() => {
@@ -72,6 +80,8 @@ export function updateAiProvider(db: SqliteDatabase, id: string, input: unknown)
   const preset = AI_PROVIDER_PRESETS[current.kind];
   const baseUrl = preset.fixedUrl || patch.baseUrl === undefined ? current.baseUrl : normalizeUrl(patch.baseUrl);
   if (preset.key === "required" && patch.apiKey === null) throw new AppDbValidationError(`${preset.label} needs an API key`);
+  // A key stays only while the address does.
+  if (patch.apiKey || (current.hasKey && patch.apiKey !== null && patch.baseUrl !== undefined && baseUrl === current.baseUrl)) assertKeyIsSafe(baseUrl);
   db.transaction(() => {
     if (patch.isDefault) db.prepare("UPDATE ai_providers SET is_default = CASE WHEN id = ? THEN 1 ELSE 0 END").run(id);
     db.prepare("UPDATE ai_providers SET label = ?, base_url = ?, model = ?, privacy = ?, enabled = ?, favourites = ?, updated_at = ? WHERE id = ?")

@@ -16,6 +16,11 @@ it("reports a figure no lookup returned", () => {
   expect(check("You spent 1,260.25, about 1,315.00 more than usual, up 12.5%, and 450 on fuel.")).toEqual(["1,315.00", "12.5%", "450"]);
   expect(check("You spent 260.25", [])).toEqual(["260.25"]);
 });
+it("checks an amount with a currency sign, however small", () => {
+  const check = new FigureCheck();
+  expect(check.unmatched("You spent $75 in 12 months, and 20 € more")).toEqual(["75", "20"]);
+});
+
 it("accepts a figure from the question", () => {
   expect(check("Yes, 1,260.25 is over your 1,200 limit.", [spending], ["Did I go over 1200?"])).toEqual([]);
 });

@@ -75,6 +75,17 @@ export function assertAllowedOutbound(url: string): void {
   if (isBlockedAddress(host)) throw new OutboundBlockedError(host);
 }
 
+/** Whether an address is on the user's own computer or network, where plain HTTP is usual: localhost, a private IP address, or a name that is not public. */
+export function isLocalHost(host: string): boolean {
+  const name = host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (isIP(name) === 4) {
+    const [a, b] = name.split(".").map(Number);
+    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+  }
+  if (isIP(name) === 6) return name === "::1" || /^f[cd]|^fe[89ab]/.test(name);
+  return !name.includes(".") || /\.(localhost|local|lan|home|internal|intranet|private|test|home\.arpa|ts\.net)$/.test(name);
+}
+
 const MAX_REDIRECTS = 5;
 
 /**
@@ -86,7 +97,7 @@ const MAX_REDIRECTS = 5;
  * another server or travel unencrypted. `http://host` to `https://host` is
  * fine. Any other redirect is handed back as it is.
  */
-export async function guardedFetch(url: string, init: RequestInit = {}): Promise<Response> {
+export async function guardedFetch(url: string, init: RequestInit = {}, { samePort = false }: { /** Another port of the same host is another service: hand such a redirect back too. The usual step from http to https is still followed. */ samePort?: boolean } = {}): Promise<Response> {
   let target = url;
   let options = init;
   for (let hop = 0; ; hop += 1) {
@@ -97,7 +108,8 @@ export async function guardedFetch(url: string, init: RequestInit = {}): Promise
     if (!location) return response;
     const from = new URL(target);
     const next = new URL(location, from);
-    if (next.hostname !== from.hostname || (from.protocol === "https:" && next.protocol !== "https:")) {
+    const moved = samePort && next.port !== from.port;
+    if (moved || next.hostname !== from.hostname || (from.protocol === "https:" && next.protocol !== "https:")) {
       return response;
     }
     target = next.toString();

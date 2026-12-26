@@ -15,7 +15,7 @@ const provider: AiProvider = { id: "p", kind: "openrouter", label: "OpenRouter",
 const usage = { inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 20, text: 20, reasoning: 0 }, raw: { cost: 0.002 } };
 const user = (text: string, id = text) => ({ id, role: "user" as const, parts: [{ type: "text", text }] });
 const lookup = (n: number) => [{ type: "step-start" }, { type: "tool-get_net_worth", toolCallId: `t${n}`, state: "output-available", input: {}, output: { title: "Net worth" } }];
-const ask = (messages: ChatRequest["messages"]): ChatRequest => ({ providerId: "p", model: "m", messages, today: "2026-06-15", budgetName: "Test", hasUnsavedChanges: false });
+const ask = (messages: ChatRequest["messages"]): ChatRequest => ({ providerId: "p", baseUrl: provider.baseUrl, model: "m", messages, today: "2026-06-15", budgetName: "Test", hasUnsavedChanges: false });
 
 const scripted = (chunks: unknown[]) => new MockLanguageModelV4({ doStream: async () => ({ stream: simulateReadableStream({ chunks: chunks as never[] }) }) });
 const says = (text: string) => scripted([{ type: "stream-start", warnings: [] }, { type: "text-start", id: "1" }, { type: "text-delta", id: "1", delta: text }, { type: "text-end", id: "1" }, { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage }]);

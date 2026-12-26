@@ -79,6 +79,13 @@ export function daysPeriod(text: string, today: string): { from: string; to: str
   return { from: startDate, to: endDate };
 }
 
+/** In January, this year and this month are the same month, but not the same question. */
+function isThisYear(text: string | undefined, today: string): boolean {
+  if (!text?.trim()) return false;
+  const asked = read(text, today);
+  return asked.kind === "preset" ? asked.id === "this-year" : asked.from === `${today.slice(0, 4)}-01-01` && asked.to === `${today.slice(0, 4)}-12-31`;
+}
+
 const isWord = (text: string | undefined, ...words: string[]) => words.includes((text ?? "previous").trim().toLowerCase().replace(/[_\s]+/g, "-"));
 
 /**
@@ -86,12 +93,12 @@ const isWord = (text: string | undefined, ...words: string[]) => words.includes(
  * has more months than that, both sides stop at the last complete month and `leftOut` names the one left out. "previous" for a year
  * is the same months a year before; for anything else, the same number of months just before.
  */
-export function comparedPeriods(compareTo: string | undefined, asked: ResolvedPeriod, today: string, firstMonth: string | null): { later: ResolvedPeriod; earlier: ResolvedPeriod; leftOut: string | null } {
+export function comparedPeriods(compareTo: string | undefined, asked: ResolvedPeriod, today: string, firstMonth: string | null, /** The words the period was asked with. */ text?: string): { later: ResolvedPeriod; earlier: ResolvedPeriod; leftOut: string | null } {
   const custom = (startMonth: string, endMonth: string) => resolvePeriod({ kind: "custom", startMonth, endMonth }, today, firstMonth);
   const trimmed = asked.partial && asked.months.length > 1;
   const later = trimmed ? custom(asked.startMonth, addMonths(asked.endMonth, -1)) : asked;
   const count = later.months.length;
-  const isYear = asked.startMonth.endsWith("-01") && (asked.months.length === 12 || trimmed);
+  const isYear = asked.startMonth.endsWith("-01") && (asked.months.length === 12 || trimmed || isThisYear(text, today));
   let earlier: ResolvedPeriod;
   if (isWord(compareTo, "year-ago", "same-period-last-year") || (isWord(compareTo, "previous") && isYear)) earlier = custom(addMonths(later.startMonth, -12), addMonths(later.endMonth, -12));
   else if (isWord(compareTo, "previous")) earlier = custom(addMonths(later.startMonth, -count), addMonths(later.startMonth, -1));

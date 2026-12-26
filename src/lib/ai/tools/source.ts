@@ -33,7 +33,7 @@ export type ToolSource = {
   query<T>(actualQL: Record<string, unknown>): Promise<T[]>;
   /** What the Loans, Credit Cards, Assets, Financial Insights and Cashflow Planning pages work out, by their own calculators. */
   loans(): Promise<LoanFact[]>;
-  cards(): Promise<CardFact[]>;
+  cards(): Promise<{ cards: CardFact[]; /** Saved card records this version cannot read. */ unreadable: number }>;
   assets(period: ResolvedPeriod): Promise<{ rows: AssetValueRow[]; equity: HomeEquity }>;
   cashBuffer(): Promise<{ buffer: Status<CashBuffer>; settings: BufferSettings }>;
   /** The plans' names, the last one worked on first. */
@@ -48,6 +48,8 @@ export type LoanFact = {
   lent: boolean;
   /** Follows its payments in Actual; otherwise everything but the balance is calculated from the terms. */
   tracked: boolean;
+  /** It is set to follow its payments, but they could not be read now. */
+  trackingUnread?: boolean;
   owedMinor: number | null; originalMinor: number | null; ratePercent: number | null;
   schedule: {
     next: { date: string; amountMinor: number } | null; repaymentMinor: number | null; paymentsMade: number; totalPayments: number; interestPaidMinor: number; interestNext12Minor: number; interestLeftMinor: number;

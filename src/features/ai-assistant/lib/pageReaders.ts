@@ -18,13 +18,13 @@ import type { ConnectionInstance } from "@/store/connection";
 /** What the feature pages work out, read for the AI Assistant through those pages' own readers and calculators. */
 
 export async function loanFacts(connection: ConnectionInstance, today: string): Promise<LoanFact[]> {
-  return (await readLoansOverview(connection, today)).map(({ debt, owedMinor, summary, problem }) => {
+  return (await readLoansOverview(connection, today)).map(({ debt, owedMinor, summary, tracked, problem }) => {
     // Schedules keep the precision saved with the loan; everything here is in hundredths.
     const cents = (minor: number) => Math.round(minor * 10 ** (2 - debt.currencyMinorDigits));
     const rate = [...(debt.ratePeriods ?? [])].filter((r) => r.accrualEffectiveFrom <= today).sort((a, b) => a.accrualEffectiveFrom.localeCompare(b.accrualEffectiveFrom)).at(-1)?.annualRateDecimal ?? debt.annualRateDecimal;
     return {
       name: debt.name, type: typeof debt.debtType === "string" ? labelOf(DEBT_TYPE_OPTIONS, debt.debtType) : "Other", accountId: debt.liabilityAccountId, lent: debt.behaviorClass === "receivable-loan",
-      state: debt.blocked ? "not usable" : debt.status === "draft" ? "draft" : debt.paidOffOn ? "paid off" : "active", tracked: !!debt.trackingStartDueDate,
+      state: debt.blocked ? "not usable" : debt.status === "draft" ? "draft" : debt.paidOffOn ? "paid off" : "active", tracked, trackingUnread: !!debt.trackingStartDueDate && !tracked,
       owedMinor: debt.status === "draft" ? null : owedMinor, originalMinor: debt.openingPrincipalMinor === null ? null : cents(debt.openingPrincipalMinor), ratePercent: rate === null ? null : Number(rate) * 100,
       schedule: summary && {
         next: summary.next && { date: summary.next.date, amountMinor: cents(summary.next.amountMinor) }, repaymentMinor: summary.regularRepaymentMinor === null ? null : cents(summary.regularRepaymentMinor),
@@ -36,9 +36,9 @@ export async function loanFacts(connection: ConnectionInstance, today: string): 
   });
 }
 
-export async function cardFacts(connection: ConnectionInstance): Promise<CardFact[]> {
-  const { workspace, entries } = await readCards(connection);
-  return entries.map(({ card, name, owed, limitMinor, view, snapshot, today }) => {
+export async function cardFacts(connection: ConnectionInstance): Promise<{ cards: CardFact[]; unreadable: number }> {
+  const { workspace, entries, unsupported } = await readCards(connection);
+  const cards = entries.map(({ card, name, owed, limitMinor, view, snapshot, today }) => {
     const bill = view.rows.find((r) => r.statement.id === view.bank?.id);
     return {
       name, accountId: card.accountId, owedMinor: owed?.known ? owed.owedMinor : null, inPlansMinor: owed?.known ? owed.inPlanAccountsMinor : 0, limitMinor, aprPercent: card.purchaseAprBps === null ? null : card.purchaseAprBps / 100,
@@ -54,6 +54,7 @@ export async function cardFacts(connection: ConnectionInstance): Promise<CardFac
       problem: owed?.known ? null : "What is owed on this card could not be worked out from Actual.",
     };
   });
+  return { cards, unreadable: unsupported };
 }
 
 /** One plan as the Cashflow Planning page computes it now. The reads that page treats as optional are optional here too. */
@@ -77,13 +78,16 @@ async function computedPlan(connection: ConnectionInstance, queryClient: QueryCl
 export function planReader(connection: ConnectionInstance, queryClient: QueryClient, today: string, maps: () => Promise<{ classes: AccountClassMaps; flags: AccountFlagMaps }>) {
   const read = async () => {
     const { plans, unreadable } = await listPlans(connection.budgetSyncId);
-    return { plans: [...plans].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), unreadable: unreadable.length };
+    const names = plans.map((p) => p.document.name);
+    // Two plans with one name are told apart by when they were changed, or the older one could never be asked for.
+    const named = plans.map((p) => ({ ...p, label: names.filter((n) => n === p.document.name).length > 1 ? `${p.document.name} (changed ${p.updatedAt.slice(0, 19).replace("T", " ")})` : p.document.name }));
+    return { plans: named.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), unreadable: unreadable.length };
   };
   return {
     read,
-    names: async () => { const { plans, unreadable } = await read(); return { names: plans.map((p) => p.document.name), unreadable }; },
+    names: async () => { const { plans, unreadable } = await read(); return { names: plans.map((p) => p.label), unreadable }; },
     compute: async (name: string) => {
-      const plan = (await read()).plans.find((p) => p.document.name === name);
+      const plan = (await read()).plans.find((p) => p.label === name);
       if (!plan) throw new Error("The plan is gone");
       return computedPlan(connection, queryClient, today, plan.document, maps);
     },

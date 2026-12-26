@@ -9,7 +9,7 @@ import { describeAiError } from "./errors";
 
 /** Requests to AI providers. Node-only: the key is used here and nowhere else. */
 
-const providerFetch: typeof fetch = (input, init) => guardedFetch(input instanceof Request ? input.url : String(input), init);
+const providerFetch: typeof fetch = (input, init) => guardedFetch(input instanceof Request ? input.url : String(input), init, { samePort: true });
 
 const PRIVACY = {
   "zero-retention": { zdr: true, data_collection: "deny" },
@@ -50,7 +50,7 @@ export async function listModels(provider: AiProvider, apiKey: string | null): P
   const path = provider.kind === "openrouter" ? "/models?supported_parameters=tools" : provider.kind === "anthropic" ? "/models?limit=1000" : "/models";
   const url = `${provider.baseUrl}${path}`;
   const headers: Record<string, string> = !apiKey ? {} : provider.kind === "anthropic" ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" } : { Authorization: `Bearer ${apiKey}` };
-  const response = await guardedFetch(url, { headers, signal: AbortSignal.timeout(20_000) });
+  const response = await guardedFetch(url, { headers, signal: AbortSignal.timeout(20_000) }, { samePort: true });
   if (!response.ok) throw new APICallError({ message: "The model list could not be read", url, requestBodyValues: {}, statusCode: response.status });
   const { data } = modelList.parse(JSON.parse(new TextDecoder().decode(await readBoundedBody(new Request("http://localhost", { method: "POST", body: response.body, duplex: "half" } as RequestInit), MODELS_MAX_BYTES))));
   return data

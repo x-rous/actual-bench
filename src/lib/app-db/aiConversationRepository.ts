@@ -16,6 +16,7 @@ const input = z.object({
   title: z.string().trim().min(1).max(200),
   providerId: z.string().max(100).nullable(),
   model: z.string().max(200),
+  isNew: z.boolean(),
   messages: z.array(z.looseObject({ id: z.string(), role: z.enum(["user", "assistant"]), parts: z.array(z.looseObject({ type: z.string() })) })).min(1).max(1000),
 });
 
@@ -38,15 +39,16 @@ export function getAiConversation(db: SqliteDatabase, budgetSyncId: string, id: 
   return row ? { ...toSummary(row), messages: JSON.parse(row.messages) as unknown[] } : null;
 }
 
-/** Creates or replaces a conversation; a title the user typed stays. Past the limit, the ones used longest ago go first, but never a pinned one. */
-export function saveAiConversation(db: SqliteDatabase, budgetSyncId: string, id: string, body: unknown): AiConversationSummary {
+/** Creates or replaces a conversation; a title the user typed stays. One that was saved before and is gone was deleted, and stays deleted: null. Past the limit, the ones used longest ago go first, but never a pinned one. */
+export function saveAiConversation(db: SqliteDatabase, budgetSyncId: string, id: string, body: unknown): AiConversationSummary | null {
   const budget = requireId(budgetSyncId, "budgetSyncId");
   const key = requireId(id, "id");
   const parsed = input.safeParse(body);
   if (!parsed.success) throw new AppDbValidationError("The conversation is not valid");
-  const { title, providerId, model, messages } = parsed.data;
+  const { title, providerId, model, messages, isNew } = parsed.data;
   const json = JSON.stringify(messages);
   if (Buffer.byteLength(json) > CONVERSATION_MAX_BYTES) throw new AppDbValidationError("This conversation is too long to save. Start a new one.");
+  if (!isNew && !db.prepare("SELECT 1 AS ok FROM ai_conversations WHERE budget_sync_id = ? AND id = ?").get(budget, key)) return null;
   const now = new Date().toISOString();
   db.transaction(() => {
     db.prepare(

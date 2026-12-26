@@ -87,10 +87,19 @@ function byAccount(ledger: Ledger, period: ResolvedPeriod, snapshot: InsightsSna
 
 /** Columns beside the months: more than this cannot be read, on screen or as a chart. The rest is one more column. */
 const MAX_SPLIT = 6;
-function splitByMonth(period: ResolvedPeriod, parts: readonly { name: string; byMonth: number[] }[]): { columns: string[]; rows: ToolCell[][] } {
+function splitByMonth(period: ResolvedPeriod, parts: readonly { name: string; groupName?: string; byMonth: number[] }[]): { columns: string[]; rows: ToolCell[][] } {
   const own = parts.length <= MAX_SPLIT + 1 ? parts : parts.slice(0, MAX_SPLIT), left = parts.slice(own.length);
   const shown = left.length ? [...own, { name: `All ${left.length} others`, byMonth: period.months.map((_, i) => sum(left.map((p) => p.byMonth[i]))) }] : own;
-  return { columns: ["month", ...shown.map((p) => p.name), "total"], rows: period.months.map((m, i) => [m, ...shown.map((p) => money(p.byMonth[i])), money(sum(shown.map((p) => p.byMonth[i])))]) };
+  // Categories in two groups can have one name, and every column needs its own: a chart finds its figures by it.
+  const names: string[] = [];
+  for (const p of shown) {
+    const taken = (name: string) => name === "month" || name === "total" || names.includes(name);
+    const twice = taken(p.name) || shown.filter((o) => o.name === p.name).length > 1, base = twice && p.groupName ? `${p.name} (${p.groupName})` : p.name;
+    let name = base;
+    for (let n = 2; taken(name); n += 1) name = `${base} (${n})`;
+    names.push(name);
+  }
+  return { columns: ["month", ...names, "total"], rows: period.months.map((m, i) => [m, ...shown.map((p) => money(p.byMonth[i])), money(sum(shown.map((p) => p.byMonth[i])))]) };
 }
 
 /** What stands out in a split by month, worked out here: a small model finds neither the largest part nor the highest month by itself. */
@@ -141,6 +150,8 @@ async function atPayee(source: ToolSource, input: AiToolInput<"get_spending"> & 
   }
   // Entries that Assets records as something other than spending are taken out again, as on Financial Insights.
   for (const r of facts.reclassified) if (r.month >= period.startMonth && r.month <= period.endMonth && counts(r)) add(r.payeeId!, r.categoryId!, monthly ? r.month : "", -sign * r.amountMinor, -1, r.accountId);
+  // The same for those with no category, which were counted by their sign.
+  if (withLoose) for (const r of facts.reclassified) if (r.categoryId === null && r.payeeId !== null && payees.has(r.payeeId) && onBudget.includes(r.accountId) && r.month >= period.startMonth && r.month <= period.endMonth && sign * r.amountMinor > 0) add(r.payeeId, null, monthly ? r.month : "", -sign * r.amountMinor, -1, r.accountId);
   const list = [...groups].map(([name, g]) => ({ name, ...g })), total = sum(list.map((g) => g.amount));
   if (!monthly) list.sort((a, b) => b.amount - a.amount);
 
@@ -323,7 +334,7 @@ export const getNetWorth: Runner<"get_net_worth"> = async (source, input): Promi
 export const comparePeriods: Runner<"compare_periods"> = async (source, input): Promise<ToolResult> => {
   const { snapshot, ledger, notes, accountLabel } = await readLedger(source, input.account);
   const asked = monthsPeriod(input.period, source.today, ledger.firstMonth, "last-month");
-  const { later, earlier, leftOut } = comparedPeriods(input.compare_to, asked, source.today, ledger.firstMonth);
+  const { later, earlier, leftOut } = comparedPeriods(input.compare_to, asked, source.today, ledger.firstMonth, input.period);
   const totalsOf = (period: ResolvedPeriod) => {
     const { rows } = scopedRows(ledger, period, snapshot, source.today, { kind: input.kind });
     return input.group_by === "group" ? byGroup(rows) : byName(rows);

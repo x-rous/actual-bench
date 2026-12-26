@@ -33,7 +33,8 @@ export async function PUT(request: Request, { params }: Context) {
     } catch (error) {
       throw new AppDbValidationError(error instanceof BodyTooLargeError ? "This conversation is too long to save. Start a new one." : "Invalid JSON body");
     }
-    return NextResponse.json({ conversation: saveAiConversation(getAppDb(), budgetOf(request), (await params).id, body) });
+    const conversation = saveAiConversation(getAppDb(), budgetOf(request), (await params).id, body);
+    return conversation ? NextResponse.json({ conversation }) : NextResponse.json({ error: "It was deleted." }, { status: 404 });
   } catch (error) {
     return appDbErrorResponse(error);
   }

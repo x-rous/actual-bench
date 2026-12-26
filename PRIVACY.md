@@ -125,8 +125,9 @@ private:
 - The address, label and budget names of servers you chose to remember, and their credentials in
   encrypted form (see [section 6](#6-credential-storage-and-encryption)).
 
-**How long it is kept.** Your own items stay until you delete them. Run history is trimmed
-automatically to the latest 100 runs for each automation and each sync flow.
+**How long it is kept.** Your own items stay until you delete them, except AI Assistant conversations:
+Bench keeps the latest 200 of each budget and every pinned one, and deletes older ones. Run history is
+trimmed automatically to the latest 100 runs for each automation and each sync flow.
 
 ### Temporary working copies on your server
 

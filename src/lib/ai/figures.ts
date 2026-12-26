@@ -11,7 +11,7 @@ export type Lookup = { name: string; input?: unknown; result?: ToolResult };
 /** Numbers as people and tools write them, with a sign, thousands separators, decimals and a following %. */
 const NUMBER = /(?<![\p{L}\p{N}.,:/-])[-−+]?(?:\d{1,3}(?:([,.\u00a0\u202f'])\d{3})(?:\1\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d+)?)(?![\p{L}\p{N}])(?:\s?%)?/gu;
 
-type Figure = { text: string; /** The size of the number; the sign is left out, since "spent 50" and "-50" say the same. */ value: number; decimals: number; percent: boolean; grouped: boolean };
+type Figure = { text: string; /** The size of the number; the sign is left out, since "spent 50" and "-50" say the same. */ value: number; decimals: number; percent: boolean; grouped: boolean; /** Written with a currency sign. */ money?: boolean };
 
 function parse(token: string): Figure {
   const percent = /%$/.test(token);
@@ -27,7 +27,7 @@ function parse(token: string): Figure {
   return { text, value: Number(digits), decimals, percent, grouped: separators.length - (isDecimal ? 1 : 0) > 0 };
 }
 
-const figuresIn = (text: string): Figure[] => [...text.matchAll(NUMBER)].map((m) => parse(m[0]));
+const figuresIn = (text: string): Figure[] => [...text.matchAll(NUMBER)].map((m) => ({ ...parse(m[0]), money: /\p{Sc}\s?[-−+]?$/u.test(text.slice(0, m.index)) || /^\s?\p{Sc}/u.test(text.slice(m.index + m[0].length)) }));
 
 /** Dates and times hold numbers that are not figures. */
 const withoutDates = (text: string) => text.replace(/\b\d{4}-\d{2}(-\d{2})?\b|\b\d{1,2}[/.]\d{1,2}[/.]\d{2,4}\b|\b\d{1,2}:\d{2}\b/g, " ");
@@ -56,8 +56,8 @@ class Known {
   }
 }
 
-/** Counts such as "12 months", and the 100 of a percentage, are not claims about the budget. */
-const isPlain = (f: Figure) => !f.grouped && f.decimals === 0 && (f.percent ? f.value === 0 || f.value === 100 : f.value <= 100 || f.value === 365 || f.value === 366);
+/** Counts such as "12 months", and the 100 of a percentage, are not claims about the budget. "$75" is one. */
+const isPlain = (f: Figure) => !f.money && !f.grouped && f.decimals === 0 && (f.percent ? f.value === 0 || f.value === 100 : f.value <= 100 || f.value === 365 || f.value === 366);
 
 function addResult(known: Known, result: ToolResult) {
   const cells = [...Object.values(result.totals ?? {}), ...(result.rows ?? []).flat(), ...(result.notes ?? []), ...(result.text ? [result.text] : [])];

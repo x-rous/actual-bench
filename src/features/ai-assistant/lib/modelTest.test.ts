@@ -22,7 +22,7 @@ const model = (answers: Record<string, [string, object, (r: ToolResult) => strin
 
 it("tells right answers from wrong ones", async () => {
   const outcomes: SampleOutcome[] = [];
-  await testModel({ providerId: "p", model: "m" }, new AbortController().signal, (o) => outcomes.push(o), model({
+  await testModel({ providerId: "p", model: "m", baseUrl: "http://x" }, new AbortController().signal, (o) => outcomes.push(o), model({
     "Gives both what was spent and money out": ["get_spending", { period: "2026-05" }, ({ totals }) => `You spent ${totals!.spent}; ${totals!.money_out} went out.`],
     "Shows a chart when asked": ["get_spending", { period: "2026-01 to 2026-05", group_by: "month", show: "chart" }, () => "Here it is."],
     "Finds your accounts by their type": ["get_spending", { account: "credit cards", period: "2026-01 to 2026-05", group_by: "month" }, () => "Here they are."],
@@ -33,7 +33,7 @@ it("tells right answers from wrong ones", async () => {
 });
 
 it("ends when the provider fails", async () => {
-  await expect(testModel({ providerId: "p", model: "m" }, new AbortController().signal, () => {}, (async () => new Response('{"error":"No credit"}', { status: 402 })) as typeof fetch)).rejects.toThrow("No credit");
+  await expect(testModel({ providerId: "p", model: "m", baseUrl: "http://x" }, new AbortController().signal, () => {}, (async () => new Response('{"error":"No credit"}', { status: 402 })) as typeof fetch)).rejects.toThrow("No credit");
 });
 
 it("draws each result once and the two totals once, and suggests what was not asked", async () => {
@@ -68,7 +68,7 @@ it("never puts another provider in the place of one that is switched off", () =>
   const a = provider("a", { isDefault: true }), b = provider("b");
   expect(choiceOf([a, b], "", "")).toEqual({ provider: a, model: "a-main" });
   expect(choiceOf([a, b], "b", "x")).toEqual({ provider: b, model: "x" });
-  expect(choiceOf([a, { ...b, enabled: false }], "b", "x").provider).toBe(a);
+  expect(choiceOf([a, { ...b, enabled: false }], "b", "x")).toEqual({ provider: undefined, model: "" });
   expect(choiceOf([{ ...a, enabled: false }, b], "", "")).toEqual({ provider: undefined, model: "" });
 });
 

@@ -24,23 +24,30 @@ export function useAssistant(connection: ConnectionInstance, active: boolean) {
   const session = useAssistantStore((s) => (s.connectionId === connection.id ? s.session : null));
   const show = useAssistantStore((s) => s.show);
   const budget = connection.budgetSyncId;
+  // Goes up with every conversation shown or asked for, so a slow read never replaces a newer one.
+  const opening = useRef(0);
+  useEffect(() => () => { opening.current += 1; }, [connection.id]);
 
   const start = useCallback((id = generateId(), messages: AssistantMessage[] = []) => {
     let saving: Promise<unknown> = Promise.resolve();
+    // Only the first save may make the conversation: once it was deleted, in another tab too, a later save must not bring it back.
+    let isNew = messages.length === 0;
+    opening.current += 1;
     // A session outlives many renders, so it looks up the current choice for each question instead of keeping one.
     const using = () => {
       const state = useAssistantStore.getState();
       const choice = choiceOf(queryClient.getQueryData<ProvidersAnswer>(PROVIDERS_KEY)?.providers ?? [], state.providerId, state.model);
-      return { providerId: choice.provider?.id ?? "", model: choice.model };
+      return { providerId: choice.provider?.id ?? "", model: choice.model, baseUrl: choice.provider?.baseUrl ?? "" };
     };
-    show(connection.id, createSession({
+    const session = createSession({
       id, messages, today: () => localToday(), source: (today) => createBudgetSource(connection, today, queryClient),
       settings: () => ({ ...using(), budgetName: connection.label, hasUnsavedChanges: hasUnsavedChanges(), lead: spendingLead(), page: getFeatureForPath(window.location.pathname)?.label }),
       onSettled: (all, asked) => {
         const body = { title: titleOf(all), providerId: asked.providerId || null, model: asked.model, messages: toSave(all) };
-        saving = saving.then(() => aiApi.saveConversation(budget, id, body)).then(() => queryClient.invalidateQueries({ queryKey: conversationsKey(budget) }), (error: Error) => { toast.error(`This conversation could not be saved. ${error.message}`); });
+        saving = saving.then(async () => { if (session.isDiscarded()) return; await aiApi.saveConversation(budget, id, { ...body, isNew }); isNew = false; }).then(() => queryClient.invalidateQueries({ queryKey: conversationsKey(budget) }), (error: Error) => { toast.error(`This conversation could not be saved. ${error.message}`); });
       },
-    }));
+    });
+    show(connection.id, session);
   }, [budget, connection, queryClient, show]);
 
   // Made when it is first shown, not on every page load.
@@ -53,7 +60,8 @@ export function useAssistant(connection: ConnectionInstance, active: boolean) {
     startNew: () => start(),
     open: async (id: string) => {
       if (id === session?.chat.id) return;
-      try { start(id, await read(id)); } catch (error) { toast.error((error as Error).message); }
+      const mine = (opening.current += 1);
+      try { const messages = await read(id); if (mine === opening.current) start(id, messages); } catch (error) { if (mine === opening.current) toast.error((error as Error).message); }
     },
     /** One conversation was deleted; null when all were. */
     deleted: (id: string | null) => { if (id === null || id === session?.chat.id) { session?.discard(); start(); } },
@@ -83,11 +91,13 @@ export function useAddressedAssistant(connection: ConnectionInstance) {
     const startOver = () => { window.history.replaceState(null, "", ASSISTANT_HREF); start(); };
     // Another budget was opened on this page: the address still names a conversation of the one before.
     if (shown && !own && shown.chat.id === wanted) { setDraft(""); startOver(); return; }
-    read(wanted).then((messages) => { if (latest.current === wanted) start(wanted, messages); }, () => {
-      if (latest.current !== wanted) return;
+    let current = true;
+    read(wanted).then((messages) => { if (current && latest.current === wanted) start(wanted, messages); }, () => {
+      if (!current || latest.current !== wanted) return;
       toast.error("This conversation is not saved for this budget. It may have been deleted.");
       startOver();
     });
+    return () => { current = false; };
   }, [wanted, connection.id, start, read]);
 
   return {

@@ -16,9 +16,9 @@ import { httpPersistence, loadedWorkspace } from "./store/persistence";
  * Every card as the Credit Cards page shows it, for a reader outside that page. The page's own calculators work the figures out;
  * only the reads are done here, one after another. A card whose activity cannot be read has no balance, never a zero.
  */
-export async function readCards(connection: ConnectionInstance): Promise<{ workspace: Workspace; entries: CardEntry[] }> {
-  const { workspace } = loadedWorkspace(await httpPersistence.read(connection.budgetSyncId));
-  if (workspace.cards.length === 0) return { workspace, entries: [] };
+export async function readCards(connection: ConnectionInstance): Promise<{ workspace: Workspace; entries: CardEntry[]; /** Saved records this version cannot read. */ unsupported: number }> {
+  const { workspace, unsupported } = loadedWorkspace(await httpPersistence.read(connection.budgetSyncId));
+  if (workspace.cards.length === 0) return { workspace, entries: [], unsupported };
   const transport = getTransport(connection), direct = connection.mode === "browser-api";
   const { accounts, balances } = await readCardDirectory(transport);
   const latest = workspace.cards.map((card) => bankToday(card.bankTimeZone)).sort().at(-1)!;
@@ -37,5 +37,5 @@ export async function readCards(connection: ConnectionInstance): Promise<{ works
       view: deriveCardView({ card, workspace, snapshot, rawSignedBalanceMinor: balance?.rawSignedBalanceMinor, today }),
     });
   }
-  return { workspace, entries };
+  return { workspace, entries, unsupported };
 }

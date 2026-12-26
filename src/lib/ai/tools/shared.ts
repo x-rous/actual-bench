@@ -72,7 +72,7 @@ export async function readLedger(source: ToolSource, accountName?: string): Prom
   const hidden = snapshot.excluded.map((a) => a.name);
   if (hidden.some((n) => fold(n) === fold(accountName))) throw new ToolError(`"${accountName}" is left out of Financial Insights by your settings. Searching transactions can still read it.`);
   const { accounts, label } = pickAccounts(snapshot.facts.accounts, accountName, (a) => a.accountClass);
-  return { snapshot, ledger: buildLedger({ ...snapshot.facts, accounts }), notes: accounts.length > 1 ? [`Counted: ${accounts.length <= 8 ? accounts.map((a) => a.name).join("; ") : `${accounts.length} accounts`}.`] : [], accountLabel: label };
+  return { snapshot, ledger: buildLedger({ ...snapshot.facts, accounts }), notes: [...snapshot.notes, ...(accounts.length > 1 ? [`Counted: ${accounts.length <= 8 ? accounts.map((a) => a.name).join("; ") : `${accounts.length} accounts`}.`] : [])], accountLabel: label };
 }
 
 export const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);

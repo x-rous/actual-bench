@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAiProviderKey } from "@/lib/credentials/aiProviderSecrets";
-import { deleteAllAiConversations, getAiConversation, listAiConversations, saveAiConversation, updateAiConversation } from "./aiConversationRepository";
+import { deleteAiConversation, deleteAllAiConversations, getAiConversation, listAiConversations, saveAiConversation, updateAiConversation } from "./aiConversationRepository";
 import { createAiProvider, deleteAiProvider, listAiProviders, updateAiProvider } from "./aiProviderRepository";
 import { getAppDb, resetAppDbForTests } from "./connection";
 import type { SqliteDatabase } from "./types";
@@ -34,6 +34,13 @@ describe("AI providers", () => {
     expect(updateAiProvider(db, id, { baseUrl: "http://three.lan/v1", apiKey: "k2" })).toMatchObject({ hasKey: true });
   });
 
+  it("takes a key over plain HTTP only for a server at home", () => {
+    expect(() => createAiProvider(db, { kind: "custom", label: "A", baseUrl: "http://models.example/v1", apiKey: "k" })).toThrow("https://");
+    const { id } = createAiProvider(db, { kind: "custom", label: "A", baseUrl: "http://models.example/v1" });
+    expect(() => updateAiProvider(db, id, { apiKey: "k" })).toThrow("https://");
+    expect(updateAiProvider(db, id, { baseUrl: "http://192.168.1.5:8000/v1", apiKey: "k" })).toMatchObject({ hasKey: true });
+  });
+
   it("removes the key with the provider and always leaves one default", () => {
     const first = createAiProvider(db, { kind: "anthropic", label: "A", apiKey: "k" });
     const second = createAiProvider(db, { kind: "ollama", label: "B" });
@@ -56,8 +63,16 @@ describe("AI providers", () => {
   });
 });
 
+it("does not bring a deleted conversation back", () => {
+  const body = (isNew: boolean) => ({ title: "T", providerId: null, model: "m", isNew, messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "Q" }] }] });
+  expect(saveAiConversation(db, "b", "c", body(true))).not.toBeNull();
+  deleteAiConversation(db, "b", "c");
+  expect(saveAiConversation(db, "b", "c", body(false))).toBeNull();
+  expect(listAiConversations(db, "b")).toEqual([]);
+});
+
 it("keeps each budget's conversations apart", () => {
-  const body = (text: string) => ({ title: text, providerId: null, model: "m", messages: [{ id: "1", role: "user", parts: [{ type: "text", text }] }] });
+  const body = (text: string) => ({ title: text, providerId: null, model: "m", isNew: true, messages: [{ id: "1", role: "user", parts: [{ type: "text", text }] }] });
   saveAiConversation(db, "budget-1", "c1", body("one"));
   saveAiConversation(db, "budget-2", "c1", body("two"));
   expect(getAiConversation(db, "budget-1", "c1")?.title).toBe("one");
@@ -67,7 +82,7 @@ it("keeps each budget's conversations apart", () => {
 });
 
 it("keeps a typed title and a pin when the conversation goes on", () => {
-  const body = { title: "First question", providerId: null, model: "m", messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "Q" }] }] };
+  const body = { title: "First question", providerId: null, model: "m", isNew: true, messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "Q" }] }] };
   saveAiConversation(db, "b", "c1", body);
   updateAiConversation(db, "b", "c1", { title: "Card spending" });
   updateAiConversation(db, "b", "c1", { pinned: true });

@@ -8,10 +8,9 @@ export function readModelKey(key: string): { providerId: string; model: string }
   return at > 0 && at < key.length - 1 ? { providerId: key.slice(0, at), model: key.slice(at + 1) } : null;
 }
 
-/** What the next question goes to: the model picked for this conversation, or the default one. Never a provider that is switched off, and never another one in its place. */
+/** What the next question goes to: the model picked, or the default one while none was picked. Never a provider that is switched off, and never another one in the place of one that was picked. */
 export function choiceOf(providers: AiProvider[], providerId: string, model: string): { provider: AiProvider | undefined; model: string } {
-  const picked = providers.find((p) => p.id === providerId && p.enabled);
-  if (picked && model) return { provider: picked, model };
+  if (providerId && model) { const picked = providers.find((p) => p.id === providerId && p.enabled); return { provider: picked, model: picked ? model : "" }; }
   const provider = providers.find((p) => p.isDefault && p.enabled);
   return { provider, model: provider?.model ?? "" };
 }

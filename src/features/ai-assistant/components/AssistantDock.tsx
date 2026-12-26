@@ -1,17 +1,37 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import { usePathname } from "next/navigation";
 import { BotMessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { lazyChart } from "@/features/credit-cards/components/charts/lazyChart";
 import type { AiProvider } from "@/lib/ai/providers";
 import type { ConnectionInstance } from "@/store/connection";
 import { useAiProviders } from "../api";
 import { isAssistantPage, useAssistantStore } from "../store";
 
-/** Fetched when it is first opened: every page of Bench has the button, and most visits never use it. */
-const { Chart: AssistantPanel } = lazyChart<{ connection: ConnectionInstance; providers: AiProvider[] }>(() => import("./AssistantPanel").then((m) => ({ default: m.AssistantPanel })));
+type PanelProps = { connection: ConnectionInstance; providers: AiProvider[] };
+let loaded: ComponentType<PanelProps> | null = null;
+
+/** Fetched when it is first opened: every page of Bench has the button, and most visits never use it. A download that fails is said, and can be tried again. */
+function AssistantPanel(props: PanelProps) {
+  const [Panel, setPanel] = useState(() => loaded);
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (loaded) return;
+    let live = true;
+    import("./AssistantPanel").then((m) => { loaded = m.AssistantPanel; if (live) setPanel(() => m.AssistantPanel); }, () => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [attempt]);
+  if (Panel) return <Panel {...props} />;
+  if (!failed) return null;
+  return (
+    <aside aria-label="AI Assistant" className="w-72 shrink-0 space-y-3 border-l border-border p-4 text-xs">
+      <p role="alert">The AI Assistant could not be loaded. Check your connection to Bench.</p>
+      <Button size="sm" variant="outline" onClick={() => { setFailed(false); setAttempt((n) => n + 1); }}>Try again</Button>
+    </aside>
+  );
+}
 
 /** Opens and closes the assistant beside any page but its own. */
 export function AssistantButton() {

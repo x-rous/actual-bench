@@ -56,7 +56,10 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
     const raw = await readInsightsData(connection, { today, excludedIds, loanAccountIds: new Set(facts.filter((a) => a.accountClass === "loan").map((a) => a.id)) });
     const snapshot: InsightsSnapshot = {
       facts: factsFromInsightsData(raw, facts, excludedIds), categories: new Map(raw.categories.map((c) => [c.id, c])), excluded,
-      notes: raw.registryRead ? notes : [...notes, "Bench's Assets records could not be read, so sales and value changes of assets may be counted as income or spending."],
+      notes: [
+        ...notes, ...(raw.registryRead ? [] : ["Bench's Assets records could not be read, so sales and value changes of assets may be counted as income or spending."]),
+        ...(raw.assetEntries === null ? ["The accounts of your assets hold too many entries to read, so their value changes may be counted as income or spending."] : []),
+      ],
     };
     return { raw, snapshot };
   });

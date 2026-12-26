@@ -31,6 +31,8 @@ export async function POST(request: Request) {
     if (!opened) return NextResponse.json({ error: "This AI provider no longer exists. Choose another one in the AI Assistant's settings." }, { status: 404 });
     const switchedOff = providerOffResponse(opened.provider);
     if (switchedOff) return switchedOff;
+    // Changed in another tab, also between two steps of one answer: nothing goes to an address nobody agreed to.
+    if (input.baseUrl !== opened.provider.baseUrl) return NextResponse.json({ error: `The address of ${opened.provider.label} was changed. Reload the page and ask again.` }, { status: 409 });
     return await chatResponse(input, opened.provider, languageModel(opened.provider, opened.apiKey, input.model), request.signal);
   } catch (error) {
     return appDbErrorResponse(error);

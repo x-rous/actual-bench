@@ -41,6 +41,7 @@ const toMinor = (text: string): number => {
 
 type FoundTransaction = { id: string; date: string; amount: number; notes: string | null; "payee.name": string | null; "category.name": string | null; "account.name": string | null };
 
+const MAX_NAMED = 300;
 export const searchTransactions: Runner<"search_transactions"> = async (source, input) => {
   const { categories, facts } = await source.insights();
   const filters: Record<string, unknown>[] = [];
@@ -49,7 +50,7 @@ export const searchTransactions: Runner<"search_transactions"> = async (source, 
   const like = (text: string) => ({ $like: `%${text.replace(/[%?]/g, " ").trim()}%` });
   if (input.text) { filters.push({ $or: [{ "payee.name": like(input.text) }, { imported_payee: like(input.text) }, { notes: like(input.text) }] }); said.push(`containing "${input.text}"`); }
   if (input.payee) { filters.push({ "payee.name": like(input.payee) }); said.push(`payee "${input.payee}"`); }
-  let transfers = input.transfers;
+  let transfers = input.transfers, tooMany = false;
   if (input.category) {
     if (isUncategorized(input.category)) { filters.push({ category: null }, { "account.offbudget": false }); said.push("uncategorized, in on-budget accounts"); }
     else {
@@ -79,6 +80,9 @@ export const searchTransactions: Runner<"search_transactions"> = async (source, 
     // What counts as spending: an opening balance or a change in value is money out of an account, but nothing was bought.
     transfers = "exclude";
     filters.push(notStarting, { $or: [{ category: { $ne: null } }, { "account.offbudget": false }] });
+    // What Assets records as a change in value or a sale is no purchase either. A very long list is said instead, or the query gets too large.
+    const inRange = facts.reclassified.filter((r) => !days || (r.month >= days.from.slice(0, 7) && r.month <= days.to.slice(0, 7)));
+    if (inRange.length > MAX_NAMED) tooMany = true; else filters.push(...inRange.map((r) => ({ id: { $ne: r.id } })));
   }
   if (transfers === "exclude") filters.push({ "payee.transfer_acct": null });
   if (transfers === "only") { filters.push({ "payee.transfer_acct": { $ne: null } }); said.push("transfers only"); }
@@ -107,6 +111,7 @@ export const searchTransactions: Runner<"search_transactions"> = async (source, 
     notes: [
       ...(input.sort === "largest" && rows.length > 1 ? [`Largest: ${rows.slice(0, 3).map((r) => `${money(Math.abs(r.amount))} on ${r.date}, ${r["payee.name"] || "no payee"}`).join("; ")}.`] : []),
       ...(input.direction === "purchase" ? ["Every payment that counts as spending is included, also bills and loan interest. Refunds are not taken off, so the total can be higher than what was spent."] : []),
+      ...(tooMany ? ["Changes in the value of assets are included, because there are too many to leave out."] : []),
       ...(transfers === "exclude" ? ["Transfers between accounts are not included."] : []),
       ...(!days ? ["No period was set, so all dates are included, also any in the future."] : []),
     ],
@@ -183,7 +188,7 @@ function holdsCents(expression: unknown): boolean {
 type Expression = string | Record<string, unknown>;
 const AGGREGATES = ["$sum", "$count"];
 const isFunction = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value)[0]?.startsWith("$") === true;
-const addsUp = (value: unknown): boolean => isFunction(value) && Object.entries(value).some(([k, v]) => AGGREGATES.includes(k) || addsUp(v));
+const addsUp = (value: unknown): boolean => Array.isArray(value) ? value.some(addsUp) : isFunction(value) && Object.entries(value).some(([k, v]) => AGGREGATES.includes(k) || addsUp(v));
 /** A field a function works on: `$amount`, also when it was written as `amount`, and the id where every row is meant. */
 const operand = (value: unknown): unknown => (value === "*" || value === "$*" || value === 1 ? "$id" : typeof value === "string" && /^[a-z_]+(\.[a-z_]+)*$/.test(value) ? `$${value}` : value);
 /** `count`, `count(*)` or `sum(amount)`, as in SQL. */

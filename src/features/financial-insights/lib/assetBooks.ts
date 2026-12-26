@@ -7,9 +7,9 @@ import type { AssetBook, LoanRef } from "@/lib/financial-insights/wealth";
 
 /** How the Asset Registry's records become what `assetValues` reads: shared by Property & assets and the AI Assistant. */
 
-const ASSET_CLASSES = ["property", "vehicle", "other-asset"];
+const ASSET_CLASSES = ["property", "vehicle", "fixed-asset", "other-asset"];
 
-/** Every active asset on a property, vehicle or other-asset account: `assetValues` decides which of them are still fixed assets. */
+/** Every active asset on a property, vehicle, fixed-asset or other-asset account: `assetValues` decides which of them are still fixed assets. */
 export const heldAssets = (assets: readonly Asset[], ledger: Ledger): Asset[] => assets.filter((a) => a.status !== "archived" && ASSET_CLASSES.includes(ledger.account.get(a.actualAccountId)?.accountClass ?? ""));
 
 /** The accounts with more entries than are read, each with the reason. */

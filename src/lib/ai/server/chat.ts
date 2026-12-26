@@ -19,6 +19,8 @@ const TIME_LIMITS = { totalMs: 10 * 60_000, chunkMs: 3 * 60_000 };
 
 export const chatRequest = z.object({
   providerId: z.string().min(1).max(100),
+  /** The address the user agreed to. */
+  baseUrl: z.string().max(500),
   model: z.string().trim().min(1, "Choose a model").max(200),
   messages: z.array(z.looseObject({ id: z.string(), role: z.enum(["user", "assistant"]), parts: z.array(z.looseObject({ type: z.string() })) })).min(1).max(1000),
   today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),

@@ -8,12 +8,12 @@ const step = (...chunks: object[]) => [{ type: "start" }, { type: "start-step" }
 const lookup = (id: string, expression: string) => ({ type: "tool-input-available", toolCallId: id, toolName: "calculate", input: { expression } });
 const text = (value: string) => [{ type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: value }, { type: "text-end", id: "t" }];
 
-function start(answers: (object[] | Response | (() => Promise<Response>))[], messages: AssistantMessage[] = []) {
-  const bodies: { messages: AssistantMessage[]; providerId: string }[] = [];
+function start(answers: (object[] | Response | (() => Promise<Response>))[], messages: AssistantMessage[] = [], reads = {} as ToolSource) {
+  const bodies: { messages: AssistantMessage[]; providerId: string; baseUrl: string }[] = [];
   const settled: AssistantMessage[][] = [];
-  const using = { providerId: "p", model: "m" };
+  const using = { providerId: "p", model: "m", baseUrl: "http://one" };
   const session = createSession({
-    id: "c", messages, today: () => "2026-06-15", source: () => ({}) as ToolSource, settings: () => ({ ...using, budgetName: "B", hasUnsavedChanges: false }), onSettled: (m) => settled.push(m),
+    id: "c", messages, today: () => "2026-06-15", source: () => reads, settings: () => ({ ...using, budgetName: "B", hasUnsavedChanges: false }), onSettled: (m) => settled.push(m),
     fetch: (async (_url: string, init: RequestInit) => {
       bodies.push(JSON.parse(init.body as string));
       const next = answers.shift();
@@ -40,9 +40,10 @@ it("runs the lookups, sends the results back and settles once, on the answer", a
 it("finishes an answer whose step says something after its lookup, with the provider it was asked with", async () => {
   const { session, bodies, settled, using } = start([step(lookup("a", "1 + 1"), ...text("Let me see.")), step(...text("It is 2.00"))]);
   void session.ask("Q");
-  using.providerId = "other";
+  using.providerId = "other"; using.baseUrl = "http://two";
   await until(() => settled.length === 1);
   expect(bodies.map((b) => b.providerId)).toEqual(["p", "p"]);
+  expect(bodies.map((b) => b.baseUrl)).toEqual(["http://one", "http://one"]);
   expect(textOf(settled[0][1])).toContain("It is 2.00");
 });
 
@@ -55,6 +56,17 @@ it("does not carry on after Stop, even when a lookup finishes later", async () =
   await new Promise((r) => setTimeout(r, 60));
   expect(bodies).toHaveLength(1);
   expect(settled.length).toBeLessThanOrEqual(1);
+});
+
+it("does not make a question wait for a lookup of the one stopped before it", async () => {
+  const never = { today: "2026-06-15", insights: () => new Promise(() => {}) } as unknown as ToolSource;
+  const { session, settled } = start([step({ type: "tool-input-available", toolCallId: "x", toolName: "find", input: { text: "a", kind: "account" } }), step(lookup("a", "1 + 1")), step(...text("It is 2.00"))], [], never);
+  void session.ask("One");
+  await until(() => session.chat.status === "ready" && session.chat.messages.length === 2);
+  session.stop();
+  void session.ask("Two");
+  await until(() => settled.length === 2);
+  expect(textOf(settled[1].at(-1)!)).toBe("It is 2.00");
 });
 
 it("has nothing to stop or save before the first question", () => {
