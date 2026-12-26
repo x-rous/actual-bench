@@ -62,11 +62,13 @@ export async function createSchedule(
   connection: ConnectionInstance,
   input: ScheduleWritable
 ): Promise<Schedule> {
-  const response = await apiRequest<ApiSingleResponse<ApiSchedule>>(
+  // actual-http-api answers with the new id alone, as for payees. An object body is still read.
+  const response = await apiRequest<ApiSingleResponse<string | ApiSchedule>>(
     connection,
     "/schedules",
     { method: "POST", body: { schedule: denormalizeSchedule(input) } }
   );
+  if (typeof response.data === "string") return { ...input, id: response.data, completed: false };
   return normalizeSchedule(response.data);
 }
 
