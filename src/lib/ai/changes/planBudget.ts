@@ -77,7 +77,8 @@ export async function planBudget(reader: ChangeReader, input: ChangeInput<"budge
     if (input.hold_for_next_month !== undefined) {
       const after = signed(input.hold_for_next_month), held = data.forNextMonth;
       if (after !== held) {
-        if (after - held > left - change) throw new ToolError(`Only ${money(Math.max(0, left - change))} more can be held in ${label}: that is what is left to budget.`);
+        // Less can always be held; more only out of what is left.
+        if (after > held && after - held > left - change) throw new ToolError(`Only ${money(Math.max(0, left - change))} more can be held in ${label}: that is what is left to budget.`);
         items.push(item(`Held for next month, ${label}`, money(held), money(after), { do: "hold", month, before: held, after }));
         left -= after - held;
       }
@@ -91,7 +92,7 @@ export async function planBudget(reader: ChangeReader, input: ChangeInput<"budge
   for (const { category, on } of input.rollover ?? []) {
     const c = budgeted(category), cell = await state.cell(first, c.id);
     if (!cell) throw new ToolError(`"${c.name}" is not in the budget of ${monthLabel(first)}.`);
-    if (!!cell.carryover !== on) items.push(item(`Rollover of overspending for ${c.name}, from ${monthLabel(first)} on`, cell.carryover ? "on" : "off", on ? "on" : "off", { do: "carryover", month: first, categoryId: c.id, before: !!cell.carryover, after: on }));
+    if (!!cell.carryover !== on) items.push(item(`Rollover of overspending for ${c.name}, from ${monthLabel(first)} on`, cell.carryover ? "on" : "off", on ? "on" : "off", { do: "carryover", month: first, categoryId: c.id, before: !!cell.carryover, after: on, later: { before: await state.turnsAfter(first, c.id), after: [] } }));
   }
   const span = months.length > 1 ? `${monthLabel(months[0])} to ${monthLabel(months.at(-1)!)}` : monthLabel(first);
   return { title: `Budget of ${span}`, items, warnings };

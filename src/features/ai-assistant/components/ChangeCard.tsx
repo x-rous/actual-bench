@@ -10,7 +10,7 @@ import { readableDates } from "@/lib/ai/tools/readable";
 import { cn } from "@/lib/utils";
 import type { ConnectionInstance } from "@/store/connection";
 import { aiApi, changeKey, changesKey, waitingKey } from "../api";
-import { carryOut, NoRecoveryPoint } from "../lib/changes";
+import { carryOut, NoRecoveryPoint, NotRecorded } from "../lib/changes";
 
 export const STATE_LABELS: Record<ChangeState, string> = { waiting: "Not applied yet", applying: "Being applied", applied: "Applied", partly: "Partly applied", failed: "Not applied", declined: "Declined", undoing: "Being undone", undone: "Undone" };
 const TONES: Partial<Record<ChangeState, "status-active" | "status-warning">> = { applied: "status-active", partly: "status-warning", failed: "status-warning", applying: "status-warning", undoing: "status-warning" };
@@ -25,7 +25,7 @@ export function ChangeDetails({ record, connection, tall }: { record: ChangeReco
   const [progress, setProgress] = useState<string | null>(null);
   const [recoveryPoint, setRecoveryPoint] = useState<string | null>(null);
   const run = useMutation({
-    mutationFn: ({ action, anyway }: { action: "apply" | "undo"; anyway?: boolean }) => carryOut(connection, queryClient, record, action, { withoutRecoveryPoint: anyway, onProgress: (done, of) => setProgress(of > 1 ? `${done} of ${of}` : null) }),
+    mutationFn: async ({ action, anyway, again }: { action: "apply" | "undo"; anyway?: boolean; /** Only records what came of it. */ again?: NotRecorded }) => again ? { change: await again.again().catch(() => { throw again; }), recoveryPoint } : carryOut(connection, queryClient, record, action, { withoutRecoveryPoint: anyway, onProgress: (done, of) => setProgress(of > 1 ? `${done} of ${of}` : null) }),
     onSuccess: (done) => setRecoveryPoint(done.recoveryPoint),
     onSettled: () => setProgress(null),
     // Somebody else may have decided it meanwhile: show where it stands now.
@@ -71,21 +71,22 @@ export function ChangeDetails({ record, connection, tall }: { record: ChangeReco
         <div className="space-y-1 border-t border-border px-3 py-2">
           {state === "waiting" && plan.warnings.map((w) => <Note key={w}>{w}</Note>)}
           {outcome?.notes.map((n) => <Note key={n}>{n}</Note>)}
-          {stuck && <Note>This was started and has not reported back. It may still be running in another tab or app. If not, Bench was closed in the middle: check in Actual which of these lines were done.</Note>}
+          {stuck && <Note>This was started and has not reported back. It may still be running in another tab or app. If nothing is heard for 10 minutes, Bench ends it here with what is known to be done.</Note>}
           {recoveryPoint && <p className="text-muted-foreground">{recoveryPoint}</p>}
         </div>
       )}
       {error && (
         <div role="alert" className="flex flex-wrap items-center gap-2 border-t border-border bg-destructive/10 px-3 py-2">
           <span className="min-w-0 flex-1">{error instanceof NoRecoveryPoint ? `No recovery point could be taken before this. ${error.message}` : error.message}</span>
-          {error instanceof NoRecoveryPoint && <Button size="xs" variant="outline" onClick={() => run.mutate({ action: "apply", anyway: true })}>Apply without one</Button>}
+          {error instanceof NotRecorded && <Button size="xs" variant="outline" disabled={busy} onClick={() => run.mutate({ action: run.variables?.action ?? "apply", again: error })}>Record it again</Button>}
+          {error instanceof NoRecoveryPoint && state === "waiting" && <Button size="xs" variant="outline" onClick={() => run.mutate({ action: "apply", anyway: true })}>Apply without one</Button>}
         </div>
       )}
       {(state === "waiting" || working || canUndo(record)) && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border bg-muted/30 px-3 py-2">
           {(state === "waiting" || working === "Applying") && <>
-            <Button size="sm" disabled={busy} onClick={() => run.mutate({ action: "apply" })}>{working ? <Loader2 className="animate-spin" /> : <Check />}{working ? `Applying${progress ? ` ${progress}` : "…"}` : "Apply"}</Button>
-            {!working && <Button size="sm" variant="outline" disabled={busy} onClick={() => decline.mutate()}><X />Decline</Button>}
+            <Button size="sm" disabled={busy} onClick={() => { decline.reset(); run.mutate({ action: "apply" }); }}>{working ? <Loader2 className="animate-spin" /> : <Check />}{working ? `Applying${progress ? ` ${progress}` : "…"}` : "Apply"}</Button>
+            {!working && <Button size="sm" variant="outline" disabled={busy} onClick={() => { run.reset(); decline.mutate(); }}><X />Decline</Button>}
             {!working && <span className="text-muted-foreground">{isReversible(plan) ? "You can undo this afterwards." : "Not all of this can be undone afterwards."}</span>}
           </>}
           {(working === "Undoing" || (!working && canUndo(record))) && <>
@@ -101,7 +102,7 @@ export function ChangeDetails({ record, connection, tall }: { record: ChangeReco
 
 /** The same, for a change in a conversation: what became of it is read from the server, so it is right in an old conversation too. */
 export function ChangeCard({ id, connection }: { id: string; connection: ConnectionInstance }) {
-  const { data, error } = useQuery({ queryKey: changeKey(connection.budgetSyncId, id), queryFn: () => aiApi.change(connection.budgetSyncId, id), staleTime: 0, retry: false });
+  const { data, error } = useQuery({ queryKey: changeKey(connection.budgetSyncId, id), queryFn: () => aiApi.change(connection.budgetSyncId, id), staleTime: 0, retry: false, /* Another tab or an app may decide it. */ refetchInterval: 60_000, refetchOnWindowFocus: "always" });
   if (data) return <ChangeDetails record={data.change} connection={connection} />;
   return <p className="rounded-lg border border-border px-3 py-2 text-xs text-muted-foreground">{error ? error.message : "Loading the change…"}</p>;
 }

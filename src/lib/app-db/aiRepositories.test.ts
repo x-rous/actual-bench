@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAiProviderKey } from "@/lib/credentials/aiProviderSecrets";
 import { deleteAiConversation, deleteAllAiConversations, getAiConversation, listAiConversations, saveAiConversation, updateAiConversation } from "./aiConversationRepository";
-import { claimAiChange, clearAiChanges, countWaitingChanges, finishAiChange, getAppChange, listAiChanges, saveAiChange } from "./aiChangeRepository";
+import { claimAiChange, clearAiChanges, countWaitingChanges, endAiChange, finishAiChange, getAiChange, getAppChange, listAiChanges, reportAiChange, saveAiChange } from "./aiChangeRepository";
 import { createAiProvider, deleteAiProvider, listAiProviders, updateAiProvider } from "./aiProviderRepository";
 import { getAppDb, resetAppDbForTests } from "./connection";
 import type { SqliteDatabase } from "./types";
@@ -70,6 +70,10 @@ it("does not bring a deleted conversation back", () => {
   deleteAiConversation(db, "b", "c");
   expect(saveAiConversation(db, "b", "c", body(false))).toBeNull();
   // The page may still call it new, when it never heard that the first save arrived.
+  expect(saveAiConversation(db, "b", "c", body(true))).toBeNull();
+  // However long the page was left open, and whatever was deleted since.
+  db.prepare("UPDATE ai_conversation_deletions SET deleted_at = '2020-01-01T00:00:00.000Z'").run();
+  saveAiConversation(db, "b", "other", body(true)); deleteAiConversation(db, "b", "other");
   expect(saveAiConversation(db, "b", "c", body(true))).toBeNull();
   expect(listAiConversations(db, "b")).toEqual([]);
 });
@@ -139,5 +143,40 @@ describe("prepared changes", () => {
     db.prepare("UPDATE ai_changes SET decided_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", lost);
     expect(clearAiChanges(db, "b1")).toBe(2);
     expect(listAiChanges(db, "b1").map((c) => c.id).sort()).toEqual([waiting, running].sort());
+  });
+
+  const ok = { ok: true }, all = { items: [ok, ok], undo: [item("b"), item("a")], wrote: true, notes: [] };
+  const longAgo = (id: string) => { const at = "2020-01-01T00:00:00.000Z", kept = JSON.parse(db.prepare("SELECT outcome FROM ai_changes WHERE id = ?").get<{ outcome: string }>(id)!.outcome ?? "null"); if (kept?.running) kept.running.at = at; db.prepare("UPDATE ai_changes SET decided_at = ?, outcome = ? WHERE id = ?").run(at, kept && JSON.stringify(kept), id); return at; };
+
+  it("keeps what was done when nothing comes after it, and still takes a late report", () => {
+    const { id } = saveAiChange(db, "b1", plan, null), run = claimAiChange(db, "b1", id, "apply")!.decidedAt!;
+    expect(reportAiChange(db, "b1", id, run, { items: [ok], undo: [item("a")] })).toBe(true);
+    expect(getAiChange(db, "b1", id)).toMatchObject({ state: "applying", outcome: null });
+    const at = longAgo(id);
+    expect(getAiChange(db, "b1", id)).toMatchObject({ state: "partly", outcome: { items: [ok, { ok: false, reason: expect.stringContaining("interrupted") }], undo: [{ what: "a" }] } });
+    expect(finishAiChange(db, "b1", id, all, at)).toMatchObject({ state: "applied", outcome: { undo: [{ what: "b" }, { what: "a" }] } });
+    // The same report again, because its answer got lost.
+    expect(finishAiChange(db, "b1", id, all, at)).toMatchObject({ state: "applied" });
+
+    // An undo that stopped after its first line leaves the rest to undo.
+    const undo = claimAiChange(db, "b1", id, "undo")!.decidedAt!;
+    reportAiChange(db, "b1", id, undo, { items: [ok], undo: [] });
+    expect(endAiChange(db, "b1", id, undo)).toMatchObject({ state: "partly", outcome: { undo: [{ what: "a" }] } });
+    expect(() => finishAiChange(db, "b1", id, all, at)).toThrow("not being worked on");
+  });
+
+  it("goes back to waiting when its work never began", () => {
+    const { id } = saveAiChange(db, "b1", plan, null);
+    expect(endAiChange(db, "b1", id, claimAiChange(db, "b1", id, "apply")!.decidedAt!)).toMatchObject({ state: "waiting", decidedAt: null });
+    expect(claimAiChange(db, "b1", id, "apply")).toMatchObject({ state: "applying" });
+  });
+
+  it("takes a way back that is longer than the change, and never drops one that is running", () => {
+    const { id } = saveAiChange(db, "b1", plan, null), undo = Array.from({ length: 201 }, (_, i) => item(String(i)));
+    claimAiChange(db, "b1", id, "apply"); finishAiChange(db, "b1", id, { ...all, undo });
+    claimAiChange(db, "b1", id, "undo");
+    for (let i = 0; i < 501; i++) saveAiChange(db, "b1", plan, null);
+    expect(finishAiChange(db, "b1", id, { items: undo.map(() => ok), undo: [], wrote: true, notes: [] })).toMatchObject({ state: "undone" });
+    expect(listAiChanges(db, "b1")).toHaveLength(100); expect(listAiChanges(db, "b1", 500)).toHaveLength(500);
   });
 });

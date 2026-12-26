@@ -2,11 +2,12 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { planResult } from "@/lib/ai/changes/plan";
 import { CHANGE_TOOLS } from "@/lib/ai/changes/tools";
-import { canUndo, CHANGE_SUBJECTS, isReversible, type ChangeOutcome, type ChangeRecord, type ChangeSubject } from "@/lib/ai/changes/types";
+import { canUndo, CHANGE_SUBJECTS, isReversible, type ChangeRecord, type ChangeSubject } from "@/lib/ai/changes/types";
 import { resultText } from "@/lib/ai/tools/readable";
-import { claimAiChange, finishAiChange, getAppChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
+import { claimAiChange, endAiChange, finishAiChange, getAppChange, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
 import { getAppDb } from "@/lib/app-db/connection";
 import { AppDbValidationError } from "@/lib/app-db/errors";
+import { listMcpClients } from "@/lib/app-db/mcpClientRepository";
 import { logger } from "@/lib/logger";
 import { runKeptTask } from "@/lib/workers/keptWorkers";
 import { inTime, words } from "./answers";
@@ -33,6 +34,7 @@ async function prepare(client: McpClient, subject: ChangeSubject, input: unknown
   if (!outcome.ok) return words(outcome.text, true);
   const prepared = outcome.output as McpPrepared;
   if (!prepared.ok) return words(prepared.text, true);
+  if (!listMcpClients(getAppDb()).some((c) => c.id === client.id)) return words("This app is not connected any more.", true);
   const record = saveAiChange(getAppDb(), prepared.budgetSyncId, prepared.plan, { id: client.id, label: client.label });
   const next = client.access === "change" && isReversible(record.plan) ? "Nothing is written yet. Show this to the user, and call apply_change with this id once they agree." : `Nothing is written yet.${client.access === "change" ? " This cannot be undone, so an app may not apply it." : ""} The user applies or declines it in Actual Bench, under AI Assistant, Changes.`;
   return words(`${resultText(planResult(record.plan, STATES.waiting))}\nChange id: ${record.id}\n${next}`);
@@ -48,17 +50,23 @@ async function carryOut(client: McpClient, id: string, action: "apply" | "undo")
   const db = getAppDb(), own = ownChange(client, id);
   if (action === "apply" && !isReversible(own.plan)) return words("This change cannot be undone, so only the user can apply it, in Actual Bench, under AI Assistant, Changes.", true);
   if (action === "undo" && !canUndo(own)) return words(`There is nothing to undo: this change is ${STATES[own.state]}.`, true);
-  const record = claimAiChange(db, own.budgetSyncId, id, action)!;
-  const items = action === "apply" ? record.plan.items : record.outcome!.undo;
-  const failed = (reason: string): ChangeOutcome => ({ items: items.map(() => ({ ok: false, reason })), undo: [], wrote: false, notes: [] });
+  const { budgetSyncId, decidedAt, plan, outcome: applied } = claimAiChange(db, own.budgetSyncId, id, action)!, run = decidedAt!;
+  const items = action === "apply" ? plan.items : applied!.undo;
+  const alive = setInterval(() => { try { reportAiChange(db, budgetSyncId, id, run); } catch { /* The next one may get through. */ } }, 60_000);
+  alive.unref?.();
   // What came of it is recorded even when the app has stopped waiting for the answer.
-  const task = runKeptTask(client.connectionFingerprint, MCP_APPLY_TASK, { connectionFingerprint: client.connectionFingerprint, today: dayIn(client.timeZone), items }).then((outcome) => {
-    try { finishAiChange(db, record.budgetSyncId, id, outcome.status === "done" ? outcome.output : failed(outcome.status === "busy" ? "Bench was busy with other budgets." : "The budget's worker stopped. Check in Actual what was written.")); } catch (error) { logger.warn(`[mcp] the outcome of a change could not be recorded: ${error instanceof Error ? error.message : "unknown error"}`); }
+  const task = runKeptTask(client.connectionFingerprint, MCP_APPLY_TASK, { connectionFingerprint: client.connectionFingerprint, today: dayIn(client.timeZone), items, clientId: client.id, budgetSyncId, id, run }).then((outcome) => {
+    clearInterval(alive);
+    try {
+      if (outcome.status === "done") finishAiChange(db, budgetSyncId, id, outcome.output, run);
+      // It never began, or stopped in the middle: then what was reported until then counts.
+      else endAiChange(db, budgetSyncId, id, run);
+    } catch (error) { logger.warn(`[mcp] the outcome of a change could not be recorded: ${error instanceof Error ? error.message : "unknown error"}`); }
     return outcome;
   });
   const outcome = await inTime(task, `This takes longer than usual and is still going on. Use get_change with ${id} to see what came of it; do not ${action} it again.`);
-  if (!outcome.ok) return words(outcome.text, true);
   const now = getAppChange(db, client.id, id);
+  if (!outcome.ok) return words([outcome.text, ...(now && ["applied", "partly", "undone"].includes(now.state) ? [recordText(now)] : [])].join("\n"), true);
   return now ? words(recordText(now), now.state === "failed") : words("The change is not kept any more.", true);
 }
 

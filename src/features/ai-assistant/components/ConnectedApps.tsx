@@ -64,12 +64,12 @@ function ConnectDialog({ connection, onClose }: { connection: ConnectionInstance
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{create.data ? `Set up ${create.data.client.label}` : "Connect an AI app"}</DialogTitle>
-          <DialogDescription>{create.data ? `${chosen.short} ${connection.label}.` : `The app gets access to ${connection.label} only. What it reads goes to the AI provider behind that app.`}</DialogDescription>
+          <DialogDescription>{create.data ? `${ACCESS.find((a) => a.value === create.data.client.access)?.short ?? "Reads"} ${connection.label}.` : `The app gets access to ${connection.label} only. What it reads goes to the AI provider behind that app.`}</DialogDescription>
         </DialogHeader>
         {create.data ? <Setup token={create.data.token} /> : (
           <form id="connect-app" className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (label.trim() && ready) create.mutate(); }}>
             <FormField label="Name" htmlFor="app-label" note="So you can tell your apps apart, such as Claude on my laptop."><Input id="app-label" value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} /></FormField>
-            <div className="space-y-1.5"><p id="app-access" className="text-xs font-medium">What it may do</p><div role="group" aria-labelledby="app-access" className="flex"><PillGroup value={access} onChange={setAccess} options={ACCESS.map(({ value, label }) => ({ value, label }))} /></div><p className="text-xs text-muted-foreground">{chosen.about}</p></div>
+            <div className="space-y-1.5"><p id="app-access" className="text-xs font-medium">What it may do</p><fieldset disabled={create.isPending} aria-labelledby="app-access" className="flex"><PillGroup value={access} onChange={setAccess} options={ACCESS.map(({ value, label }) => ({ value, label }))} /></fieldset><p className="text-xs text-muted-foreground">{chosen.about}</p></div>
             {!ready && <><p className="text-xs">The app asks your Bench server, not this page, so the server has to be able to open the budget by itself.</p><EnrolConnection connection={connection} allowDirect /></>}
             {create.error && <p role="alert" className="text-xs text-destructive">{create.error.message}</p>}
           </form>

@@ -1,6 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AiModel, AiProvider, AiProviderInput, AiProviderPatch } from "@/lib/ai/providers";
-import type { ChangeOutcome, ChangePlan, ChangeRecord } from "@/lib/ai/changes/types";
+import type { ChangeOutcome, ChangePlan, ChangeProgress, ChangeRecord } from "@/lib/ai/changes/types";
 import type { McpClient, McpClientInput } from "@/lib/mcp/clients";
 import type { AiConversation, AiConversationSummary } from "@/lib/app-db/aiConversationRepository";
 
@@ -38,12 +38,14 @@ export const aiApi = {
   changeConversation: (budget: string, id: string, patch: { title?: string; pinned?: boolean }) => call<{ conversation: AiConversationSummary }>(conversation(budget, id), "PATCH", patch),
   removeConversation: (budget: string, id: string) => call(conversation(budget, id), "DELETE"),
   removeAllConversations: (budget: string) => call(conversation(budget), "DELETE"),
-  changes: (budget: string) => call<{ waiting: number; changes: ChangeRecord[] }>(change(budget)),
+  changes: (budget: string, limit: number) => call<{ waiting: number; changes: ChangeRecord[] }>(`${change(budget)}&limit=${limit}`),
   waitingChanges: (budget: string) => call<{ waiting: number }>(`${change(budget)}&count=1`),
   change: (budget: string, id: string) => call<{ change: ChangeRecord }>(change(budget, id)),
   saveChange: (budget: string, plan: ChangePlan) => call<{ change: ChangeRecord }>(change(budget), "POST", plan),
   decideChange: (budget: string, id: string, action: "apply" | "undo" | "decline") => call<{ change: ChangeRecord }>(change(budget, id), "POST", { action }),
-  finishChange: (budget: string, id: string, outcome: ChangeOutcome) => call<{ change: ChangeRecord }>(change(budget, id), "POST", { action: "finish", outcome }),
+  /** `run`: when it was taken up. Sending the same outcome twice does no harm. */
+  finishChange: (budget: string, id: string, run: string, outcome: ChangeOutcome) => call<{ change: ChangeRecord }>(change(budget, id), "POST", { action: "finish", run, outcome }),
+  reportChange: (budget: string, id: string, run: string, progress?: ChangeProgress) => call<{ kept: boolean }>(change(budget, id), "POST", { action: "progress", run, progress }),
   clearChanges: (budget: string) => call<{ deleted: number }>(change(budget), "DELETE"),
   /** `budget` is null when the budget is no longer enrolled. */
   apps: () => call<{ clients: (McpClient & { budget: string | null })[] }>("/api/mcp-clients"),

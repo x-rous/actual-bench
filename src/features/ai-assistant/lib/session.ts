@@ -66,7 +66,9 @@ export function createSession(options: SessionOptions) {
       const mine = turn, reader = source;
       queue = queue.then(async () => {
         if (mine !== turn) return;
-        const answer = options.prepare && isChangeTool(toolCall.toolName) ? await options.prepare(toolCall.toolName, toolCall.input, reader, today) : await runAiTool(reader, toolCall.toolName, toolCall.input);
+        const change = isChangeTool(toolCall.toolName);
+        // Switched off while the model was still answering.
+        const answer = change && !options.settings().changes ? { ok: false as const, error: "The user has switched off preparing changes." } : options.prepare && change ? await options.prepare(toolCall.toolName, toolCall.input, reader, today) : await runAiTool(reader, toolCall.toolName, toolCall.input);
         if (mine !== turn) return;
         const call = { tool: toolCall.toolName as never, toolCallId: toolCall.toolCallId };
         void chat.addToolOutput(answer.ok ? { ...call, output: answer.result as never } : { ...call, state: "output-error", errorText: answer.error });

@@ -113,6 +113,7 @@ Ask for a change in your own words and the assistant prepares it: a card lists e
 - **Checks:** each line is compared with the budget again right before it is written. A line that changed in the meantime is left alone and reported; the others go ahead. What was written is read back.
 - **What cannot be undone** (merging payees, deleting an account, category, group or payee, closing an account that still holds money, a bank sync) is said before you apply. A recovery point is taken first for deletes, merges and large changes when backups are set up.
 - **Refused:** deleting reconciled entries, an account with transactions, or a payee in use, and a filter that would match everything.
+- **Interrupted:** when Bench is closed or a connected app's work stops in the middle, the lines that were done are kept and can still be undone.
 - **Changes page:** everything that was prepared for the budget, by the assistant or a connected app, with what became of each line (the latest 500). A badge on **AI Assistant** in the top bar counts what connected apps are waiting on.
 
 ### Connected apps (MCP server)
