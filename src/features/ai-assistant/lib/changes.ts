@@ -50,17 +50,11 @@ export class NotRecorded extends Error { constructor(readonly again: () => Promi
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Tells the server how far a change is: one report at a time, always the latest, and now and then that it still goes on. */
+/** Tells the server how far a change is, and now and then that it still goes on. A server that does not answer holds nothing up for long. */
 function reporter(budget: string, id: string, run: string) {
-  let next: { progress?: ChangeProgress } | null = null, sending = false;
-  const send = async () => {
-    if (sending) return;
-    sending = true;
-    while (next) { const { progress } = next; next = null; await aiApi.reportChange(budget, id, run, progress).catch(() => undefined); }
-    sending = false;
-  };
-  const alive = setInterval(() => { next ??= {}; void send(); }, 60_000);
-  return { report: (progress: ChangeProgress) => { next = { progress }; void send(); }, end: () => { clearInterval(alive); next = null; } };
+  const send = async (progress?: ChangeProgress) => { await Promise.race([aiApi.reportChange(budget, id, run, progress).catch(() => undefined), wait(2_000)]); };
+  const alive = setInterval(() => void send(), 60_000);
+  return { report: send, end: () => clearInterval(alive) };
 }
 
 const riskOf = (items: readonly ChangeItem[]) => {
@@ -94,7 +88,7 @@ export async function carryOut(connection: ConnectionInstance, queryClient: Quer
   const leaving = (event: BeforeUnloadEvent) => event.preventDefault();
   window.addEventListener("beforeunload", leaving);
   try {
-    const outcome = await applyItems(getTransport(connection), items, { onProgress: (progress) => { report(progress); onProgress?.(progress.items.length, items.length); } }).catch((error: unknown): ChangeOutcome => ({
+    const outcome = await applyItems(getTransport(connection), items, { onProgress: (progress) => { onProgress?.(progress.items.length, items.length); return report(progress); } }).catch((error: unknown): ChangeOutcome => ({
       items: items.map(() => ({ ok: false, reason: error instanceof Error ? error.message.slice(0, 300) : "The budget could not be reached." })), undo: [], wrote: false, notes: [],
     }));
     end();

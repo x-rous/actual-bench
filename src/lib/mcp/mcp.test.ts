@@ -5,15 +5,18 @@ import { join } from "node:path";
 import { proxy } from "@/proxy";
 import { NextRequest } from "next/server";
 import { AI_TOOLS } from "@/lib/ai/tools/definitions";
-import { getAiChange, reportAiChange } from "@/lib/app-db/aiChangeRepository";
+import { claimAiChange, getAiChange, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
 import { getAppDb, resetAppDbForTests } from "@/lib/app-db/connection";
 import { repointConnectionReferences } from "@/lib/app-db/connectionReferences";
 import { createMcpClient, deleteMcpClient, listMcpClients } from "@/lib/app-db/mcpClientRepository";
 import { runKeptTask } from "@/lib/workers/keptWorkers";
 import { POST } from "@/app/mcp/route";
 import { dayIn, type McpAccess } from "./clients";
+import { mcpTaskHandlers } from "./worker";
 
 jest.mock("@/lib/workers/keptWorkers", () => ({ runKeptTask: jest.fn() }));
+let transport: Record<string, unknown> = {};
+jest.mock("@/lib/actual/serverTransport", () => ({ resolveServerConnection: () => ({ id: "c", mode: "browser-api", budgetSyncId: "b1" }), openServerTransport: () => transport }));
 
 let root: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "bench-mcp-")); process.env.ACTUAL_BENCH_DB_PATH = join(root, "db.sqlite"); resetAppDbForTests(); jest.mocked(runKeptTask).mockReset().mockImplementation(async () => ({ status: "done", output: { ok: true, text: "Spent: 5.00" } })); });
@@ -102,6 +105,35 @@ it("lets an app try again when nothing was begun, and keeps what was done when i
   jest.mocked(runKeptTask).mockImplementation(async () => { deleteMcpClient(getAppDb(), client.id); return { status: "done", output: prepared }; });
   expect(await call(token, "change_budget", { set: [{ category: "Food", amount: "2" }] })).toMatchObject({ isError: true, text: expect.stringContaining("not connected") });
 });
+
+it("keeps every finished line before the next is written, and begins no other when it cannot", async () => {
+  const { client } = connect("budget-a", "change"), db = getAppDb(), tags = ["a", "b", "c"].map((id) => ({ id, name: id })), seen: unknown[] = [];
+  const items = tags.map(({ id, name }) => ({ what: name, now: name, next: `${name}!`, steps: [{ do: "update" as const, kind: "tag" as const, id, before: { name }, after: { name: `${name}!` } }] }));
+  const record = saveAiChange(db, "b1", { title: "Tags", items, total: 3, warnings: [] } as never, { id: client.id, label: client.label }), run = claimAiChange(db, "b1", record.id, "apply")!.decidedAt!;
+  const kept = () => JSON.parse((db.prepare("SELECT outcome FROM ai_changes WHERE id = ?").get(record.id) as { outcome: string }).outcome).running;
+  transport = { sync: async () => undefined, getTags: async () => tags.map((t) => ({ ...t })), updateTag: async (id: string, after: object) => { const { items: done, undo } = kept(); seen.push([id, done.length, undo.length]); Object.assign(tags.find((t) => t.id === id)!, after); if (id === "b") db.exec("ALTER TABLE ai_changes RENAME TO away"); } };
+  const outcome = await mcpTaskHandlers["mcp.apply"]({ connectionFingerprint: "budget-a", today: "2026-06-10", items, clientId: client.id, budgetSyncId: "b1", id: record.id, run });
+  db.exec("ALTER TABLE away RENAME TO ai_changes");
+  expect(seen).toEqual([["a", 0, 0], ["b", 1, 1]]);
+  expect(outcome).toMatchObject({ items: [{ ok: true }, { ok: true }, { ok: false, reason: expect.stringContaining("Not begun") }], undo: [{ what: "b" }, { what: "a" }] });
+});
+
+it("records what was done again when that fails, without doing it twice, and says so when it cannot", async () => {
+  const { token } = connect("budget-a", "change"), db = getAppDb(), done = { items: [{ ok: true }], undo: plan(amount).items, wrote: true, notes: [] };
+  const prepared = async () => { task({ "mcp.prepare": { ok: true, budgetSyncId: "b1", plan: plan(amount) } }); return /Change id: (\S+)/.exec((await call(token, "change_budget", { set: [{ category: "Food", amount: "2" }] })).text)![1]; };
+  const away = () => db.exec("ALTER TABLE ai_changes RENAME TO away"), back = () => db.exec("ALTER TABLE away RENAME TO ai_changes");
+  const applies = () => jest.mocked(runKeptTask).mock.calls.filter(([, kind]) => kind === "mcp.apply").length;
+  let id = await prepared();
+  jest.mocked(runKeptTask).mockImplementation(async () => { away(); setTimeout(back, 300); return { status: "done", output: done }; });
+  expect((await call(token, "apply_change", { id })).text).toContain("State: applied");
+  expect(applies()).toBe(1);
+
+  id = await prepared();
+  jest.mocked(runKeptTask).mockImplementation(async () => { away(); return { status: "done", output: done }; });
+  expect(await call(token, "apply_change", { id })).toMatchObject({ isError: true, text: expect.stringContaining("Do not repeat it") });
+  back();
+  expect(applies()).toBe(2);
+}, 15_000);
 
 it("follows its budget when the enrolment moves to the other connection mode", () => {
   connect();

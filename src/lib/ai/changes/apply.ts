@@ -178,6 +178,13 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Step, no
   }
 }
 
+/** What Actual or Bench changes in an entity without anybody editing it. */
+const BY_ITSELF: ReadonlySet<string> = new Set(["id", "sortOrder", "nextDate", "completed", "ruleId", "rulesCount", "duplicateFlag"]);
+/** What an entity may have or not: missing in a new one, and a change when it is there later. */
+const MAY_HAVE: Partial<Record<Extract<Step, { do: "create" }>["kind"], string[]>> = { account: ["groupId"], payee: ["categoryId", "transferAccountId"], tag: ["color", "description"], schedule: ["name", "payeeId", "accountId", "amount", "date"] };
+/** All of an entity that somebody can edit, with what it does not have as null. */
+const editable = (kind: Extract<Step, { do: "create" }>["kind"], now: Values): Values => Object.fromEntries([...new Set([...Object.keys(now), ...(MAY_HAVE[kind] ?? [])])].filter((k) => !BY_ITSELF.has(k)).map((k) => [k, now[k] ?? null]));
+
 /** Whether a step's result is there, and how to take it back. `undo` null: it cannot be. */
 async function landed(state: BudgetState, step: Step, id: string | null): Promise<{ ok: boolean; reason?: string; undo: Step | null }> {
   const yes = (ok: boolean, undo: Step | null, reason?: string) => ({ ok, undo, reason });
@@ -199,7 +206,7 @@ async function landed(state: BudgetState, step: Step, id: string | null): Promis
     case "create": {
       const now = await state.entity(step.kind, id!);
       // As Actual keeps it: what was changed in it afterwards is not deleted with it.
-      return yes(!!now, now && { do: "delete", kind: step.kind, id: id!, before: Object.fromEntries(Object.keys(step.values).map((k) => [k, now[k] ?? null])), ...(step.kind === "account" || step.kind === "category" || step.kind === "payee" ? { /* The starting balance is a transaction too. */ uses: step.values.initialBalance ? 1 : 0 } : {}) });
+      return yes(!!now, now && { do: "delete", kind: step.kind, id: id!, before: editable(step.kind, now), ...(step.kind === "account" || step.kind === "category" || step.kind === "payee" ? { /* The starting balance is a transaction too. */ uses: step.values.initialBalance ? 1 : 0 } : {}) });
     }
     case "update": {
       // Actual may write a value in its own way, so what is there now is what an undo has to find.
@@ -253,8 +260,8 @@ async function sent(transport: ActualBenchTransport, tries: number): Promise<boo
 }
 
 export type ApplyOptions = {
-  /** After every item, and once before the first. Kept somewhere, it is enough to take back what was done when nothing comes after it. */
-  onProgress?: (progress: ChangeProgress) => void;
+  /** After every item, and once before the first; the next one waits for it. Kept somewhere, it is enough to take back what was done when nothing comes after it. */
+  onProgress?: (progress: ChangeProgress) => void | Promise<void>;
   /** The copy of the budget is thrown away afterwards, so nothing counts as done until the server has it. */
   mustArrive?: boolean;
 };
@@ -262,14 +269,16 @@ export type ApplyOptions = {
 /** Applies a change, or undoes one: the way back is a change like any other. */
 export async function applyItems(transport: ActualBenchTransport, items: readonly ChangeItem[], { onProgress, mustArrive = false }: ApplyOptions = {}): Promise<ChangeOutcome> {
   const state = createState(transport), ids: Ids = new Map(), notes: string[] = [], undo: ChangeItem[] = [];
-  let outcomes: ItemOutcome[] = [], wrote = false;
-  const progress = () => onProgress?.({ items: [...outcomes], undo: [...undo] });
-  progress();
+  let outcomes: ItemOutcome[] = [], wrote = false, unkept = false;
+  // What cannot be kept is not gone on with: the lines so far still reach the caller with their way back.
+  const progress = async () => { try { await onProgress?.({ items: [...outcomes], undo: [...undo] }); } catch { unkept = true; } };
+  await progress();
   // What was changed on another device meanwhile has to be here before anything is compared.
   await transport.sync().catch(() => undefined);
   const entries = items.flatMap((i) => i.steps.flatMap((s) => entryIds(s)));
   if (entries.length > 1) await state.preload(entries);
   for (const item of items) {
+    if (unkept) { outcomes.push({ ok: false, reason: "Not begun: Bench could not keep a record of the lines before it." }); continue; }
     const keep = (step: Step | null) => { if (step) undo.unshift({ what: item.what, now: item.next, next: item.now, steps: [step] }); };
     let outcome: ItemOutcome = { ok: true };
     for (const step of item.steps) {
@@ -293,7 +302,7 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
       }
     }
     outcomes.push(outcome);
-    progress();
+    await progress();
   }
   if (wrote && !(await sent(transport, mustArrive ? TRIES : 1))) {
     if (mustArrive) outcomes = outcomes.map((o) => (o.ok ? { ok: false, reason: UNSENT } : o));

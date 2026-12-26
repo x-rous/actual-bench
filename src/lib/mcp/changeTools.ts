@@ -46,6 +46,8 @@ function ownChange(client: McpClient, id: string): ChangeRecord {
   return record;
 }
 
+const RECORD_AGAIN_MS = 1_000;
+
 async function carryOut(client: McpClient, id: string, action: "apply" | "undo") {
   const db = getAppDb(), own = ownChange(client, id);
   if (action === "apply" && !isReversible(own.plan)) return words("This change cannot be undone, so only the user can apply it, in Actual Bench, under AI Assistant, Changes.", true);
@@ -55,17 +57,23 @@ async function carryOut(client: McpClient, id: string, action: "apply" | "undo")
   const alive = setInterval(() => { try { reportAiChange(db, budgetSyncId, id, run); } catch { /* The next one may get through. */ } }, 60_000);
   alive.unref?.();
   // What came of it is recorded even when the app has stopped waiting for the answer.
-  const task = runKeptTask(client.connectionFingerprint, MCP_APPLY_TASK, { connectionFingerprint: client.connectionFingerprint, today: dayIn(client.timeZone), items, clientId: client.id, budgetSyncId, id, run }).then((outcome) => {
+  const task = runKeptTask(client.connectionFingerprint, MCP_APPLY_TASK, { connectionFingerprint: client.connectionFingerprint, today: dayIn(client.timeZone), items, clientId: client.id, budgetSyncId, id, run }).then(async (outcome) => {
     clearInterval(alive);
-    try {
+    for (let left = 3; left > 0; left--) try {
       if (outcome.status === "done") finishAiChange(db, budgetSyncId, id, outcome.output, run);
       // It never began, or stopped in the middle: then what was reported until then counts.
       else endAiChange(db, budgetSyncId, id, run);
-    } catch (error) { logger.warn(`[mcp] the outcome of a change could not be recorded: ${error instanceof Error ? error.message : "unknown error"}`); }
-    return outcome;
+      return outcome;
+    } catch (error) {
+      logger.warn(`[mcp] the outcome of a change could not be recorded: ${error instanceof Error ? error.message : "unknown error"}`);
+      if (left > 1) await new Promise((resolve) => setTimeout(resolve, RECORD_AGAIN_MS));
+    }
+    return { status: "failed" as const, message: "the work ended, but what came of it could not be recorded. Do not repeat it: look at it in Actual Bench, under AI Assistant, Changes, in about 10 minutes" };
   });
   const outcome = await inTime(task, `This takes longer than usual and is still going on. Use get_change with ${id} to see what came of it; do not ${action} it again.`);
-  const now = getAppChange(db, client.id, id);
+  let now: ChangeRecord | null = null;
+  // Not to be read is no reason to leave the app without the words above.
+  try { now = getAppChange(db, client.id, id) ?? null; } catch (error) { if (outcome.ok) throw error; }
   if (!outcome.ok) return words([outcome.text, ...(now && ["applied", "partly", "undone"].includes(now.state) ? [recordText(now)] : [])].join("\n"), true);
   return now ? words(recordText(now), now.state === "failed") : words("The change is not kept any more.", true);
 }

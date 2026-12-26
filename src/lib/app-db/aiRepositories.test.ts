@@ -151,6 +151,7 @@ describe("prepared changes", () => {
   it("keeps what was done when nothing comes after it, and still takes a late report", () => {
     const { id } = saveAiChange(db, "b1", plan, null), run = claimAiChange(db, "b1", id, "apply")!.decidedAt!;
     expect(reportAiChange(db, "b1", id, run, { items: [ok], undo: [item("a")] })).toBe(true);
+    reportAiChange(db, "b1", id, run, { items: [], undo: [] });
     expect(getAiChange(db, "b1", id)).toMatchObject({ state: "applying", outcome: null });
     const at = longAgo(id);
     expect(getAiChange(db, "b1", id)).toMatchObject({ state: "partly", outcome: { items: [ok, { ok: false, reason: expect.stringContaining("interrupted") }], undo: [{ what: "a" }] } });
