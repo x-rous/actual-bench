@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AppDbValidationError } from "./errors";
+import { AppDbConflictError, AppDbValidationError } from "./errors";
 import type { SqliteDatabase } from "./types";
 
 /** AI Assistant conversations, each belonging to one budget. The messages are stored as the page sent them. */
@@ -17,6 +17,8 @@ const input = z.object({
   providerId: z.string().max(100).nullable(),
   model: z.string().max(200),
   isNew: z.boolean(),
+  /** When it was last saved, as far as the page knows. */
+  basedOn: z.string().max(40).optional(),
   messages: z.array(z.looseObject({ id: z.string(), role: z.enum(["user", "assistant"]), parts: z.array(z.looseObject({ type: z.string() })) })).min(1).max(1000),
 });
 
@@ -60,20 +62,23 @@ export function searchAiConversations(db: SqliteDatabase, budgetSyncId: string, 
   return found;
 }
 
-/** Creates or replaces a conversation; a title the user typed stays. One that was saved before and is gone was deleted, and stays deleted: null. Past the limit, the ones used longest ago go first, but never a pinned one. */
+/** Creates or replaces a conversation, unless another tab went on with it since `basedOn`; a title the user typed stays. One that was saved before and is gone was deleted, and stays deleted: null. Past the limit, the ones used longest ago go first, but never a pinned one. */
 export function saveAiConversation(db: SqliteDatabase, budgetSyncId: string, id: string, body: unknown): AiConversationSummary | null {
   const budget = requireId(budgetSyncId, "budgetSyncId");
   const key = requireId(id, "id");
   const parsed = input.safeParse(body);
   if (!parsed.success) throw new AppDbValidationError("The conversation is not valid");
-  const { title, providerId, model, messages, isNew } = parsed.data;
+  const { title, providerId, model, messages, isNew, basedOn } = parsed.data;
   const json = JSON.stringify(messages);
   if (Buffer.byteLength(json) > CONVERSATION_MAX_BYTES) throw new AppDbValidationError("This conversation is too long to save. Start a new one.");
   if (!isNew && !db.prepare("SELECT 1 AS ok FROM ai_conversations WHERE budget_sync_id = ? AND id = ?").get(budget, key)) return null;
   // The page may not know that its first save arrived, and then still calls it new.
   if (db.prepare("SELECT 1 AS ok FROM ai_conversation_deletions WHERE budget_sync_id = ? AND id = ?").get(budget, key)) return null;
-  const now = new Date().toISOString();
   db.transaction(() => {
+    const was = db.prepare("SELECT updated_at FROM ai_conversations WHERE budget_sync_id = ? AND id = ?").get<{ updated_at: string }>(budget, key)?.updated_at;
+    if (basedOn && was && was !== basedOn) throw new AppDbConflictError("This conversation was continued somewhere else.");
+    // Always later than before, so two saves within a millisecond can be told apart.
+    const now = new Date(Math.max(Date.now(), was ? Date.parse(was) + 1 : 0)).toISOString();
     db.prepare(
       `INSERT INTO ai_conversations (budget_sync_id, id, title, provider_id, model, messages, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(budget_sync_id, id) DO UPDATE SET title = CASE WHEN renamed = 1 THEN title ELSE excluded.title END, provider_id = excluded.provider_id, model = excluded.model, messages = excluded.messages, updated_at = excluded.updated_at`

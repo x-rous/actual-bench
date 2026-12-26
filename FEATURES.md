@@ -105,7 +105,7 @@ The **AI Assistant** (experimental) answers questions about the open budget in D
 - **Trust:** each answer lists its sources, and opening one shows the period, totals, rows and notes the model was given, including how many rows were not listed. Amounts, percentages and dates in an answer that no lookup returned, and that were not in the question, are pointed out. A calculation counts as known only when the numbers in it are. Failed lookups are shown. An answer that looked nothing up says so.
 - **Limits:** up to 12 steps for one question, then the model has to answer with what it has. Stop ends an answer at once. The model is never changed on its own after a failure.
 - **Safety:** you agree to what is sent before the first question to each provider address. Text from the budget is treated as data. Answers are drawn as plain text, lists and tables, never as links, images or HTML. Unsaved changes are not seen, and the AI Assistant says so. Errors use Bench's own words, never the provider's.
-- **Conversations** are saved on the Bench server for each budget (the latest 200, plus pinned ones), listed by day, searchable by title and by what was written in them, and can be reopened, pinned, renamed or deleted, one or all.
+- **Conversations** are saved on the Bench server for each budget (the latest 200, plus pinned ones), listed by day, searchable by title and by what was written in them, and can be reopened, pinned, renamed or deleted, one or all. A question is saved as soon as it is asked, and one that was not answered can be asked again. When two tabs go on with the same conversation, both versions are kept.
 
 ### Prepared changes
 

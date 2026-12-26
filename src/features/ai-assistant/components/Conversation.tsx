@@ -188,6 +188,12 @@ export function Conversation({ session, blocked, notice, ideas, saved, connectio
         {next.length > 0 && <div role="group" aria-label="Next questions" className="flex flex-col items-start gap-1.5">{next.map((q) => <Button key={q} variant="outline" size="sm" className="h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal" onClick={() => ask(q)}>{q}</Button>)}</div>}
         {busy && !(last?.role === "assistant" && last.parts.some((p) => isLookup(p) || p.type === "text")) && <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />Thinking…</p>}
         {stopped && !busy && <p className="text-xs text-muted-foreground">Stopped. The answer above may be incomplete.</p>}
+        {!busy && !stopped && !error && !blocked && last?.role === "user" && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <p>This question was not answered: the page was closed too early, or another tab is still at it.</p>
+            <Button variant="outline" size="xs" onClick={again}>Ask it again</Button>
+          </div>
+        )}
         {error && !stopped && (
           <div role="alert" className="space-y-2 rounded-md bg-destructive/10 px-3 py-2 text-xs">
             <p>{errorText(error)}</p>

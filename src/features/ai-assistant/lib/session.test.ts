@@ -10,10 +10,10 @@ const text = (value: string) => [{ type: "text-start", id: "t" }, { type: "text-
 
 function start(answers: (object[] | Response | (() => Promise<Response>))[], messages: AssistantMessage[] = [], reads = {} as ToolSource) {
   const bodies: { messages: AssistantMessage[]; providerId: string; baseUrl: string }[] = [];
-  const settled: AssistantMessage[][] = [];
+  const settled: AssistantMessage[][] = [], asked: string[][] = [];
   const using = { providerId: "p", model: "m", baseUrl: "http://one" };
   const session = createSession({
-    id: "c", messages, today: () => "2026-06-15", source: () => reads, settings: () => ({ ...using, budgetName: "B", hasUnsavedChanges: false }), onSettled: (m) => settled.push(m),
+    id: "c", messages, today: () => "2026-06-15", source: () => reads, settings: () => ({ ...using, budgetName: "B", hasUnsavedChanges: false }), onSettled: (m) => settled.push(m), onAsked: (m) => asked.push(m.map((x) => x.role)),
     fetch: (async (_url: string, init: RequestInit) => {
       bodies.push(JSON.parse(init.body as string));
       const next = answers.shift();
@@ -21,12 +21,12 @@ function start(answers: (object[] | Response | (() => Promise<Response>))[], mes
       return typeof next === "function" ? next() : next instanceof Response ? next : stream(next);
     }) as typeof fetch,
   });
-  return { session, bodies, settled, using };
+  return { session, bodies, settled, asked, using };
 }
 const until = async (done: () => boolean) => { for (let i = 0; i < 200 && !done(); i += 1) await new Promise((r) => setTimeout(r, 5)); expect(done()).toBe(true); };
 
 it("runs the lookups, sends the results back and settles once, on the answer", async () => {
-  const { session, bodies, settled } = start([step(lookup("a", "1 + 1"), lookup("b", "1 / 0")), step(...text("It is 2.00"))]);
+  const { session, bodies, settled, asked } = start([step(lookup("a", "1 + 1"), lookup("b", "1 / 0")), step(...text("It is 2.00"))]);
   void session.ask("What is it?");
   await until(() => settled.length === 1);
   expect(bodies).toHaveLength(2);
@@ -35,6 +35,8 @@ it("runs the lookups, sends the results back and settles once, on the answer", a
   expect(sent.find((p) => p.state === "output-error")?.errorText).toBe("Division by zero");
   expect(textOf(settled[0][1])).toBe("It is 2.00");
   expect(settled[0]).toHaveLength(2);
+  // The question alone was reported before anything was answered, and only once.
+  expect(asked).toEqual([["user"]]);
 });
 
 it("finishes an answer whose step says something after its lookup, with the provider it was asked with", async () => {

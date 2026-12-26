@@ -25,6 +25,8 @@ export type SessionOptions = {
   source: (today: string) => ToolSource;
   /** An answer is complete, or ended early: worth keeping either way. With the model that was asked. */
   onSettled: (messages: AssistantMessage[], asked: { providerId: string; model: string }) => void;
+  /** A question was sent, and nothing is answered yet: worth keeping, in case the page is closed before the answer is complete. */
+  onAsked?: (messages: AssistantMessage[], asked: { providerId: string; model: string }) => void;
   fetch?: typeof fetch;
 };
 
@@ -44,6 +46,8 @@ export function createSession(options: SessionOptions) {
   let working = false;
   let queue: Promise<unknown> = Promise.resolve();
   let discarded = false;
+  // The question was not sent yet.
+  let fresh = false;
   // Chosen when a question is asked: the rest of its answer never goes to a provider picked meanwhile, or to another address of the same one.
   let asked = { providerId: "", model: "", baseUrl: "" };
   const settle = (messages: AssistantMessage[]) => { if (working) { working = false; options.onSettled(messages, asked); } };
@@ -60,7 +64,7 @@ export function createSession(options: SessionOptions) {
 
   const chat = new Chat<AssistantMessage>({
     id: options.id, messages: options.messages ?? [],
-    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => ({ body: { ...body, prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages) } }), ...(options.fetch ? { fetch: options.fetch } : {}) }),
+    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => { if (fresh) { fresh = false; options.onAsked?.(messages, asked); } return { body: { ...body, prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages) } }; }, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     sendAutomaticallyWhen: ({ messages }) => goesOn(messages),
     onToolCall: ({ toolCall }) => {
       if (toolCall.dynamic) return;
@@ -93,18 +97,18 @@ export function createSession(options: SessionOptions) {
     /** False for an answer loaded from history: nothing is running for it. */
     isRunning: (messageId: string) => !stopped && !opened.has(messageId),
     ask(text: string, file?: StatementFile | null) {
-      begin();
+      begin(); fresh = true;
       return chat.sendMessage(file ? { role: "user", parts: [{ type: "text", text }, { type: STATEMENT_PART, data: file }] } : { text });
     },
     /** Asks a question again in other words. What was answered to it goes, and so does everything after it. */
     edit(messageId: string, text: string) {
-      begin();
+      begin(); fresh = true;
       const file = chat.messages.find((m) => m.id === messageId)?.parts.find((p) => p.type === STATEMENT_PART);
       return chat.sendMessage(file ? { role: "user", messageId, parts: [{ type: "text", text }, file] } : { text, messageId });
     },
     /** Asks the last question again, after a failure or for another answer: with another model, for example. */
     retry() {
-      begin();
+      begin(); fresh = false;
       return chat.regenerate();
     },
     stop() {

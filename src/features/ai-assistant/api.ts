@@ -8,7 +8,7 @@ import type { AiConversation, AiConversationSummary } from "@/lib/app-db/aiConve
 async function call<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(url, { method, ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
   const data = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) throw new Error(data.error ?? "Bench could not be reached");
+  if (!response.ok) throw Object.assign(new Error(data.error ?? "Bench could not be reached"), { status: response.status });
   return data;
 }
 
@@ -39,7 +39,7 @@ export const aiApi = {
   searchConversations: (budget: string, text: string) => call<{ found: { id: string; snippet: string }[] }>(`${conversation(budget)}&search=${encodeURIComponent(text)}`),
   conversations: (budget: string) => call<{ conversations: AiConversationSummary[] }>(conversation(budget)),
   conversation: (budget: string, id: string) => call<{ conversation: AiConversation }>(conversation(budget, id)),
-  saveConversation: (budget: string, id: string, body: { title: string; providerId: string | null; model: string; messages: unknown[]; /** False once it was saved: then it is only updated, never made again. */ isNew: boolean }) => call(conversation(budget, id), "PUT", body),
+  saveConversation: (budget: string, id: string, body: { title: string; providerId: string | null; model: string; messages: unknown[]; /** False once it was saved: then it is only updated, never made again. */ isNew: boolean; /** When it was last saved, as far as this page knows. */ basedOn?: string }) => call<{ conversation: AiConversationSummary }>(conversation(budget, id), "PUT", body),
   changeConversation: (budget: string, id: string, patch: { title?: string; pinned?: boolean }) => call<{ conversation: AiConversationSummary }>(conversation(budget, id), "PATCH", patch),
   removeConversation: (budget: string, id: string) => call(conversation(budget, id), "DELETE"),
   removeAllConversations: (budget: string) => call(conversation(budget), "DELETE"),

@@ -102,6 +102,17 @@ it("keeps a typed title and a pin when the conversation goes on", () => {
   expect(updateAiConversation(db, "other", "c1", { pinned: false })).toBeNull();
 });
 
+it("does not let one tab write over what another added to the same conversation", () => {
+  const body = (text: string, basedOn?: string) => ({ title: "T", providerId: null, model: "m", isNew: true, basedOn, messages: [{ id: "1", role: "user", parts: [{ type: "text", text }] }] });
+  const first = saveAiConversation(db, "b", "c1", body("asked"))!.updatedAt, second = saveAiConversation(db, "b", "c1", body("answered", first))!.updatedAt;
+  expect(second > first).toBe(true);
+  expect(() => saveAiConversation(db, "b", "c1", body("from the other tab", first))).toThrow("continued somewhere else");
+  expect(JSON.stringify(getAiConversation(db, "b", "c1")!.messages)).toContain("answered");
+  // A new title or a pin is no other version.
+  updateAiConversation(db, "b", "c1", { title: "Mine", pinned: true });
+  expect(saveAiConversation(db, "b", "c1", body("more", second))).toMatchObject({ title: "Mine" });
+});
+
 describe("prepared changes", () => {
   const item = (what: string) => ({ what, now: "1", next: "2", steps: [{ do: "budget", month: "2026-01", categoryId: what, before: 1, after: 2 }] });
   const plan = { title: "Two lines", items: [item("a"), item("b")], warnings: [] };
