@@ -46,7 +46,15 @@ function ownChange(client: McpClient, id: string): ChangeRecord {
   return record;
 }
 
-const RECORD_AGAIN_MS = 1_000;
+const RECORD_AGAIN_MS = 1_000, RECORD_LATER_MS = 30_000, RECORD_LATER_TIMES = 120;
+
+/** The database could not be written to: goes on trying for an hour, so the way back is not lost with this answer. Nothing is written to the budget. */
+function recordLater(record: () => void, left = RECORD_LATER_TIMES): void {
+  setTimeout(() => {
+    try { record(); logger.info("[mcp] the outcome of a change was recorded late"); }
+    catch (error) { if (left > 1 && !(error instanceof AppDbValidationError)) recordLater(record, left - 1); }
+  }, RECORD_LATER_MS).unref?.();
+}
 
 async function carryOut(client: McpClient, id: string, action: "apply" | "undo") {
   const db = getAppDb(), own = ownChange(client, id);
@@ -59,15 +67,16 @@ async function carryOut(client: McpClient, id: string, action: "apply" | "undo")
   // What came of it is recorded even when the app has stopped waiting for the answer.
   const task = runKeptTask(client.connectionFingerprint, MCP_APPLY_TASK, { connectionFingerprint: client.connectionFingerprint, today: dayIn(client.timeZone), items, clientId: client.id, budgetSyncId, id, run }).then(async (outcome) => {
     clearInterval(alive);
+    // When it never began, or stopped in the middle, what was reported until then counts.
+    const record = () => { if (outcome.status === "done") finishAiChange(db, budgetSyncId, id, outcome.output, run); else endAiChange(db, budgetSyncId, id, run); };
     for (let left = 3; left > 0; left--) try {
-      if (outcome.status === "done") finishAiChange(db, budgetSyncId, id, outcome.output, run);
-      // It never began, or stopped in the middle: then what was reported until then counts.
-      else endAiChange(db, budgetSyncId, id, run);
+      record();
       return outcome;
     } catch (error) {
       logger.warn(`[mcp] the outcome of a change could not be recorded: ${error instanceof Error ? error.message : "unknown error"}`);
       if (left > 1) await new Promise((resolve) => setTimeout(resolve, RECORD_AGAIN_MS));
     }
+    recordLater(record);
     return { status: "failed" as const, message: "the work ended, but what came of it could not be recorded. Do not repeat it: look at it in Actual Bench, under AI Assistant, Changes, in about 10 minutes" };
   });
   const outcome = await inTime(task, `This takes longer than usual and is still going on. Use get_change with ${id} to see what came of it; do not ${action} it again.`);

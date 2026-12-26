@@ -49,6 +49,8 @@ export const aiApi = {
   decideChange: (budget: string, id: string, action: "apply" | "undo" | "decline") => call<{ change: ChangeRecord }>(change(budget, id), "POST", { action }),
   /** `run`: when it was taken up. Sending the same outcome twice does no harm. */
   finishChange: (budget: string, id: string, run: string, outcome: ChangeOutcome) => call<{ change: ChangeRecord }>(change(budget, id), "POST", { action: "finish", run, outcome }),
+  /** Nothing was begun: it is as if it had not been taken up. */
+  releaseChange: (budget: string, id: string, run: string) => call<{ change: ChangeRecord }>(change(budget, id), "POST", { action: "release", run }),
   reportChange: (budget: string, id: string, run: string, progress?: ChangeProgress) => call<{ kept: boolean }>(change(budget, id), "POST", { action: "progress", run, progress }),
   clearChanges: (budget: string) => call<{ deleted: number }>(change(budget), "DELETE"),
   memory: (budget: string) => call<AiMemory>(memory(budget)),

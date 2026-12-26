@@ -15,6 +15,7 @@ import type { SqliteDatabase } from "./types";
 type Row = { id: string; budget_sync_id: string; client_id: string | null; app: string | null; state: string; plan: string; outcome: string | null; created_at: string; decided_at: string | null };
 
 export const CHANGE_MAX_BYTES = 2_000_000;
+/** Kept for the assistant, and for each app: an app that suggests a lot takes no way back from anybody else. */
 const MAX_PER_BUDGET = 500;
 /** An app that keeps on suggesting must not bury the rest. */
 const MAX_WAITING_PER_APP = 25;
@@ -23,12 +24,12 @@ const item = z.object({ what: z.string().max(1000), now: z.string().max(5000).nu
 const planInput = z.object({ title: z.string().trim().min(1).max(500), items: z.array(item).min(1).max(MAX_ITEMS), warnings: z.array(z.string().max(1000)).max(50) });
 /** One line can take several steps, and each has a way back of its own. */
 const MAX_UNDO = MAX_ITEMS * 50;
-const progressInput = z.object({ items: z.array(z.union([z.object({ ok: z.literal(true) }), z.object({ ok: z.literal(false), reason: z.string().max(1000) })])).max(MAX_UNDO), undo: z.array(item).max(MAX_UNDO) });
-const outcomeInput = progressInput.extend({ wrote: z.boolean(), notes: z.array(z.string().max(1000)).max(50) });
+const progressInput = z.object({ items: z.array(z.union([z.object({ ok: z.literal(true) }), z.object({ ok: z.literal(false), reason: z.string().max(1000) })])).max(MAX_UNDO), undo: z.array(item).max(MAX_UNDO), unsent: z.boolean().optional() });
+const outcomeInput = progressInput.omit({ unsent: true }).extend({ wrote: z.boolean(), notes: z.array(z.string().max(1000)).max(50) });
 
 type Action = "apply" | "undo";
 /** What is kept in `outcome`. `running` while it is carried out; `lost` once that ended without word, with what was there before it. */
-type Kept = ChangeOutcome & { running?: ChangeProgress & { at: string }; lost?: { action: Action; before: ChangeOutcome | null } };
+type Kept = ChangeOutcome & { running?: ChangeProgress & { at: string }; /** The last sign of life; also before the first progress. */ alive?: string; lost?: { action: Action; before: ChangeOutcome | null } };
 const NOTHING: ChangeOutcome = { items: [], undo: [], wrote: false, notes: [] };
 const keptOf = (row: Row): Kept | null => (row.outcome ? (JSON.parse(row.outcome) as Kept) : null);
 /** Without what only the bookkeeping needs. */
@@ -80,7 +81,7 @@ export function saveAiChange(db: SqliteDatabase, budgetSyncId: string, plan: unk
   db.transaction(() => {
     db.prepare("INSERT INTO ai_changes (id, budget_sync_id, client_id, app, state, plan, created_at) VALUES (?, ?, ?, ?, 'waiting', ?, ?)").run(id, budget, client?.id ?? null, client?.label ?? null, json, new Date().toISOString());
     // What is being carried out stays, however old: its outcome is still to come.
-    db.prepare("DELETE FROM ai_changes WHERE budget_sync_id = ? AND state NOT IN ('applying', 'undoing') AND id NOT IN (SELECT id FROM ai_changes WHERE budget_sync_id = ? ORDER BY created_at DESC, id LIMIT ?)").run(budget, budget, MAX_PER_BUDGET);
+    db.prepare("DELETE FROM ai_changes WHERE budget_sync_id = ? AND client_id IS ? AND state NOT IN ('applying', 'undoing') AND id NOT IN (SELECT id FROM ai_changes WHERE budget_sync_id = ? AND client_id IS ? ORDER BY created_at DESC, id LIMIT ?)").run(budget, client?.id ?? null, budget, client?.id ?? null, MAX_PER_BUDGET);
   })();
   return getAiChange(db, budget, id)!;
 }
@@ -98,7 +99,15 @@ export function claimAiChange(db: SqliteDatabase, budgetSyncId: string, id: stri
 const WORDS: Record<ChangeState, string> = { waiting: "waiting", applying: "being applied", applied: "applied", partly: "partly applied", failed: "tried", declined: "declined", undoing: "being undone", undone: "undone" };
 
 const actionOf = (state: string): Action | null => (state === "applying" ? "apply" : state === "undoing" ? "undo" : null);
-const store = (db: SqliteDatabase, id: string, state: ChangeState, kept: Kept | null) => db.prepare("UPDATE ai_changes SET state = ?, outcome = ? WHERE id = ?").run(state, kept && JSON.stringify(kept), id);
+/** Writes only when the row is still as it was read: the server and an app's worker write to it over connections of their own. */
+const store = (db: SqliteDatabase, row: Row, state: ChangeState, kept: Kept | null, decidedAt: string | null = row.decided_at): boolean =>
+  db.prepare("UPDATE ai_changes SET state = ?, outcome = ?, decided_at = ? WHERE id = ? AND state = ? AND outcome IS ? AND decided_at IS ?").run(state, kept && JSON.stringify(kept), decidedAt, row.id, row.state, row.outcome, row.decided_at).changes > 0;
+/** Does it again from what is there now when somebody else was faster. */
+function swapping<T>(work: () => T | typeof AGAIN): T {
+  for (let left = 20; left > 0; left--) { const done = work(); if (done !== AGAIN) return done as T; }
+  throw new Error("The change is being written by something else.");
+}
+const AGAIN = Symbol("again");
 /** Where a change stands when nothing of an undo was done. */
 const beforeUndo = (outcome: ChangeOutcome | null): ChangeState => (outcome?.items.every((i) => i.ok) ? "applied" : "partly");
 
@@ -116,48 +125,56 @@ function settled(action: Action, before: ChangeOutcome | null, outcome: ChangeOu
  * one that was given up on can still report.
  */
 export function finishAiChange(db: SqliteDatabase, budgetSyncId: string, id: string, outcome: unknown, run?: string): ChangeRecord | null {
-  const row = rowOf(db, budgetSyncId, id), parsed = outcomeInput.safeParse(outcome);
+  const parsed = outcomeInput.safeParse(outcome);
   if (!parsed.success) throw new AppDbValidationError("The outcome is not valid");
-  if (!row) return null;
-  const kept = keptOf(row), mine = run === undefined || run === row.decided_at, running = actionOf(row.state), action = running ?? kept?.lost?.action ?? null;
-  if (!mine || (!action && run === undefined)) throw new AppDbValidationError("This change is not being worked on.");
-  // It was recorded already: this is the same report again.
-  if (!action) return toRecord(row);
-  const before = running ? plainOutcome(kept) : kept!.lost!.before;
-  if (parsed.data.items.length !== (action === "apply" ? toRecord(row).plan.items : before?.undo ?? []).length) throw new AppDbValidationError("The outcome does not fit this change.");
-  const [state, next] = settled(action, before, parsed.data as unknown as ChangeOutcome);
-  store(db, id, state, next);
-  return toRecord(rowOf(db, budgetSyncId, id)!);
+  return swapping(() => {
+    const row = rowOf(db, budgetSyncId, id);
+    if (!row) return null;
+    const kept = keptOf(row), mine = run === undefined || run === row.decided_at, running = actionOf(row.state), action = running ?? kept?.lost?.action ?? null;
+    if (!mine || (!action && run === undefined)) throw new AppDbValidationError("This change is not being worked on.");
+    // It was recorded already: this is the same report again.
+    if (!action) return toRecord(row);
+    const before = running ? plainOutcome(kept) : kept!.lost!.before;
+    if (parsed.data.items.length !== (action === "apply" ? toRecord(row).plan.items : before?.undo ?? []).length) throw new AppDbValidationError("The outcome does not fit this change.");
+    const [state, next] = settled(action, before, parsed.data as unknown as ChangeOutcome);
+    return store(db, row, state, next) ? toRecord(rowOf(db, budgetSyncId, id)!) : AGAIN;
+  });
 }
 
 /** Keeps how far it is; without `progress`, only that it still goes on. False when nobody waits for this any more. */
 export function reportAiChange(db: SqliteDatabase, budgetSyncId: string, id: string, run: string, progress?: unknown): boolean {
-  const row = rowOf(db, budgetSyncId, id);
-  if (!row || row.decided_at !== run || !actionOf(row.state)) return false;
-  const kept = keptOf(row), parsed = progress === undefined ? null : progressInput.safeParse(progress);
+  const now = new Date().toISOString(), parsed = progress === undefined ? null : progressInput.safeParse(progress);
   if (parsed && !parsed.success) throw new AppDbValidationError("The progress is not valid");
-  // One that was held up on its way must not take the place of a later one.
-  const late = !!parsed && (kept?.running?.items.length ?? 0) > parsed.data.items.length;
-  const known = parsed && !late ? (parsed.data as unknown as ChangeProgress) : kept?.running;
-  if (known) store(db, id, row.state as ChangeState, { ...(kept ?? NOTHING), running: { items: known.items, undo: known.undo, at: new Date().toISOString() } });
-  return true;
+  return swapping(() => {
+    const row = rowOf(db, budgetSyncId, id);
+    if (!row || row.decided_at !== run || !actionOf(row.state)) return false;
+    const kept = keptOf(row);
+    // One that was held up on its way must not take the place of a later one.
+    const late = !!parsed && (kept?.running?.items.length ?? 0) > parsed.data.items.length;
+    const running = parsed && !late ? { ...(parsed.data as unknown as ChangeProgress), at: now } : kept?.running;
+    return store(db, row, row.state as ChangeState, { ...(kept ?? NOTHING), alive: now, ...(running ? { running } : {}) }) || AGAIN;
+  });
 }
+
+/** Whether this run may go on writing: nobody has given up on it, and the change was not taken up again. */
+export const isAiChangeRunning = (db: SqliteDatabase, budgetSyncId: string, id: string, run: string): boolean => { const row = rowOf(db, budgetSyncId, id); return !!row && row.decided_at === run && !!actionOf(row.state); };
 
 const LOST = "Bench was interrupted before this was confirmed. Check it in Actual.";
 /** Ends a change that will not report any more. When its work never began, it is as if it had not been taken up. */
 export function endAiChange(db: SqliteDatabase, budgetSyncId: string, id: string, run: string): ChangeRecord | null {
-  const row = rowOf(db, budgetSyncId, id);
-  if (row && row.decided_at === run && actionOf(row.state)) end(db, row);
+  swapping(() => { const row = rowOf(db, budgetSyncId, id); return !row || row.decided_at !== run || !actionOf(row.state) || end(db, row) || AGAIN; });
   return getAiChange(db, budgetSyncId, id);
 }
-function end(db: SqliteDatabase, row: Row): void {
+const UNSURE = "It was written, but the Actual server had not confirmed it when Bench was interrupted. Check it in Actual.";
+/** False when the row was written to meanwhile. `begun`: with no word at all, whether it has to be taken as begun. */
+function end(db: SqliteDatabase, row: Row, begun = false): boolean {
   const kept = keptOf(row), action = actionOf(row.state)!, before = plainOutcome(kept);
-  if (!kept?.running) { if (action === "undo") store(db, row.id, beforeUndo(before), before); else db.prepare("UPDATE ai_changes SET state = 'waiting', decided_at = NULL WHERE id = ?").run(row.id); return; }
-  const { items, undo } = kept.running, all = (action === "apply" ? toRecord(row).plan.items : before?.undo ?? []).length;
+  if (!kept?.running && !begun) return action === "undo" ? store(db, row, beforeUndo(before), before) : store(db, row, "waiting", null, null);
+  const { items: known, undo, unsent } = kept?.running ?? { items: [], undo: [] }, items = unsent ? known.map((i) => (i.ok ? { ok: false as const, reason: UNSURE } : i)) : known, all = (action === "apply" ? toRecord(row).plan.items : before?.undo ?? []).length;
   const outcome: ChangeOutcome = { items: [...items, ...Array.from({ length: Math.max(0, all - items.length) }, () => ({ ok: false as const, reason: LOST }))], undo, wrote: true, notes: action === "apply" ? [LOST] : [] };
   const [state, next] = settled(action, before, outcome);
   // Never "not applied": the line it stopped at may have been written.
-  store(db, row.id, state === "failed" ? "partly" : state, { ...next, lost: { action, before } });
+  return store(db, row, state === "failed" ? "partly" : state, { ...next, lost: { action, before } });
 }
 
 /** Whoever carries a change out says so at least every minute; after this long without word they are gone. */
@@ -166,9 +183,9 @@ const LOST_AFTER_MS = 10 * 60_000;
 function settleLost(db: SqliteDatabase): void {
   const since = new Date(Date.now() - LOST_AFTER_MS).toISOString();
   for (const row of db.prepare("SELECT * FROM ai_changes WHERE state IN ('applying', 'undoing') AND decided_at < ?").all<Row>(since)) {
-    const kept = keptOf(row);
-    if (!kept?.running) end(db, { ...row, outcome: JSON.stringify({ ...(kept ?? NOTHING), running: { items: [], undo: [], at: since } }) });
-    else if (kept.running.at < since) end(db, row);
+    const kept = keptOf(row), heard = [kept?.alive, kept?.running?.at].filter((t) => t !== undefined).sort().at(-1) ?? "";
+    // One that reports at this very moment is not lost: then nothing is stored here.
+    if (heard < since) end(db, row, true);
   }
 }
 
