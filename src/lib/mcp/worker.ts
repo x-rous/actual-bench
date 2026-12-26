@@ -76,14 +76,18 @@ async function apply(raw: unknown): Promise<ChangeOutcome> {
   const { resolveServerConnection, openServerTransport } = await import("@/lib/actual/serverTransport");
   const connection = resolveServerConnection(getAppDb(), connectionFingerprint);
   if (!connection) throw new Error(GONE);
-  const [{ applyItems }, { createBench }, { whileWriting }, { reportAiChange }, { listMcpClients }] = await Promise.all([import("@/lib/ai/changes/apply"), import("@/lib/ai/changes/bench"), import("./localApi"), import("@/lib/app-db/aiChangeRepository"), import("@/lib/app-db/mcpClientRepository")]);
+  const [{ applyItems }, { createBench }, { whileWriting }, { isAiChangeRunning, reportAiChange }, { listMcpClients }] = await Promise.all([import("@/lib/ai/changes/apply"), import("@/lib/ai/changes/bench"), import("./localApi"), import("@/lib/app-db/aiChangeRepository"), import("@/lib/app-db/mcpClientRepository")]);
   kept = null;
   try {
     await sourceFor(connection, today);
-    // It may have waited behind another task, and the user may have disconnected the app meanwhile.
-    if (listMcpClients(getAppDb()).find((c) => c.id === clientId)?.access !== "change") throw new Error("This app is not connected any more.");
-    const onProgress = (progress: ChangeProgress) => { reportAiChange(getAppDb(), budgetSyncId, id, run, progress); };
-    return await whileWriting(() => applyItems(openServerTransport(connection), items as ChangeItem[], { bench: createBench(connection.budgetSyncId), onProgress, mustArrive: true }));
+    // It may have waited behind another task, and the user may disconnect the app at any time, or somebody may have given up on this run.
+    const mayWrite = () => {
+      if (listMcpClients(getAppDb()).find((c) => c.id === clientId)?.access !== "change") throw new Error("this app is not connected any more.");
+      if (!isAiChangeRunning(getAppDb(), budgetSyncId, id, run)) throw new Error("Bench had given up on this by then.");
+    };
+    mayWrite();
+    const onProgress = (progress: ChangeProgress) => { if (!reportAiChange(getAppDb(), budgetSyncId, id, run, progress)) throw new Error("Nobody waits for this any more."); };
+    return await whileWriting(() => applyItems(openServerTransport(connection), items as ChangeItem[], { bench: createBench(connection.budgetSyncId), onProgress, mayWrite, mustArrive: true }));
   } finally { kept = null; }
 }
 
