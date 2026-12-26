@@ -36,7 +36,7 @@ function source(over: Partial<ToolSource> = {}): ToolSource {
     budgetType: async () => "envelope", budgetMonths: async () => ["2026-04", "2026-05", "2026-06"], budgetMonth: async () => { throw new Error("not used"); },
     insights: async () => ({ facts: insights, categories, excluded: [], notes: [] }), payeeRows: async () => [], query: async () => [],
     loans: async () => [], cards: async () => ({ cards: [], unreadable: 0 }), assets: async () => ({ rows: [], equity: { state: "notLinked" } }), cashBuffer: async () => { throw new Error("not used"); }, planNames: async () => ({ names: [], unreadable: 0 }), plan: async () => { throw new Error("not used"); }, upkeep: async () => ({ categories: [], groups: [], payeeMetadata: new Map(), uses: new Map(), dismissals: [], suppressions: [] }), accountEntries: async () => [],
-    status: async () => ({ automations: [], backups: { rules: 0, copies: 0, newestAt: null, newestCheck: null }, reconciliations: [], credentialsLocked: false }), ...over,
+    status: async () => ({ automations: [], backups: { rules: 0, copies: 0, newestAt: null, newestCheck: null }, reconciliations: [], credentialsLocked: false, enrolled: null }), ...over,
   };
 }
 const run = async (name: string, input: unknown, over?: Partial<ToolSource>) => {

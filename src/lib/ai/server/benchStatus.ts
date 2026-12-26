@@ -39,6 +39,7 @@ export function benchStatus(db: SqliteDatabase, budgetSyncId: string, nowMs = Da
     return {
       id: a.id, name: a.name, type: TYPES[a.type] ?? a.type, on: a.enabled && !a.autoPausedAt, inBrowser: a.executionMode !== "server", status, summary, schedule: describeSchedule(a),
       lastRunAt: a.lastRunAt, lastSuccessAt: a.lastSuccessAt, nextRunAt: a.enabled && !a.autoPausedAt ? a.nextRunAt : null, waiting: open,
+      timing: a.type === BANK_SYNC_JOB_TYPE ? { scheduleKind: a.scheduleKind, intervalMinutes: a.intervalMinutes, cronExpression: a.cronExpression, timezone: a.timezone } : null,
     };
   });
   const places = listLocationsByArtifact(db), copies = listBackupArtifacts(db, { sourceBudgetId: budgetSyncId, limit: "all" }).filter((c) => places.get(c.id)?.some((l) => l.status === "stored"));
@@ -47,5 +48,6 @@ export function benchStatus(db: SqliteDatabase, budgetSyncId: string, nowMs = Da
     backups: { rules: listBackupPolicies(db).filter((p) => isOurs(p.sourceRef.data)).length, copies: copies.length, newestAt: copies[0]?.createdAt ?? null, newestCheck: copies[0]?.verificationStatus ?? null },
     reconciliations: listReconciliationSessions(db, budgetSyncId).filter((s) => s.status !== "completed").map((s) => ({ account: s.accountName, statement: s.statementName, from: s.statementStart, to: s.statementEnd, status: s.status.replace(/_/g, " ") })),
     credentialsLocked: !isVaultReady(getVaultSummary(db)),
+    enrolled: [...enrolled][0] ?? null,
   };
 }

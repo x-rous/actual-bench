@@ -119,3 +119,14 @@ it("sees only this budget's automations, and never lets an app switch or run one
     expect((await apply(change.items)).items[0].ok).toBe(false);
   }
 });
+
+it("sets when bank syncs run, for a person to approve, and only where Bench may reach the budget", async () => {
+  expect(await prepare("settings", { bank_sync_schedule: { at: "06:30" } })).toMatchObject({ ok: false, error: expect.stringContaining("no stored access") });
+  upsertSyncCredential(getAppDb(), { connectionFingerprint: "ours", mode: "browser-api", baseUrl: "http://actual.test", budgetSyncId: BUDGET, label: "Home", secret: { serverPassword: "x" } });
+  expect(await prepare("settings", { bank_sync_schedule: { days: ["mon"] } })).toMatchObject({ ok: false });
+  const change = { title: "", items: await plan("settings", { bank_sync_schedule: { at: "06:30", days: ["fri", "mon"] } }), warnings: [] };
+  expect([change.items[0].next, waitsForPerson(change), isReversible(change)]).toEqual([expect.stringMatching(/^Monday.*Friday at 06:30/), true, true]);
+  expect((await apply(change.items)).items[0].ok).toBe(false); // Its routes are not there for a worker.
+  createAutomation(getAppDb(), { type: "bank-sync", name: "Bank sync", scheduleKind: "interval", intervalMinutes: 1440, timezone: "Europe/Berlin", credentialRef: "ours", targetRef: { version: 1, data: {} }, config: { version: 1, data: { connectionFingerprint: "ours" } } });
+  expect((await plan("settings", { bank_sync_schedule: { every_hours: 6 } }))[0]).toMatchObject({ now: "Every 24 hours", next: "Every 6 hours", steps: [{ kind: "automationTiming", after: { timezone: "Europe/Berlin", intervalMinutes: 360 } }] });
+});

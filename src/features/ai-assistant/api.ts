@@ -36,6 +36,7 @@ export const aiApi = {
   removeProvider: (id: string) => call(provider(id), "DELETE"),
   models: (id: string) => call<{ models: AiModel[] }>(`${provider(id)}/models`),
   test: (id: string, model: string) => call<{ ok: true } | { ok: false; code: string; message: string }>(`${provider(id)}/test`, "POST", { model }),
+  searchConversations: (budget: string, text: string) => call<{ found: { id: string; snippet: string }[] }>(`${conversation(budget)}&search=${encodeURIComponent(text)}`),
   conversations: (budget: string) => call<{ conversations: AiConversationSummary[] }>(conversation(budget)),
   conversation: (budget: string, id: string) => call<{ conversation: AiConversation }>(conversation(budget, id)),
   saveConversation: (budget: string, id: string, body: { title: string; providerId: string | null; model: string; messages: unknown[]; /** False once it was saved: then it is only updated, never made again. */ isNew: boolean }) => call(conversation(budget, id), "PUT", body),

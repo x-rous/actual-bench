@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAiProviderKey } from "@/lib/credentials/aiProviderSecrets";
-import { deleteAiConversation, deleteAllAiConversations, getAiConversation, listAiConversations, saveAiConversation, updateAiConversation } from "./aiConversationRepository";
+import { deleteAiConversation, deleteAllAiConversations, getAiConversation, listAiConversations, saveAiConversation, searchAiConversations, updateAiConversation } from "./aiConversationRepository";
 import { claimAiChange, clearAiChanges, countWaitingChanges, endAiChange, finishAiChange, getAiChange, getAppChange, listAiChanges, reportAiChange, saveAiChange } from "./aiChangeRepository";
 import { createAiProvider, deleteAiProvider, listAiProviders, updateAiProvider } from "./aiProviderRepository";
 import { getAppDb, resetAppDbForTests } from "./connection";
@@ -180,4 +180,13 @@ describe("prepared changes", () => {
     expect(finishAiChange(db, "b1", id, { items: undo.map(() => ok), undo: [], wrote: true, notes: [] })).toMatchObject({ state: "undone" });
     expect(listAiChanges(db, "b1")).toHaveLength(100); expect(listAiChanges(db, "b1", 500)).toHaveLength(500);
   });
+});
+
+it("finds what was said in the conversations of one budget, and nothing that was only looked up", () => {
+  const save = (budget: string, id: string, ...parts: object[]) => saveAiConversation(db, budget, id, { title: "T", providerId: null, model: "m", isNew: true, messages: [{ id: "1", role: "assistant", parts }] });
+  save("b", "said", { type: "text", text: "You spent most on **School fees**, \"twice\" as much." });
+  save("b", "looked-up", { type: "tool-find", output: { rows: [["School fees"]] } }, { type: "text", text: "Done." });
+  save("other", "theirs", { type: "text", text: "School fees" });
+  expect(searchAiConversations(db, "b", "SCHOOL fees, \"tw")).toEqual([{ id: "said", snippet: 'You spent most on School fees, "twice" as much.' }]);
+  expect(searchAiConversations(db, "b", "s")).toEqual([]);
 });

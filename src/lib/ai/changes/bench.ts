@@ -10,10 +10,11 @@ import type { Asset, Registry } from "@/lib/asset-registry/models";
 import type { DebtSaveInput, DebtSummary } from "@/lib/assets-debt/services/debtConfigService";
 import type { AccountDirectory } from "@/lib/assets-debt/actual/ledgerPort";
 import type { PlanDocument, PlanGroup, PlanRecord, PlanRow, Goal } from "@/lib/cashflow-planning/types";
+import { BANK_SYNC_JOB_TYPE } from "@/lib/automation/jobs/bankSyncType";
 import { inverseChanges, type ChangeSet } from "@/lib/credit-cards/changes";
 import type { BufferSettings } from "@/lib/financial-insights/bufferScenario";
 import type { AiMemory } from "../memory";
-import type { BenchStatus } from "../status";
+import type { BenchStatus, Timing } from "../status";
 import { same } from "./state";
 import type { BenchStep } from "./types";
 
@@ -27,6 +28,7 @@ import type { BenchStep } from "./types";
 export type AssetValue = Pick<Asset, "actualAccountId" | "name" | "assetType" | "description" | "status" | "ownership" | "incomeGenerating" | "assetTag">;
 export type AssetEntryValue = { accountId: string; assetId: string; classification: string };
 export type QueryValue = { name: string; query: string };
+export type BankSyncValue = Timing & { name: string };
 /** The parts of a plan a change can be about. `info` holds everything that is not a list. */
 export type PlanInfo = Pick<PlanDocument, "name" | "startMonth" | "months" | "minimumCash" | "savingsGrowthPct">;
 export type LoanValue = Omit<DebtSaveInput, "changeSummary">;
@@ -108,7 +110,8 @@ export function createBench(budgetSyncId: string) {
   const buffer = async () => (await call<{ settings: BufferSettings }>(`/api/cash-buffer-settings?${query}`)).settings;
   const queries = async () => (await call<{ savedQueries: (QueryValue & { id: string })[] }>("/api/saved-queries")).savedQueries;
   const facts = async () => (await call<AiMemory>(`/api/ai/memory?${query}`)).facts;
-  const automations = async () => (await call<BenchStatus>(`/api/ai/status?${query}`)).automations;
+  const status = () => call<BenchStatus>(`/api/ai/status?${query}`);
+  const automations = async () => (await status()).automations;
   const cards = async (): Promise<Workspace> => loadedWorkspace(await httpPersistence.read(budgetSyncId)).workspace;
   const plans = async (): Promise<PlanRecord[]> => (await listPlans(budgetSyncId)).plans;
   const registry = () => call<Registry>(`/api/assets-debt/assets?${query}`);
@@ -131,6 +134,8 @@ export function createBench(budgetSyncId: string) {
       case "query": { const found = id ? (await queries()).find((q) => q.id === id) : null; return found ? { name: found.name, query: found.query } : null; }
       case "fact": return (await facts()).includes(id) ? id : null;
       case "automation": case "automationRun": { const found = (await automations()).find((a) => a.id === id); if (!found) throw new BenchError("The automation is not there any more."); return kind === "automation" ? found.on : null; }
+      case "automationTiming": return (await automations()).find((a) => a.id === id)?.timing ?? null;
+      case "bankSyncRule": { const found = id ? (await automations()).find((a) => a.id === id) : null; return found?.timing ? { name: found.name, ...found.timing } : null; }
       // Its own rows carry revisions, and the route compares them.
       case "cards": return step.before;
       case "plan": return (await planOf(id))?.document ?? null;
@@ -152,6 +157,15 @@ export function createBench(budgetSyncId: string) {
       // Turning it on again also forgets that it was paused after failures, as the page does.
       case "automation": await call(`/api/automations/${encodeURIComponent(id)}`, "PATCH", after ? { resume: true } : { enabled: false }); return back();
       case "automationRun": await call(`/api/automations/${encodeURIComponent(id)}/run`, "POST"); return null;
+      case "automationTiming": await call(`/api/automations/${encodeURIComponent(id)}`, "PATCH", after); return back();
+      case "bankSyncRule": {
+        if (after === null) { await call(`/api/automations/${encodeURIComponent(id)}`, "DELETE"); return back(null, ""); }
+        const connectionFingerprint = (await status()).enrolled;
+        if (!connectionFingerprint) throw new BenchError("Bench has no stored access to this budget any more.");
+        // As the page makes it: no list of accounts means every one that is linked to a bank, also one linked later.
+        const { automation } = await call<{ automation: { id: string } }>("/api/automations", "POST", { type: BANK_SYNC_JOB_TYPE, executionMode: "server", ...(after as BankSyncValue), credentialRef: connectionFingerprint, targetRef: { version: 1, data: { connectionFingerprint } }, config: { version: 1, data: { connectionFingerprint, accountIds: [] } } });
+        return back(after, automation.id);
+      }
       case "query":
         if (after === null) { await call(`/api/saved-queries/${encodeURIComponent(id)}`, "DELETE"); return back(null, ""); }
         return back(after, (await call<{ savedQuery: { id: string } }>("/api/saved-queries", "POST", after)).savedQuery.id);
@@ -196,6 +210,6 @@ export function createBench(budgetSyncId: string) {
     }
   }
 
-  return { budgetSyncId, classes, flags, buffer, queries, facts, automations, cards, plans, registry, debts, loan, current, write };
+  return { budgetSyncId, classes, flags, buffer, queries, facts, status, automations, cards, plans, registry, debts, loan, current, write };
 }
 export type Bench = ReturnType<typeof createBench>;

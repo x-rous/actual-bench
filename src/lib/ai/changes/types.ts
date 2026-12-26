@@ -19,7 +19,7 @@ export type SplitState = { parent: TransactionPreflight; children: TransactionPr
 export type Turns = [month: string, on: boolean][];
 
 /** What Bench itself keeps about a budget, by the page it belongs to. */
-export const BENCH_KINDS = ["accountType", "accountFlag", "buffer", "query", "cards", "plan", "planPart", "asset", "assetEntry", "loan", "fact", "automation", "automationRun"] as const;
+export const BENCH_KINDS = ["accountType", "accountFlag", "buffer", "query", "cards", "plan", "planPart", "asset", "assetEntry", "loan", "fact", "automation", "automationRun", "automationTiming", "bankSyncRule"] as const;
 export type BenchKind = (typeof BENCH_KINDS)[number];
 /**
  * One record of Bench's own, as a whole, before and after; null is a record that is not there. Its shape is the owner's (see
@@ -113,8 +113,8 @@ export type ChangeRecord = {
 export const isReversible = (plan: ChangePlan): boolean => plan.items.every((i) => i.steps.every((s) =>
   s.do === "delete" ? s.kind === "tag" || s.kind === "rule" || s.kind === "schedule" : s.do === "merge" || s.do === "bankSync" || s.do === "unsplit" ? false : s.do === "close" ? !s.moveTo : s.do === "deleteEntry" ? s.again : s.do !== "bench" || s.kind !== "automationRun"));
 
-const PERSONAL: readonly BenchKind[] = ["fact", "automation"];
-/** Some things are only ever approved by a person: an app must not write what later conversations go by, or turn off a backup. */
+const PERSONAL: readonly BenchKind[] = ["fact", "automation", "automationTiming", "bankSyncRule"];
+/** Some things are only ever approved by a person: an app must not write what later conversations go by, or decide what runs by itself. */
 export const waitsForPerson = (plan: ChangePlan): boolean => !isReversible(plan) || plan.items.some((i) => i.steps.some((s) => s.do === "bench" && PERSONAL.includes(s.kind)));
 
 export const canUndo = (r: Pick<ChangeRecord, "state" | "outcome">) => (r.state === "applied" || r.state === "partly") && !!r.outcome?.undo.length;

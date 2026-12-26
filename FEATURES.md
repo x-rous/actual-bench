@@ -105,7 +105,7 @@ The **AI Assistant** (experimental) answers questions about the open budget in D
 - **Trust:** each answer lists its sources, and opening one shows the period, totals, rows and notes the model was given, including how many rows were not listed. Amounts, percentages and dates in an answer that no lookup returned, and that were not in the question, are pointed out. A calculation counts as known only when the numbers in it are. Failed lookups are shown. An answer that looked nothing up says so.
 - **Limits:** up to 12 steps for one question, then the model has to answer with what it has. Stop ends an answer at once. The model is never changed on its own after a failure.
 - **Safety:** you agree to what is sent before the first question to each provider address. Text from the budget is treated as data. Answers are drawn as plain text, lists and tables, never as links, images or HTML. Unsaved changes are not seen, and the AI Assistant says so. Errors use Bench's own words, never the provider's.
-- **Conversations** are saved on the Bench server for each budget (the latest 200, plus pinned ones), listed by day, and can be reopened, pinned, renamed or deleted, one or all.
+- **Conversations** are saved on the Bench server for each budget (the latest 200, plus pinned ones), listed by day, searchable by title and by what was written in them, and can be reopened, pinned, renamed or deleted, one or all.
 
 ### Prepared changes
 
@@ -115,7 +115,7 @@ Ask for a change in your own words and the assistant prepares it: a card lists e
 - **Transactions:** find a set of entries by the same filters as the search, then change category, payee, notes, date, amount or cleared; split, add new entries (also transfers and splits), add what a bank statement has and the account does not, delete, or run a bank sync. Up to 200 at a time.
 - **Names:** accounts, account groups, categories, category groups, payees, tags and notes: create, rename, move, hide, close, reopen, merge and delete.
 - **Schedules and rules:** create, change and delete, with the recurrence and conditions written out in words.
-- **Bench settings:** account types, off-budget accounts left out of Financial Insights or counted, whether their money can be used now, the cash buffer, and saved ActualQL queries. Also runs an automation, a backup or a sync now, or turns one off or on; for a connected app that always waits for you.
+- **Bench settings:** account types, off-budget accounts left out of Financial Insights or counted, whether their money can be used now, the cash buffer, and saved ActualQL queries. Also runs an automation, a backup or a sync now, turns one off or on, and sets when bank syncs run by themselves; for a connected app that always waits for you.
 - **Credit cards:** set a card up, change its limit, rate, billing days, minimum, autopay and yearly fee, and enter a bank statement.
 - **Cashflow plans:** a new plan or changes to one: rows that follow categories, accounts or schedules, typed amounts for single months, goals and the minimum cash. Also deletes a plan.
 - **Assets and loans:** add an asset, change its details, write its new value, archive or restore it. Add a loan, a rate change, a planned extra repayment or a new name.
@@ -133,7 +133,7 @@ Bench has its own MCP server at `/mcp`, so Claude Code, Claude Desktop, VS Code,
 - **Same lookups,** figures and guide as the AI Assistant, in Direct and HTTP API modes.
 - **Three levels, chosen for each app:** read only; suggest changes (the default), which wait on the Changes page until you apply or decline them; or make changes, where the app may apply and undo its own changes. A change that cannot be undone always waits for you. An app sees only the changes it prepared, and may have 25 waiting.
 - **Setup text** for each app, ready to copy. The token is shown once; Bench keeps only its hash. The list shows when each app was last used, and disconnecting stops its token at once.
-- **Ready-made requests:** How does my month look?, Review my month, Find what I could spend less on, Tidy up my budget, Check my debts, Can I afford it?
+- **Ready-made requests:** How does my month look?, Review my month, Look back at my year, Find what I could spend less on, Tidy up my budget, Check my debts, Can I afford it?
 - **Separate from the sign-in:** the address accepts only an app's token, never a browser session, and refuses requests from web pages.
 - **Budget kept open:** lookups run in a worker thread that stays for about five minutes, at most two budgets at a time, apart from the limit for automations. What was read is reused for up to 30 seconds.
 

@@ -39,6 +39,27 @@ export function getAiConversation(db: SqliteDatabase, budgetSyncId: string, id: 
   return row ? { ...toSummary(row), messages: JSON.parse(row.messages) as unknown[] } : null;
 }
 
+const SNIPPET = 90;
+/** The conversations in which somebody wrote this, or an answer says it, with the words around it. Looked-up figures are not searched. */
+export function searchAiConversations(db: SqliteDatabase, budgetSyncId: string, text: string): { id: string; snippet: string }[] {
+  const budget = requireId(budgetSyncId, "budgetSyncId"), wanted = text.trim().slice(0, 100).toLowerCase(), found: { id: string; snippet: string }[] = [];
+  if (wanted.length < 2) return found;
+  const read = db.prepare("SELECT messages FROM ai_conversations WHERE budget_sync_id = ? AND id = ?");
+  // One at a time: a conversation can be large, and they are not all needed in memory together.
+  for (const { id } of listAiConversations(db, budget)) {
+    const messages = JSON.parse(read.get<{ messages: string }>(budget, id)?.messages ?? "[]") as { parts?: { type: string; text?: unknown }[] }[];
+    for (const part of messages.flatMap((m) => m.parts ?? [])) {
+      if (part.type !== "text" || typeof part.text !== "string") continue;
+      const said = part.text.replace(/[*_`#|]+/g, "").replace(/\s+/g, " "), at = said.toLowerCase().indexOf(wanted);
+      if (at < 0) continue;
+      const from = Math.max(0, at - 25);
+      found.push({ id, snippet: `${from ? "…" : ""}${said.slice(from, from + SNIPPET).trim()}${said.length > from + SNIPPET ? "…" : ""}` });
+      break;
+    }
+  }
+  return found;
+}
+
 /** Creates or replaces a conversation; a title the user typed stays. One that was saved before and is gone was deleted, and stays deleted: null. Past the limit, the ones used longest ago go first, but never a pinned one. */
 export function saveAiConversation(db: SqliteDatabase, budgetSyncId: string, id: string, body: unknown): AiConversationSummary | null {
   const budget = requireId(budgetSyncId, "budgetSyncId");

@@ -9,6 +9,10 @@ export const MCP_PROMPTS = [
     text: "Review my last complete month. Look up income and spending with money out, compare it with the month before, check the budget for overspent categories, and list what is due in the next 30 days. Give me the three things that matter most first, then a short table of the main figures. Say which month it is.",
   },
   {
+    name: "year_review", title: "Look back at my year", description: "The year beside the one before: income, spending, savings, net worth and debts.",
+    text: "Look back at my year. Use this year, or the last complete year if this one has barely begun. Compare it with the year before: received, spent, money out and what was left. Say which categories and payees changed most, the largest single purchases, how net worth moved, and what was paid off my loans. Begin with the three things worth remembering, then a short table. Say which months are not complete.",
+  },
+  {
     name: "find_savings", title: "Find what I could spend less on", description: "Where spending grew, and regular payments worth a second look.",
     text: "Find where I could spend less. Compare spending by category for the last 6 months with the 6 months before, look at the largest payees, and use check_payments for repeated payments. Point out what grew and regular payments worth a second look, with the amount a month for each. Do not judge; let me decide.",
   },

@@ -15,6 +15,9 @@ const name = z.string().trim().min(1).max(200);
 const note = z.string().max(4000);
 const splitLines = z.array(z.strictObject({ amount: amount.optional().describe("Left out on one line: the rest"), category: name.optional(), notes: note.optional() })).min(2).max(20);
 
+/** As cron counts them. */
+export const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
+
 export const CHANGE_TOOLS = {
   budget: {
     name: "change_budget",
@@ -105,7 +108,7 @@ export const CHANGE_TOOLS = {
   settings: {
     name: "change_settings",
     title: "Prepare Bench settings",
-    description: "Prepare account types, what Financial Insights leaves out, the cash buffer, a saved query, what to remember about this budget, or an automation to run or turn off. Shows before and after; nothing is written until the user applies it.",
+    description: "Prepare account types, what Financial Insights leaves out, the cash buffer, a saved query, what to remember about this budget, when bank syncs run, or an automation to run or turn off. Shows before and after; nothing is written until the user applies it.",
     input: z.strictObject({
       account_types: z.array(z.strictObject({ account: name.optional(), account_group: name.optional(), type: z.enum([...ACCOUNT_CLASSES, "none"]) })).max(100).optional().describe("bank is a checking account"),
       leave_out: z.array(z.strictObject({ account: name.optional(), account_group: name.optional(), out: z.boolean() })).max(100).optional().describe("Leave off-budget accounts out of Financial Insights, or count them again"),
@@ -114,6 +117,7 @@ export const CHANGE_TOOLS = {
       save_query: z.strictObject({ name: z.string().trim().min(1).max(120), query: z.string().max(20_000).describe("ActualQL as JSON text") }).optional(),
       remember: z.array(factText).max(10).optional().describe("Facts to know in later conversations, one short sentence each"), forget: z.array(z.string().max(300)).max(40).optional().describe("Kept facts that no longer hold, word for word"),
       automations: z.array(z.strictObject({ automation: name, do: z.enum(["run", "turn-on", "turn-off"]) })).max(20).optional().describe("Backups, bank syncs and budget syncs, by the name check_upkeep gives"),
+      bank_sync_schedule: z.strictObject({ at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM").optional(), days: z.array(z.enum(DAYS)).max(7).optional().describe("With at; every day if left out"), every_hours: z.number().int().min(1).max(168).optional().describe("Instead of at") }).optional().describe("When Bench fetches from the linked banks by itself; sets it up if there is none"),
     }),
     guidance: "Give one or more parts. An account's own type wins over its group's. Run a query first, then save it as it worked.",
   },
