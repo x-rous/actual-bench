@@ -91,14 +91,16 @@ usual month. **Ask** puts a question about the line to the assistant.
 | Repeated payments | "What do my subscriptions cost in a year, and which went up?" · "Which payments may have been made twice?" |
 | A purchase you have in mind | "Can I afford 2,000 in March?" · "What if I pay 150 more every month?" It is tried in your [cashflow plan](../cashflow-planning/), which is not changed |
 | Single entries | "Show my five largest purchases this month" |
+| What needs tidying | "Which rules are broken?" · "Which payees are the same shop?" · "Did my backup work last night?" |
 | Bench itself | "Where do I set an account's type?" · "How do I link a loan to Actual?" |
 | Anything else | It can write and run its own read-only [ActualQL](../actualql/) query, which can also use your account types |
 
 Questions about the future are answered from what you planned: your [cashflow plan](../cashflow-planning/),
 budget and schedules. The AI Assistant does not predict.
 
-It cannot see Bank Reconciliation sessions, Cross Budget Sync flows, backups, automations or exchange
-rates. It can only tell you how those pages work.
+Rules and payees are checked the way [Rule Diagnostics](../rule-diagnostics/) and [Payee Cleanup](../payee-cleanup/) do it,
+without what you dismissed there. For automations, backups, syncs and bank reconciliations it sees whether they worked, not
+the entries in them. It cannot read exchange rates.
 
 ## Spent and money out
 
@@ -127,6 +129,7 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 | Categories, payees, accounts, tags and notes | "Merge these two payees" · "Hide the categories I have not used this year" |
 | [Schedules](../schedules/) | "Add my gym, 30 on the last Friday of every month" |
 | [Rules](../rules/) | "Always put this shop under Groceries" |
+| Automations | "Run the backup now" · "Turn off the bank sync until I say so" |
 | Account types, the cash buffer and saved queries | "Set the type of my brokerage account to Investment" · "Save that query as Card spending" |
 | Credit cards | "My card's limit is 9,000 from today" · "Enter the statement: closed 15 December, 812.40 due 5 January, minimum 40" |
 | Cashflow plans | "Make a 3-year plan from my income and spending groups" · "Add 2,500 for a holiday in July" |
@@ -134,7 +137,7 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 | Loans | "The mortgage rate is 4.5% from March" · "Plan an extra 5,000 in June" |
 
 - **Undo** on the same card takes the change back. A few things cannot be undone: merging payees, deleting an account,
-  category, group or payee, closing an account that still holds money, and a bank sync. The card says so before you apply.
+  category, group or payee, closing an account that still holds money, a bank sync, and running an automation. The card says so before you apply.
 - Bench takes a recovery point first when a change deletes or merges something, or has 25 steps or more, and
   [backups](../backups/) are set up. A single bank sync or closing an account does not take one.
 - If Bench is closed in the middle of a change, it shows within about 10 minutes which lines were done, and those can still be undone.

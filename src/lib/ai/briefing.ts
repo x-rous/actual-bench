@@ -16,7 +16,7 @@ import type { ToolSource } from "./tools/source";
  */
 
 export type BriefingLine = {
-  id: "stale" | "overdue" | "cash" | "overspent" | "uncategorized" | "double" | "unusual" | "went-up" | "grew" | "due";
+  id: "stale" | "overdue" | "cash" | "overspent" | "uncategorized" | "double" | "unusual" | "went-up" | "grew" | "due" | "automations";
   /** Needs a look, or is good to know. */
   look: boolean;
   text: string;
@@ -89,6 +89,14 @@ export async function monthBriefing(source: ToolSource): Promise<Briefing> {
     if (up.length) add({ id: "went-up", look: false, text: `${up[0].payee} went up from ${money(up[0].changed!.fromMinor)} to ${money(up[0].lastMinor)} every ${up[0].every}${up.length > 1 ? `, and ${s(up.length - 1, "other")} went up too` : ""}.`, ask: "What do my repeated payments cost in a year, and which went up?" });
   });
 
+  await part("automations and backups", async () => {
+    const { automations } = await source.status(), bad = automations.filter((a) => a.status === "failing" || a.status === "paused" || (a.status === "warning" && a.on)), waiting = sum(automations.map((a) => a.waiting));
+    if (bad.length || waiting) {
+      const text = [...(bad.length ? [`${s(bad.length, "automation needs", "automations need")} a look: ${listNames(bad.map((a) => `${a.name} (${a.type})`), 3)}.`] : []), ...(waiting ? [`${s(waiting, "synced entry waits", "synced entries wait")} for you.`] : [])].join(" ");
+      add({ id: "automations", look: true, text, ask: "What went wrong with my automations and backups, and what should I do?", page: { label: "Automations", href: "/automations" } });
+    }
+  });
+
   if (count >= 2) {
     const rows = (p: typeof now, m: typeof past) => new Map(spendingBreakdown(ledger, p, snapshot.categories, m).rows.map((r) => [r.id, { name: r.name, minor: r.totalMinor }]));
     const was = rows(before, past), grew = [...rows(now, [current])].flatMap(([id, r]) => { const mean = Math.round((was.get(id)?.minor ?? 0) / count); return id !== null && mean > 0 && r.minor > mean * 1.2 ? [{ ...r, mean, more: r.minor - mean }] : []; }).sort((a, b) => b.more - a.more);
@@ -96,7 +104,7 @@ export async function monthBriefing(source: ToolSource): Promise<Briefing> {
     if (grew.length) add({ id: "grew", look: false, text: `Already above a usual month: ${listNames(grew.slice(0, 3).map((g) => `${g.name} ${money(g.minor)} (usually ${money(g.mean)})`), 3)}.`, ask: "Which categories are above a usual month so far, and what was bought there?", page: { label: "Financial Insights", href: "/financial-insights" } });
   }
 
-  const order: BriefingLine["id"][] = ["stale", "overdue", "cash", "overspent", "double", "unusual", "uncategorized", "due", "went-up", "grew"];
+  const order: BriefingLine["id"][] = ["stale", "overdue", "cash", "automations", "overspent", "double", "unusual", "uncategorized", "due", "went-up", "grew"];
   return {
     month, day: Number(today.slice(8)), days: Number(lastDayOf(month).slice(8)), usualMonths: count,
     spent: { nowMinor: current.spent, usualMinor: usual(spentBefore) }, received: { nowMinor: current.received, usualMinor: usual(sum(known.map((m) => m.received))) },

@@ -3,10 +3,13 @@ import { listDebts } from "@/features/assets-debt/lib/debtsApi";
 import { bufferSpendingGroups } from "@/features/financial-insights/lib/bufferSpending";
 import { assetBookOf, heldAssets, loanRefs, tooManyEntries } from "@/features/financial-insights/lib/assetBooks";
 import { factsFromInsightsData, readInsightsData } from "@/features/financial-insights/lib/insightsData";
+import { getPayeeCleanupMetadata } from "@/features/payee-cleanup/lib/payeeMetadata";
 import { getTransport } from "@/lib/actual";
 import { isAccountGroupsUnsupported } from "@/lib/api/accountGroups";
 import { fetchBudgetPreferences } from "@/lib/api/preferences";
-import { runQuery } from "@/lib/api/query";
+import { getAllTransactionCounts, runQuery } from "@/lib/api/query";
+import type { BenchStatus } from "@/lib/ai/status";
+import type { PayeeCleanupSuppressionRecord, RuleDiagnosticsDismissalRecord } from "@/lib/app-db/types";
 import { accountFacts, type AccountFlagRecordLike, type InsightsSnapshot, type ToolSource } from "@/lib/ai/tools/source";
 import { classMapsFromRecords, type AccountClassRecordLike } from "@/lib/account-class";
 import { flagMapsFromRecords } from "@/lib/account-class/flags";
@@ -96,6 +99,15 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
       const schedules = new Map<string, LoanScheduleInput>(raw.loans.schedules.map((l) => [l.accountId, l.state === "ready" ? { state: "ready", monthlyMinor: l.monthlyMinor } : { state: "unavailable", reason: l.reason }]));
       const spendingMinor = settings.method === "median" ? bufferSpendingGroups(ledger, today, snapshot.categories, settings)?.spendingMinor : undefined;
       return { buffer: cashBuffer(ledger, today, schedules, { months: settings.averageMonths, method: settings.method, spendingMinor }), settings };
+    }),
+    status: () => once("status", () => readBench<BenchStatus>("/api/ai/status", connection.budgetSyncId)),
+    upkeep: () => once("upkeep", async () => {
+      const { categories, groups } = await transport().getCategoryGroups();
+      const payeeMetadata = await getPayeeCleanupMetadata(connection), uses = await getAllTransactionCounts(connection, "payee");
+      const [{ dismissals }, { suppressions }] = await Promise.all([
+        readBench<{ dismissals: RuleDiagnosticsDismissalRecord[] }>("/api/rule-diagnostics-dismissals", connection.budgetSyncId), readBench<{ suppressions: PayeeCleanupSuppressionRecord[] }>("/api/payee-cleanup-suppressions", connection.budgetSyncId),
+      ]);
+      return { categories, groups, payeeMetadata, uses, dismissals, suppressions };
     }),
     planNames: () => plans.names(),
     plan: (name) => once(`plan:${name}`, () => plans.compute(name)),

@@ -13,6 +13,10 @@ export const MCP_PROMPTS = [
     text: "Find where I could spend less. Compare spending by category for the last 6 months with the 6 months before, look at the largest payees, and use check_payments for repeated payments. Point out what grew and regular payments worth a second look, with the amount a month for each. Do not judge; let me decide.",
   },
   {
+    name: "tidy_up", title: "Tidy up my budget", description: "Broken rules, payees that are the same, entries with no category, and automations that failed.",
+    text: "Help me tidy up my budget. Use check_upkeep for rules, then for payees, then for automations, and count the entries with no category in the last 3 months. Give me a short list, the most useful first, and say what you can prepare for me. Prepare nothing until I choose.",
+  },
+  {
     name: "debt_check", title: "Check my debts", description: "Loans and cards: what is owed, what is due, and when it ends.",
     text: "Check my debts. Look up my loans and credit cards. For each, give what is owed, the next payment and its date, and when it will be paid off if that is known. Then say how much of a typical month's income the repayments take.",
   },

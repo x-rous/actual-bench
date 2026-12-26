@@ -101,7 +101,7 @@ export const CHANGE_TOOLS = {
   settings: {
     name: "change_settings",
     title: "Prepare Bench settings",
-    description: "Prepare account types, what Financial Insights leaves out, the cash buffer, a saved query, or what to remember about this budget. Shows before and after; nothing is written until the user applies it.",
+    description: "Prepare account types, what Financial Insights leaves out, the cash buffer, a saved query, what to remember about this budget, or an automation to run or turn off. Shows before and after; nothing is written until the user applies it.",
     input: z.strictObject({
       account_types: z.array(z.strictObject({ account: name.optional(), account_group: name.optional(), type: z.enum([...ACCOUNT_CLASSES, "none"]) })).max(100).optional().describe("bank is a checking account"),
       leave_out: z.array(z.strictObject({ account: name.optional(), account_group: name.optional(), out: z.boolean() })).max(100).optional().describe("Leave off-budget accounts out of Financial Insights, or count them again"),
@@ -109,6 +109,7 @@ export const CHANGE_TOOLS = {
       cash_buffer: z.strictObject({ goal_months: z.number().int().min(0).max(120).optional().describe("Months of spending to keep; 0 for no goal"), typical_month: z.enum(["3", "6", "12"]).optional().describe("Months a typical month is taken over"), typical_by: z.enum(["average", "median"]).optional(), count: z.enum(["cash", "cash-and-savings"]).optional() }).optional(),
       save_query: z.strictObject({ name: z.string().trim().min(1).max(120), query: z.string().max(20_000).describe("ActualQL as JSON text") }).optional(),
       remember: z.array(factText).max(10).optional().describe("Facts to know in later conversations, one short sentence each"), forget: z.array(z.string().max(300)).max(40).optional().describe("Kept facts that no longer hold, word for word"),
+      automations: z.array(z.strictObject({ automation: name, do: z.enum(["run", "turn-on", "turn-off"]) })).max(20).optional().describe("Backups, bank syncs and budget syncs, by the name check_upkeep gives"),
     }),
     guidance: "Give one or more parts. An account's own type wins over its group's. Run a query first, then save it as it worked.",
   },
@@ -181,7 +182,7 @@ export const CHANGE_TOOLS = {
  */
 export const PREPARE_TOOL = "prepare_change";
 export const PREPARE = {
-  description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes. settings: account types, cash buffer, saved queries. cards, plans (cashflow), assets and loans: those pages.",
+  description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes. settings: account types, cash buffer, saved queries, automations. cards, plans (cashflow), assets and loans: those pages.",
   input: z.strictObject({ subject: z.enum(CHANGE_SUBJECTS) }),
 };
 export const prepareText = (subject: ChangeSubject): string => `${CHANGE_TOOLS[subject].guidance} Look up the exact names or transactions first if you do not have them, then call ${CHANGE_TOOLS[subject].name}.`;

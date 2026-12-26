@@ -98,6 +98,10 @@ export const AI_TOOLS = {
     description: "repeated: subscriptions and bills found by their rhythm, cost a year, which went up or ended. double: possibly paid twice. unusual: far above what a payee usually gets.",
     input: z.strictObject({ look_for: z.enum(["repeated", "double", "unusual"]), period: period.describe("Not for repeated; default the last 90 days"), show }),
   },
+  check_upkeep: {
+    description: "What needs tidying or has failed. rules: broken, double or useless rules. payees: the same shop under several names, and unused ones. automations: automations, backups, bank and budget syncs, open reconciliations.",
+    input: z.strictObject({ of: z.enum(["rules", "payees", "automations"]) }),
+  },
   search_transactions: {
     description: "Single transactions, such as the largest purchases (direction purchase, sort largest), with the count and total of all matches even when only some are listed.",
     input: z.strictObject({

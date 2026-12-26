@@ -35,7 +35,8 @@ function source(over: Partial<ToolSource> = {}): ToolSource {
     today: TODAY, budgetName: "Test", accounts: async () => accounts, payees: async () => [{ id: "shop", name: "Shop" }, { id: "cafe", name: "Cafe" }] as never, rules: async () => [], schedules: async () => [],
     budgetType: async () => "envelope", budgetMonths: async () => ["2026-04", "2026-05", "2026-06"], budgetMonth: async () => { throw new Error("not used"); },
     insights: async () => ({ facts: insights, categories, excluded: [], notes: [] }), payeeRows: async () => [], query: async () => [],
-    loans: async () => [], cards: async () => ({ cards: [], unreadable: 0 }), assets: async () => ({ rows: [], equity: { state: "notLinked" } }), cashBuffer: async () => { throw new Error("not used"); }, planNames: async () => ({ names: [], unreadable: 0 }), plan: async () => { throw new Error("not used"); }, ...over,
+    loans: async () => [], cards: async () => ({ cards: [], unreadable: 0 }), assets: async () => ({ rows: [], equity: { state: "notLinked" } }), cashBuffer: async () => { throw new Error("not used"); }, planNames: async () => ({ names: [], unreadable: 0 }), plan: async () => { throw new Error("not used"); }, upkeep: async () => ({ categories: [], groups: [], payeeMetadata: new Map(), uses: new Map(), dismissals: [], suppressions: [] }),
+    status: async () => ({ automations: [], backups: { rules: 0, copies: 0, newestAt: null, newestCheck: null }, reconciliations: [], credentialsLocked: false }), ...over,
   };
 }
 const run = async (name: string, input: unknown, over?: Partial<ToolSource>) => {
@@ -448,5 +449,25 @@ describe("briefing and patterns", () => {
     const monthly = await run("get_cashflow_plan", { what_if: { amount: "-10", every_month: true } }, plan);
     expect(monthly.rows!.map((r) => r[at])).toEqual(["510.00", "320.00", "930.00"]);
     expect(await failure("get_cashflow_plan", { what_if: { amount: "1", month: "2025-01" } }, plan)).toContain("runs from Jun 2026 to Aug 2026");
+  });
+});
+
+describe("upkeep", () => {
+  const rule = (id: string, value: string, category: string) => ({ id, stage: "default", conditionsOp: "and", conditions: [{ field: "payee", op: "is", value, type: "id" }], actions: [{ op: "set", field: "category", value: category, type: "id" }] });
+  const facts = { categories: [{ id: "food", name: "Groceries", groupId: "g" }], groups: [{ id: "g", name: "Living" }], payeeMetadata: new Map(), uses: new Map([["a", 5], ["b", 2]]), dismissals: [], suppressions: [] };
+  const over = { rules: async () => [rule("r1", "a", "gone"), rule("r2", "a", "food")] as never, payees: async () => [{ id: "a", name: "NETFLIX.COM 1234" }, { id: "b", name: "NETFLIX.COM 9876" }, { id: "c", name: "Never Used" }] as never, upkeep: async () => facts as never };
+
+  it("finds a rule that sets a category that is gone, unless it was dismissed", async () => {
+    const found = await run("check_upkeep", { of: "rules" }, over);
+    expect(found.totals).toMatchObject({ rules: 2, broken: 1 });
+    expect(found.rows?.[0][0]).toBe("broken");
+    const dismissals = [{ id: "d", budgetSyncId: "x", code: "RULE_MISSING_CATEGORY", ruleIds: ["r1"], signatures: [], discriminator: "category: gone", createdAt: "" }];
+    expect((await run("check_upkeep", { of: "rules" }, { ...over, upkeep: async () => ({ ...facts, dismissals }) as never })).totals).toMatchObject({ broken: 0 });
+  });
+
+  it("finds payees that are the same, and those nothing uses", async () => {
+    const found = await run("check_upkeep", { of: "payees" }, over);
+    expect(found.totals).toMatchObject({ payees_checked: 3, groups_that_look_the_same: 1, not_used_at_all: 1 });
+    expect(found.notes?.join(" ")).toContain("Never Used");
   });
 });

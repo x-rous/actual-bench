@@ -12,7 +12,7 @@ import type { BenchStep, ChangeItem, ChangePlan } from "./types";
 
 const bench = (kind: BenchStep["kind"], id: string, before: unknown, after: unknown): BenchStep => ({ do: "bench", kind, id, before, after });
 
-/** Account types, what Financial Insights leaves out, the cash buffer and saved queries. */
+/** Account types, what Financial Insights leaves out, the cash buffer, saved queries, what to remember and automations. */
 export async function planSettings(reader: ChangeReader, input: ChangeInput<"settings">): Promise<ChangePlan> {
   const store = benchOf(reader), items: ChangeItem[] = [];
   const accounts = (await reader.state.entities("account")) as Account[];
@@ -67,6 +67,17 @@ export async function planSettings(reader: ChangeReader, input: ChangeInput<"set
     for (const text of input.forget ?? []) { const fact = pick(known, text, (f) => f, "kept fact"); if (left.delete(fact)) items.push(item("What the assistant knows", fact, "forgotten", bench("fact", fact, fact, null))); }
     for (const fact of new Set(input.remember ?? [])) if (!left.has(fact)) { left.add(fact); items.push(item("What the assistant knows", null, fact, bench("fact", fact, null, fact))); }
     if (left.size > MAX_FACTS) throw new ToolError(`Bench keeps up to ${MAX_FACTS} facts for a budget. Forget some first.`);
+  }
+  if (input.automations) {
+    const list = await store.automations();
+    if (!list.length) throw new ToolError("There are no automations about this budget. They are made on the Automations, Backups and Cross Budget Sync pages.");
+    for (const { automation, do: what } of input.automations) {
+      const a = pick(list, automation, (x) => x.name, "automation"), label = `${a.type}: ${a.name}`;
+      if (what === "run") {
+        if (a.inBrowser) throw new ToolError(`"${a.name}" runs in the browser, so it cannot be started here. Run it on the Cross Budget Sync page.`);
+        items.push(item(label, a.lastRunAt ? `last run ${a.lastRunAt.slice(0, 10)}` : "never run", "run now, with the result on the Automations page", bench("automationRun", a.id, null, true)));
+      } else if (a.on !== (what === "turn-on")) items.push(item(label, a.on ? "on" : a.status === "paused" ? "paused after failures" : "off", a.on ? "off until it is turned on again" : `on: ${a.schedule}`, bench("automation", a.id, a.on, !a.on)));
+    }
   }
   return { title: items.length === 1 ? titleOf(items[0]) : plural(items.length, "settings change"), items, warnings: [] };
 }

@@ -88,6 +88,7 @@ The **AI Assistant** (experimental) answers questions about the open budget in D
 - **By account:** spending or income for each account, one account or every account of a type (such as all credit cards), also as one column for each account by month. Categories and groups can be split by month the same way. Transaction search and comparing periods take a type too.
 - **Your month:** the start page shows how the open month stands, worked out by Bench without a model, so it is there without a provider too. Spent, money out and received beside the average of up to 6 complete months, then what needs a look: a budget that was not kept up, overdue payments, too little cash before the next scheduled income, overspent categories, payments that may be double or are far above the usual, and entries with no category. Below that, what is due in 14 days, repeated payments that went up and categories already above a usual month. Each line can be asked about. A part that cannot be read is named.
 - **Repeated, double and unusual payments:** subscriptions and bills found by their rhythm over two years, with their cost a year, what went up, what seems to have ended and which have no schedule; the same amount paid to the same payee within three days; and payments of at least three times what a payee usually gets.
+- **What needs tidying:** the checks of Rule Diagnostics and Payee Cleanup, without what you dismissed there, so the assistant can name the broken rule or the payees that are the same shop and prepare the fix. Also how this budget's automations, backups, bank syncs and Cross Budget Syncs are doing, and which bank reconciliations were not finished.
 - **Can I afford it:** one more payment, once or every month, is tried in the cashflow plan without changing it: the cash at each month end with it, the lowest point, and whether it falls below the plan's minimum.
 - **What stands out:** a split by month names the largest accounts or categories with their share and the highest month, worked out by Bench rather than the model.
 - **Next questions:** up to three that follow from the lookups, written by Bench without using tokens.
@@ -113,12 +114,12 @@ Ask for a change in your own words and the assistant prepares it: a card lists e
 - **Transactions:** find a set of entries by the same filters as the search, then change category, payee, notes, date, amount or cleared; split, add new entries (also transfers and splits), delete, or run a bank sync. Up to 200 at a time.
 - **Names:** accounts, account groups, categories, category groups, payees, tags and notes: create, rename, move, hide, close, reopen, merge and delete.
 - **Schedules and rules:** create, change and delete, with the recurrence and conditions written out in words.
-- **Bench settings:** account types, off-budget accounts left out of Financial Insights or counted, whether their money can be used now, the cash buffer, and saved ActualQL queries.
+- **Bench settings:** account types, off-budget accounts left out of Financial Insights or counted, whether their money can be used now, the cash buffer, and saved ActualQL queries. Also runs an automation, a backup or a sync now, or turns one off or on; for a connected app that always waits for you.
 - **Credit cards:** set a card up, change its limit, rate, billing days, minimum, autopay and yearly fee, and enter a bank statement.
 - **Cashflow plans:** a new plan or changes to one: rows that follow categories, accounts or schedules, typed amounts for single months, goals and the minimum cash. Also deletes a plan.
 - **Assets and loans:** add an asset, change its details, write its new value, archive or restore it. Add a loan, a rate change, a planned extra repayment or a new name.
 - **Checks:** each line is compared with the budget again right before it is written. A line that changed in the meantime is left alone and reported; the others go ahead. What was written is read back.
-- **What cannot be undone** (merging payees, deleting an account, category, group or payee, closing an account that still holds money, a bank sync) is said before you apply. A recovery point is taken first for deletes, merges and large changes when backups are set up.
+- **What cannot be undone** (merging payees, deleting an account, category, group or payee, closing an account that still holds money, a bank sync, running an automation) is said before you apply. A recovery point is taken first for deletes, merges and large changes when backups are set up.
 - **Refused:** deleting reconciled entries, an account with transactions, or a payee in use, and a filter that would match everything.
 - **Interrupted:** when Bench is closed or a connected app's work stops in the middle, the lines that were done are kept and can still be undone.
 - **Changes page:** everything that was prepared for the budget, by the assistant or a connected app, with what became of each line (the latest 500). A badge on **AI Assistant** in the top bar counts what connected apps are waiting on.
@@ -131,7 +132,7 @@ Bench has its own MCP server at `/mcp`, so Claude Code, Claude Desktop, VS Code,
 - **Same lookups,** figures and guide as the AI Assistant, in Direct and HTTP API modes.
 - **Three levels, chosen for each app:** read only; suggest changes (the default), which wait on the Changes page until you apply or decline them; or make changes, where the app may apply and undo its own changes. A change that cannot be undone always waits for you. An app sees only the changes it prepared, and may have 25 waiting.
 - **Setup text** for each app, ready to copy. The token is shown once; Bench keeps only its hash. The list shows when each app was last used, and disconnecting stops its token at once.
-- **Ready-made requests:** How does my month look?, Review my month, Find what I could spend less on, Check my debts, Can I afford it?
+- **Ready-made requests:** How does my month look?, Review my month, Find what I could spend less on, Tidy up my budget, Check my debts, Can I afford it?
 - **Separate from the sign-in:** the address accepts only an app's token, never a browser session, and refuses requests from web pages.
 - **Budget kept open:** lookups run in a worker thread that stays for about five minutes, at most two budgets at a time, apart from the limit for automations. What was read is reused for up to 30 seconds.
 

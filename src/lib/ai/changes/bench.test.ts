@@ -5,12 +5,14 @@ import { join } from "node:path";
 import type { ActualBenchTransport } from "@/lib/actual/transport";
 import { getAppDb, resetAppDbForTests } from "@/lib/app-db/connection";
 import type { ToolSource } from "@/lib/ai/tools/source";
+import { createAutomation } from "@/lib/app-db/automationRepository";
+import { upsertSyncCredential } from "@/lib/credentials/unattendedCredentials";
 import { answerLocally, whileWriting } from "@/lib/mcp/localApi";
 import { applyItems } from "./apply";
 import { createBench } from "./bench";
 import { planChange } from "./plan";
 import { createState } from "./state";
-import type { ChangeItem, ChangeSubject } from "./types";
+import { isReversible, waitsForPerson, type ChangeItem, type ChangeSubject } from "./types";
 
 /** What Bench keeps itself, changed through its real routes on a real database: every change has to come back exactly. */
 
@@ -102,4 +104,18 @@ it("leaves alone what was changed after the change was prepared", async () => {
 it("cannot write anything outside of a change that is being applied", async () => {
   await expect(applyItems(transport, await plan("settings", TYPES), { bench })).resolves.toMatchObject({ items: [{ ok: false }] });
   expect(await bench.classes()).toEqual([]);
+});
+
+it("sees only this budget's automations, and never lets an app switch or run one", async () => {
+  const enrol = (budgetSyncId: string, connectionFingerprint: string) => upsertSyncCredential(getAppDb(), { connectionFingerprint, mode: "browser-api", baseUrl: "http://actual.test", budgetSyncId, label: budgetSyncId, secret: { serverPassword: "x" } });
+  enrol(BUDGET, "ours"); enrol("budget-2", "theirs");
+  for (const [name, connectionFingerprint] of [["Bank ours", "ours"], ["Bank theirs", "theirs"]]) createAutomation(getAppDb(), { type: "bank-sync", name, scheduleKind: "interval", intervalMinutes: 1440, timezone: "UTC", targetRef: { version: 1, data: {} }, config: { version: 1, data: { connectionFingerprint } } });
+  expect((await bench.automations()).map((a) => [a.name, a.on, a.status])).toEqual([["Bank ours", true, "idle"]]);
+  expect(await prepare("settings", { automations: [{ automation: "Bank theirs", do: "run" }] })).toMatchObject({ ok: false });
+  for (const what of ["turn-off", "run"]) {
+    const change = { title: "", items: await plan("settings", { automations: [{ automation: "Bank ours", do: what }] }), warnings: [] };
+    expect([change.items.length, waitsForPerson(change), isReversible(change)]).toEqual([1, true, what === "turn-off"]);
+    // Neither route is there for a worker, even while a change is carried out.
+    expect((await apply(change.items)).items[0].ok).toBe(false);
+  }
 });

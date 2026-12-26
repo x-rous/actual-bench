@@ -20,7 +20,7 @@ import { MCP_KEPT_TASK, type McpAnswer } from "./worker";
 const TITLES: Record<AiToolName, string> = {
   list_accounts: "List accounts", find: "Find names", get_spending: "Spending", get_income_and_spending: "Income and spending", compare_periods: "Compare periods", get_net_worth: "Net worth", get_cash_buffer: "Cash buffer",
   get_budget_month: "Budget month", get_upcoming: "What is due", list_schedules: "Schedules", get_loans: "Loans", get_credit_cards: "Credit cards", get_assets: "Assets", get_cashflow_plan: "Cashflow plan",
-  get_briefing: "Briefing for this month", check_payments: "Check payments", search_transactions: "Search transactions", list_rules: "Rules", run_query: "Run an ActualQL query", calculate: "Calculate", read_guide: "Read the guide",
+  get_briefing: "Briefing for this month", check_payments: "Check payments", check_upkeep: "Check rules, payees and automations", search_transactions: "Search transactions", list_rules: "Rules", run_query: "Run an ActualQL query", calculate: "Calculate", read_guide: "Read the guide",
 };
 
 /** The options of a lookup, without the one that only concerns how Bench draws a result. */

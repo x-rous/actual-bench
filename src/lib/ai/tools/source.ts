@@ -10,7 +10,10 @@ import type { BufferSettings } from "@/lib/financial-insights/bufferScenario";
 import type { AccountFact, CashBuffer, FinancialFacts, Status } from "@/lib/financial-insights/measures";
 import type { ResolvedPeriod } from "@/lib/financial-insights/period";
 import type { AssetValueRow, HomeEquity } from "@/lib/financial-insights/wealth";
-import type { Account, AccountGroup, Payee, Rule, Schedule } from "@/types/entities";
+import type { PayeeCleanupMetadata } from "@/features/payee-cleanup/types";
+import type { PayeeCleanupSuppressionRecord, RuleDiagnosticsDismissalRecord } from "@/lib/app-db/types";
+import type { BenchStatus } from "../status";
+import type { Account, AccountGroup, Category, CategoryGroup, Payee, Rule, Schedule } from "@/types/entities";
 
 /**
  * Everything the assistant's tools can reach. It has no way to write: the connection itself is never handed to a tool, so whatever
@@ -36,9 +39,18 @@ export type ToolSource = {
   cards(): Promise<{ cards: CardFact[]; /** Saved card records this version cannot read. */ unreadable: number }>;
   assets(period: ResolvedPeriod): Promise<{ rows: AssetValueRow[]; equity: HomeEquity }>;
   cashBuffer(): Promise<{ buffer: Status<CashBuffer>; settings: BufferSettings }>;
+  /** What Rule Diagnostics and Payee Cleanup look at besides the rules and payees, with what was dismissed there. */
+  upkeep(): Promise<UpkeepFacts>;
+  /** How the automations, backups and syncs of this budget are doing. */
+  status(): Promise<BenchStatus>;
   /** The plans' names, the last one worked on first. */
   planNames(): Promise<{ names: string[]; unreadable: number }>;
   plan(name: string): Promise<{ doc: Pick<PlanDocument, "name" | "minimumCash" | "goals" | "useActuals">; computed: Computed; failedReads: readonly string[] }>;
+};
+
+export type UpkeepFacts = {
+  categories: Category[]; groups: CategoryGroup[]; payeeMetadata: Map<string, PayeeCleanupMetadata>; /** Transactions of each payee; one that is not there has none. */ uses: Map<string, number>;
+  dismissals: RuleDiagnosticsDismissalRecord[]; suppressions: PayeeCleanupSuppressionRecord[];
 };
 
 /** One loan of the Loans page. All amounts are hundredths, and positive when owed or to be paid. */

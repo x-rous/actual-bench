@@ -13,6 +13,7 @@ import type { PlanDocument, PlanGroup, PlanRecord, PlanRow, Goal } from "@/lib/c
 import { inverseChanges, type ChangeSet } from "@/lib/credit-cards/changes";
 import type { BufferSettings } from "@/lib/financial-insights/bufferScenario";
 import type { AiMemory } from "../memory";
+import type { BenchStatus } from "../status";
 import { same } from "./state";
 import type { BenchStep } from "./types";
 
@@ -107,6 +108,7 @@ export function createBench(budgetSyncId: string) {
   const buffer = async () => (await call<{ settings: BufferSettings }>(`/api/cash-buffer-settings?${query}`)).settings;
   const queries = async () => (await call<{ savedQueries: (QueryValue & { id: string })[] }>("/api/saved-queries")).savedQueries;
   const facts = async () => (await call<AiMemory>(`/api/ai/memory?${query}`)).facts;
+  const automations = async () => (await call<BenchStatus>(`/api/ai/status?${query}`)).automations;
   const cards = async (): Promise<Workspace> => loadedWorkspace(await httpPersistence.read(budgetSyncId)).workspace;
   const plans = async (): Promise<PlanRecord[]> => (await listPlans(budgetSyncId)).plans;
   const registry = () => call<Registry>(`/api/assets-debt/assets?${query}`);
@@ -128,6 +130,7 @@ export function createBench(budgetSyncId: string) {
       case "buffer": return buffer();
       case "query": { const found = id ? (await queries()).find((q) => q.id === id) : null; return found ? { name: found.name, query: found.query } : null; }
       case "fact": return (await facts()).includes(id) ? id : null;
+      case "automation": case "automationRun": { const found = (await automations()).find((a) => a.id === id); if (!found) throw new BenchError("The automation is not there any more."); return kind === "automation" ? found.on : null; }
       // Its own rows carry revisions, and the route compares them.
       case "cards": return step.before;
       case "plan": return (await planOf(id))?.document ?? null;
@@ -138,14 +141,17 @@ export function createBench(budgetSyncId: string) {
     }
   }
 
-  /** Writes a step that was checked, and returns the way back. */
-  async function write(step: BenchStep, directory: () => Promise<Directory>): Promise<BenchStep> {
+  /** Writes a step that was checked, and returns the way back; null when there is none. */
+  async function write(step: BenchStep, directory: () => Promise<Directory>): Promise<BenchStep | null> {
     const { kind, id, after } = step, back = (now: unknown = after, newId = id): BenchStep => ({ ...step, id: newId, before: now, after: step.before });
     switch (kind) {
       case "accountType": { const [scope, ...rest] = id.split(":"); await call("/api/account-classes", "PUT", { budgetSyncId, changes: [{ scope, id: rest.join(":"), accountClass: after as AccountClass | null }] }); return back(); }
       case "accountFlag": { const [scope, flag, ...rest] = id.split(":"); await call("/api/account-flags", "PUT", { budgetSyncId, changes: [{ scope, id: rest.join(":"), flag, on: after }] }); return back(); }
       case "buffer": await call("/api/cash-buffer-settings", "PUT", { budgetSyncId, settings: after }); return back();
       case "fact": { const others = (await facts()).filter((f) => f !== id); await call(`/api/ai/memory?${query}`, "PUT", { facts: after === null ? others : [...others, id] }); return back(); }
+      // Turning it on again also forgets that it was paused after failures, as the page does.
+      case "automation": await call(`/api/automations/${encodeURIComponent(id)}`, "PATCH", after ? { resume: true } : { enabled: false }); return back();
+      case "automationRun": await call(`/api/automations/${encodeURIComponent(id)}/run`, "POST"); return null;
       case "query":
         if (after === null) { await call(`/api/saved-queries/${encodeURIComponent(id)}`, "DELETE"); return back(null, ""); }
         return back(after, (await call<{ savedQuery: { id: string } }>("/api/saved-queries", "POST", after)).savedQuery.id);
@@ -190,6 +196,6 @@ export function createBench(budgetSyncId: string) {
     }
   }
 
-  return { budgetSyncId, classes, flags, buffer, queries, facts, cards, plans, registry, debts, loan, current, write };
+  return { budgetSyncId, classes, flags, buffer, queries, facts, automations, cards, plans, registry, debts, loan, current, write };
 }
 export type Bench = ReturnType<typeof createBench>;
