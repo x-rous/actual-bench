@@ -33,8 +33,8 @@ export type Step =
   | { do: "merge"; into: string; ids: string[] }
   | { do: "close"; id: string; balance: number; moveTo: string | null; categoryId: string | null }
   | { do: "note"; on: "account" | "category" | "month"; id: string; before: string; after: string }
-  | { do: "addEntry"; ref: string; accountId: string; values: EntryValues & { payeeName?: string }; split?: SplitLine[] }
-  | { do: "editEntry"; id: string; accountId: string; before: EntryValues; after: Partial<EntryValues> & { payeeName?: string } }
+  | { do: "addEntry"; ref: string; accountId: string; values: EntryValues; split?: SplitLine[] }
+  | { do: "editEntry"; id: string; accountId: string; before: EntryValues; after: Partial<EntryValues> }
   /** `lines` are those of a split. `again`: it can be made again on undo. */
   | { do: "deleteEntry"; id: string; accountId: string; before: EntryValues; lines?: SplitLine[]; again: boolean }
   | { do: "split"; id: string; accountId: string; before: RowState; lines: SplitLine[] }

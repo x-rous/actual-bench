@@ -49,7 +49,7 @@ function budget() {
     createTransactionsForSync: async ([v]: Row[]) => { wrote("create entry"); const id = `entry-${(n += 1)}`; let payeeId = v.payeeId; if (!payeeId && v.payeeName) payeeId = (await payees.create({ name: v.payeeName })).id; db.entries.push({ id, accountId: v.accountId, date: v.date, amount: v.amount, payeeId, categoryId: v.categoryId, notes: v.notes, cleared: v.cleared }); return { created: [{ transactionId: id, applied: { categoryId: v.categoryId } }] }; },
     updateTransactionForSync: async ({ transactionId, payeeName, ...v }: Row) => { wrote("update entry"); delete v.accountId; delete v.returnApplied; if (payeeName) v.payeeId = (await payees.create({ name: payeeName })).id; Object.assign(db.entries.find((e) => e.id === transactionId)!, v); return null; },
     deleteTransactionForSync: async ({ transactionId }: { transactionId: string }) => { wrote("delete entry"); db.entries.splice(db.entries.findIndex((e) => e.id === transactionId), 1); },
-    runQuery: async () => ({ data: [{ count: db.entries.length }] }), sync: async () => {},
+    runQuery: async ({ ActualQLquery: { filter } }: { ActualQLquery: { filter: Row } }) => ({ data: [{ count: db.entries.filter((e) => (filter.date ? e.accountId === filter.account && e.date === filter.date && e.amount === filter.amount : !filter.payee || e.payeeId === filter.payee)).length }] }), sync: async () => {},
   } as unknown as ActualBenchTransport;
   const source = {
     today: "2026-06-15", budgetType: async () => "envelope", accounts: async () => copy(db.accounts),
@@ -106,9 +106,14 @@ it("adds a transaction with a new payee and a transfer, and deletes with a way b
   const b = budget();
   const plan = await b.planned("transactions", { add: [{ account: "Card", date: "2026-06-10", amount: "-12.50", payee: "Bakery", category: "Food" }, { account: "Bank", date: "2026-06-11", amount: "-40", transfer_to: "Card" }] });
   expect(plan.items[0].next).toBe("-12.50, Food, new payee");
-  await b.apply(plan.items);
+  const added = await b.apply(plan.items);
   expect(b.db.entries.slice(2)).toMatchObject([{ amount: -1250, categoryId: "food" }, { payeeId: "t-card", amount: -4000, categoryId: null }]);
-  b.db.entries.splice(2);
+  expect((await b.apply(added.undo)).items.every((i) => i.ok)).toBe(true);
+  const renamed = await b.apply((await b.planned("transactions", { where: { payee: "Shop" }, set: { payee: "Corner shop" } })).items);
+  expect(b.db.payees.filter((p) => p.name === "Corner shop")).toHaveLength(1);
+  await b.apply(renamed.undo);
+  // A payee that a change made does not stay behind.
+  expect([b.db.entries.length, b.db.payees.map((p) => p.name).filter((n) => /Bakery|Corner/.test(String(n)))]).toEqual([2, []]);
   const gone = await b.apply((await b.planned("transactions", { where: { payee: "Shop" }, delete: true })).items);
   expect(b.db.entries).toHaveLength(0);
   await b.apply(gone.undo);
