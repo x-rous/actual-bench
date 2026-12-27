@@ -29,6 +29,8 @@ const preflightOf = (t: SyncSourceTransaction): TransactionPreflight => ({
   id: t.id, accountId: t.accountId, date: t.date, amount: t.amount, payeeId: t.payeeId, categoryId: t.categoryId, notes: t.notes, reconciled: t.reconciled,
   transferId: t.transferId ?? null, isParent: t.isParent, isChild: t.isChild, parentId: t.parentId, childCount: t.splitLines.length,
 });
+/** What Bench stores with an entry it added from a statement. The bank's number is in it, so that the same payment is known again, but not as if the bank had sent it. */
+export const bankMarker = (id: string) => `actual-bench:bank:${id}`;
 export const rowStateOf = (t: SyncSourceTransaction): RowState => ({ ...preflightOf(t), cleared: t.cleared, importedId: t.importedId, importedPayee: t.importedPayee ?? null });
 /** A split and its lines, as Actual's own guards want to see them. */
 export const splitStateOf = (t: SyncSourceTransaction): SplitState => ({ parent: preflightOf(t), children: linesOf(t).map(preflightOf).sort((a, b) => a.id.localeCompare(b.id)) });
@@ -98,9 +100,10 @@ export function createState(transport: ActualBenchTransport) {
       return data[0]?.count ?? 0;
     },
     /** The entries of an account with this amount between two days, or with the bank's own number, right now. */
-    alike: async (accountId: string, amount: number, { from, to, id }: { from: string; to: string; id?: string }): Promise<string[]> => {
-      const { data } = await transport.runQuery<{ data: { id: string }[] }>({ ActualQLquery: { table: "transactions", options: { splits: "all" }, filter: { $and: [{ account: accountId }, { is_child: false }, { $or: [{ $and: [{ amount }, { date: { $gte: from } }, { date: { $lte: to } }] }, ...(id ? [{ imported_id: id }] : [])] }] }, select: ["id"] } });
-      return data.map((r) => r.id);
+    alike: async (accountId: string, amount: number, { from, to, id }: { from: string; to: string; id?: string }): Promise<{ id: string; sameNumber: boolean }[]> => {
+      const numbers = id ? [id, bankMarker(id)] : [];
+      const { data } = await transport.runQuery<{ data: { id: string; imported_id?: string | null }[] }>({ ActualQLquery: { table: "transactions", options: { splits: "all" }, filter: { $and: [{ account: accountId }, { is_child: false }, { $or: [{ $and: [{ amount }, { date: { $gte: from } }, { date: { $lte: to } }] }, ...(id ? [{ imported_id: { $oneof: numbers } }] : [])] }] }, select: ["id", "imported_id"] } });
+      return data.map((r) => ({ id: r.id, sameNumber: !!r.imported_id && numbers.includes(r.imported_id) }));
     },
     /** A write changed this much. */
     forget(step: Step) {
