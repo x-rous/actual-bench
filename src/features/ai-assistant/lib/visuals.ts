@@ -5,12 +5,22 @@ import { lookupName, lookupsOf, type AssistantMessage, type LookupPart } from ".
 /** An amount as written in a result, in hundredths; null for anything else. */
 export const minorOf = (cell: ToolCell | undefined): number | null => (typeof cell === "string" && /^-?[\d,]+\.\d{2}$/.test(cell) ? Number(cell.replace(/[,.]/g, "")) : null);
 
-export type SumPart = { sign: "" | "+" | "="; label: string; value: string };
+export type SumPart = { sign: "" | "+" | "−" | "="; label: string; value: string };
 /** Spent + what was repaid = money out, where a result has it. */
 export function moneyOutLine({ totals }: ToolResult): SumPart[] | null {
   if (!totals?.spent || !totals.money_out) return null;
   const repaid = totals.loan_principal ? "loan_principal" : "debts_repaid";
   return [{ sign: "", label: "Spent", value: readableCell(totals.spent) }, { sign: "+", label: readableLabel(repaid), value: readableCell(totals[repaid]) }, { sign: "=", label: "Money out", value: readableCell(totals.money_out) }];
+}
+
+/** Received − spent = kept, as on Financial Insights, with what that is in an average month. */
+export function keptLine({ totals }: ToolResult): { sum: SumPart[]; average: string | null } | null {
+  if (!totals?.received || !totals.spent || !totals.kept) return null;
+  const months = totals.months_in_average, average = totals.average_kept_per_month;
+  return {
+    sum: [{ sign: "", label: "Received", value: readableCell(totals.received) }, { sign: "−", label: "Spent", value: readableCell(totals.spent) }, { sign: "=", label: "Kept", value: readableCell(totals.kept) }],
+    average: average ? `${readableCell(average)} kept in an average month${months ? `, from ${months} complete ${months === 1 ? "month" : "months"}` : ""}` : null,
+  };
 }
 
 /** What was saved or invested, or taken back: in neither of the two totals. */
@@ -71,5 +81,6 @@ export function visualText({ result }: { result: ToolResult }): string {
   const line = (cells: string[]) => `| ${cells.map((c) => c.replaceAll("|", "/")).join(" | ")} |`;
   const table = result.display !== "figures" && result.columns && result.rows?.length
     ? [line(result.columns.map(readableLabel)), line(result.columns.map(() => "---")), ...result.rows.map((r) => line(r.map(readableCell)))].join("\n") : null;
-  return [readableDates(result.title), sum, sum && putAside(result).length ? `Apart from these: ${putAside(result).join(", ")}.` : null, table].filter(Boolean).join("\n\n");
+  const kept = keptLine(result), keptText = kept && [kept.sum.map((s) => `${s.sign} ${s.label} ${s.value}`.trim()).join(" "), kept.average].filter(Boolean).join("; ");
+  return [readableDates(result.title), keptText, sum, sum && putAside(result).length ? `Apart from these: ${putAside(result).join(", ")}.` : null, table].filter(Boolean).join("\n\n");
 }

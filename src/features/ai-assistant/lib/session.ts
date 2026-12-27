@@ -48,11 +48,13 @@ export function createSession(options: SessionOptions) {
   let discarded = false, savedId = options.id;
   // The question was not sent yet.
   let fresh = false;
+  // Its answer was sent back once because of a figure that no result has. Once is enough: after that the page points the figure out.
+  let sentBack = false;
   // Chosen when a question is asked: the rest of its answer never goes to a provider picked meanwhile, or to another address of the same one.
   let asked = { providerId: "", model: "", baseUrl: "" };
   const settle = (messages: AssistantMessage[]) => { if (working) { working = false; options.onSettled(messages, asked); } };
   const begin = () => {
-    turn += 1; stopped = false; working = true;
+    turn += 1; stopped = false; working = true; sentBack = false;
     const { providerId, model, baseUrl } = options.settings();
     asked = { providerId, model, baseUrl };
     // A lookup of an earlier question that never ends must not hold this one up.
@@ -60,11 +62,17 @@ export function createSession(options: SessionOptions) {
     today = options.today(); source = options.source(today);
   };
 
-  const goesOn = (messages: AssistantMessage[]) => !stopped && stepsOf(messages[messages.length - 1]) < MAX_STEPS && lastAssistantMessageIsCompleteWithToolCalls({ messages });
+  /** What a finished answer says that no result has, while there is still a try left to write it again. */
+  const unfounded = (messages: AssistantMessage[]): string[] => {
+    const last = messages[messages.length - 1];
+    if (stopped || sentBack || !working || last?.role !== "assistant" || stepFollows(last) || stepsOf(last) >= MAX_STEPS || last.metadata?.cutShort || !textOf(last).trim() || !lookupsOf(last).some((p) => p.state === "output-available")) return [];
+    return checkFigures(messages).get(last.id)?.slice(0, 20).map((f) => f.slice(0, 60)) ?? [];
+  };
+  const goesOn = (messages: AssistantMessage[]) => !stopped && stepsOf(messages[messages.length - 1]) < MAX_STEPS && (lastAssistantMessageIsCompleteWithToolCalls({ messages }) || unfounded(messages).length > 0);
 
   const chat = new Chat<AssistantMessage>({
     id: options.id, messages: options.messages ?? [],
-    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => { if (fresh) { fresh = false; options.onAsked?.(messages, asked); } return { body: { ...body, prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages) } }; }, ...(options.fetch ? { fetch: options.fetch } : {}) }),
+    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => { if (fresh) { fresh = false; options.onAsked?.(messages, asked); } const again = unfounded(messages); if (again.length) sentBack = true; return { body: { ...body, ...(again.length ? { unfounded: again } : {}), prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages) } }; }, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     sendAutomaticallyWhen: ({ messages }) => goesOn(messages),
     onToolCall: ({ toolCall }) => {
       if (toolCall.dynamic) return;
@@ -81,7 +89,7 @@ export function createSession(options: SessionOptions) {
     },
     onFinish: ({ messages, isAbort, isError }) => {
       const last = messages[messages.length - 1];
-      const waiting = !stopped && last?.role === "assistant" && stepFollows(last);
+      const waiting = !stopped && last?.role === "assistant" && (stepFollows(last) || (!isAbort && !isError && unfounded(messages).length > 0));
       if (isAbort || isError || !waiting) settle(messages);
     },
   });
@@ -160,8 +168,8 @@ export function textOf(message: AssistantMessage): string {
     else if (part.type === "text") step.words.push(part.text);
     else if (isLookup(part) && part.state === "output-error") step.failed = true;
   }
-  const last = steps.findLastIndex((s) => s.words.some((w) => w.trim()));
-  return steps.flatMap((s, i) => (s.failed && i < last ? [] : s.words)).join("\n\n");
+  const last = steps.findLastIndex((s) => s.words.some((w) => w.trim())), replaced = message.metadata?.rewritten ?? 0;
+  return steps.flatMap((s, i) => ((s.failed && i < last) || (i <= replaced && last > replaced) ? [] : s.words)).join("\n\n");
 }
 
 /** What is saved: everything but the model's reasoning, which is only of use while it works. */

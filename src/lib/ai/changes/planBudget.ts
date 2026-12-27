@@ -96,7 +96,9 @@ export async function planBudget(reader: ChangeReader, input: ChangeInput<"budge
       const next = left - change;
       if (next < 0 && next < left) warnings.push(`To Budget of ${label} goes from ${money(left)} to ${money(next)}: more is budgeted than there is.`);
       else if (months.length === 1) warnings.push(`To Budget of ${label} goes from ${money(left)} to ${money(next)}.`);
-    } else if (!envelope && change !== 0 && months.length === 1) warnings.push(`Budgeted in ${label} in all: ${signedMoney(change)}.`);
+    }
+    if (!envelope && input.move?.length) warnings.push("This is a tracking budget: this changes the plan of these categories. No money is moved.");
+    if (!envelope && change !== 0 && months.length === 1) warnings.push(`Budgeted in ${label} in all: ${signedMoney(change)}.`);
   }
   for (const { category, on } of input.rollover ?? []) {
     const c = budgeted(category), cell = await state.cell(first, c.id);

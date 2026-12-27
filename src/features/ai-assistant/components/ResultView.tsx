@@ -11,7 +11,7 @@ import { PillGroup } from "@/components/ui/pill-group";
 import type { ToolCell, ToolResult } from "@/lib/ai/tools/definitions";
 import { readableCell, readableDates, readableLabel } from "@/lib/ai/tools/readable";
 import { cn } from "@/lib/utils";
-import { minorOf, moneyOutLine, putAside } from "../lib/visuals";
+import { keptLine, minorOf, moneyOutLine, putAside, type SumPart } from "../lib/visuals";
 
 /** Draws the result of a lookup: the same figures the model was given, never the model's own. */
 
@@ -44,8 +44,11 @@ export function SaveCsv({ result }: { result: ToolResult }) {
 }
 
 export function ResultTable({ result, full }: { result: ToolResult; full?: boolean }) {
-  const { columns, rows } = result;
-  if (!columns || !rows?.length) return null;
+  const all = result.columns;
+  if (!all || !result.rows?.length) return null;
+  // Under an answer the group is the first to go when there is no room: the source has it.
+  const drop = !full && all.length > MAX_COLUMNS ? all.indexOf("group", 1) : -1, keep = <T,>(row: T[]) => (drop < 0 ? row : row.filter((_, i) => i !== drop));
+  const columns = keep(all), rows = result.rows.map(keep);
   // Months against accounts or categories only read as a grid, so that one scrolls instead.
   const grid = columns[0] === "month";
   const figures = columns.map((_, c) => rows.some((row) => isFigure(row[c])));
@@ -60,7 +63,7 @@ export function ResultTable({ result, full }: { result: ToolResult; full?: boole
 }
 
 const COLOURS: Record<string, string> = {
-  received: "var(--fi-income)", spent: "var(--fi-spend)", "money out": "var(--fi-spend)", "loan principal": "var(--fi-loan-principal, var(--chart-4))", "debts repaid": "var(--chart-4)", assets: "var(--fi-income)", debts: "var(--fi-spend)", "net worth": "var(--fi-networth)",
+  kept: "var(--fi-networth)", received: "var(--fi-income)", spent: "var(--fi-spend)", "money out": "var(--fi-spend)", "loan principal": "var(--fi-loan-principal, var(--chart-4))", "debts repaid": "var(--chart-4)", assets: "var(--fi-income)", debts: "var(--fi-spend)", "net worth": "var(--fi-networth)",
 };
 /** As many as a result can have columns (`MAX_SPLIT` and one more), so no two parts share a colour. */
 const OTHERS = ["var(--chart-1)", "var(--chart-5)", "var(--chart-2)", "var(--chart-4)", "var(--chart-rate-change)", "var(--fi-other-liability)", "var(--chart-3)"];
@@ -115,10 +118,18 @@ function ResultChartView({ result }: { result: ToolResult }) {
   );
 }
 
+function SumLine({ sum }: { sum: SumPart[] }) {
+  return (
+    <dl className="flex flex-wrap items-end gap-x-3 gap-y-1.5">
+      {sum.map((s) => <div key={s.label} className="flex items-end gap-3">{s.sign && <span className="pb-px text-muted-foreground" aria-hidden>{s.sign}</span>}<div><dt className="text-[11px] text-muted-foreground">{s.label}</dt><dd className={cn("text-sm tabular-nums", s.sign !== "+" && s.sign !== "−" && "font-semibold")}>{s.value}</dd></div></div>)}
+    </dl>
+  );
+}
+
 /** What Bench shows under an answer: the household's two totals where there are two, and the chart or the table. */
 export function Visual({ result, withTotals }: { result: ToolResult; /** False when an earlier one already gave the same totals. */ withTotals: boolean }) {
   const [view, setView] = useState(result.display);
-  const sum = withTotals ? moneyOutLine(result) : null, title = readableDates(result.title), apart = putAside(result);
+  const sum = withTotals ? moneyOutLine(result) : null, title = readableDates(result.title), apart = putAside(result), kept = withTotals ? keptLine(result) : null;
   if (result.display === "figures" && !sum) return null;
   return (
     <figure className="space-y-2.5 rounded-lg border border-border p-3 text-xs">
@@ -129,11 +140,8 @@ export function Visual({ result, withTotals }: { result: ToolResult; /** False w
           {result.display !== "figures" && <SaveCsv result={result} />}
         </div>
       </div>
-      {sum && (
-        <dl className="flex flex-wrap items-end gap-x-3 gap-y-1.5">
-          {sum.map((s) => <div key={s.label} className="flex items-end gap-3">{s.sign && <span className="pb-px text-muted-foreground" aria-hidden>{s.sign}</span>}<div><dt className="text-[11px] text-muted-foreground">{s.label}</dt><dd className={cn("text-sm tabular-nums", s.sign !== "+" && "font-semibold")}>{s.value}</dd></div></div>)}
-        </dl>
-      )}
+      {kept && <div className="space-y-1"><SumLine sum={kept.sum} />{kept.average && <p className="text-muted-foreground">{kept.average}.</p>}</div>}
+      {sum && <SumLine sum={sum} />}
       {sum && apart.length > 0 && <p className="text-muted-foreground">Apart from these: {apart.join(", ")}.</p>}
       {view === "chart" ? <ResultChartView result={result} /> : view === "table" ? <ResultTable result={result} /> : null}
       {result.listed && view !== "figures" && <p className="text-muted-foreground">{result.listed.shown} of {result.listed.of} listed.</p>}

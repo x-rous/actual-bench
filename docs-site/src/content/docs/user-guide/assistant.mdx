@@ -61,12 +61,8 @@ given, pick another one.
 
 ## Your month
 
-A new conversation on the full page shows how the open month stands. Bench works this out itself: no AI provider is
-needed, nothing is sent and it costs nothing.
-
-At the top are **Spent**, **Money out** and **Received**, each beside a usual month, which is the average of up to 6
-complete months before this one. The mark on a bar shows how far the month is. Below them are the things that need a look,
-where there are any:
+Ask **How does my month look?** It compares what you spent, all money out and what you received with a usual month, which is
+the average of up to 6 complete months before this one, and lists what needs a look:
 
 - a budget with no new payments for more than a week, so the figures are behind
 - payments that should have been made and are not recorded
@@ -76,7 +72,18 @@ where there are any:
 - entries with no category
 
 After those come what is due in the next 14 days, repeated payments that went up, and categories that are already above a
-usual month. **Ask** puts a question about the line to the assistant.
+usual month. Bench works all of this out itself; the model only puts it into words.
+
+## Envelope and tracking budgets
+
+Actual has [two kinds of budget](https://actualbudget.org/docs/getting-started/tracking-budget), and the same word means something else in each. The assistant looks up which one you have.
+
+| | Envelope | Tracking |
+|---|---|---|
+| A category's balance | Money still set aside | What is left of the plan |
+| The headline | **To Budget** | Savings planned, and saved so far |
+| Hidden categories | Count | Are left out |
+| Covering overspending | Moves money between categories | Only changes the plan |
 
 ## What you can ask
 
@@ -274,8 +281,8 @@ Below the answer are a few questions that follow from it. Select one to ask it.
 - **Your budget can show another total.** It counts every transfer with a category to an off-budget account.
   When it differs, the source says what your budget shows and why. See [Why My budget can differ](../financial-insights/#why-my-budget-can-differ).
 - When a year or a longer period includes the current month, comparisons use complete months only.
-- Bench compares the amounts, percentages and dates in an answer with the data that was looked up. One it
-  cannot find is pointed out below the answer. This does not prove an answer right: a true figure can
+- Bench compares the amounts, percentages and dates in an answer with the data that was looked up. An
+  answer with one it cannot find goes back to the model once, and what is then still not found is pointed out below the answer. This does not prove an answer right: a true figure can
   still be used in the wrong place, so open the sources before you act on it.
 - Name an account, or a type of account such as "my credit cards". Types are the classes you set in
   [Accounts](../accounts/), and an account's figure is what was paid from it.

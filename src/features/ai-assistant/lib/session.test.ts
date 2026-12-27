@@ -39,6 +39,20 @@ it("runs the lookups, sends the results back and settles once, on the answer", a
   expect(asked).toEqual([["user"]]);
 });
 
+it("sends an answer with a figure from nowhere back once, and shows only the new one", async () => {
+  const again = [{ type: "start", messageMetadata: { rewritten: 2 } }, { type: "start-step" }, ...text("It is 2.00"), { type: "finish-step" }, { type: "finish" }];
+  const { session, bodies, settled } = start([step(lookup("a", "1 + 1")), step(...text("It is 74,082.50")), again]);
+  void session.ask("What is it?");
+  await until(() => settled.length === 1);
+  expect(bodies.map((b) => (b as { unfounded?: string[] }).unfounded)).toEqual([undefined, undefined, ["74,082.50"]]);
+  expect(textOf(settled[0][1])).toBe("It is 2.00");
+  // Wrong again: it is not asked a third time, and the page points the figure out.
+  const second = start([step(lookup("a", "1 + 1")), step(...text("It is 74,082.50")), [{ type: "start", messageMetadata: { rewritten: 2 } }, { type: "start-step" }, ...text("It is 999.50"), { type: "finish-step" }, { type: "finish" }]]);
+  void second.session.ask("What is it?");
+  await until(() => second.settled.length === 1);
+  expect(second.bodies).toHaveLength(3); expect([...checkFigures(second.settled[0]).values()]).toEqual([["999.50"]]);
+});
+
 it("finishes an answer whose step says something after its lookup, with the provider it was asked with", async () => {
   const { session, bodies, settled, using } = start([step(lookup("a", "1 + 1"), ...text("Let me see.")), step(...text("It is 2.00"))]);
   void session.ask("Q");

@@ -33,7 +33,7 @@ export const CHANGE_TOOLS = {
       rollover: z.array(z.strictObject({ category: name, on: z.boolean() })).max(50).optional().describe("Rollover of overspending, from this month on"),
       hold_for_next_month: positive.optional().describe("The whole amount held; 0 for none. Envelope budgets only"),
     }),
-    guidance: "Give set, move, fill, rollover or hold_for_next_month, or several. Income categories have no budget in an envelope budget. To cover overspending from one category use move; fill with overspent takes it from To Budget. For next month's budget use month next-month with fill from draft.",
+    guidance: "Give set, move, fill, rollover or hold_for_next_month, or several. Income categories have no budget in an envelope budget. To cover overspending from one category use move; fill with overspent takes it from To Budget. A tracking budget has no money in it: there both only change the plan. For next month's budget use month next-month with fill from draft.",
   },
   transactions: {
     name: "change_transactions",

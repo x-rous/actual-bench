@@ -8,7 +8,7 @@ import type { ToolCell, ToolResult } from "./definitions";
 import { tagPattern } from "./detailTools";
 import { matching, notFound, pick, pickCategory } from "./names";
 import { daysPeriod, oneMonth } from "./periods";
-import { cut, isLinked, listNames, pickAccounts, shorten, sum, type Runner } from "./shared";
+import { budgetKind, cut, isLinked, listNames, pickAccounts, shorten, sum, type Runner } from "./shared";
 import { ToolError, type ToolSource } from "./source";
 
 /** What Actual keeps about one thing, and what an account holds on a day. Read from the entries themselves, not from a report. */
@@ -126,7 +126,7 @@ export const getDetails: Runner<"get_details"> = async (source, { kind, name }):
     const month = oneMonth(name, source.today);
     if (!(await source.budgetMonths()).includes(month)) throw new ToolError(`There is no budget for ${monthLabel(month)}.`);
     const b = await source.budgetMonth(month), type = await source.budgetType();
-    return about(`Budget month ${monthLabel(month)}`, { income: money(b.totalIncome), budgeted: money(Math.abs(b.totalBudgeted)), spent: money(0 - b.totalSpent), ...(type === "envelope" ? { to_budget: money(b.toBudget), held_for_next_month: money(b.forNextMonth), from_last_month: money(b.fromLastMonth), overspent_last_month: money(Math.abs(b.lastMonthOverspent)) } : {}) }, [["type of budget", type]], noteOf((await source.notes()).get(toBudgetNoteId(month))));
+    return about(`Budget month ${monthLabel(month)}`, { income: money(b.totalIncome), budgeted: money(Math.abs(b.totalBudgeted)), spent: money(0 - b.totalSpent), ...(type === "envelope" ? { to_budget: money(b.toBudget), held_for_next_month: money(b.forNextMonth), from_last_month: money(b.fromLastMonth), overspent_last_month: money(Math.abs(b.lastMonthOverspent)) } : month <= monthOf(source.today) ? { [month < monthOf(source.today) ? "saved" : "saved_so_far"]: money(b.totalIncome + b.totalSpent) } : {}) }, [["type of budget", type]], [budgetKind(type), ...noteOf((await source.notes()).get(toBudgetNoteId(month)))]);
   }
   if (kind === "tag") {
     const tag = pick(await source.tags(), name.replace(/^#/, ""), (t) => t.name, "tag");

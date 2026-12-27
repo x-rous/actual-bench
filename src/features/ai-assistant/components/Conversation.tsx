@@ -20,7 +20,6 @@ import { changeOf, checkFigures, filesOf, isLookup, lookupName, lookupsOf, stepF
 import { Answer } from "./Answer";
 import { AttachButton, FileChip, takeFile } from "./AttachedFile";
 import { Visual } from "./ResultView";
-import { MonthBriefing } from "./MonthBriefing";
 import { Source } from "./Sources";
 
 /** Sources that open beside the conversation: which one is open, and what opens or closes it. */
@@ -125,7 +124,7 @@ function AssistantTurn({ message, active, unmatched, sources, onAgain, onSave, r
   );
 }
 
-export function Conversation({ session, blocked, notice, ideas, saved, connection, picker, sources, onPage = false, onAsked, renderChange }: { /** Draws a change the assistant prepared, with the buttons to decide on it. */ renderChange?: RenderChange; /** On the full page: a new conversation starts in the middle, ready to type. */ onPage?: boolean; /** A question was sent. */ onAsked?: () => void; /** Picks the model, beside the question. */ picker?: React.ReactNode; sources?: SourceView; /** The open budget: its month is shown under a new conversation on the page. */ connection?: ConnectionInstance | null; /** Whether a question is saved, and what changes that; nothing when it cannot be. */ saved?: (question: string) => { on: boolean; toggle: () => void } | undefined; /** Questions to start with. */ ideas: string[]; session: AssistantSession; /** Why a question cannot be asked yet; the composer is off while set. */ blocked: React.ReactNode | null; notice?: string | null }) {
+export function Conversation({ session, blocked, notice, ideas, saved, connection, picker, sources, onPage = false, onAsked, renderChange }: { /** Draws a change the assistant prepared, with the buttons to decide on it. */ renderChange?: RenderChange; /** On the full page: a new conversation starts in the middle, ready to type. */ onPage?: boolean; /** A question was sent. */ onAsked?: () => void; /** Picks the model, beside the question. */ picker?: React.ReactNode; sources?: SourceView; /** The open budget. */ connection?: ConnectionInstance | null; /** Whether a question is saved, and what changes that; nothing when it cannot be. */ saved?: (question: string) => { on: boolean; toggle: () => void } | undefined; /** Questions to start with. */ ideas: string[]; session: AssistantSession; /** Why a question cannot be asked yet; the composer is off while set. */ blocked: React.ReactNode | null; notice?: string | null }) {
   const { messages, status, error } = useChat({ chat: session.chat });
   const { draft, setDraft, file, setFile } = useAssistantStore();
   const [stopped, setStopped] = useState(session.wasStopped);
@@ -183,7 +182,6 @@ export function Conversation({ session, blocked, notice, ideas, saved, connectio
       <div ref={listRef} className={cn("min-h-0 flex-1 px-3 pt-4", centred ? "pb-4" : "overflow-y-auto pb-8 [scrollbar-gutter:stable_both-edges]")} onScroll={(e) => { const el = e.currentTarget, left = el.scrollHeight - el.scrollTop - el.clientHeight; followRef.current = left < 60; setBehind(left > 240); }}>
         <div className="mx-auto max-w-3xl space-y-3">
         {blocked}
-        {blocked && empty && onPage && connection && <MonthBriefing connection={connection} />}
         {!blocked && empty && (
           <div className={cn("space-y-3", centred && "text-center")}>
             {centred && <h2 className="text-xl font-semibold">What would you like to know?</h2>}
@@ -233,7 +231,7 @@ export function Conversation({ session, blocked, notice, ideas, saved, connectio
           <p className="text-center text-[11px] text-muted-foreground">AI can make mistakes. Check the sources before you act on an answer.</p>
         </div>
       </form>
-      {centred && <div className="shrink-0 px-3"><div className="mx-auto max-w-3xl space-y-6">{starters}{connection && <MonthBriefing connection={connection} onAsk={ask} />}</div></div>}
+      {centred && <div className="shrink-0 px-3"><div className="mx-auto max-w-3xl">{starters}</div></div>}
     </div>
   );
 }

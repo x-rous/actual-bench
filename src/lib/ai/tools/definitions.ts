@@ -49,8 +49,8 @@ export const AI_TOOLS = {
     input: z.strictObject({ period, account, show }),
   },
   compare_periods: {
-    description: "What changed in spending or income between two periods, largest change first.",
-    input: z.strictObject({ period, compare_to: upTo(80).optional().describe("previous (default), year-ago, or a period"), group_by: z.enum(["category", "group"]).default("category"), kind, account, limit: limit(100, 10), show }),
+    description: "What changed in spending or income between two periods: of everything, or of one category, group or payee.",
+    input: z.strictObject({ period, compare_to: upTo(80).optional().describe("previous (default), year-ago, or a period"), group_by: z.enum(["category", "group"]).default("category"), category: z.string().optional(), group: z.string().optional(), payee: upTo(100).optional(), kind, account, limit: limit(100, 10), show }),
   },
   get_net_worth: {
     description: "Assets, debts and net worth at each month end of a period, and which kinds of account made it change.",

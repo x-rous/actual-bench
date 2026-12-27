@@ -94,8 +94,9 @@ See how-figures-are-counted for the rules.`,
 
   budget: `Budget Cockpit shows a year of the budget: a row per category, a column per month, as Budget, Actuals or Balance. Amounts can be typed, pasted and filled in bulk; edits wait for Save. Notes and carryover save at once.
 Actual has two kinds of budget:
-- Envelope: only money already received is given to categories. To Budget is what is not given out yet. Balances roll into the next month, and an overspent category is taken from next month unless its overspending is rolled over.
-- Tracking: a plan compared with what happened. Income is budgeted too, and the headline is savings: income less expenses. A category's balance rolls over only when carryover is on for it.
+- Envelope: only money already received is given to categories. A balance is money still set aside, and rolls into the next month. The headline is To Budget: income and what came from last month, less last month's overspending, what is budgeted and what is held for next month. An overspent category is taken from next month's To Budget unless its overspending is rolled over. Hidden categories still count.
+- Tracking: a monthly plan compared with what happened. Income is budgeted too, also before it arrives. A balance is what is left of the plan, not money set aside, and rolls over only when carryover is on. There is no To Budget; the headline is savings, income less expenses: planned for this month and later, saved or overspent for past months. Hidden categories and groups are left out of the totals.
+Each kind keeps its own amounts, so switching the kind in Actual shows other budgeted amounts for the same transactions.
 Fill keys: Alt+L last month, Alt+Y same month last year, Alt+A 3-month average.
 Months ahead can be budgeted too.
 To budget a month: 1. Budget Cockpit, choose Budget (V switches view). 2. Type in a cell, paste a range from a spreadsheet, or right-click for a bulk action such as 3-month average or Copy from another month. 3. Read the draft, then Save.

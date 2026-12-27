@@ -344,6 +344,20 @@ describe("transactions", () => {
     expect(text).toContain('{"payee.transfer_acct":null}');
     expect(text).not.toContain("50%?");
   });
+  it("compares one category with the year before, month by month, and warns when nothing was picked out", async () => {
+    const one = await run("compare_periods", { period: "2026-04 to 2026-05", compare_to: "2026-04 to 2026-05", category: "groceries" });
+    expect(one.title).toContain("Spending on Groceries"); expect(Object.values(one.totals!)[0]).toBe("450.75"); expect(one.totals).not.toHaveProperty("change_of_money_out");
+    const year = await run("compare_periods", { period: "2026-04 to 2026-06", compare_to: "2025-04 to 2025-06", category: "groceries" });
+    expect(year.columns?.[0]).toBe("month"); expect(year.rows?.slice(0, 2).map((r) => r.slice(0, 3))).toEqual([["2026-04", "200.50", "0.00"], ["2026-05", "250.25", "0.00"]]);
+    expect((await run("compare_periods", { period: "2026-05" })).hints?.join(" ")).toContain("call again with category");
+  });
+  it("gives what is kept in an average month, and the net worth of today", async () => {
+    const kept = await run("get_income_and_spending", { period: "2026-04 to 2026-06" });
+    // April 3,000.00 less 1,200.50 and May 3,000.00 less 1,260.25; June is not over.
+    expect(kept.totals).toMatchObject({ months_in_average: 2, average_kept_per_month: "1,769.63" }); expect(kept.chart?.columns).toEqual(["received", "spent", "kept"]);
+    const worth = await run("get_net_worth", { period: "2026-05" });
+    expect(Object.keys(worth.totals!)[0]).toBe("net_worth_today"); expect(worth.notes?.join(" ")).toContain("Accounts that changed most: Main Bank");
+  });
   it("says which money out is only a change in value", async () => {
     const query = (async (q: { limit?: number }) => (q.limit ? [] : JSON.stringify(q).includes('"account.offbudget":true') ? [{ total: -650_000, count: 2 }] : [{ total: -700_000, count: 5 }])) as ToolSource["query"];
     expect((await run("search_transactions", { direction: "out" }, { query })).notes?.join(" ")).toContain("2 of the matches, -6,500.00 together, are in off-budget accounts and have no payee. That is usually a change in value, not money paid. Without them: -500.00.");

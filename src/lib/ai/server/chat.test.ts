@@ -136,7 +136,7 @@ it("keeps the fixed part of every request small, and the guide complete", async 
   expect(small).toBeLessThan(600);
   expect(Math.max(...each)).toBeLessThan(4_000);
   expect(systemPrompt({ today: "2026-06-15", budgetName: "B", hasUnsavedChanges: false, changes: true }).fixed.length).toBeLessThan(5_600);
-  expect(prompt).toBeLessThan(4_500);
+  expect(prompt).toBeLessThan(4_900);
   expect(Object.keys(GUIDE_PAGES)).toEqual([...GUIDE_TOPICS]);
   for (const page of Object.values(GUIDE_PAGES)) {
     expect(page.length).toBeLessThan(4_000);
