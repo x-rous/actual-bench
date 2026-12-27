@@ -106,3 +106,8 @@ export async function compareStatement(file: StatementFile, load: (from: string,
     notInFile: graph.unmatchedActualTransactionIds.flatMap((id) => { const t = byId.get(id); return t && t.date >= from && t.date <= to && !offered.has(id) ? [t] : []; }).sort((a, b) => a.date.localeCompare(b.date)),
   };
 }
+
+/** Every entry left out is named on the card, so there is an end to how many there can be. */
+const MAX_UNSURE = 40;
+/** Why nothing of this file can be added from here, when too much of it needs a look. */
+export const tooManyUnsure = (found: Pick<Comparison, "unsure">): string | null => found.unsure.length <= MAX_UNSURE ? null : `${found.unsure.length} entries of this file may be in the account already, with another date or amount. That is too many to leave out: use Bank Reconciliation, or a shorter period.`;

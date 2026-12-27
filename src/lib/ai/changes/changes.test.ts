@@ -1,5 +1,6 @@
 import type { ActualBenchTransport, SyncSourceTransaction } from "@/lib/actual/transport";
 import type { ToolSource } from "@/lib/ai/tools/source";
+import { checkStatement } from "@/lib/ai/tools/statementTools";
 import { applyItems, NotBegun } from "./apply";
 import { planChange } from "./plan";
 import { createState } from "./state";
@@ -62,7 +63,7 @@ function budget() {
   } as unknown as ToolSource;
   const prepare = (subject: ChangeSubject, input: unknown) => planChange({ today: "2026-06-15", source, state: createState(transport) }, subject, input);
   const planned = async (subject: ChangeSubject, input: unknown) => { const r = await prepare(subject, input); if (!r.ok) throw new Error(r.error); return r.plan; };
-  return { db, transport, prepare, planned, apply: (items: Awaited<ReturnType<typeof planned>>["items"]) => applyItems(transport, items) };
+  return { db, source, transport, prepare, planned, apply: (items: Awaited<ReturnType<typeof planned>>["items"]) => applyItems(transport, items) };
 }
 
 it("changes budgeted amounts, says what that does to To Budget, and puts them back", async () => {
@@ -304,6 +305,9 @@ it("names the entries of a statement it is not sure about, in warnings short eno
   for (let i = 0; i < 45; i++) b.db.entries.push({ id: `u${i}`, accountId: "card", date: day(i), amount: -(10000 + i), payeeId: "shop", importedId: `R-${i}`, categoryId: null, notes: null, cleared: true });
   const input = (count: number) => ({ add_missing: { account: "Card", text: ["Date,Description,Reference,Amount", ...Array.from({ length: count }, (_, i) => `${day(i)},${name(i)},R-${i},-${(500 + i).toFixed(2)}`), "2026-06-11,KIOSK,Z-1,-3.00", ""].join("\n") } });
   expect(await b.prepare("transactions", input(45))).toMatchObject({ ok: false, error: expect.stringContaining("too many to leave out") });
+  // Then the comparison does not lead there either.
+  const hints = async (count: number) => (await checkStatement(b.source, input(count).add_missing)).hints?.length;
+  expect([await hints(45), await hints(40)]).toEqual([undefined, 1]);
   const plan = await b.planned("transactions", input(40));
   expect(plan.items).toHaveLength(1);
   const left = plan.warnings.filter((w) => /^(Left|Also left) out/.test(w));
