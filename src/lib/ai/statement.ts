@@ -78,7 +78,7 @@ const swap = (day: string) => `${day.slice(0, 5)}${day.slice(8)}-${day.slice(5, 
 export const DAYS_APART = DEFAULT_MATCH_CONFIG.dateToleranceDays;
 const AROUND = DAYS_APART + 1;
 const turnedAround = (e: StatementEntry): StatementEntry => ({ ...e, minor: -e.minor, ...(e.original ? { original: { ...e.original, minor: -e.original.minor } } : {}) });
-/** Amounts alone can agree by chance: signs are only turned around when the bank's text or number says the same for most of them. */
+/** Amounts alone can agree by chance: a direction is only taken from the account when the bank's text or number says the same for most of them. */
 function bornOut({ matched }: ReturnType<typeof match>): boolean {
   const same = matched.filter((m) => m.reasons.some((r) => r.kind === "reference" || (r.kind === "text" && r.similarity >= 0.5))).length;
   return same >= 2 && same * 2 >= matched.length;
@@ -88,9 +88,10 @@ export async function compareStatement(file: StatementFile, load: (from: string,
   const attempt = async (entries: StatementEntry[]) => {
     const { from, to } = spanOf(entries), actual = await load(shiftDate(from, -AROUND), shiftDate(to, AROUND));
     const one = (list: StatementEntry[]) => { const rows = rowsOf(list); return { rows, list, graph: match({ statementRows: rows, actualTransactions: actual, config: DEFAULT_MATCH_CONFIG }) }; };
-    const plain = one(entries), maybe = !file.signed && diagnoseInvertedSigns({ statementRows: plain.rows, transactions: actual, matched: plain.graph.matched.length });
-    const other = maybe ? one(entries.map(turnedAround)) : null, turned = !!other && bornOut(other.graph);
-    return { from, to, actual, turned, signsUnclear: !turned && (!!other || (!!file.guessed && !plain.graph.matched.length)), ...(turned ? other! : plain) };
+    // Columns without a heading say nothing about the direction, so there the texts have to, one way and not the other.
+    const plain = one(entries), asRead = !!file.guessed && bornOut(plain.graph), maybe = file.guessed || (!file.signed && diagnoseInvertedSigns({ statementRows: plain.rows, transactions: actual, matched: plain.graph.matched.length }));
+    const other = maybe ? one(entries.map(turnedAround)) : null, turned = !!other && !asRead && bornOut(other.graph);
+    return { from, to, actual, turned, signsUnclear: file.guessed ? !turned && !(asRead && !bornOut(other!.graph)) : !!other && !turned, ...(turned ? other! : plain) };
   };
   let best = await attempt(file.entries), swapped = false;
   // Only one of the two readings of 03/04 fits what is in the account.
