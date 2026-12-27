@@ -89,12 +89,14 @@ const riskOf = (items: readonly ChangeItem[]) => {
 /** Credit Cards and Cashflow Planning keep what they read in stores of their own, which have to hear of a change made here. */
 async function refreshPages(budget: string): Promise<void> {
   if (creditCardStore.getState().status[budget]) await creditCardStore.getState().load(budget, true).catch(() => undefined);
-  const plans = useCashflowStore.getState();
-  if (plans.budgetSyncId !== budget) return;
-  const now = await listPlans(budget).catch(() => null);
-  if (!now) return;
-  for (const record of now.plans) if (plans.sessions[record.id]?.revision !== record.revision) plans.adopt(record, false);
-  for (const id of plans.order) if (!now.plans.some((p) => p.id === id)) plans.remove(id);
+  if (useCashflowStore.getState().budgetSyncId !== budget) return;
+  const now = await listPlans(budget).catch(() => null), plans = useCashflowStore.getState();
+  // Another budget can have been opened while they were read.
+  if (!now || plans.budgetSyncId !== budget) return;
+  /** What the user did on the page meanwhile is not thrown away: they choose which of the two to keep, as after a change in another tab. */
+  const edited = (id: string) => { const s = plans.sessions[id]; if (!s || s.doc === s.saved) return false; plans.failed(id, "conflict", "The AI Assistant changed this plan while you were editing it."); return true; };
+  for (const record of now.plans) if (plans.sessions[record.id]?.revision !== record.revision && !edited(record.id)) plans.adopt(record, false);
+  for (const id of plans.order) if (!now.plans.some((p) => p.id === id) && !edited(id)) plans.remove(id);
 }
 
 /**

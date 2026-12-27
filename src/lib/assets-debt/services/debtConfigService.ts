@@ -1,5 +1,5 @@
 import { deleteObservationRows } from "./observationService";
-import { AppDbValidationError } from "@/lib/app-db/errors";
+import { AppDbConflictError, AppDbValidationError } from "@/lib/app-db/errors";
 import { listDebtAssumptions, replaceDebtAssumptions, type AssumptionInput } from "@/lib/app-db/debtAssumptionRepository";
 import { isUnlinkedOffsetAccount } from "../model/unlinkedOffset";
 import { listDebtOffsetLinks, replaceDebtOffsetLinks, type OffsetLinkInput } from "@/lib/app-db/debtOffsetLinkRepository";
@@ -540,9 +540,10 @@ export function createDebtConfiguration(db: SqliteDatabase, input: DebtSaveInput
  * snapshot changed; renaming or editing a note updates the rows and keeps the
  * current revision.
  */
-export function updateDebtConfiguration(db: SqliteDatabase, id: string, input: DebtSaveInput, directory: AccountDirectory, now = new Date().toISOString()): DebtDetail {
+export function updateDebtConfiguration(db: SqliteDatabase, id: string, input: DebtSaveInput, directory: AccountDirectory, now = new Date().toISOString(), savedAt?: string): DebtDetail {
   const existing = getDebt(db, id);
   if (!existing) throw new AppDbValidationError("Debt not found");
+  if (savedAt !== undefined && savedAt !== existing.updatedAt) throw new AppDbConflictError("This loan was changed somewhere else.");
   if (existing.status === "archived") throw new AppDbValidationError("An archived debt cannot be edited");
   if (existing.status === "active" && input.status === "draft") throw new DebtConfigValidationError([{ field: "status", message: "an active debt cannot return to draft" }]);
   const result = validateDebtSave(db, input, directory, id);

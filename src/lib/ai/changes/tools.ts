@@ -108,7 +108,7 @@ export const CHANGE_TOOLS = {
       cash_buffer: z.strictObject({ goal_months: z.number().int().min(0).max(120).optional().describe("Months of spending to keep; 0 for no goal"), typical_month: z.enum(["3", "6", "12"]).optional().describe("Months a typical month is taken over"), typical_by: z.enum(["average", "median"]).optional(), count: z.enum(["cash", "cash-and-savings"]).optional() }).optional(),
       save_query: z.strictObject({ name: z.string().trim().min(1).max(120), query: z.string().max(20_000).describe("ActualQL as JSON text") }).optional(),
     }),
-    guidance: "Give one or more parts. An account's own type wins over its group's. Run a query first, then save it as it worked.",
+    guidance: "Give one or more parts. A group's type wins over its accounts' own, unless the own one is a narrower kind, such as savings in a bank group. Run a query first, then save it as it worked.",
   },
   cards: {
     name: "change_cards",
