@@ -48,7 +48,7 @@ export function AssistantChat({ session, providers, sources, onPage, onAsked }: 
   const saved = (text: string) => {
     const question = questionText.safeParse(text), on = question.success && questions.includes(question.data);
     if (!memory || !question.success || (!on && questions.length >= MAX_QUESTIONS)) return undefined;
-    return { on, toggle: () => save.mutate({ questions: on ? questions.filter((q) => q !== question.data) : [...questions, question.data] }, { onError: (error) => toast.error((error as Error).message) }) };
+    return { on, toggle: () => save.mutate({ do: on ? "remove" : "add", list: "questions", text: question.data }, { onError: (error) => toast.error((error as Error).message) }) };
   };
   const standard = providers.find((p) => p.isDefault);
   const anyOn = providers.some((p) => p.enabled);

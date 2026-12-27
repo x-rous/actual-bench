@@ -13,7 +13,7 @@ import { countOutside, planEndMonth } from "@/lib/cashflow-planning/document";
 import type { PlanDocument, PlanGroup, PlanRecord, PlanRow, Goal } from "@/lib/cashflow-planning/types";
 import { inverseChanges, type ChangeSet } from "@/lib/credit-cards/changes";
 import type { BufferSettings } from "@/lib/financial-insights/bufferScenario";
-import type { AiMemory } from "../memory";
+import type { AiMemory, MemoryInput } from "../memory";
 import { same } from "./state";
 import type { BenchStep } from "./types";
 
@@ -168,7 +168,7 @@ export function createBench(budgetSyncId: string) {
       case "accountType": { const [scope, ...rest] = id.split(":"); await call("/api/account-classes", "PUT", { budgetSyncId, changes: [{ scope, id: rest.join(":"), accountClass: after as AccountClass | null }] }); return back(); }
       case "accountFlag": { const [scope, flag, ...rest] = id.split(":"); await call("/api/account-flags", "PUT", { budgetSyncId, changes: [{ scope, id: rest.join(":"), flag, on: after }] }); return back(); }
       case "buffer": await call("/api/cash-buffer-settings", "PUT", { budgetSyncId, settings: after }); return back();
-      case "fact": { const others = (await facts()).filter((f) => f !== id); await call(`/api/ai/memory?${query}`, "PUT", { facts: after === null ? others : [...others, id] }); return back(); }
+      case "fact": await call(`/api/ai/memory?${query}`, "PATCH", { do: after === null ? "remove" : "add", list: "facts", text: id } satisfies MemoryInput); return back();
       case "query":
         if (after === null) { await call(`/api/saved-queries/${encodeURIComponent(id)}`, "DELETE"); return back(null, ""); }
         return back(after, (await call<{ savedQuery: { id: string } }>("/api/saved-queries", "POST", after)).savedQuery.id);

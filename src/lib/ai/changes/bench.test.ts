@@ -174,6 +174,17 @@ it("keeps a first share of 0% when only a later one is known", async () => {
   expect(await plan("assets", { items: [{ do: "change", asset: "House", owned_percent: 0 }] })).toMatchObject([{ now: "no share yet", next: "0% yours" }]);
 });
 
+it("adds and removes one fact, whatever was saved beside it meanwhile", async () => {
+  const save = (body: object) => fetch(`/api/ai/memory?budgetSyncId=${BUDGET}`, { method: "PATCH", body: JSON.stringify(body) }), fact = (before: unknown, after: unknown) => ({ do: "bench", kind: "fact", id: "B", before, after }) as never, none = async () => ({}) as never;
+  await whileWriting(() => save({ do: "add", list: "facts", text: "A" }));
+  // Settings saves C after the change was compared with [A], and the change does not know of it.
+  await whileWriting(async () => { await save({ do: "add", list: "facts", text: "C" }); await bench.write(fact(null, "B"), none); });
+  expect(await bench.facts()).toEqual(["A", "C", "B"]);
+  // Settings still showing B removes A: B, forgotten meanwhile, does not come back.
+  await whileWriting(async () => { await bench.write(fact("B", null), none); await save({ do: "remove", list: "facts", text: "A" }); });
+  expect(await bench.facts()).toEqual(["C"]);
+});
+
 it("goes by the type an account will have, which its group decides", async () => {
   const grouped = accounts.find((a) => a.id === "house")! as { groupId: string | null }, all = transport as unknown as { getAccountGroups: () => Promise<unknown[]> }, none = all.getAccountGroups;
   grouped.groupId = "far"; all.getAccountGroups = async () => [{ id: "far", name: "Far" }];

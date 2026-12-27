@@ -7,9 +7,13 @@ export const MAX_FACTS = 40, MAX_QUESTIONS = 12;
 const line = (max: number) => z.string().transform((text) => text.replace(/\s+/g, " ").trim()).pipe(z.string().min(1, "Write something first").max(max, `Keep it to ${max} characters`));
 export const factText = line(200);
 export const questionText = line(300);
-const list = (item: typeof factText, max: number, what: string) => z.array(item).max(max, `Bench keeps up to ${max} ${what} for a budget`).transform((all) => [...new Set(all)]);
 
-export const memoryInput = z.object({ facts: list(factText, MAX_FACTS, "facts").optional(), questions: list(questionText, MAX_QUESTIONS, "saved questions").optional() });
+/** One entry at a time, so what another tab, or an applied change, saved meanwhile is never written over. */
+export const memoryInput = z.union([
+  z.object({ do: z.enum(["add", "remove"]), list: z.literal("facts"), text: factText }).strict(),
+  z.object({ do: z.enum(["add", "remove"]), list: z.literal("questions"), text: questionText }).strict(),
+]);
+export type MemoryInput = z.infer<typeof memoryInput>;
 export type AiMemory = { facts: string[]; questions: string[] };
 
 /** The facts as a model reads them. */

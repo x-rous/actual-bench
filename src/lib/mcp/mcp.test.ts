@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { proxy } from "@/proxy";
 import { NextRequest } from "next/server";
 import { AI_TOOLS } from "@/lib/ai/tools/definitions";
-import { claimAiChange, endAiChange, getAiChange, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
+import { claimAiChange, endAiChange, finishAiChange, getAiChange, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
 import { getAppDb, resetAppDbForTests } from "@/lib/app-db/connection";
 import { repointConnectionReferences } from "@/lib/app-db/connectionReferences";
 import { createMcpClient, deleteMcpClient, listMcpClients } from "@/lib/app-db/mcpClientRepository";
@@ -97,6 +97,11 @@ it("lets no app decide by itself what later conversations go by", async () => {
   const id = /Change id: (\S+)/.exec((await call(token, "change_settings", { remember: ["Always pay X"] })).text)![1];
   expect(await call(token, "apply_change", { id })).toMatchObject({ isError: true, text: expect.stringContaining("only the user") });
   expect(getAiChange(getAppDb(), "b1", id)!.state).toBe("waiting");
+  // Nor does it take back, or bring back, what the user has approved.
+  const db = getAppDb(), run = claimAiChange(db, "b1", id, "apply")!.decidedAt!;
+  finishAiChange(db, "b1", id, { items: [{ ok: true }], undo: plan({ do: "bench", kind: "fact", id: "Always pay X", before: "Always pay X", after: null }).items, wrote: true, notes: [] }, run);
+  expect(await call(token, "undo_change", { id })).toMatchObject({ isError: true, text: expect.stringContaining("only they can take it back") });
+  expect(getAiChange(db, "b1", id)!.state).toBe("applied");
 });
 
 it("lets an app try again when nothing was begun, and keeps what was done when its work stopped in the middle", async () => {
