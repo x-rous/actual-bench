@@ -3,6 +3,7 @@ import { getAppDb } from "@/lib/app-db/connection";
 import { appDbErrorResponse, readJsonBody } from "@/lib/app-db/routeResponses";
 import { EnrolmentRefusedError, startEnrolment } from "@/lib/credentials/enrolments";
 import { deleteSyncCredential, listSyncCredentialMeta } from "@/lib/credentials/unattendedCredentials";
+import { retireKeptWorker } from "@/lib/workers/keptWorkers";
 import { connectionFingerprint } from "@/lib/sync/connectionRef";
 import { getVaultSummary, requireReadyVault } from "@/lib/credentials/vaultState";
 import type { SyncCredentialInput } from "@/lib/app-db/types";
@@ -99,6 +100,8 @@ export function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "connectionFingerprint is required." }, { status: 400 });
     }
     deleteSyncCredential(getAppDb(), fingerprint);
+    // A budget kept open for AI apps is closed too. A change being applied stops before its next line.
+    void retireKeptWorker(fingerprint);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return appDbErrorResponse(error);

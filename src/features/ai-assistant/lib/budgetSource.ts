@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { listDebts } from "@/features/assets-debt/lib/debtsApi";
+import { getDebt, listDebts } from "@/features/assets-debt/lib/debtsApi";
+import { readTrackedLoan } from "@/features/assets-debt/lib/trackedLoan";
 import { bufferSpendingGroups } from "@/features/financial-insights/lib/bufferSpending";
 import { assetBookOf, heldAssets, loanRefs, tooManyEntries } from "@/features/financial-insights/lib/assetBooks";
 import { factsFromInsightsData, readInsightsData } from "@/features/financial-insights/lib/insightsData";
@@ -84,6 +85,7 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
     insights: async () => (await insights()).snapshot,
     payeeRows: (startDate, endDate) => once(`payees:${startDate}:${endDate}`, () => readPayeeRows(connection, startDate, endDate, today)),
     loans: () => once("loans", () => loanFacts(connection, today)),
+    trackedLoan: async (id) => readTrackedLoan(connection, await getDebt(id), today),
     cards: () => once("cards", () => cardFacts(connection)),
     assets: (period) => once(`assets:${period.startMonth}:${period.endMonth}`, async () => {
       const { raw, snapshot } = await insights();

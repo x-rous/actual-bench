@@ -77,3 +77,17 @@ export const shorten = (text: string | null | undefined, max = 160): string | nu
 export const moneyOrNull = (minor: number | null | undefined): string | null => (minor == null ? null : money(minor));
 
 export const listNames = (names: readonly string[], max = 6) => (names.length <= max ? names.join(", ") : `${names.slice(0, max).join(", ")} and ${names.length - max} more`);
+
+/** What the two kinds of budget in Actual mean by their figures. The same word is not the same thing in both. */
+export const budgetKind = (type: "envelope" | "tracking"): string => type === "tracking"
+  ? "This is a tracking budget: a monthly plan beside what happened. A balance is what is left of the plan, not money set aside; there is no To Budget. What counts is savings: income less expenses. Hidden categories are left out."
+  : "This is an envelope budget: money already received is given to categories. A balance is money still set aside there, and To Budget is what is not given out yet. Hidden categories count too.";
+
+/** In a tracking budget a hidden category is out of the totals of its group; one that was asked for by its own name is still answered. */
+export const counting = <T extends { hidden?: boolean }>(items: readonly T[], type: "envelope" | "tracking"): readonly T[] => {
+  const seen = type === "tracking" && items.length > 1 ? items.filter((c) => !c.hidden) : items;
+  return seen.length ? seen : items;
+};
+
+/** Linked to a bank, as Actual and Bench's bank sync see it: the name of the provider alone may be left over from an earlier link. */
+export const isLinked = (a: { account_sync_source?: string | null; account_id?: string | null }) => !!a.account_sync_source && !!a.account_id;

@@ -18,6 +18,8 @@ export const signed = (text: string): number => {
   return text.startsWith("-") ? 0 - minor : minor;
 };
 
+/** Whether a day is on the calendar. */
+export const isDay = (day: string) => { const d = new Date(`${day}T00:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === day; };
 export const item = (what: string, now: string | null, next: string | null, ...steps: Step[]): ChangeItem => ({ what, now, next, steps });
 export const isNew = (id: string) => id.startsWith("new:");
 /** One line says what happens to it; more are counted. */

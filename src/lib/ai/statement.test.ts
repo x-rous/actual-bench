@@ -31,6 +31,12 @@ it("never turns signs around on amounts alone, nor in a format that states them"
   expect(await compareStatement(ofx, async () => others)).toMatchObject({ turned: false, signsUnclear: false, missing: [{ minor: 1000, id: "1" }, { minor: 2000 }] });
 });
 
+it("does not call it the same payment when only the bank's reference is the same", async () => {
+  const file = readStatement("a.csv", "Date,Description,Reference,Amount\n2026-06-03,Groceries,1234,-10.00\n");
+  const found = await compareStatement(file, async () => [{ ...there("1", "2026-06-03", -10000, "Rent"), importedId: "1234" }]);
+  expect(found.unsure).toHaveLength(1); expect(found.unsure[0].amountDiffers).toBeUndefined();
+});
+
 it("does not take the order of two columns without a heading for a direction", async () => {
   const text = (a: string, b: string) => `Date,Description,${a},${b}\n2026-06-03,Bakery,10.00,0.00\n2026-06-04,Employer,0.00,20.00\n2026-06-05,Kiosk,3.00,0.00\n`;
   const at = (found: Awaited<ReturnType<typeof compareStatement>>) => [found.signsUnclear, found.inActual];

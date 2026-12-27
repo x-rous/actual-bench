@@ -37,14 +37,15 @@ export const aiApi = {
   models: (id: string) => call<{ models: AiModel[] }>(`${provider(id)}/models`),
   test: (id: string, model: string) => call<{ ok: true } | { ok: false; code: string; message: string }>(`${provider(id)}/test`, "POST", { model }),
   searchConversations: (budget: string, text: string) => call<{ found: { id: string; snippet: string }[] }>(`${conversation(budget)}&search=${encodeURIComponent(text)}`),
+  conversationOfChange: (budget: string, id: string) => call<{ conversation: { id: string; title: string } | null }>(`${conversation(budget)}&change=${encodeURIComponent(id)}`),
   conversations: (budget: string) => call<{ conversations: AiConversationSummary[] }>(conversation(budget)),
   conversation: (budget: string, id: string) => call<{ conversation: AiConversation }>(conversation(budget, id)),
   saveConversation: (budget: string, id: string, body: { title: string; providerId: string | null; model: string; messages: unknown[]; /** False once it was saved: then it is only updated, never made again. */ isNew: boolean; /** When it was last saved, as far as this page knows. */ basedOn?: string; /** The conversation this one goes on from, in a copy. */ copyOf?: string }) => call<{ conversation: AiConversationSummary }>(conversation(budget, id), "PUT", body),
   changeConversation: (budget: string, id: string, patch: { title?: string; pinned?: boolean }) => call<{ conversation: AiConversationSummary }>(conversation(budget, id), "PATCH", patch),
   removeConversation: (budget: string, id: string) => call(conversation(budget, id), "DELETE"),
   removeAllConversations: (budget: string) => call(conversation(budget), "DELETE"),
-  changes: (budget: string, limit: number) => call<{ waiting: number; changes: ChangeRecord[] }>(`${change(budget)}&limit=${limit}`),
-  waitingChanges: (budget: string) => call<{ waiting: number }>(`${change(budget)}&count=1`),
+  changes: (budget: string, limit: number) => call<{ waiting: number; pending: number; changes: ChangeRecord[] }>(`${change(budget)}&limit=${limit}`),
+  waitingChanges: (budget: string) => call<{ waiting: number; pending: number }>(`${change(budget)}&count=1`),
   change: (budget: string, id: string) => call<{ change: ChangeRecord }>(change(budget, id)),
   saveChange: (budget: string, plan: ChangePlan) => call<{ change: ChangeRecord }>(change(budget), "POST", plan),
   decideChange: (budget: string, id: string, action: "apply" | "undo" | "decline") => call<{ change: ChangeRecord }>(change(budget, id), "POST", { action }),
@@ -76,9 +77,12 @@ export const useAiModels = (id: string, enabled = true) => useQuery({ ...modelsO
 /** The models of several providers, in the same order. */
 export const useAllAiModels = (ids: string[]) => useQueries({ queries: ids.map(modelsOf) });
 
-/** How many changes of connected apps wait for an answer. Looked at now and then, because an app can add one at any time. */
-export const useWaitingChanges = (budget: string | undefined, enabled = true): number =>
-  useQuery({ queryKey: waitingKey(budget ?? ""), queryFn: () => aiApi.waitingChanges(budget!), enabled: enabled && !!budget, refetchInterval: 60_000, staleTime: 30_000, retry: false }).data?.waiting ?? 0;
+/** Looked at now and then, because an app can add one at any time. */
+const useChangeCounts = (budget: string | undefined, enabled: boolean) => useQuery({ queryKey: waitingKey(budget ?? ""), queryFn: () => aiApi.waitingChanges(budget!), enabled: enabled && !!budget, refetchInterval: 60_000, staleTime: 30_000, retry: false }).data;
+/** How many changes of connected apps wait for an answer. */
+export const useWaitingChanges = (budget: string | undefined, enabled = true): number => useChangeCounts(budget, enabled)?.waiting ?? 0;
+/** How many changes wait for an answer, whoever prepared them. */
+export const usePendingChanges = (budget: string | undefined): number => useChangeCounts(budget, true)?.pending ?? 0;
 
 /** A change to the providers: afterwards the list is read again, and the models of the one that changed too, unless it is switched off. */
 export function useProviderChange<I, O>(run: (input: I) => Promise<O>, after?: (result: O) => void) {

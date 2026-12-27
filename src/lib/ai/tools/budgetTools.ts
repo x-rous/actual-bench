@@ -4,7 +4,7 @@ import { addMonths, lastDayOf, monthLabel, monthOf, type ResolvedPeriod } from "
 import type { ToolCell, ToolResult } from "./definitions";
 import { categoryScope } from "./names";
 import { daysPeriod, periodLabel } from "./periods";
-import { percent, range, sum, type Runner } from "./shared";
+import { budgetKind, counting, percent, range, sum, type Runner } from "./shared";
 import { ToolError } from "./source";
 
 /** The budget as Actual keeps it: an amount for each category and month, what was spent, and what is left. */
@@ -49,7 +49,7 @@ export const getBudget: Runner<"get_budget"> = async (source, input): Promise<To
   for (const month of months) data.push(await source.budgetMonth(month));
   const all = data.flatMap((d, i) => cellsOf(d, months[i]));
   // A category can be missing from a month it did not exist in, so names come from all of them, as they are now.
-  const names = [...new Map(all.map((c) => [c.id, c])).values()], scope = categoryScope(names, input), ids = scope && new Set(scope.items.map((c) => c.id));
+  const names = [...new Map(all.map((c) => [c.id, c])).values()], found = categoryScope(names, input), scope = found && { ...found, items: [...counting(found.items, type)] }, ids = scope && new Set(scope.items.map((c) => c.id));
   // A tracking budget leaves hidden categories out of its totals, an envelope budget does not.
   const cells = ids ? all.filter((c) => ids.has(c.id)) : type === "tracking" ? all.filter((c) => !c.hidden) : all;
   const current = monthOf(source.today), one = months.length === 1, period = periodOf(months, source.today);
@@ -73,12 +73,16 @@ export const getBudget: Runner<"get_budget"> = async (source, input): Promise<To
     ...(!one && months.includes(current) ? [`${monthLabel(current)} is not over.`] : []),
     ...(missing.length ? [`The budget has no ${missing.length === 1 ? monthLabel(missing[0]) : `${missing.length} of the months asked for`}. It runs from ${monthLabel(known[0])} to ${monthLabel(known[known.length - 1])}.`] : []),
   ];
-  const kindNote = `${type === "tracking" ? "A tracking" : "An envelope"} budget. On-budget accounts only; transfers with a category count as spent, as Actual counts them.`;
+  const kindNote = `${budgetKind(type)} On-budget accounts only; transfers with a category count as spent, as Actual counts them.`;
   const head = { title: `Budget for ${said}${label}`, period: range(period) };
 
   if (input.only === "overspent" && one) {
-    return { ...head, title: `Overspent in ${said}${label}`, totals: { overspent_categories: overspent.length, total_overspent: money(over), ...overTotals }, columns: ["category", "overspent by", "budgeted", "spent", ...(earlier > 0 ? ["from earlier months"] : []), "group"], rows: overspent.map((o) => [o.name, money(-o.balance), money(o.budgeted), money(o.spent), ...(earlier > 0 ? [o.earlier ? money(o.earlier) : null] : []), o.groupName]), notes: [...notes, "Largest first. Overspent means the category's balance is below zero, as in Budget Cockpit."] };
+    return { ...head, title: `Overspent in ${said}${label}`, totals: { overspent_categories: overspent.length, total_overspent: money(over), ...overTotals }, columns: ["category", "overspent by", "budgeted", "spent", ...(earlier > 0 ? ["from earlier months"] : []), "group"], rows: overspent.map((o) => [o.name, money(-o.balance), money(o.budgeted), money(o.spent), ...(earlier > 0 ? [o.earlier ? money(o.earlier) : null] : []), o.groupName]), notes: [...notes, "Largest first. Overspent means the category's balance is below zero, as in Budget Cockpit.", kindNote] };
   }
+
+  // The headline of a tracking budget, as To Budget is that of an envelope budget: what was planned to be saved, and what was.
+  const income = cells.filter((c) => c.isIncome), planned = sum(income.map((c) => c.budgeted)) - budgeted, begun = months.filter((m) => m <= current);
+  const savings: Record<string, ToolCell> = scope || type !== "tracking" ? {} : { savings_planned: money(planned), ...(begun.length ? { [begun.includes(current) ? "saved_so_far" : "saved"]: money(sum(income.map((c) => c.spent)) - spent) } : {}) };
 
   const totals: Record<string, ToolCell> = {
     ...(scope && !incomeOnly && cells.some((c) => c.isIncome) ? { income_received: money(sum(cells.filter((c) => c.isIncome).map((c) => c.spent))) } : {}),
@@ -86,21 +90,23 @@ export const getBudget: Runner<"get_budget"> = async (source, input): Promise<To
     budgeted: money(budgeted), [used]: money(spent), [incomeOnly ? "still_to_come" : "budgeted_less_spent"]: money(budgeted - spent), ...(!incomeOnly && budgeted > 0 ? { spent_of_budget: percent(spent, budgeted) } : {}),
     ...(incomeOnly ? {} : { [one ? "balance" : "balance_at_end"]: money(left) }),
     ...(!scope && one && type === "envelope" ? { to_budget: money(data[0].toBudget), ...(data[0].forNextMonth ? { held_for_next_month: money(data[0].forNextMonth) } : {}), ...(data[0].lastMonthOverspent ? { overspent_last_month: money(Math.abs(data[0].lastMonthOverspent)) } : {}) } : {}),
+    ...savings,
     ...(single && !one ? { average_budgeted: money(Math.round(budgeted / months.length)) } : {}),
     ...overTotals,
   };
   if (single && lastCells[0] && !incomeOnly) notes.push(lastCells[0].rollover ? "Overspending rolls over to the next month." : type === "envelope" ? "Overspending is not rolled over in the category." : "What is left or overspent does not roll over to the next month.");
   if (single && scope.items[0].hidden) notes.push("This category is hidden.");
-  if (!scope || !single) notes.push(kindNote);
+  notes.push(kindNote);
 
   if (by === "month") {
-    // Asked for by month, the question is which months were over, had money left, or had no budget.
-    const fitsOnly = (m: string) => { const own = counted.filter((c) => c.month === m), b = sum(own.map((c) => c.budgeted)), s = sum(own.map((c) => c.spent)); return !input.only || (input.only === "overspent" ? s > b : input.only === "money-left" ? sum(own.map((c) => c.balance)) > 0 : !b && s > 0); };
-    const chosen = months.filter(fitsOnly), rows = chosen.map((m) => { const own = counted.filter((c) => c.month === m), b = sum(own.map((c) => c.budgeted)), s = sum(own.map((c) => c.spent)); return [m, money(b), money(s), money(b - s), ...(incomeOnly ? [] : [money(sum(own.map((c) => c.balance)))])] as ToolCell[]; });
+    // Which categories were over, had money left, or had no budget, in each month: another one with money left does not hide them.
+    const asked = counted.filter((c) => !input.only || (input.only === "overspent" ? c.spent > c.budgeted : input.only === "money-left" ? c.balance > 0 : !c.budgeted && c.spent > 0));
+    const chosen = input.only ? months.filter((m) => asked.some((c) => c.month === m)) : months, several = !!input.only && !single;
+    const rows = chosen.map((m) => { const own = asked.filter((c) => c.month === m), b = sum(own.map((c) => c.budgeted)), s = sum(own.map((c) => c.spent)); return [m, ...(several ? [own.length] : []), money(b), money(s), money(b - s), ...(incomeOnly ? [] : [money(sum(own.map((c) => c.balance)))])] as ToolCell[]; });
     if (scope && !single && scope.items.length <= 15) notes.unshift(`Budgeted and ${used} for each: ${scope.items.map((c) => { const own = counted.filter((x) => x.id === c.id); return `${c.name} ${money(sum(own.map((x) => x.budgeted)))} and ${money(sum(own.map((x) => x.spent)))}`; }).join("; ")}.`);
     if (input.only) {
-      const own = counted.filter((c) => chosen.includes(c.month));
-      return { ...head, title: `${ONLY[input.only]} by month, ${said}${label}`, totals: { months: chosen.length, budgeted: money(sum(own.map((c) => c.budgeted))), [used]: money(sum(own.map((c) => c.spent))) }, columns: ["month", "budgeted", used, "difference", ...(incomeOnly ? [] : ["balance"])], rows, notes: ["Only the months this is true for; the totals are theirs.", ...notes] };
+      const own = asked;
+      return { ...head, title: `${ONLY[input.only]} by month, ${said}${label}`, totals: { months: chosen.length, budgeted: money(sum(own.map((c) => c.budgeted))), [used]: money(sum(own.map((c) => c.spent))) }, columns: ["month", ...(several ? ["categories"] : []), "budgeted", used, "difference", ...(incomeOnly ? [] : ["balance"])], rows, notes: [`Only the ${several ? "categories and " : ""}months this is true for; the totals are theirs.`, ...notes] };
     }
     return { ...head, totals, columns: ["month", "budgeted", used, "difference", ...(incomeOnly ? [] : ["balance"])], rows, notes };
   }

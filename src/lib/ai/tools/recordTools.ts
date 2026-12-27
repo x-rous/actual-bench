@@ -8,7 +8,7 @@ import type { ToolCell, ToolResult } from "./definitions";
 import { tagPattern } from "./detailTools";
 import { matching, notFound, pick, pickCategory } from "./names";
 import { daysPeriod, oneMonth } from "./periods";
-import { cut, listNames, pickAccounts, shorten, sum, type Runner } from "./shared";
+import { budgetKind, cut, isLinked, listNames, pickAccounts, shorten, sum, type Runner } from "./shared";
 import { ToolError, type ToolSource } from "./source";
 
 /** What Actual keeps about one thing, and what an account holds on a day. Read from the entries themselves, not from a report. */
@@ -51,21 +51,26 @@ export const getAccountBalance: Runner<"get_account_balance"> = async (source, i
   const mine = accounts.length === 1 ? { account: accounts[0].id } : { account: { $oneof: accounts.map((a) => a.id) } };
   const read = (more: Record<string, unknown>[]) => source.query<Sum>({ ...ENTRIES, filter: { $and: [mine, ...more] }, select: SUM });
 
+  if (input.by && !input.period) throw new ToolError("by goes with period.");
   if (input.period) {
     const days = daysPeriod(input.period, source.today), end = days?.to ?? source.today;
     // A few weeks are told by day, longer times by month.
-    const daily = !!days && Date.parse(days.to) - Date.parse(days.from) <= 45 * 86_400_000, unit = daily ? { $day: "$date" } : { $month: "$date" };
+    const by = input.by ?? (days && Date.parse(days.to) - Date.parse(days.from) <= 45 * 86_400_000 ? "day" : "month"), unit = by === "month" ? { $month: "$date" } : { $day: "$date" };
     const within = [mine, { date: { $lte: end } }, ...(days ? [{ date: { $gte: days.from } }] : [])];
     const flow = (sign: Record<string, number>) => source.query<{ at: string; total: number }>({ ...ENTRIES, filter: { $and: [...within, { amount: sign }] }, select: [{ at: unit }, { total: { $sum: "$amount" } }], groupBy: [unit], orderBy: [unit] });
-    const before = days ? (await read([{ date: { $lt: days.from } }]))[0]?.total ?? 0 : 0, came = new Map((await flow({ $gt: 0 })).map((r) => [r.at, r.total])), went = new Map((await flow({ $lt: 0 })).map((r) => [r.at, r.total]));
+    const spot = (day: string) => (by === "week" ? shiftDate(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7)) : day);
+    const added = (rows: { at: string; total: number }[]) => { const sums = new Map<string, number>(); for (const r of rows) sums.set(spot(r.at), (sums.get(spot(r.at)) ?? 0) + r.total); return sums; };
+    const before = days ? (await read([{ date: { $lt: days.from } }]))[0]?.total ?? 0 : 0, came = added(await flow({ $gt: 0 })), went = added(await flow({ $lt: 0 }));
+    // Money that only moved between own accounts is told apart, or a card payment would look like a cost.
+    const moved = async (sign: Record<string, number>) => (await source.query<Sum>({ ...ENTRIES, filter: { $and: [...within, { amount: sign }, { "payee.transfer_acct": { $ne: null } }] }, select: SUM }))[0]?.total ?? 0, movedIn = await moved({ $gt: 0 }), movedOut = await moved({ $lt: 0 });
     let balance = before;
     const at = [...new Set([...came.keys(), ...went.keys()])].sort(), lines = at.map((x) => { balance += (came.get(x) ?? 0) + (went.get(x) ?? 0); return { at: x, came: came.get(x) ?? 0, went: went.get(x) ?? 0, balance }; });
     const low = lines.reduce<(typeof lines)[number] | null>((a, b) => (!a || b.balance < a.balance ? b : a), null), high = lines.reduce<(typeof lines)[number] | null>((a, b) => (!a || b.balance > a.balance ? b : a), null);
     return {
-      title: `Balance of ${label} by ${daily ? "day" : "month"}`, period: { from: days?.from ?? lines[0]?.at ?? end, to: end },
-      totals: { balance_before: money(before), money_in: money(sum(lines.map((l) => l.came))), money_out: money(-sum(lines.map((l) => l.went))), balance_at_end: money(balance) },
-      columns: [daily ? "day" : "month", "balance at end", "money in", "money out"], rows: lines.map((l) => [l.at, money(l.balance), money(l.came), money(-l.went)]),
-      notes: [...(low && high && lines.length > 1 ? [`Lowest at the end of a ${daily ? "day" : "month"}: ${money(low.balance)} (${low.at}). Highest: ${money(high.balance)} (${high.at}).`] : []), `Only ${daily ? "days" : "months"} with entries are listed; in between the balance stays the same. Transfers are included.`, ...(accounts.length > 1 ? [`Counted: ${listNames(accounts.map((a) => a.name), 12)}.`] : [])],
+      title: `Balance of ${label} by ${by}`, period: { from: days?.from ?? lines[0]?.at ?? end, to: end },
+      totals: { balance_before: money(before), money_in: money(sum(lines.map((l) => l.came))), money_out: money(-sum(lines.map((l) => l.went))), of_that_from_own_accounts: money(movedIn), of_that_to_own_accounts: money(-movedOut), change: money(balance - before), balance_at_end: money(balance) },
+      columns: [by === "week" ? "week from" : by, "balance at end", "money in", "money out"], rows: lines.map((l) => [l.at, money(l.balance), money(l.came), money(-l.went)]),
+      notes: [...(low && high && lines.length > 1 ? [`Lowest at the end of a ${by}: ${money(low.balance)} (${low.at}). Highest: ${money(high.balance)} (${high.at}).`] : []), `Only ${by}s with entries are listed; in between the balance stays the same. Transfers are included.`, ...(accounts.length > 1 ? [`Counted: ${listNames(accounts.map((a) => a.name), 12)}.`] : [])],
     };
   }
 
@@ -121,7 +126,7 @@ export const getDetails: Runner<"get_details"> = async (source, { kind, name }):
     const month = oneMonth(name, source.today);
     if (!(await source.budgetMonths()).includes(month)) throw new ToolError(`There is no budget for ${monthLabel(month)}.`);
     const b = await source.budgetMonth(month), type = await source.budgetType();
-    return about(`Budget month ${monthLabel(month)}`, { income: money(b.totalIncome), budgeted: money(Math.abs(b.totalBudgeted)), spent: money(0 - b.totalSpent), ...(type === "envelope" ? { to_budget: money(b.toBudget), held_for_next_month: money(b.forNextMonth), from_last_month: money(b.fromLastMonth), overspent_last_month: money(Math.abs(b.lastMonthOverspent)) } : {}) }, [["type of budget", type]], noteOf((await source.notes()).get(toBudgetNoteId(month))));
+    return about(`Budget month ${monthLabel(month)}`, { income: money(b.totalIncome), budgeted: money(Math.abs(b.totalBudgeted)), spent: money(0 - b.totalSpent), ...(type === "envelope" ? { to_budget: money(b.toBudget), held_for_next_month: money(b.forNextMonth), from_last_month: money(b.fromLastMonth), overspent_last_month: money(Math.abs(b.lastMonthOverspent)) } : month <= monthOf(source.today) ? { [month < monthOf(source.today) ? "saved" : "saved_so_far"]: money(b.totalIncome + b.totalSpent) } : {}) }, [["type of budget", type]], [budgetKind(type), ...noteOf((await source.notes()).get(toBudgetNoteId(month)))]);
   }
   if (kind === "tag") {
     const tag = pick(await source.tags(), name.replace(/^#/, ""), (t) => t.name, "tag");
@@ -131,9 +136,9 @@ export const getDetails: Runner<"get_details"> = async (source, { kind, name }):
   if (kind === "account") {
     const account = pick(await source.accounts(), name, (a) => a.name, "account"), { facts } = await source.insights(), fact = facts.accounts.find((a) => a.id === account.id);
     const balance = await getAccountBalance(source, { account: account.name }), used = await usage(source, { account: account.id }, true);
-    const [row] = await source.query<{ last_reconciled: string | null }>({ table: "accounts", filter: { id: account.id }, select: ["last_reconciled"] });
-    const reconciled = row?.last_reconciled ? new Date(Number(row.last_reconciled)) : null;
-    return about(account.name, { ...balance.totals, transactions: used.count, last_date: used.totals.last_date ?? null }, [["type", fact ? accountClassLabel(fact.accountClass) : "not set"], ["placement", account.offBudget ? "off budget" : "on budget"], ["account group", fact?.groupName ?? "none"], ["open", account.closed ? "closed" : "open"], ["last reconciled in Actual", reconciled && !Number.isNaN(reconciled.getTime()) ? reconciled.toISOString().slice(0, 10) : "never"], ...(await users(source, account.id, "accountId"))], noteOf((await source.notes()).get(toAccountNoteId(account.id))));
+    const [row] = await source.query<{ last_reconciled: string | null; last_sync?: string | null; account_sync_source?: string | null; account_id?: string | null }>({ table: "accounts", filter: { id: account.id }, select: ["last_reconciled", "last_sync", "account_sync_source", "account_id"] });
+    const dayOf = (at: string | null | undefined) => { const date = at ? new Date(Number(at)) : null; return date && !Number.isNaN(date.getTime()) ? date.toISOString().slice(0, 10) : "never"; };
+    return about(account.name, { ...balance.totals, transactions: used.count, last_date: used.totals.last_date ?? null }, [["type", fact ? accountClassLabel(fact.accountClass) : "not set"], ["placement", account.offBudget ? "off budget" : "on budget"], ["account group", fact?.groupName ?? "none"], ["open", account.closed ? "closed" : "open"], ["last reconciled in Actual", dayOf(row?.last_reconciled)], ["bank link", row && isLinked(row) ? `linked, last synced ${dayOf(row.last_sync)}` : "none"], ...(await users(source, account.id, "accountId"))], noteOf((await source.notes()).get(toAccountNoteId(account.id))));
   }
   if (kind === "payee") {
     const payees = (await source.payees()).filter((p) => !p.transferAccountId), payee = pick(payees, name, (p) => p.name, "payee"), used = await usage(source, { payee: payee.id });
