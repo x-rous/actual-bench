@@ -421,11 +421,14 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
         assertRefs(ids, step);
         const ready = resolved(ids, "ref" in step ? { ...step, ref: "" } : step) as Step;
         if (ready.do === "loanRepayment" && halted.has(ready.debtId)) throw new Refused("Not begun: a repayment of this loan before it did not work out.");
+        // Two lines that were left out can cancel each other out, so the right balance alone does not say that all of them were done.
+        if (ready.do === "addEntry" && ready.cleared && outcomes.some((o, i) => !o.ok && items[i].steps.some((s) => "accountId" in s && s.accountId === ready.accountId))) throw new Refused("A line of the statement before this one was not done, so the rest is not known.");
         await check(state, bench, ready, fromStatement);
         // A line that was begun is finished.
         if (step === item.steps[0]) try {
-          // The budget may have changed while it waited for the answer, so it is fetched and compared again.
-          if (await mayWrite?.()) { if (ready.do !== "bench") await latest(transport); state = createState(transport); await check(state, bench, ready, fromStatement); for (const later of item.steps.slice(1)) { await asShown(state, later); await postable(state, bench, later); } }
+          // The budget may have changed while it waited for the answer, so it is fetched and compared again. That takes a while too, and
+          // somebody can have given up on this run meanwhile, so it is asked again until the answer comes at once.
+          for (let left = TRIES; await mayWrite?.(); left--) { if (!left) throw new Error("Bench took too long to answer. Try again."); if (ready.do !== "bench") await latest(transport); state = createState(transport); await check(state, bench, ready, fromStatement); for (const later of item.steps.slice(1)) { await asShown(state, later); await postable(state, bench, later); } }
         } catch (error) { if (error instanceof Refused) throw error; stopped = `Not begun: ${reasonOf(error)}`; throw new Error(stopped); }
         wrote = true;
         // Its route answers with what it saved, so the way back is known already.

@@ -137,7 +137,7 @@ function SumLine({ sum }: { sum: SumPart[] }) {
 export function Visual({ result, withTotals, withKept }: { result: ToolResult; /** False when an earlier one already gave the same totals. */ withTotals: boolean; /** The same for what was kept. */ withKept: boolean }) {
   const [view, setView] = useState(result.display), [large, setLarge] = useState(false);
   const sum = withTotals ? moneyOutLine(result) : null, title = readableDates(result.title), apart = putAside(result), kept = withKept ? keptLine(result) : null;
-  if (result.display === "figures" && !sum) return null;
+  if (result.display === "figures" && !sum && !kept) return null;
   const drawn = result.display !== "figures";
   const buttons = drawn && <>
     {result.chart && <PillGroup value={view as "chart" | "table"} onChange={setView} options={[{ value: "chart", label: "Chart" }, { value: "table", label: "Table" }]} />}

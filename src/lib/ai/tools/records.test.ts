@@ -102,6 +102,9 @@ describe("the budget", () => {
   it("leaves hidden categories out of a whole tracking budget only", async () => {
     const withHidden = { budgetType: async () => "tracking" as const, budgetMonth: async (m: string) => { const b = await budgetMonth(m); for (const g of b.categoryGroups) for (const c of g.categories) if (c.hidden) { c.budgeted = 7_000; c.spent = -9_000; } return b as never; } };
     expect((await run("get_budget", { period: "2026-05" }, withHidden)).totals).toMatchObject({ budgeted: "1,850.00", spent: "1,615.00" });
+    // The same goes for income nobody sees any more.
+    const income = { ...withHidden, budgetMonth: async (m: string) => { const b = await budgetMonth(m), g = b.categoryGroups.find((x) => x.is_income)!; g.categories[0].budgeted = 450_000; g.categories.push({ ...g.categories[0], id: "gone", name: "Old job", hidden: true, budgeted: 99_000 }); return b as never; } };
+    expect((await run("get_budget", { period: "2026-05" }, income)).totals).toMatchObject({ income_budgeted: "4,500.00", savings_planned: "2,650.00" });
     expect((await run("get_budget", { period: "2026-05" }, { ...withHidden, budgetType: async () => "envelope" })).totals).toMatchObject({ budgeted: "1,920.00" });
     expect((await run("get_budget", { period: "2026-05", category: "Old" }, withHidden)).totals).toMatchObject({ budgeted: "70.00", spent: "90.00" });
   });
@@ -110,6 +113,10 @@ describe("the budget", () => {
     expect((await run("get_budget", { category: "Public transport", period: "2026-05 to 2026-06", only: "overspent" })).rows).toEqual([["2026-05", "50.00", "75.00", "-25.00", "-25.00"]]);
     const both = { budgetMonth: async (m: string) => { const b = await budgetMonth(m); for (const g of b.categoryGroups) for (const c of g.categories) if (!c.is_income) { c.budgeted = 0; c.spent = -100; } return b as never; } };
     expect((await run("get_budget", { period: "2026-05 to 2026-06", by: "group" }, both)).rows?.map((r) => r[4])).toEqual([2, 2, null]);
+  });
+  it("finds the categories by month, also when others of that month have a budget", async () => {
+    const r = await run("get_budget", { period: "2026-05 to 2026-06", by: "month", only: "not-budgeted" });
+    expect(r.columns?.slice(0, 4)).toEqual(["month", "categories", "budgeted", "spent"]); expect(r.rows?.map((x) => x.slice(0, 4))).toEqual([["2026-05", 1, "0.00", "40.00"]]); expect(r.totals).toMatchObject({ months: 1, spent: "40.00" });
   });
   it("lists what was spent without a budget, and income as received", async () => {
     expect((await run("get_budget", { period: "2026-05", only: "not-budgeted" })).rows?.map((r) => r[0])).toEqual(["Healthcare"]);

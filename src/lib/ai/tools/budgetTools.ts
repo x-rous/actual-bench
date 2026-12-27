@@ -99,13 +99,14 @@ export const getBudget: Runner<"get_budget"> = async (source, input): Promise<To
   notes.push(kindNote);
 
   if (by === "month") {
-    // Asked for by month, the question is which months were over, had money left, or had no budget.
-    const fitsOnly = (m: string) => { const own = counted.filter((c) => c.month === m), b = sum(own.map((c) => c.budgeted)), s = sum(own.map((c) => c.spent)); return !input.only || (input.only === "overspent" ? s > b : input.only === "money-left" ? sum(own.map((c) => c.balance)) > 0 : !b && s > 0); };
-    const chosen = months.filter(fitsOnly), rows = chosen.map((m) => { const own = counted.filter((c) => c.month === m), b = sum(own.map((c) => c.budgeted)), s = sum(own.map((c) => c.spent)); return [m, money(b), money(s), money(b - s), ...(incomeOnly ? [] : [money(sum(own.map((c) => c.balance)))])] as ToolCell[]; });
+    // Which categories were over, had money left, or had no budget, in each month: another one with money left does not hide them.
+    const asked = counted.filter((c) => !input.only || (input.only === "overspent" ? c.spent > c.budgeted : input.only === "money-left" ? c.balance > 0 : !c.budgeted && c.spent > 0));
+    const chosen = input.only ? months.filter((m) => asked.some((c) => c.month === m)) : months, several = !!input.only && !single;
+    const rows = chosen.map((m) => { const own = asked.filter((c) => c.month === m), b = sum(own.map((c) => c.budgeted)), s = sum(own.map((c) => c.spent)); return [m, ...(several ? [own.length] : []), money(b), money(s), money(b - s), ...(incomeOnly ? [] : [money(sum(own.map((c) => c.balance)))])] as ToolCell[]; });
     if (scope && !single && scope.items.length <= 15) notes.unshift(`Budgeted and ${used} for each: ${scope.items.map((c) => { const own = counted.filter((x) => x.id === c.id); return `${c.name} ${money(sum(own.map((x) => x.budgeted)))} and ${money(sum(own.map((x) => x.spent)))}`; }).join("; ")}.`);
     if (input.only) {
-      const own = counted.filter((c) => chosen.includes(c.month));
-      return { ...head, title: `${ONLY[input.only]} by month, ${said}${label}`, totals: { months: chosen.length, budgeted: money(sum(own.map((c) => c.budgeted))), [used]: money(sum(own.map((c) => c.spent))) }, columns: ["month", "budgeted", used, "difference", ...(incomeOnly ? [] : ["balance"])], rows, notes: ["Only the months this is true for; the totals are theirs.", ...notes] };
+      const own = asked;
+      return { ...head, title: `${ONLY[input.only]} by month, ${said}${label}`, totals: { months: chosen.length, budgeted: money(sum(own.map((c) => c.budgeted))), [used]: money(sum(own.map((c) => c.spent))) }, columns: ["month", ...(several ? ["categories"] : []), "budgeted", used, "difference", ...(incomeOnly ? [] : ["balance"])], rows, notes: [`Only the ${several ? "categories and " : ""}months this is true for; the totals are theirs.`, ...notes] };
     }
     return { ...head, totals, columns: ["month", "budgeted", used, "difference", ...(incomeOnly ? [] : ["balance"])], rows, notes };
   }
