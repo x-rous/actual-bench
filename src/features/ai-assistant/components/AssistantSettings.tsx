@@ -216,7 +216,7 @@ export function AssistantSettings({ connection, providers }: { connection: Conne
       </nav>
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 md:px-8 md:py-6">
         <div className="max-w-[1100px]">
-          {/* Stays when another section is opened, so that a test of a model goes on. */}
+          {/* This one and Answers stay when another section is opened: a test of a model goes on, and what was typed is not lost. */}
           <div className="space-y-8" hidden={section !== "models"}>
             <SettingsHead title="Models" about="The companies or computers that run the AI, and which model answers." />
             <SettingsGroup title="Providers" about="Used on your own account with each. A provider that is off is sent nothing, and keeps its key and settings." action={<Button size="sm" onClick={() => setEditing("new")}><Plus />Add provider</Button>}>
@@ -227,7 +227,7 @@ export function AssistantSettings({ connection, providers }: { connection: Conne
             </SettingsGroup>
             {providers.length > 0 && <Models providers={providers} />}
           </div>
-          {section === "answers" && <div className="space-y-8">
+          <div className="space-y-8" hidden={section !== "answers"}>
             <div className="space-y-2">
               <SettingsHead title="Answers" about="What the assistant takes into account, and what it puts first." />
               <SettingsRow label="Spending figure that comes first" about={<>
@@ -236,7 +236,7 @@ export function AssistantSettings({ connection, providers }: { connection: Conne
               </>}><div role="group" aria-label="Figure that comes first" className="flex"><PillGroup value={lead} onChange={(next) => { setSpendingLead(next); setLead(next); }} options={[{ value: "spent", label: "Spent" }, { value: "money-out", label: "Money out" }]} /></div></SettingsRow>
             </div>
             <Memory connection={connection} />
-          </div>}
+          </div>
           {section === "changes" && <div className="space-y-2">
             <SettingsHead title="Changes" about="The assistant can prepare changes to your budget. It never applies one itself." />
             <SettingsRow label="Let the assistant prepare changes" about="You see every line before and after, and press Apply yourself. This switch is kept in this browser."><Switch checked={prepares} onCheckedChange={(on) => { setMayPrepareChanges(on); setPrepares(on); }} aria-label="Let the assistant prepare changes" /></SettingsRow>

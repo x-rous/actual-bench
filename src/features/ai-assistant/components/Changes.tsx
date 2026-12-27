@@ -21,6 +21,7 @@ import { SplitHandle, useSplit } from "./SplitHandle";
 
 const STEP = 100;
 const FILTERS = { all: null, pending: ["waiting", "applying", "undoing"], applied: ["applied"], incomplete: ["partly", "failed"], declined: ["declined"], undone: ["undone"] } satisfies Record<string, ChangeState[] | null>;
+const isOver = (c: ChangeRecord) => !["waiting", "applying", "undoing"].includes(c.state);
 type Filter = keyof typeof FILTERS;
 const fits = (c: ChangeRecord, filter: Filter) => (FILTERS[filter] as ChangeState[] | null)?.includes(c.state) ?? true;
 const says = (c: ChangeRecord, text: string) => !text || [c.plan.title, readableDates(c.plan.title), c.app ?? "AI Assistant", ...c.plan.items.map((i) => i.what)].some((t) => t.toLowerCase().includes(text));
@@ -38,16 +39,23 @@ export function Changes({ connection }: { connection: ConnectionInstance }) {
   const [shown, setShown] = useState(STEP);
   const { data, error, isLoading } = useQuery({ queryKey: [...changesKey(budget), shown], queryFn: () => aiApi.changes(budget, shown), staleTime: 0, refetchInterval: 60_000, placeholderData: keepPreviousData });
   const wanted = useSearchParams().get("id");
-  const [picked, setPicked] = useState<string | null>(wanted);
+  const [picked, setPicked] = useState<string | null>(wanted), [followed, setFollowed] = useState(wanted);
+  // Another change was asked for by its address while this page was open.
+  if (wanted !== followed) { setFollowed(wanted); setPicked(wanted); }
   const [search, setSearch] = useState(""), [filter, setFilter] = useState<Filter>("all");
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const split = useSplit("changes", 35, 24, 60);
-  const clear = useMutation({ mutationFn: () => aiApi.clearChanges(budget), onSuccess: () => queryClient.invalidateQueries({ queryKey: changesKey(budget) }) });
+  const clear = useMutation({ mutationFn: () => aiApi.clearChanges(budget), onSuccess: () => {
+    // What was read of them one by one is gone too, and so is the one that is open if it was among them.
+    queryClient.removeQueries({ predicate: ({ queryKey, state }) => queryKey[0] === changeKey(budget, "")[0] && !!(state.data as { change?: ChangeRecord } | undefined)?.change && isOver((state.data as { change: ChangeRecord }).change) });
+    if (open && isOver(open)) setPicked(null);
+    return queryClient.invalidateQueries({ queryKey: changesKey(budget) });
+  } });
   const changes = data?.changes ?? [], text = search.trim().toLowerCase(), list = changes.filter((c) => fits(c, filter) && says(c, text));
   // One that was opened from a conversation can be older than what is listed.
-  const older = useQuery({ queryKey: changeKey(budget, picked ?? ""), queryFn: () => aiApi.change(budget, picked!), enabled: !!picked && !!data && !changes.some((c) => c.id === picked), retry: false });
-  const open = picked ? changes.find((c) => c.id === picked) ?? older.data?.change ?? (older.isFetching ? undefined : list[0]) : list[0];
-  const finished = changes.some((c) => !["waiting", "applying", "undoing"].includes(c.state));
+  const older = useQuery({ queryKey: changeKey(budget, picked ?? ""), queryFn: () => aiApi.change(budget, picked!), enabled: !!picked && !!data && !changes.some((c) => c.id === picked), staleTime: 0, refetchInterval: 60_000, refetchOnWindowFocus: "always", retry: false });
+  const open = picked ? changes.find((c) => c.id === picked) ?? older.data?.change : list[0];
+  const finished = changes.some(isOver);
   if (isLoading) return <p className="p-4 text-xs text-muted-foreground">Loading…</p>;
   if (error) return <p role="alert" className="p-4 text-xs text-destructive">{error.message}</p>;
   if (!changes.length) return (
@@ -88,7 +96,7 @@ export function Changes({ connection }: { connection: ConnectionInstance }) {
         {open ? <>
           <p className="shrink-0 text-xs text-muted-foreground">Prepared by {open.app ?? "the AI Assistant"} on {changeTime(open.createdAt)}</p>
           <ChangeDetails key={open.id} record={open} connection={connection} tall link={open.app === null ? <ConversationLink budget={budget} id={open.id} /> : undefined} />
-        </> : <p className="text-xs text-muted-foreground">{older.isFetching ? "Loading the change…" : "Choose a change to see its lines."}</p>}
+        </> : <p className="text-xs text-muted-foreground">{older.isLoading ? "Loading the change…" : older.error ? `The change that was asked for could not be opened. ${older.error.message}` : "Choose a change to see its lines."}</p>}
       </div>
       <ConfirmDialog open={!!confirm} onOpenChange={(next) => { if (!next) setConfirm(null); }} state={confirm} />
     </div>

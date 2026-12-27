@@ -27,7 +27,7 @@ It is off until you connect an AI provider, and it is marked experimental while 
 ## Choose a provider
 
 The AI Assistant uses a model from a provider you pick, on your own account with it. On the
-AI Assistant page, open **Settings** below the list of conversations, choose **Add provider**, enter its key, then choose a **Default model**. Bench
+AI Assistant page, open **Assistant Settings** below the list of conversations, choose **Add provider** under **Models**, enter its key, then choose a **Default model**. Bench
 then checks the model with one small question that contains no budget data.
 
 | Provider | What you need | Good to know |
@@ -51,8 +51,8 @@ given, pick another one.
   choice lasts until you reload Bench; after that the default model is used again.
 - **Ask again** under the last answer puts the same question to the model picked there, which is a quick way to
   compare two.
-- **Favourites** in **Settings** are listed first wherever you pick a model.
-- **Compare models** in **Settings** puts nine questions about a made-up budget to a model and checks the answers.
+- **Favourites**, under **Models** in Assistant Settings, are listed first wherever you pick a model.
+- **Compare models**, in the same place, puts 17 questions about a made-up budget to a model and checks the answers.
   Test two models to see which is right more often, and what each costs. Nothing of yours is sent.
 - Switch a provider off with the switch in its row. Nothing is sent to it while it is off, and its key, name and
   favourites stay. If it holds the default model, there is no default until you switch it on or choose another
@@ -140,7 +140,7 @@ Credit card payments are in neither, because the purchases are already counted. 
 an account that took over a card balance, such as an instalment plan. Money moved to savings or investments is
 shown apart, and money moved to another account of yours is named in the source.
 
-Choose which figure comes first in **Settings**, under **Spending**. You can also ask for money out by month, or
+Choose which figure comes first in **Assistant Settings**, under **Answers**. You can also ask for money out by month, or
 by category, where each loan is a row of its own.
 
 ## Make changes
@@ -191,9 +191,10 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 - Recording loan payments takes the payments that are in Actual already and splits each into principal and interest, with the
   loan's own calculation, like **Apply** on its Repayments tab. The loan has to be linked to Actual. Payments that need a
   decision, and payments that were not found, are named.
-- **Changes**, below the list of conversations, lists everything prepared for this budget and what became of it,
-  including what [connected apps](../mcp-server/) suggested.
-- To keep the assistant to questions only, switch off **Let the assistant prepare changes** in **Settings**.
+- **Assistant Changes**, below the list of conversations, lists everything prepared for this budget and what became of it,
+  including what [connected apps](../mcp-server/) suggested. Search the list, or show only what is pending, applied, not completed,
+  declined or undone. **Open the conversation** goes back to where a change was prepared, while that is saved.
+- To keep the assistant to questions only, switch off **Let the assistant prepare changes** in **Assistant Settings**, under **Changes**.
 
 Some steps stay on their own pages: instalment plans and statement reviews in Credit Cards, buying and selling in Assets,
 and linking a loan to its payments in Loans. The assistant tells you where to go.
@@ -235,14 +236,14 @@ For a PDF, for entries it is not sure about, or to mark a statement as reconcile
 ## Tell it what it should know
 
 Some things are not in your data: the school fee is paid three times a year, or the rent on one account is not yours. Add
-them in **Settings** under **What the assistant knows**, or say "remember that…" in a conversation and press **Apply**.
+them in **Assistant Settings**, under **Answers**, at **What the assistant knows**, or say "remember that…" in a conversation and press **Apply**.
 Each is one short sentence, for this budget only, and goes with every question. [Connected apps](../mcp-server/) get them
-too. An app can suggest one, but only you can accept it. Remove one in **Settings** at any time.
+too. An app can suggest one, but only you can accept it. Remove one in the same place at any time.
 
 ## Saved questions
 
 **Save** beside your last question keeps it for next time. Saved questions come first when you start a conversation. Add or
-remove them in **Settings**.
+remove them in **Assistant Settings**, under **Answers**.
 
 You can also ask from any page: press Ctrl+K (Cmd+K on a Mac), type your question and choose **Ask the AI Assistant**. It is
 put in the question box, so you can still change it before you send it.
@@ -291,6 +292,7 @@ Below the answer are a few questions that follow from it. Select one to ask it.
 - Changes you have not saved in Bench are not seen. The AI Assistant says when you have some.
 
 Drag the panel's left edge to resize it, or open the full page for wide tables. **Jump to latest** appears when you have scrolled up. **Copy** takes the answer as text, with its tables.
+The buttons, model and tokens of an older answer show when you point at it. On the full page, drag the edge of an open source to resize it, and use **Expand** to see a chart or table large.
 
 **Stop** ends an answer at once. An answer that reached the model's limit on length says so. A question can take up to 12 steps; an answer that reaches the limit
 says so.
@@ -313,8 +315,8 @@ conversation. The provider gets its name, dates and totals, and the entries that
 
 Your provider key is encrypted on your Bench server and is never sent back to the browser.
 Conversations, prepared changes, saved questions and what the assistant knows are kept on your Bench server, separately for each budget. Delete one conversation
-from the list, or all of them in the AI Assistant's **Settings**. That does not delete prepared changes: remove those
-that are over with **Clear finished** on the **Changes** page. One that still waits has to be applied or declined first.
+from the list, or all of them in **Assistant Settings**, under **Privacy & data**. That does not delete prepared changes: remove those
+that are over with **Clear finished** on the **Assistant Changes** page. One that still waits has to be applied or declined first.
 
 Bench cannot control what a provider does with what it receives. Read its privacy terms, and use a model
 on your own computer if the data should not leave your network.

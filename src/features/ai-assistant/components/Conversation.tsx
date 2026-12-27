@@ -139,6 +139,8 @@ export function Conversation({ session, blocked, notice, ideas, saved, connectio
   const followRef = useRef(true);
   /** When somebody last touched the list: only then is a scroll away from the newest their own. */
   const touchedRef = useRef(0);
+  /** A button is held down on it, such as on the bar beside it. Its release is not always told, so a move without a button ends it too. */
+  const heldRef = useRef(false);
   const fieldRef = useRef<HTMLDivElement>(null);
   /** The newest is well out of sight. */
   const [behind, setBehind] = useState(false);
@@ -171,6 +173,7 @@ export function Conversation({ session, blocked, notice, ideas, saved, connectio
   useEffect(() => { if (ready && window.matchMedia("(pointer: fine)").matches) fieldRef.current?.querySelector("textarea")?.focus({ preventScroll: true }); }, [ready]);
 
   const touched = () => { touchedRef.current = performance.now(); };
+  const released = () => { if (heldRef.current) touched(); heldRef.current = false; };
   const toLatest = () => { const list = listRef.current; if (!list) return; followRef.current = true; list.scrollTo({ top: list.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); };
   function change(messageId: string, text: string) { if (busy || blocked) return; setStopped(false); followRef.current = true; void session.edit(messageId, text); }
   function again() { if (busy || blocked) return; setStopped(false); followRef.current = true; void session.retry(); }
@@ -196,7 +199,7 @@ export function Conversation({ session, blocked, notice, ideas, saved, connectio
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col", centred && "overflow-y-auto [justify-content:safe_center] py-6")}>
       <div className={cn("relative flex min-h-0 flex-col", centred ? "shrink-0" : "flex-1")}>
-      <div ref={listRef} className={cn("min-h-0 flex-1 px-3 pt-4", centred ? "pb-4" : "overflow-y-auto pb-8 [scrollbar-gutter:stable_both-edges]")} onWheel={touched} onTouchMove={touched} onKeyDown={touched} onPointerDown={touched} onScroll={(e) => { const el = e.currentTarget, left = el.scrollHeight - el.scrollTop - el.clientHeight; if (left < 60) followRef.current = true; else if (performance.now() - touchedRef.current < 1000) followRef.current = false; setBehind(left > 240); }}>
+      <div ref={listRef} className={cn("min-h-0 flex-1 px-3 pt-4", centred ? "pb-4" : "overflow-y-auto pb-8 [scrollbar-gutter:stable_both-edges]")} onWheel={touched} onTouchMove={touched} onKeyDown={touched} onPointerDown={() => { heldRef.current = true; touched(); }} onPointerUp={released} onPointerCancel={released} onPointerMove={(e) => { if (!e.buttons) released(); }} onScroll={(e) => { const el = e.currentTarget, left = el.scrollHeight - el.scrollTop - el.clientHeight; if (left < 60) followRef.current = true; else if (heldRef.current || performance.now() - touchedRef.current < 1000) followRef.current = false; setBehind(left > 240); }}>
         <div ref={contentRef} className={cn("mx-auto space-y-3", COLUMN)}>
         {blocked}
         {!blocked && empty && (

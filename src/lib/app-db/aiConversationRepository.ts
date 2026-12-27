@@ -44,8 +44,18 @@ export function getAiConversation(db: SqliteDatabase, budgetSyncId: string, id: 
 }
 
 /** The conversation a change was prepared in, the one used last when it was continued in a copy. Null when it is not saved any more. */
-export function conversationOfChange(db: SqliteDatabase, budgetSyncId: string, changeId: string): { id: string; title: string } | null {
-  return db.prepare("SELECT id, title FROM ai_conversations WHERE budget_sync_id = ? AND instr(messages, ?) > 0 ORDER BY updated_at DESC LIMIT 1").get<{ id: string; title: string }>(requireId(budgetSyncId, "budgetSyncId"), `"change":${JSON.stringify(requireId(changeId, "change"))}`) ?? null;
+export async function conversationOfChange(db: SqliteDatabase, budgetSyncId: string, changeId: string): Promise<{ id: string; title: string } | null> {
+  const budget = requireId(budgetSyncId, "budgetSyncId"), change = requireId(changeId, "change"), text = `"change":${JSON.stringify(change)}`;
+  const read = db.prepare("SELECT title, messages FROM ai_conversations WHERE budget_sync_id = ? AND id = ? AND instr(messages, ?) > 0");
+  // One at a time, so other requests get their turn in between.
+  for (const { id } of db.prepare("SELECT id FROM ai_conversations WHERE budget_sync_id = ? ORDER BY updated_at DESC").all<{ id: string }>(budget)) {
+    await new Promise((resolve) => setImmediate(resolve));
+    const found = read.get<{ title: string; messages: string }>(budget, id, text);
+    // The text alone could stand anywhere: it has to be the result of a call that prepared it, as the chat shows it.
+    const messages = found ? (JSON.parse(found.messages) as { role?: string; parts?: { type?: string; state?: string; output?: { change?: unknown } | null }[] }[]) : [];
+    if (found && messages.some((m) => m.role === "assistant" && m.parts?.some((p) => p.type?.startsWith("tool-") && p.state === "output-available" && p.output?.change === change))) return { id, title: found.title };
+  }
+  return null;
 }
 
 const SNIPPET = 90;

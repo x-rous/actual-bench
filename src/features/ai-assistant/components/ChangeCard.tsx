@@ -47,9 +47,12 @@ export function ChangeDetails({ record, connection, tall, link }: { record: Chan
   const stuck = !busy && (state === "applying" || state === "undoing"), error = run.error ?? decline.error;
   const failed = outcome?.items.filter((i) => !i.ok).length ?? 0, decided = !!outcome && state !== "undone";
   const open = state === "waiting" || state === "applying" || state === "declined";
-  const { differences, total } = changeFigures(plan.items), right = differences ? "text-right tabular-nums whitespace-nowrap" : "";
+  const { differences, total } = changeFigures(plan.items), right = differences ? "text-right tabular-nums" : "";
   // Counted in lines, as they are shown. When only some can be taken back there is no saying how many.
   const done = plan.items.length - failed, undoes = done > 1 && isReversible(plan) && (outcome?.undo.length ?? 0) >= done ? `Undo ${done} changes` : "Undo";
+
+  // What came of it is only known here until it is recorded, so nothing leads away from it before that.
+  const away = run.isPending || run.error instanceof NotRecorded ? null : link;
 
   return (
     <section aria-label={`Prepared change: ${plan.title}`} className={cn("flex flex-col overflow-hidden rounded-lg border border-border text-xs", tall && "max-h-full min-h-0")}>
@@ -60,21 +63,21 @@ export function ChangeDetails({ record, connection, tall, link }: { record: Chan
         {total && !failed && <span className="tabular-nums"><span className="text-muted-foreground">{total.label}</span> <span className="font-semibold">{total.value}</span></span>}
         <StateBadge state={state} />
       </div>
-      <div className={cn("overflow-auto", tall ? "min-h-24" : "max-h-80")} tabIndex={0} role="group" aria-label="What it changes">
+      <div className={cn("overflow-auto", tall ? plan.items.length > 3 && "min-h-24" : "max-h-80")} tabIndex={0} role="group" aria-label="What it changes">
         <table className="w-full border-collapse">
           <thead className="sticky top-0 bg-muted"><tr className="text-left text-muted-foreground"><th scope="col" className="px-3 py-1.5 font-medium">What</th><th scope="col" className={cn("px-3 py-1.5 font-medium", right)}>{open ? "Current" : "Before"}</th><th scope="col" className={cn("px-3 py-1.5 font-medium", right)}>{open ? "Proposed" : "After"}</th>{differences && <th scope="col" className={cn("px-3 py-1.5 font-medium", right)}>Difference</th>}</tr></thead>
           <tbody>
             {plan.items.map((item, i) => {
-              const result = decided ? outcome.items[i] : undefined, left = !!result && !result.ok;
+              const result = decided ? outcome.items[i] : undefined, left = !!result && !result.ok, cell = cn(right, differences?.[i] && "whitespace-nowrap");
               return (
                 <tr key={i} className="border-t border-border/60 align-top">
                   <td className="px-3 py-1.5 break-words">
                     {result?.ok && <Check className="mr-1.5 inline h-3.5 w-3.5 align-[-0.2em] text-emerald-600 dark:text-emerald-400" aria-label="Done" />}{readableDates(item.what)}
                     {result && !result.ok && <span className="mt-0.5 block text-destructive">Not done: {result.reason}</span>}
                   </td>
-                  <td className={cn("px-3 py-1.5 break-words text-muted-foreground", right)}>{item.now === null ? "-" : readableDates(item.now)}</td>
-                  <td className={cn("px-3 py-1.5 break-words", left ? "text-muted-foreground" : "font-medium", right)}>{left ? "Not changed" : item.next === null ? "-" : readableDates(item.next)}</td>
-                  {differences && <td className={cn("px-3 py-1.5", right)}>{left ? "" : differences[i] ?? "-"}</td>}
+                  <td className={cn("px-3 py-1.5 break-words text-muted-foreground", cell)}>{item.now === null ? "-" : readableDates(item.now)}</td>
+                  <td className={cn("px-3 py-1.5 break-words", left ? "text-muted-foreground" : "font-medium", cell)}>{left ? "Not changed" : item.next === null ? "-" : readableDates(item.next)}</td>
+                  {differences && <td className={cn("px-3 py-1.5", cell)}>{left ? "" : differences[i] ?? "-"}</td>}
                 </tr>
               );
             })}
@@ -96,7 +99,7 @@ export function ChangeDetails({ record, connection, tall, link }: { record: Chan
           {error instanceof NoRecoveryPoint && state === "waiting" && <Button size="xs" variant="outline" onClick={() => run.mutate({ action: "apply", anyway: true })}>Apply without one</Button>}
         </div>
       )}
-      {(state === "waiting" || working || canUndo(record) || link) && (
+      {(state === "waiting" || working || canUndo(record) || away) && (
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-muted/30 px-3 py-2">
           {(state === "waiting" || working === "Applying") && <>
             <Button size="sm" disabled={busy} onClick={() => { decline.reset(); run.mutate({ action: "apply" }); }}>{working ? <Loader2 className="animate-spin" /> : <Check />}{working ? `Applying${progress ? ` ${progress}` : "…"}` : `Apply ${plural(plan.items.length, "change")}`}</Button>
@@ -107,7 +110,7 @@ export function ChangeDetails({ record, connection, tall, link }: { record: Chan
             <Button size="sm" variant="outline" disabled={busy} onClick={() => run.mutate({ action: "undo" })}>{working ? <Loader2 className="animate-spin" /> : <Undo2 />}{working ? `Undoing${progress ? ` ${progress}` : "…"}` : undoes}</Button>
             {!working && <span className="text-muted-foreground">{failed ? `${plan.items.length - failed} of ${plan.items.length} done. ` : ""}Applied{record.decidedAt ? ` on ${changeTime(record.decidedAt)}` : ""}.</span>}
           </>}
-          {link && <span className="ml-auto">{link}</span>}
+          {away && <span className="ml-auto">{away}</span>}
         </div>
       )}
       <p className="sr-only" role="status">{working ? `${working}…` : STATE_LABELS[state]}</p>

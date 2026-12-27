@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   if (off) return off;
   try {
     const params = new URL(request.url).searchParams, search = params.get("search"), change = params.get("change");
-    if (change !== null) return NextResponse.json({ conversation: conversationOfChange(getAppDb(), budgetOf(request), change) });
+    if (change !== null) return NextResponse.json({ conversation: await conversationOfChange(getAppDb(), budgetOf(request), change) });
     if (search !== null) return NextResponse.json({ found: await searchAiConversations(getAppDb(), budgetOf(request), search) });
     return NextResponse.json({ conversations: listAiConversations(getAppDb(), budgetOf(request)) });
   } catch (error) {

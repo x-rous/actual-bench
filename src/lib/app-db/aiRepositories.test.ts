@@ -113,11 +113,13 @@ it("does not let one tab write over what another added to the same conversation"
   expect(saveAiConversation(db, "b", "c1", body("more", second))).toMatchObject({ title: "Mine" });
 });
 
-it("finds the conversation a change was prepared in", () => {
+it("finds the conversation a change was prepared in", async () => {
   const body = (change: string) => ({ title: `Made ${change}`, providerId: null, model: "m", isNew: true, messages: [{ id: "1", role: "assistant", parts: [{ type: "tool-change_budget", state: "output-available", output: { title: "T", change } }] }] });
   saveAiConversation(db, "b", "c1", body("x1")); saveAiConversation(db, "b", "c2", body("x2"));
-  expect(conversationOfChange(db, "b", "x1")).toEqual({ id: "c1", title: "Made x1" });
-  expect(conversationOfChange(db, "b", "x")).toBeNull(); expect(conversationOfChange(db, "other", "x1")).toBeNull();
+  // A newer one that only has the same words somewhere is not where it was prepared.
+  saveAiConversation(db, "b", "c3", { ...body("x3"), messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "x", change: "x1" }] }] });
+  expect(await conversationOfChange(db, "b", "x1")).toEqual({ id: "c1", title: "Made x1" });
+  expect(await conversationOfChange(db, "b", "x")).toBeNull(); expect(await conversationOfChange(db, "other", "x1")).toBeNull();
 });
 
 describe("prepared changes", () => {
@@ -164,6 +166,8 @@ describe("prepared changes", () => {
     claimAiChange(db, "b1", declined, "decline"); claimAiChange(db, "b1", running, "apply"); claimAiChange(db, "b1", unbegun, "apply");
     reportAiChange(db, "b1", lost, claimAiChange(db, "b1", lost, "apply")!.decidedAt!, { items: [ok], undo: [item("a")] });
     longAgo(lost); longAgo(unbegun);
+    // Counted as waiting again, without anybody reading it first.
+    expect(countPendingChanges(db, "b1")).toBe(2);
     // Nothing is written before the first progress is kept, so one without any can be applied again.
     expect(getAiChange(db, "b1", unbegun)).toMatchObject({ state: "waiting", decidedAt: null });
     expect(clearAiChanges(db, "b1")).toBe(2);

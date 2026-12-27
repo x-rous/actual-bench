@@ -102,8 +102,8 @@ export function SourceDetails({ part, onClose }: { part: LookupPart; onClose: ()
   const result = part.output as ToolResult;
   return (
     <section aria-label="Source" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border pr-2 pl-4">
-        <div className="min-w-0 leading-tight"><h2 className="truncate text-[13px] font-semibold" title={readableDates(result.title)}>{readableDates(result.title)}</h2>{result.period && <p className="truncate text-[11px] text-muted-foreground">{periodOf(result)}</p>}</div>
+      <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-border py-1.5 pr-2 pl-4">
+        <div className="min-w-0 leading-tight"><h2 className="truncate text-[13px] font-semibold" title={readableDates(result.title)}>{readableDates(result.title)}</h2>{result.period && <p className="text-[11px] text-muted-foreground">{periodOf(result)}</p>}</div>
         <div className="flex shrink-0 items-center gap-1"><SaveCsv result={result} /><Button variant="ghost" size="icon-sm" aria-label="Close source" title="Close" onClick={onClose}><X /></Button></div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-4"><FullResult result={result} page={infoOf(lookupName(part))?.page} /></div>
