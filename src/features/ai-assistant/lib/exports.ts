@@ -14,9 +14,9 @@ export function resultCsv({ columns = [], rows = [] }: ToolResult): (string | nu
 }
 
 /** The whole conversation as Markdown: questions, answers with their tables, what each was based on, and the warnings about it. */
-export function conversationText(title: string, budgetName: string, today: string, messages: readonly AssistantMessage[]): string {
+export function conversationText(title: string, budgetName: string, today: string, messages: readonly AssistantMessage[], /** Where to begin. The figures are still checked against everything looked up before. */ from = 0): string {
   const unmatched = checkFigures(messages);
-  const parts = messages.flatMap((m) => {
+  const parts = messages.slice(from).flatMap((m) => {
     if (m.role === "user") return [`## ${textOf(m).replace(/\s+/g, " ").trim()}`];
     const sources = lookupsOf(m).filter((p) => p.state === "output-available").map((p) => readableDates((p.output as ToolResult).title));
     const missing = unmatched.get(m.id), visuals = visualsOf(m), model = m.metadata?.model;
@@ -27,6 +27,12 @@ export function conversationText(title: string, budgetName: string, today: strin
     ].filter(Boolean);
   });
   return `${[`# ${title}`, `Budget: ${budgetName}. Saved from Actual Bench on ${readableDates(today)}. Written by AI: check the figures before you rely on them.`, ...parts].join("\n\n")}\n`;
+}
+
+/** One answer with its question, as a file of its own. */
+export function answerText(budgetName: string, today: string, messages: readonly AssistantMessage[], answerId: string): string {
+  const upTo = messages.slice(0, messages.findIndex((m) => m.id === answerId) + 1), from = Math.max(0, upTo.findLastIndex((m) => m.role === "user"));
+  return conversationText("AI Assistant", budgetName, today, upTo, from);
 }
 
 export function downloadText(name: string, text: string): void {

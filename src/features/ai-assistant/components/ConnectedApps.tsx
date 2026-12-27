@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Loader2, Plug, Trash2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, type ConfirmState } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -14,6 +15,7 @@ import { connectionFingerprint } from "@/lib/sync/connectionRef";
 import type { McpAccess } from "@/lib/mcp/clients";
 import type { ConnectionInstance } from "@/store/connection";
 import { aiApi, MCP_CLIENTS_KEY } from "../api";
+import { SettingsHead } from "./SettingsParts";
 import { appSetup, SETUP_APPS, type SetupApp } from "../lib/appSetup";
 
 function CopyBlock({ label, text }: { label: string; text: string }) {
@@ -30,12 +32,14 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
 /** The token, for the only time, and how to give it to an app. */
 function Setup({ token }: { token: string }) {
   const [app, setApp] = useState<SetupApp>("claude-code");
-  const { about, text } = appSetup(app, `${window.location.origin}/mcp`, token);
+  const [tools, setTools] = useState<"all" | "everyday">("all");
+  const { about, text } = appSetup(app, `${window.location.origin}/mcp${tools === "everyday" ? "?tools=everyday" : ""}`, token);
   return (
     <div className="min-w-0 space-y-3 text-xs">
       <p role="status">Copy this now. The token is shown only once; if you lose it, disconnect the app and connect it again.</p>
       <CopyBlock label="Access token" text={token} />
       <div role="group" aria-label="App" className="flex"><PillGroup value={app} onChange={setApp} options={SETUP_APPS} /></div>
+      <div className="flex flex-wrap items-center gap-2"><div role="group" aria-label="Tools" className="flex"><PillGroup value={tools} onChange={setTools} options={[{ value: "all", label: "All tools" }, { value: "everyday", label: "Everyday tools" }]} /></div><span className="text-muted-foreground">{tools === "all" ? "Everything Bench can do." : "Accounts, spending, budget and transactions. Better for small and local models."}</span></div>
       <p className="text-muted-foreground">{about}</p>
       <CopyBlock label="Setup" text={text} />
       <p className="text-muted-foreground">Anyone with this token can use the budget as this app can. Keep it out of files you share. Use an https address when Bench is not on this computer.</p>
@@ -60,7 +64,7 @@ function ConnectDialog({ connection, onClose }: { connection: ConnectionInstance
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: MCP_CLIENTS_KEY }),
   });
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog open onOpenChange={(open) => { /* Its token is shown only once, so the answer is waited for. */ if (!open && !create.isPending) onClose(); }}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{create.data ? `Set up ${create.data.client.label}` : "Connect an AI app"}</DialogTitle>
@@ -75,7 +79,7 @@ function ConnectDialog({ connection, onClose }: { connection: ConnectionInstance
           </form>
         )}
         <DialogFooter>
-          <Button variant={create.data ? "default" : "outline"} onClick={onClose}>{create.data ? "Done" : "Cancel"}</Button>
+          <Button variant={create.data ? "default" : "outline"} disabled={create.isPending} onClick={onClose}>{create.data ? "Done" : "Cancel"}</Button>
           {!create.data && <Button type="submit" form="connect-app" disabled={!label.trim() || !ready || create.isPending}>{create.isPending ? <Loader2 className="animate-spin" /> : <Plug />}Connect</Button>}
         </DialogFooter>
       </DialogContent>
@@ -83,7 +87,7 @@ function ConnectDialog({ connection, onClose }: { connection: ConnectionInstance
   );
 }
 
-const when = (iso: string | null) => (iso ? `last used ${new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "not used yet");
+const when = (iso: string | null) => (iso ? `Last used ${new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "Not used yet");
 
 /** The AI apps that may use a budget through Bench's MCP server. */
 export function ConnectedApps({ connection }: { connection: ConnectionInstance }) {
@@ -94,17 +98,17 @@ export function ConnectedApps({ connection }: { connection: ConnectionInstance }
   const remove = useMutation({ mutationFn: aiApi.disconnectApp, onSuccess: () => void queryClient.invalidateQueries({ queryKey: MCP_CLIENTS_KEY }) });
   const clients = data?.clients ?? [], problem = error ?? remove.error;
   return (
-    <section aria-label="Connected apps" className="space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div><h2 className="text-[13px] font-semibold">Connected apps</h2><p className="text-xs text-muted-foreground">Use your budget from Claude, VS Code and other apps that speak MCP, with the same lookups and changes. No provider is needed here.</p></div>
-        <Button size="sm" variant="outline" onClick={() => setAdding(true)}><Plug />Connect an app</Button>
-      </div>
-      {clients.length > 0 && <ul className="divide-y divide-border rounded-md border border-border">
+    <section aria-label="Connected apps" className="space-y-4">
+      <SettingsHead title="Connected apps" about="Use your budget from Claude, VS Code and other apps that speak MCP, with the same lookups and changes. No provider is needed here." action={<Button size="sm" variant="outline" onClick={() => setAdding(true)}><Plug />Connect an app</Button>} />
+      {data && !clients.length && <p className="rounded-lg border border-dashed border-border p-4 text-xs text-muted-foreground">No app is connected yet.</p>}
+      {clients.length > 0 && <ul className="space-y-2">
         {clients.map((c) => (
-          <li key={c.id} className="flex items-center gap-3 px-3 py-2 text-xs">
-            <div className="min-w-0 flex-1"><p className="truncate font-medium">{c.label}</p><p className="truncate text-muted-foreground">{c.budget ? `${ACCESS.find((a) => a.value === c.access)?.short ?? "Reads"} ${c.budget}` : "Its budget is no longer enrolled, so it cannot be used"}, {when(c.lastUsedAt)}</p></div>
-            <Button variant="ghost" size="icon-sm" aria-label={`Disconnect ${c.label}`} title="Disconnect" disabled={remove.isPending}
-              onClick={() => setConfirm({ title: `Disconnect ${c.label}?`, message: "Its token stops working at once. What it already read stays with that app and its AI provider.", destructiveLabel: "Disconnect", onConfirm: () => remove.mutate(c.id) })}><Trash2 aria-hidden /></Button>
+          <li key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border px-3 py-2.5 text-xs">
+            <Plug className="h-4 w-4 shrink-0" aria-hidden />
+            <div className="min-w-0 flex-1"><p className="truncate text-[13px] font-medium">{c.label}</p><p className="truncate text-muted-foreground">{c.budget ? `Uses ${c.budget}` : "Its budget is no longer enrolled, so it cannot be used"}. {when(c.lastUsedAt)}.</p></div>
+            <Badge variant="outline">{ACCESS.find((a) => a.value === c.access)?.label ?? "Read"}</Badge>
+            <Button variant="ghost" size="sm" className="text-muted-foreground" aria-label={`Disconnect ${c.label}`} title="Disconnect" disabled={remove.isPending}
+              onClick={() => setConfirm({ title: `Disconnect ${c.label}?`, message: "Its token stops working at once. What it already read stays with that app and its AI provider.", destructiveLabel: "Disconnect", onConfirm: () => remove.mutate(c.id) })}><Trash2 aria-hidden />Disconnect</Button>
           </li>
         ))}
       </ul>}

@@ -3,12 +3,15 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { MAX_QUESTIONS, questionText } from "@/lib/ai/memory";
 import { AI_PROVIDER_PRESETS, type AiProvider } from "@/lib/ai/providers";
 import { getFeatureForPath } from "@/lib/features/catalogue";
 import { useBudgetEditsStore } from "@/store/budgetEdits";
 import { selectActiveInstance, useConnectionStore } from "@/store/connection";
 import { selectHasChanges, useStagedStore } from "@/store/staged";
+import { useAiMemory, useSaveAiMemory } from "../api";
 import { choiceOf, modelKey, readModelKey } from "../lib/choice";
 import { ideasFor } from "../lib/lookupInfo";
 import type { AssistantSession } from "../lib/session";
@@ -24,9 +27,9 @@ export function WhatIsSent({ provider }: { provider?: AiProvider }) {
   const to = provider && (provider.kind === "openrouter" ? ", which passes it to the company that runs the model you chose" : AI_PROVIDER_PRESETS[provider.kind].fixedUrl ? "" : ` at ${provider.baseUrl}`);
   return (
     <>
-      <p>To answer, the assistant sends your question, the conversation so far and the budget data it looks up to {provider ? <><span className="font-medium">{provider.label}</span>{to}</> : "the provider of the model you use"}.</p>
-      <p>That can include account names and balances, categories, payees, amounts, dates and notes, the budget, rules and schedules, your loans, credit cards, assets and cashflow plans, and the name of the page you are on. Your Actual password, encryption password and API keys are never sent.</p>
-      <p>Conversations and prepared changes are saved on your Bench server, where you can delete them.</p>
+      <p>To answer, the assistant sends your question, the conversation so far, what you asked it to remember and the budget data it looks up to {provider ? <><span className="font-medium">{provider.label}</span>{to}</> : "the provider of the model you use"}.</p>
+      <p>That can include account names and balances, categories, payees, amounts, dates and notes, the budget, rules and schedules, your loans, credit cards, assets and cashflow plans, the name of the page you are on, and entries of a bank statement you attach. Your Actual password, encryption password and API keys are never sent.</p>
+      <p>Conversations, prepared changes and what the assistant knows are saved on your Bench server, where you can delete them.</p>
     </>
   );
 }
@@ -40,6 +43,13 @@ export function AssistantChat({ session, providers, sources, onPage, onAsked }: 
   const unsaved = useStagedStore(selectHasChanges);
   const unsavedBudget = useBudgetEditsStore((s) => Object.keys(s.edits).length > 0 || Object.keys(s.holds).length > 0);
   const connection = useConnectionStore(selectActiveInstance);
+  const { data: memory } = useAiMemory(connection?.budgetSyncId), save = useSaveAiMemory(connection?.budgetSyncId ?? "");
+  const questions = memory?.questions ?? [];
+  const saved = (text: string) => {
+    const question = questionText.safeParse(text), on = question.success && questions.includes(question.data);
+    if (!memory || !question.success || (!on && questions.length >= MAX_QUESTIONS)) return undefined;
+    return { on, toggle: () => save.mutate({ do: on ? "remove" : "add", list: "questions", text: question.data }, { onError: (error) => toast.error((error as Error).message) }) };
+  };
   const standard = providers.find((p) => p.isDefault);
   const anyOn = providers.some((p) => p.enabled);
 
@@ -53,9 +63,9 @@ export function AssistantChat({ session, providers, sources, onPage, onAsked }: 
     : null;
 
   return (
-    <Conversation key={session.chat.id} session={session} sources={sources} onPage={onPage} onAsked={onAsked} renderChange={(id) => connection && <ChangeCard id={id} connection={connection} />} ideas={ideasFor(feature?.href)}
+    <Conversation key={session.chat.id} session={session} sources={sources} onPage={onPage} onAsked={onAsked} renderChange={(id) => connection && <ChangeCard id={id} connection={connection} />} ideas={[...questions, ...ideasFor(feature?.href).filter((idea) => !questions.includes(idea))].slice(0, Math.max(5, questions.length + 2))} saved={saved} connection={connection}
       blocked={blocked && <div className="space-y-3 text-[13px]">{blocked}</div>}
       notice={unsaved || unsavedBudget ? "You have unsaved changes. Answers use only what is saved." : null}
-      picker={anyOn ? <><div className="flex w-64 min-w-0"><ModelSelect quiet ariaLabel="Model" providers={providers} value={provider && model ? modelKey(provider.id, model) : ""} onChange={(key) => { const next = readModelKey(key); if (next) choose(next.providerId, next.model); }} /></div>{provider && providers.filter((p) => p.enabled).length > 1 && <span className="hidden max-w-28 shrink-0 truncate sm:block text-xs text-muted-foreground" title={provider.label}>{provider.label}</span>}</> : null} />
+      picker={anyOn ? <><div className="flex max-w-72 min-w-0"><ModelSelect quiet ariaLabel="Model" providers={providers} value={provider && model ? modelKey(provider.id, model) : ""} onChange={(key) => { const next = readModelKey(key); if (next) choose(next.providerId, next.model); }} /></div>{provider && providers.filter((p) => p.enabled).length > 1 && <span className="hidden max-w-28 shrink-0 truncate pl-1 text-xs text-muted-foreground sm:block" title={provider.label}>{provider.label}</span>}</> : null} />
   );
 }

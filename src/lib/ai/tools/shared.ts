@@ -1,9 +1,9 @@
 import { money } from "@/features/financial-insights/format";
 import { ACCOUNT_CLASSES, accountClassLabel, type AccountClass } from "@/lib/account-class";
 import { buildLedger, type Ledger } from "@/lib/financial-insights/measures";
-import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import { monthLabel, type ResolvedPeriod } from "@/lib/financial-insights/period";
 import type { AiToolInput, AiToolName, ToolCell, ToolResult } from "./definitions";
+import { fold, fullName, matching, pick, pickCategory } from "./names";
 import { ToolError, type InsightsSnapshot, type ToolSource } from "./source";
 
 /** What the tools have in common: finding things by name, and writing results out. */
@@ -12,27 +12,7 @@ export type Runner<N extends AiToolName> = (source: ToolSource, input: AiToolInp
 
 // ─── Names ───────────────────────────────────────────────────────────────────
 
-export const fold = (text: string) => text.trim().toLocaleLowerCase();
-
-/** The one item a name refers to: an exact match first, then a single partial one. Anything else is an error that lists the choices. */
-export function pick<T>(items: readonly T[], name: string, labelOf: (item: T) => string, what: string): T {
-  const wanted = fold(name);
-  const exact = items.filter((i) => fold(labelOf(i)) === wanted);
-  const found = exact.length ? exact : items.filter((i) => fold(labelOf(i)).includes(wanted));
-  if (found.length === 1) return found[0];
-  if (found.length === 0) throw new ToolError(`There is no ${what} called "${name}". Use find to look for it.`);
-  throw new ToolError(`"${name}" matches more than one ${what}: ${found.slice(0, 10).map(labelOf).join("; ")}. Ask for one of them.`);
-}
-
-export const fullName = (c: CategoryInfo) => `${c.groupName} > ${c.name}`;
-
-export function pickCategory(categories: readonly CategoryInfo[], name: string): CategoryInfo {
-  if (name.includes(">")) return pick(categories, name.replace(/\s*>\s*/, " > "), fullName, "category");
-  const exact = categories.filter((c) => fold(c.name) === fold(name));
-  if (exact.length === 1) return exact[0];
-  // Two categories with the same name are told apart by their group.
-  return pick(exact.length ? exact : categories, name, fullName, "category");
-}
+export { fold, fullName, pick, pickCategory };
 
 const plainType = (text: string) => fold(text).replace(/\b(accounts?|my|all)\b/g, "").replace(/[^a-z]/g, "").replace(/s$/, "");
 const TYPE_NAMES = new Map<string, AccountClass>([...ACCOUNT_CLASSES.flatMap((c) => [[plainType(c), c], [plainType(accountClassLabel(c)), c]] as [string, AccountClass][]), ["card", "credit-card"], ["creditcard", "credit-card"]]);
@@ -48,7 +28,7 @@ export function pickAccounts<T extends { id: string; name: string }>(accounts: r
     if (!found.length) throw new ToolError(`There are no accounts of the type ${accountClassLabel(type)}.`);
     return { accounts: found, label: found.length === 1 ? found[0].name : `${accountClassLabel(type)} accounts` };
   }
-  if (!accounts.some((a) => fold(a.name).includes(fold(text)))) {
+  if (!matching(accounts, text, (a) => a.name).found.length) {
     throw new ToolError(`There is no account called "${text}". The accounts are: ${accounts.slice(0, 40).map((a) => `${a.name} (${accountClassLabel(classOf(a) ?? "other-asset")})`).join("; ")}. Call again with one of them, or with a type such as credit-card.`);
   }
   const one = pick(accounts, text, (a) => a.name, "account");
@@ -97,3 +77,17 @@ export const shorten = (text: string | null | undefined, max = 160): string | nu
 export const moneyOrNull = (minor: number | null | undefined): string | null => (minor == null ? null : money(minor));
 
 export const listNames = (names: readonly string[], max = 6) => (names.length <= max ? names.join(", ") : `${names.slice(0, max).join(", ")} and ${names.length - max} more`);
+
+/** What the two kinds of budget in Actual mean by their figures. The same word is not the same thing in both. */
+export const budgetKind = (type: "envelope" | "tracking"): string => type === "tracking"
+  ? "This is a tracking budget: a monthly plan beside what happened. A balance is what is left of the plan, not money set aside; there is no To Budget. What counts is savings: income less expenses. Hidden categories are left out."
+  : "This is an envelope budget: money already received is given to categories. A balance is money still set aside there, and To Budget is what is not given out yet. Hidden categories count too.";
+
+/** In a tracking budget a hidden category is out of the totals of its group; one that was asked for by its own name is still answered. */
+export const counting = <T extends { hidden?: boolean }>(items: readonly T[], type: "envelope" | "tracking"): readonly T[] => {
+  const seen = type === "tracking" && items.length > 1 ? items.filter((c) => !c.hidden) : items;
+  return seen.length ? seen : items;
+};
+
+/** Linked to a bank, as Actual and Bench's bank sync see it: the name of the provider alone may be left over from an earlier link. */
+export const isLinked = (a: { account_sync_source?: string | null; account_id?: string | null }) => !!a.account_sync_source && !!a.account_id;

@@ -46,12 +46,12 @@ export function AssistantPanel({ connection, providers }: { connection: Connecti
         <Badge variant="status-warning" className="mr-auto h-4 px-1.5 text-[9px]">Experimental</Badge>
         <Button variant="ghost" size="icon-sm" aria-label="New conversation" title="New conversation" onClick={() => { startNew(); setView("chat"); }}><Plus /></Button>
         <Button variant="ghost" size="icon-sm" aria-label="Conversations" title="Conversations" aria-pressed={view === "history"} onClick={() => setView(view === "history" ? "chat" : "history")}><HistoryIcon /></Button>
-        <Link href={SETTINGS_HREF} className={headerLink} aria-label="AI Assistant settings" title="AI Assistant settings"><Settings /></Link>
+        <Link href={SETTINGS_HREF} className={headerLink} aria-label="Assistant Settings" title="Assistant Settings"><Settings /></Link>
         <Link href={conversationHref(session)} onClick={(e) => { /* The first question may have come after this was drawn. */ if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); router.push(conversationHref(session)); }} className={headerLink} aria-label="Open full page" title="Open full page"><Maximize2 /></Link>
         <Button ref={closeRef} variant="ghost" size="icon-sm" aria-label="Close assistant" title="Close" onClick={() => { setOpen(false); document.getElementById("assistant-toggle")?.focus(); }}><X /></Button>
       </div>
       {waiting > 0 && <p className="shrink-0 border-b border-border bg-amber-500/10 px-3 py-1.5 text-xs"><Link href={CHANGES_HREF} className="font-medium underline underline-offset-2">{waiting === 1 ? "1 change from a connected app is" : `${waiting} changes from connected apps are`} waiting for you</Link></p>}
-      {view === "history" && <History budgetSyncId={connection.budgetSyncId} currentId={session?.chat.id} onOpen={(id) => { setView("chat"); void open(id); }} onDeleted={deleted} />}
+      {view === "history" && <History budgetSyncId={connection.budgetSyncId} currentId={session?.savedId()} onOpen={(id) => { setView("chat"); void open(id); }} onDeleted={deleted} />}
       <div className={cn("min-h-0 flex-1 flex-col", view === "chat" ? "flex" : "hidden")}>
         {session && <AssistantChat session={session} providers={providers} />}
       </div>

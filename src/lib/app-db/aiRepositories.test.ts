@@ -2,8 +2,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAiProviderKey } from "@/lib/credentials/aiProviderSecrets";
-import { deleteAiConversation, deleteAllAiConversations, getAiConversation, listAiConversations, saveAiConversation, updateAiConversation } from "./aiConversationRepository";
-import { claimAiChange, clearAiChanges, countWaitingChanges, endAiChange, finishAiChange as finishRun, getAiChange, getAppChange, isAiChangeRunning, listAiChanges, reportAiChange, saveAiChange } from "./aiChangeRepository";
+import { conversationOfChange, deleteAiConversation, deleteAllAiConversations, getAiConversation, listAiConversations, saveAiConversation, searchAiConversations, updateAiConversation } from "./aiConversationRepository";
+import { claimAiChange, clearAiChanges, countPendingChanges, countWaitingChanges, endAiChange, finishAiChange as finishRun, getAiChange, getAppChange, isAiChangeRunning, listAiChanges, reportAiChange, saveAiChange } from "./aiChangeRepository";
 import { createAiProvider, deleteAiProvider, listAiProviders, updateAiProvider } from "./aiProviderRepository";
 import { getAppDb, resetAppDbForTests } from "./connection";
 import type { SqliteDatabase } from "./types";
@@ -102,6 +102,26 @@ it("keeps a typed title and a pin when the conversation goes on", () => {
   expect(updateAiConversation(db, "other", "c1", { pinned: false })).toBeNull();
 });
 
+it("does not let one tab write over what another added to the same conversation", () => {
+  const body = (text: string, basedOn?: string) => ({ title: "T", providerId: null, model: "m", isNew: true, basedOn, messages: [{ id: "1", role: "user", parts: [{ type: "text", text }] }] });
+  const first = saveAiConversation(db, "b", "c1", body("asked"))!.updatedAt, second = saveAiConversation(db, "b", "c1", body("answered", first))!.updatedAt;
+  expect(second > first).toBe(true);
+  expect(() => saveAiConversation(db, "b", "c1", body("from the other tab", first))).toThrow("continued somewhere else");
+  expect(JSON.stringify(getAiConversation(db, "b", "c1")!.messages)).toContain("answered");
+  // A new title or a pin is no other version.
+  updateAiConversation(db, "b", "c1", { title: "Mine", pinned: true });
+  expect(saveAiConversation(db, "b", "c1", body("more", second))).toMatchObject({ title: "Mine" });
+});
+
+it("finds the conversation a change was prepared in", async () => {
+  const body = (change: string) => ({ title: `Made ${change}`, providerId: null, model: "m", isNew: true, messages: [{ id: "1", role: "assistant", parts: [{ type: "tool-change_budget", state: "output-available", output: { title: "T", change } }] }] });
+  saveAiConversation(db, "b", "c1", body("x1")); saveAiConversation(db, "b", "c2", body("x2"));
+  // A newer one that only has the same words somewhere is not where it was prepared.
+  saveAiConversation(db, "b", "c3", { ...body("x3"), messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "x", change: "x1" }] }] });
+  expect(await conversationOfChange(db, "b", "x1")).toEqual({ id: "c1", title: "Made x1" });
+  expect(await conversationOfChange(db, "b", "x")).toBeNull(); expect(await conversationOfChange(db, "other", "x1")).toBeNull();
+});
+
 describe("prepared changes", () => {
   /** For the run that is going on, unless another is named. */
   const finishAiChange = (d: typeof db, budget: string, id: string, outcome: unknown, run = (() => { const now = getAiChange(d, budget, id); return now && ["applying", "undoing"].includes(now.state) ? now.decidedAt! : "none"; })()) => finishRun(d, budget, id, outcome, run);
@@ -137,7 +157,7 @@ describe("prepared changes", () => {
     expect(getAppChange(db, "app1", own.id)).toMatchObject({ app: "Desk app" });
     expect(getAppChange(db, "app1", other.id)).toBeNull();
     for (let i = 1; i < 25; i++) saveAiChange(db, "b1", plan, app);
-    expect(countWaitingChanges(db, "b1")).toBe(25);
+    expect(countWaitingChanges(db, "b1")).toBe(25); expect(countPendingChanges(db, "b1")).toBe(26);
     expect(() => saveAiChange(db, "b1", plan, app)).toThrow("25 changes");
   });
 
@@ -146,6 +166,8 @@ describe("prepared changes", () => {
     claimAiChange(db, "b1", declined, "decline"); claimAiChange(db, "b1", running, "apply"); claimAiChange(db, "b1", unbegun, "apply");
     reportAiChange(db, "b1", lost, claimAiChange(db, "b1", lost, "apply")!.decidedAt!, { items: [ok], undo: [item("a")] });
     longAgo(lost); longAgo(unbegun);
+    // Counted as waiting again, without anybody reading it first.
+    expect(countPendingChanges(db, "b1")).toBe(2);
     // Nothing is written before the first progress is kept, so one without any can be applied again.
     expect(getAiChange(db, "b1", unbegun)).toMatchObject({ state: "waiting", decidedAt: null });
     expect(clearAiChanges(db, "b1")).toBe(2);
@@ -169,6 +191,12 @@ describe("prepared changes", () => {
     reportAiChange(db, "b1", id, undo, { items: [ok], undo: [] });
     expect(endAiChange(db, "b1", id, undo)).toMatchObject({ state: "partly", outcome: { undo: [{ what: "a" }] } });
     expect(() => finishAiChange(db, "b1", id, all, at)).toThrow("not being worked on");
+  });
+
+  it("does not call a change undone while a line that cannot be undone is still there", () => {
+    const merge = { ...item("m"), steps: [{ do: "merge", into: "p1", ids: ["p2"] }] }, { id } = saveAiChange(db, "b1", { ...plan, items: [item("a"), merge] }, null);
+    finishAiChange(db, "b1", id, { items: [ok, ok], undo: [item("a")], wrote: true, notes: [] }, claimAiChange(db, "b1", id, "apply")!.decidedAt!);
+    expect(finishAiChange(db, "b1", id, { items: [ok], undo: [], wrote: true, notes: [] }, claimAiChange(db, "b1", id, "undo")!.decidedAt!)).toMatchObject({ state: "partly", outcome: { undo: [], notes: [expect.stringContaining("One line cannot be")] } });
   });
 
   it("goes back to waiting when its work never began", () => {
@@ -221,4 +249,25 @@ describe("prepared changes", () => {
     // It can still be found behind all of theirs.
     expect(listAiChanges(db, "b1", 600).some((c) => c.id === mine)).toBe(true);
   });
+});
+
+it("keeps a copy of a conversation, unless what it is a copy of was deleted", () => {
+  const save = (id: string, more: object = {}) => saveAiConversation(db, "b", id, { title: "T", providerId: null, model: "m", isNew: true, messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "Hi" }] }], ...more });
+  save("a");
+  expect(save("copy", { copyOf: "a" })?.id).toBe("copy");
+  deleteAiConversation(db, "b", "a");
+  expect(save("late", { copyOf: "a" })).toBeNull();
+  // The copy made before is a conversation of its own.
+  expect(save("copy", { copyOf: "a", isNew: false })?.id).toBe("copy");
+});
+
+it("finds what was said in the conversations of one budget, and nothing that was only looked up", async () => {
+  const save = (budget: string, id: string, ...parts: object[]) => saveAiConversation(db, budget, id, { title: "T", providerId: null, model: "m", isNew: true, messages: [{ id: "1", role: "assistant", parts }] });
+  save("b", "said", { type: "text", text: "You spent most on **School fees**, \"twice\" as much." });
+  save("b", "looked-up", { type: "tool-find", output: { rows: [["School fees"]] } }, { type: "text", text: "Done." });
+  save("other", "theirs", { type: "text", text: "School fees" });
+  expect(await searchAiConversations(db, "b", "SCHOOL fees, \"tw")).toEqual([{ id: "said", snippet: 'You spent most on School fees, "twice" as much.' }]);
+  expect(await searchAiConversations(db, "b", "s")).toEqual([]);
+  save("b", "tags", { type: "text", text: "Compare #holiday with my_trips" });
+  expect((await Promise.all(["#holiday", "my_trips"].map((t) => searchAiConversations(db, "b", t)))).map((f) => f[0]?.id)).toEqual(["tags", "tags"]);
 });

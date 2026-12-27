@@ -1,8 +1,12 @@
-import type { AccountCloseTransfer, Account, Category, CategoryGroup, Payee, Tag } from "@/types/entities";
+import type { Account, AccountCloseTransfer, Category, CategoryGroup, Payee, Rule, Tag } from "@/types/entities";
 import { syncTransportAfterChanges, type ActualBenchTransport } from "@/lib/actual/transport";
+import type { WriteContext, WriteOutcome } from "@/features/assets-debt/lib/trackingWrites";
+import { toRowState } from "@/lib/assets-debt/services/snapshot";
+import { undoSplitProposal, type Proposal, type ProposalContext } from "@/lib/assets-debt/tracking/proposals";
 import { generateId } from "@/lib/uuid";
-import { createState, entryOf, holdsValues, linesToKeep, rowStateOf, same, splitStateOf, type BudgetState } from "./state";
-import type { ChangeItem, ChangeOutcome, ChangeProgress, EntryValues, ItemOutcome, RuleValues, ScheduleValues, Step, Values } from "./types";
+import type { AssetEntryValue, Bench, Directory } from "./bench";
+import { bankMarker, createState, entryOf, holdsValues, linesToKeep, rowStateOf, same, splitStateOf, type BudgetState } from "./state";
+import type { BenchStep, ChangeItem, ChangeOutcome, ChangeProgress, EntryValues, ItemOutcome, RuleValues, ScheduleValues, Step, Values } from "./types";
 
 /**
  * Carries a change out: each step is compared with the budget as it is now, written, and read back before the next. A value that is not
@@ -10,7 +14,7 @@ import type { ChangeItem, ChangeOutcome, ChangeProgress, EntryValues, ItemOutcom
  */
 
 class Refused extends Error {}
-const CHANGED = "It was changed since this was prepared.", GONE = "It is not in the budget any more.";
+const ONLY_A_PERSON = "Payments of a loan are only recorded by the user, in Bench.", CHANGED = "It was changed since this was prepared.", GONE = "It is not in the budget any more.";
 
 type Ids = Map<string, string>;
 /** Every value that stands for something made earlier in the same change, replaced by its id. */
@@ -26,8 +30,24 @@ function assertRefs(ids: Ids, step: Step): void {
   if (/"new:[^"]*"/.test(JSON.stringify(resolved(ids, "ref" in step ? { ...step, ref: "" } : step)))) throw new Refused("What it belongs to could not be made.");
 }
 
+/** Refuses an entry of a statement when another one of its amount turned up around its day since the two were compared. */
+async function notArrived(state: BudgetState, step: Step, made: ReadonlySet<string>): Promise<void> {
+  if (step.do !== "addEntry" || !step.bank) return;
+  const known = new Set([...step.bank.seen, ...made]), alike = await state.alike(step.accountId, step.values.amount, step.bank);
+  // The bank gives each payment its own number, so also the file itself cannot bring one twice.
+  if (alike.some((t) => t.sameNumber)) throw new Refused("An entry with the bank's own number of this one is in the account already. If they are two payments, add this one in Bank Reconciliation.");
+  if (alike.some((t) => !known.has(t.id))) throw new Refused("Another entry of this amount was added around this day since this was prepared, and may be this one. Compare the statement again.");
+}
+
+/** Refuses a month of depreciation that cannot be posted any more, before its entry is made. */
+async function postable(state: BudgetState, bench: Bench | null, step: Step): Promise<void> {
+  if (step.do !== "bench" || step.kind !== "assetEntry" || !step.after || !bench) return;
+  const value = step.after as AssetEntryValue, reason = value.depreciationPeriod ? await bench.monthBlocked(value, await state.balance(value.accountId)) : null;
+  if (reason) throw new Refused(reason);
+}
+
 /** Refuses a step whose starting point is not there any more. */
-async function check(state: BudgetState, step: Step): Promise<void> {
+async function check(state: BudgetState, bench: Bench | null, step: Step, /** What this change added from a statement so far. */ made: ReadonlySet<string> = new Set()): Promise<void> {
   const cellOf = async (month: string, id: string) => { const cell = await state.cell(month, id); if (!cell) throw new Refused("The category is not in that month of the budget."); return cell; };
   switch (step.do) {
     case "budget": if (((await cellOf(step.month, step.categoryId)).budgeted ?? 0) !== step.before) throw new Refused(CHANGED); return;
@@ -49,6 +69,7 @@ async function check(state: BudgetState, step: Step): Promise<void> {
       if (!now) throw new Refused(GONE);
       if (!holdsValues(now, step.before)) throw new Refused(CHANGED);
       if (step.uses !== undefined && (await state.uses(step.kind, step.id)) > step.uses) throw new Refused("It has transactions by now.");
+      if (step.noRule && ((await state.entities("rule")) as Rule[]).some((r) => JSON.stringify([r.conditions, r.actions]).includes(`"${step.id}"`))) throw new Refused("A rule uses it by now.");
       if (step.inside) {
         const inside = ((await state.entities("category")) as Category[]).filter((c) => c.groupId === step.id).map((c) => c.id);
         if (!same(inside.sort(), [...step.inside].sort())) throw new Refused("Other categories are in it than when this was prepared.");
@@ -65,11 +86,29 @@ async function check(state: BudgetState, step: Step): Promise<void> {
     }
     case "note": if (!same(await state.note(step.on, step.id), step.before)) throw new Refused(CHANGED); return;
     case "editEntry": case "deleteEntry": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (!same(entryOf(now), step.before) || (step.do === "deleteEntry" && !same(linesToKeep(now.row), step.lines))) throw new Refused(CHANGED); return; }
-    case "addEntry": { const account = await state.entity("account", step.accountId); if (!account) throw new Refused("The account is not in the budget any more."); if (account.closed) throw new Refused("The account is closed."); return; }
+    case "addEntry": { const account = await state.entity("account", step.accountId); if (!account) throw new Refused("The account is not in the budget any more."); if (account.closed) throw new Refused("The account is closed."); if (step.balance !== undefined && (await state.balance(step.accountId)) !== step.balance) throw new Refused("The account's balance changed since this was prepared."); if (step.cleared && (await state.clearedUpTo(step.accountId, step.cleared.to, step.cleared.late)) !== step.cleared.total) throw new Refused("The cleared balance is not the one this rest was worked out from: a line before it was not applied, or the account changed. Settle the statement again."); await notArrived(state, step, made); return; }
     case "split": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (now.row.reconciled || !same(rowStateOf(now.row), step.before)) throw new Refused(CHANGED); return; }
     case "unsplit": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (!same(splitStateOf(now.row), step.before)) throw new Refused(CHANGED); return; }
+    case "toTransfer": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (now.row.reconciled || !same(rowStateOf(now.row), step.before)) throw new Refused(CHANGED); return; }
+    case "fromTransfer": if (step.debtId && bench) { const reason = await bench.loanBlocked(step.debtId); if (reason) throw new Refused(reason); } for (const was of [step.before, step.other]) { const now = await state.entry(was.id); if (!now) throw new Refused(GONE); if (!same(rowStateOf(now.row), was)) throw new Refused(CHANGED); } return;
+    case "mergeEntries": {
+      const now = await Promise.all(step.ids.map((id) => state.entry(id)));
+      if (now.some((e) => !e)) throw new Refused(GONE);
+      await asShown(state, step);
+      if (now[0]!.row.accountId !== now[1]!.row.accountId || now[0]!.row.amount !== now[1]!.row.amount) throw new Refused(CHANGED);
+      return;
+    }
     case "bankSync": return;
+    // Its own writer compares the rows with what was planned right before it writes.
+    case "loanRepayment": { const now = await state.entry(step.proposal.targetIds[0]); if (!now) throw new Refused(GONE); if (now.row.isParent !== (step.proposal.kind === "undo-split")) throw new Refused(CHANGED); const reason = await bench?.loanBlocked(step.debtId, { accountId: step.loanAccountId, revision: step.revision }); if (reason) throw new Refused(reason); return; }
+    case "bench": if (!bench) throw new Refused("Bench's own data cannot be changed here."); if (!same(await bench.current(step), step.before)) throw new Refused(CHANGED); return;
   }
+}
+
+/** Whether the entries a merge was prepared with are still as they were shown. */
+async function asShown(state: BudgetState, step: Step): Promise<void> {
+  if (step.do !== "mergeEntries") return;
+  for (const was of step.before) if (was) { const now = await state.entry(was.id); if (!now) throw new Refused(GONE); if (!same(rowStateOf(now.row), was)) throw new Refused(CHANGED); }
 }
 
 async function create(t: ActualBenchTransport, step: Extract<Step, { do: "create" }>): Promise<string> {
@@ -114,7 +153,7 @@ async function remove(t: ActualBenchTransport, { kind, id, moveTo }: Extract<Ste
 }
 
 /** Writes one step. For something new it returns its id. */
-async function write(t: ActualBenchTransport, state: BudgetState, step: Step, notes: string[]): Promise<string | null> {
+async function write(t: ActualBenchTransport, state: BudgetState, step: Exclude<Step, BenchStep>, notes: string[], loanWriter: ApplyOptions["loanWriter"]): Promise<string | null> {
   switch (step.do) {
     case "budget": await t.setBudgetAmount(step.month, step.categoryId, step.after); return null;
     case "move": await t.transferBudget(step.month, { fromCategoryId: step.from, toCategoryId: step.to, amount: step.amount }); return null;
@@ -137,7 +176,7 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Step, no
     case "addEntry": {
       const v = step.values;
       const { created } = await t.createTransactionsForSync([{
-        accountId: step.accountId, date: v.date, amount: v.amount, payeeId: v.payeeId, payeeName: null, categoryId: v.categoryId, notes: v.notes, cleared: v.cleared, importedId: `actual-bench:${generateId()}`,
+        accountId: step.accountId, date: v.date, amount: v.amount, payeeId: v.payeeId, payeeName: null, categoryId: v.categoryId, notes: v.notes, cleared: v.cleared, importedId: step.bank?.id ? bankMarker(step.bank.id) : `actual-bench:${generateId()}`, ...(step.bank?.text ? { importedPayee: step.bank.text } : {}),
         ...(step.split ? { subtransactions: step.split.map((s) => ({ ...s, payeeId: s.payeeId === undefined ? v.payeeId : s.payeeId, payeeName: null })) } : {}),
       }]);
       const made = created[0];
@@ -167,6 +206,27 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Step, no
       if (differences.length || leftovers.length) throw new Error("The transaction is not split any more, but it is not quite as it was. Check it in Actual.");
       return null;
     }
+    case "toTransfer": {
+      if (!t.convertToTransfer) throw new Refused("This connection cannot turn a transaction into a transfer.");
+      return (await t.convertToTransfer({ expected: step.before, transferPayeeId: step.payeeId, counterpartAccountId: step.to })).transferId;
+    }
+    case "fromTransfer": {
+      if (!t.revertTransferConversion) throw new Refused("This connection cannot take a transfer apart.");
+      const { differences, counterpartRemains } = await t.revertTransferConversion({ converted: step.before, counterpart: step.other, restoreTo: step.restoreTo });
+      if (differences.length || counterpartRemains) throw new Error("It is not a transfer any more, but not quite as it was. Check both accounts in Actual.");
+      return null;
+    }
+    case "mergeEntries": {
+      if (!t.mergeTransactions) throw new Refused("This connection cannot merge transactions.");
+      await t.mergeTransactions(step.ids); return null;
+    }
+    case "loanRepayment": {
+      if (!loanWriter) throw new Refused(ONLY_A_PERSON);
+      const { outcomes: [{ status, message }], clearingProblem } = await loanWriter({ connectionId: step.debtId, debtId: step.debtId, transport: t, liabilityAccountId: step.loanAccountId, transferPayeeByAccount: step.payees, offBudgetAccountIds: new Set(step.offBudget) }, [step.proposal]);
+      if (status !== "applied") throw new Error(`${message ?? "It was not written."}${status === "uncertain" ? " Look at the loan's Repayments tab, which asks what became of it." : ""}`);
+      if (clearingProblem) notes.push(clearingProblem);
+      return null;
+    }
     case "bankSync": {
       if (!t.runBankSync) throw new Refused("This connection cannot run a bank sync.");
       const outcome = await t.runBankSync(step.accountId ? { accountId: step.accountId } : undefined);
@@ -178,6 +238,14 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Step, no
   }
 }
 
+/** What Bench checks a loan or an asset against. */
+async function directoryOf(state: BudgetState, budgetSyncId: string): Promise<Directory> {
+  const accounts = ((await state.entities("account")) as Account[]).map(({ id, name, offBudget, closed, groupId }) => ({ id, name, offBudget, closed, groupId: groupId ?? null }));
+  const groups = new Map((await state.entities("categoryGroup")).map((g) => [g.id, (g as CategoryGroup).name]));
+  const categories = ((await state.entities("category")) as Category[]).map((c) => ({ id: c.id, name: c.name, groupName: groups.get(c.groupId) ?? "", isIncome: c.isIncome, hidden: c.hidden }));
+  return { accounts, loans: { budgetSyncId, accounts: accounts.map(({ id, name, offBudget, closed }) => ({ id, name, offBudget, closed })), categories } };
+}
+
 /** What Actual or Bench changes in an entity without anybody editing it. */
 const BY_ITSELF: ReadonlySet<string> = new Set(["id", "sortOrder", "nextDate", "completed", "ruleId", "rulesCount", "duplicateFlag"]);
 /** What an entity may have or not: missing in a new one, and a change when it is there later. */
@@ -186,7 +254,7 @@ const MAY_HAVE: Partial<Record<Extract<Step, { do: "create" }>["kind"], string[]
 const editable = (kind: Extract<Step, { do: "create" }>["kind"], now: Values): Values => Object.fromEntries([...new Set([...Object.keys(now), ...(MAY_HAVE[kind] ?? [])])].filter((k) => !BY_ITSELF.has(k)).map((k) => [k, now[k] ?? null]));
 
 /** Whether a step's result is there, and how to take it back. `undo` null: it cannot be. */
-async function landed(state: BudgetState, step: Step, id: string | null): Promise<{ ok: boolean; reason?: string; undo: Step | null }> {
+async function landed(state: BudgetState, step: Exclude<Step, BenchStep>, id: string | null): Promise<{ ok: boolean; reason?: string; undo: Step | null }> {
   const yes = (ok: boolean, undo: Step | null, reason?: string) => ({ ok, undo, reason });
   switch (step.do) {
     case "budget": return yes((await state.cell(step.month, step.categoryId))?.budgeted === step.after, { ...step, before: step.after, after: step.before });
@@ -228,7 +296,23 @@ async function landed(state: BudgetState, step: Step, id: string | null): Promis
       return yes(lines.length === step.lines.length && step.lines.every((l) => lines.some((n) => n.amount === l.amount && same(n.categoryId, l.categoryId))), lines.length ? { do: "unsplit", id: step.id, accountId: step.accountId, before: splitStateOf(now!.row), restoreTo: step.before } : null);
     }
     case "unsplit": return yes((await state.entry(step.id))?.row.isParent === false, null);
+    case "toTransfer": {
+      const now = await state.entry(step.id), other = now?.row.transferId ? await state.entry(now.row.transferId) : null;
+      return yes(!!other && other.row.accountId === step.to, other && { do: "fromTransfer", id: step.id, accountId: step.accountId, before: rowStateOf(now!.row), other: rowStateOf(other.row), restoreTo: step.before });
+    }
+    case "fromTransfer": { const now = await state.entry(step.id); return yes(!!now && !now.row.transferId && !(await state.entry(step.other.id)), null); }
+    case "mergeEntries": { const left = await Promise.all(step.ids.map((e) => state.entry(e))); return yes(left.filter(Boolean).length === 1, null); }
     case "bankSync": return yes(true, null);
+    case "loanRepayment": {
+      const { proposal } = step, now = await state.entry(proposal.targetIds[0]);
+      if (proposal.kind === "undo-split") return yes(now?.row.isParent === false, null);
+      if (proposal.output.kind === "restructure" && now?.row.isParent) {
+        const back = undoSplitProposal({ liabilityAccountId: step.loanAccountId } as ProposalContext, now.row, { dueDate: proposal.dueDate, original: { before: proposal.output.before, replacesCounterpart: proposal.output.replacesCounterpart ?? null } });
+        return yes(true, "output" in back ? { ...step, revision: undefined, proposal: back } : null);
+      }
+      const other = proposal.output.kind === "convert" && now?.row.transferId ? await state.entry(now.row.transferId) : null;
+      return yes(!!other, other && proposal.output.kind === "convert" ? { do: "fromTransfer", id: now!.row.id, accountId: now!.row.accountId, before: rowStateOf(now!.row), other: rowStateOf(other.row), restoreTo: toRowState(proposal.output.before), debtId: step.debtId } : null);
+    }
   }
 }
 const pickFrom = (values: EntryValues, keys: string[]): Partial<EntryValues> => Object.fromEntries(Object.entries(values).filter(([k]) => keys.includes(k)));
@@ -240,9 +324,10 @@ const reasonOf = (error: unknown): string => (error instanceof Error && error.me
  * The way back from a step that did not work out, when it left something behind all the same: more than one thing is written for some,
  * and a write can arrive although its answer did not.
  */
-async function leftBehind(state: BudgetState, step: Step, id: string | null): Promise<Step | null> {
-  if ((step.do === "create" || step.do === "addEntry") && !id) return null;
-  try { await patiently(() => check(state, step)); return null; } catch (error) { if (!(error instanceof Refused)) return unread(step, false); }
+async function leftBehind(state: BudgetState, step: Exclude<Step, BenchStep>, id: string | null): Promise<Step | null> {
+  // What becomes of a loan's write is kept by the loan itself, and settled on its page.
+  if (step.do === "loanRepayment" || ((step.do === "create" || step.do === "addEntry") && !id)) return null;
+  try { await patiently(() => check(state, null, step)); return null; } catch (error) { if (!(error instanceof Refused)) return unread(step, false); }
   return patiently(() => landed(state, step, id)).then((r) => r.undo, () => unread(step, false));
 }
 
@@ -275,7 +360,7 @@ function recreated(step: Extract<Step, { do: "delete" | "deleteEntry" }>): Step 
 }
 
 const TRIES = 3, BETWEEN_TRIES_MS = 2_000;
-const UNSENT = "It is written in Bench's copy of the budget, but the Actual server did not confirm it. Check it in Actual.";
+const UNSENT = "It was written in Bench's copy of the budget, but the Actual server did not confirm it, so it may not have arrived. Check it in Actual.";
 /** Sends what was written to the server. In a tab the copy stays, and a later sync sends it. */
 async function sent(transport: ActualBenchTransport, tries: number): Promise<boolean> {
   for (let left = tries; left > 0; left--) {
@@ -284,11 +369,16 @@ async function sent(transport: ActualBenchTransport, tries: number): Promise<boo
   return false;
 }
 
+export type LoanWriter = (context: WriteContext, proposals: readonly Proposal[]) => Promise<{ outcomes: WriteOutcome[]; clearingProblem: string | null }>;
 export type ApplyOptions = {
+  /** For changes to what Bench itself keeps. */
+  bench?: Bench | null;
   /** After every item, and once before the first; the next one waits for it. Kept somewhere, it is enough to take back what was done when nothing comes after it. */
   onProgress?: (progress: ChangeProgress) => void | Promise<void>;
   /** Asked right before a line is written. Throws when it must not be: the app was disconnected, or somebody gave up on this run. True when it took a while to find out. */
   mayWrite?: () => boolean | void | Promise<boolean | void>;
+  /** The Loans page's own writer. Only handed over where a person pressed Apply, so nothing on the server can write a loan's payments. */
+  loanWriter?: LoanWriter;
   /** The copy of the budget is thrown away afterwards, so nothing counts as done until the server has it. */
   mustArrive?: boolean;
 };
@@ -304,41 +394,69 @@ async function latest(transport: ActualBenchTransport): Promise<void> {
 }
 
 /** Applies a change, or undoes one: the way back is a change like any other. */
-export async function applyItems(transport: ActualBenchTransport, items: readonly ChangeItem[], { onProgress, mayWrite, mustArrive = false }: ApplyOptions = {}): Promise<ChangeOutcome> {
+export async function applyItems(transport: ActualBenchTransport, items: readonly ChangeItem[], { bench = null, onProgress, mayWrite, mustArrive = false, loanWriter }: ApplyOptions = {}): Promise<ChangeOutcome> {
   let state = createState(transport);
-  const ids: Ids = new Map(), notes: string[] = [], undo: ChangeItem[] = [];
-  let outcomes: ItemOutcome[] = [], wrote = false, unkept = false, stopped: string | null = null;
-  await latest(transport);
+  const ids: Ids = new Map(), fromStatement = new Set<string>(), notes: string[] = [], undo: ChangeItem[] = [];
+  let outcomes: ItemOutcome[] = [], wrote = false, wroteActual = false, unkept = false, stopped: string | null = null;
+  if (items.some((i) => i.steps.some((s) => s.do !== "bench"))) await latest(transport);
   // What cannot be kept is not gone on with: the lines so far still reach the caller with their way back.
-  const progress = async () => { try { await onProgress?.({ items: [...outcomes], undo: [...undo], ...(mustArrive && wrote ? { unsent: true } : {}) }); } catch { unkept = true; } };
+  const progress = async () => { try { await onProgress?.({ items: [...outcomes], undo: [...undo], ...(mustArrive && wroteActual ? { unsent: true } : {}) }); } catch { unkept = true; } };
   await progress();
+  /** Loans with a write that did not work out: nothing more is written to them, as on the Loans page. */
+  const halted = new Set<string>();
   const entries = items.flatMap((i) => i.steps.flatMap((s) => entryIds(s)));
   if (entries.length > 1) await state.preload(entries);
   for (const item of items) {
     if (unkept || stopped) { outcomes.push({ ok: false, reason: stopped ?? "Not begun: Bench could not keep a record of the lines before it." }); continue; }
     const keep = (step: Step | null) => { if (step) undo.unshift({ what: item.what, now: item.next, next: item.now, steps: [step] }); };
     let outcome: ItemOutcome = { ok: true };
+    const undoBefore = undo.length;
+    // Entries changed earlier are on the payee that stays by now, and their way back has to find them there.
+    const follow = ({ ids: gone, into }: Extract<Step, { do: "merge" }>) => undo.forEach((u, i) => { undo[i] = { ...u, steps: u.steps.map((s) => ("kind" in s && s.kind === "payee" ? s : (JSON.parse(gone.reduce((text, p) => text.replaceAll(JSON.stringify(p), JSON.stringify(into)), JSON.stringify(s))) as Step))) }; });
     for (const step of item.steps) {
-      let started: Step | null = null, id: string | null = null;
+      let started: Exclude<Step, BenchStep> | null = null, id: string | null = null;
       try {
+        // Before its payee is made, so that a line that is refused leaves nothing behind.
+        if (step === item.steps[0]) for (const later of item.steps.slice(1)) { await notArrived(state, later, fromStatement); await asShown(state, later); await postable(state, bench, later); }
         assertRefs(ids, step);
-        const ready = resolved(ids, step.do === "create" || step.do === "addEntry" ? { ...step, ref: "" } : step) as Step;
-        await check(state, ready);
+        const ready = resolved(ids, "ref" in step ? { ...step, ref: "" } : step) as Step;
+        if (ready.do === "loanRepayment" && halted.has(ready.debtId)) throw new Refused("Not begun: a repayment of this loan before it did not work out.");
+        // Two lines that were left out can cancel each other out, so the right balance alone does not say that all of them were done.
+        if (ready.do === "addEntry" && ready.cleared && outcomes.some((o, i) => !o.ok && items[i].steps.some((s) => "accountId" in s && s.accountId === ready.accountId))) throw new Refused("A line of the statement before this one was not done, so the rest is not known.");
+        await check(state, bench, ready, fromStatement);
         // A line that was begun is finished.
         if (step === item.steps[0]) try {
-          // The budget may have changed while it waited for the answer, so it is fetched and compared again.
-          if (await mayWrite?.()) { await latest(transport); state = createState(transport); await check(state, ready); }
+          // The budget may have changed while it waited for the answer, so it is fetched and compared again. That takes a while too, and
+          // somebody can have given up on this run meanwhile, so it is asked again until the answer comes at once.
+          for (let left = TRIES; await mayWrite?.(); left--) { if (!left) throw new Error("Bench took too long to answer. Try again."); if (ready.do !== "bench") await latest(transport); state = createState(transport); await check(state, bench, ready, fromStatement); for (const later of item.steps.slice(1)) { await asShown(state, later); await postable(state, bench, later); } }
         } catch (error) { if (error instanceof Refused) throw error; stopped = `Not begun: ${reasonOf(error)}`; throw new Error(stopped); }
-        started = ready; wrote = true;
-        try { id = await write(transport, state, ready, notes); } finally { state.forget(ready); }
-        if (id && (step.do === "create" || step.do === "addEntry")) ids.set(step.ref, id);
+        wrote = true;
+        // Its route answers with what it saved, so the way back is known already.
+        if (ready.do === "bench") {
+          const back = await bench!.write(ready, () => directoryOf(state, bench!.budgetSyncId));
+          // What Bench keeps about an entry goes only after the entry itself: one that cannot be deleted keeps its place.
+          if (back?.do === "bench" && back.kind === "assetEntry" && undo.length > undoBefore && undo[0].steps[0].do === "deleteEntry") undo[0] = { ...undo[0], steps: [...undo[0].steps, back] }; else keep(back);
+          continue;
+        }
+        started = ready; wroteActual = true;
+        try { id = await write(transport, state, ready, notes, loanWriter); } finally { state.forget(ready); }
+        if (id && "ref" in step) ids.set(step.ref, id);
+        // Only these are known to be other rows of the file: one added by hand in the same change may be the same payment.
+        if (id && step.do === "addEntry" && step.bank) fromStatement.add(id);
         // Read back from Actual, not from what was sent, and before a later step goes on from it.
         const result = await patiently(() => landed(state, ready, id)).catch(() => null);
-        if (!result) { started = null; keep(unread(ready, true)); throw new Error("It was written, but could not be read back. Check it in Actual."); }
+        if (!result) { started = null; if (step.do === "mergeEntries") undo.splice(0, undo.length - undoBefore); keep(unread(ready, true)); throw new Error("It was written, but could not be read back. Check it in Actual."); }
         if (!result.ok) throw new Error(result.reason ?? "It was sent, but the budget does not show it. Check it in Actual.");
+        // What was put together cannot be taken apart, so what led to it is not undone either.
+        if (step.do === "mergeEntries") undo.splice(0, undo.length - undoBefore);
+        if (ready.do === "merge") follow(ready);
         keep(result.undo);
       } catch (error) {
-        if (started) keep(await leftBehind(state, started, id));
+        if (started?.do === "loanRepayment" && !(error instanceof Refused)) halted.add(started.debtId);
+        // A merge can have gone through although its answer did not arrive.
+        if (started?.do === "mergeEntries") { state.forget(started); if (await patiently(() => landed(state, started!, id)).then((r) => r.ok, () => false)) undo.splice(0, undo.length - undoBefore); }
+        else if (started?.do === "merge") { state.forget(started); if (await patiently(() => landed(state, started!, id)).then((r) => r.ok, () => false)) follow(started); }
+        else if (started) keep(await leftBehind(state, started, id));
         outcome = { ok: false, reason: reasonOf(error) };
         break;
       }
@@ -346,11 +464,12 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
     outcomes.push(outcome);
     await progress();
   }
-  if (wrote && !(await sent(transport, mustArrive ? TRIES : 1))) {
-    if (mustArrive) outcomes = outcomes.map((o) => (o.ok ? { ok: false, reason: UNSENT } : o));
+  const unsent = wroteActual && !(await sent(transport, mustArrive ? TRIES : 1));
+  if (unsent) {
+    if (mustArrive) outcomes = outcomes.map((o, i) => (o.ok && items[i].steps.some((s) => s.do !== "bench") ? { ok: false, reason: items[i].steps.some((s) => s.do === "bench") ? `${UNSENT} What Bench itself keeps about it is saved, and Undo covers both.` : UNSENT } : o));
     else notes.push("The change is in this copy of the budget, but could not be sent to the server yet. It goes with the next sync.");
   }
-  return { items: outcomes, undo, wrote, notes: [...new Set(notes)].slice(0, 20).map((n) => n.slice(0, 1000)) };
+  return { ...(unsent ? { unsent } : {}), items: outcomes, undo, wrote, notes: [...new Set(notes)].slice(0, 20).map((n) => n.slice(0, 1000)) };
 }
 
-const entryIds = (step: Step): string[] => (step.do === "editEntry" || step.do === "deleteEntry" || step.do === "split" || step.do === "unsplit" ? [step.id] : []);
+const entryIds = (step: Step): string[] => (step.do === "loanRepayment" ? step.proposal.targetIds : step.do === "editEntry" || step.do === "deleteEntry" || step.do === "split" || step.do === "unsplit" || step.do === "toTransfer" ? [step.id] : step.do === "fromTransfer" ? [step.id, step.other.id] : step.do === "mergeEntries" ? step.before.flatMap((was) => (was ? [was.id] : [])) : []);

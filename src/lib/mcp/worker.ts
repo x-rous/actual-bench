@@ -45,20 +45,20 @@ const reasonOf = (error: unknown) => { const code = classifyActualError(error); 
 
 const GONE = "Bench can no longer open this budget for apps. The owner can allow it again in the AI Assistant's settings.";
 
-const prepareInput = z.object({ connectionFingerprint: z.string().min(1), today: z.string(), subject: z.enum(CHANGE_SUBJECTS), input: z.unknown() });
+const prepareInput = z.object({ connectionFingerprint: z.string().min(1), today: z.string(), timeZone: z.string().default(""), subject: z.enum(CHANGE_SUBJECTS), input: z.unknown() });
 export type McpPrepared = { ok: true; budgetSyncId: string; plan: ChangePlan } | { ok: false; text: string };
 
 async function prepare(raw: unknown): Promise<McpPrepared> {
-  const { connectionFingerprint, today, subject, input } = prepareInput.parse(raw);
+  const { connectionFingerprint, today, timeZone, subject, input } = prepareInput.parse(raw);
   const { resolveServerConnection, openServerTransport } = await import("@/lib/actual/serverTransport");
   const connection = resolveServerConnection(getAppDb(), connectionFingerprint);
   if (!connection) return { ok: false, text: GONE };
   try {
-    const [{ planChange }, { createState }] = await Promise.all([import("@/lib/ai/changes/plan"), import("@/lib/ai/changes/state")]);
+    const [{ planChange }, { createState }, { createBench }] = await Promise.all([import("@/lib/ai/changes/plan"), import("@/lib/ai/changes/state"), import("@/lib/ai/changes/bench")]);
     // Not from what was kept: what is shown before a change has to be what is there now.
     kept = null;
     const source = await sourceFor(connection, today);
-    const answer = await planChange({ today, source, state: createState(openServerTransport(connection)) }, subject, input, reasonOf);
+    const answer = await planChange({ today, timeZone, source, state: createState(openServerTransport(connection)), bench: createBench(connection.budgetSyncId) }, subject, input, reasonOf);
     return answer.ok ? { ok: true, budgetSyncId: connection.budgetSyncId, plan: answer.plan } : { ok: false, text: answer.error };
   } catch (error) {
     kept = null;
@@ -76,19 +76,28 @@ async function apply(raw: unknown): Promise<ChangeOutcome> {
   const { resolveServerConnection, openServerTransport } = await import("@/lib/actual/serverTransport");
   const connection = resolveServerConnection(getAppDb(), connectionFingerprint);
   if (!connection) throw new Error(GONE);
-  const [{ applyItems }, { isAiChangeRunning, reportAiChange }, { listMcpClients }] = await Promise.all([import("@/lib/ai/changes/apply"), import("@/lib/app-db/aiChangeRepository"), import("@/lib/app-db/mcpClientRepository")]);
+  const [{ applyItems }, { createBench }, { whileWriting }, { isAiChangeRunning, reportAiChange }, { listMcpClients }] = await Promise.all([import("@/lib/ai/changes/apply"), import("@/lib/ai/changes/bench"), import("./localApi"), import("@/lib/app-db/aiChangeRepository"), import("@/lib/app-db/mcpClientRepository")]);
+  const [{ hasSyncCredential }, { closeNodeRuntime }] = await Promise.all([import("@/lib/credentials/unattendedCredentials"), import("@/lib/actual/runtime/nodeHost")]);
   kept = null;
+  let settled = false;
   try {
     await sourceFor(connection, today);
     // It may have waited behind another task, and the user may disconnect the app at any time, or somebody may have given up on this run.
     const mayWrite = () => {
       if (listMcpClients(getAppDb()).find((c) => c.id === clientId)?.access !== "change") throw new Error("this app is not connected any more.");
+      if (!hasSyncCredential(getAppDb(), connectionFingerprint)) throw new Error("Bench may not open this budget for apps any more.");
       if (!isAiChangeRunning(getAppDb(), budgetSyncId, id, run)) throw new Error("Bench had given up on this by then.");
     };
     mayWrite();
     const onProgress = (progress: ChangeProgress) => { if (!reportAiChange(getAppDb(), budgetSyncId, id, run, progress)) throw new Error("Nobody waits for this any more."); };
-    return await applyItems(openServerTransport(connection), items as ChangeItem[], { onProgress, mayWrite, mustArrive: true });
-  } finally { kept = null; }
+    const outcome = await whileWriting(() => applyItems(openServerTransport(connection), items as ChangeItem[], { bench: createBench(connection.budgetSyncId), onProgress, mayWrite, mustArrive: true }));
+    settled = !outcome.unsent;
+    return outcome;
+  } finally {
+    kept = null;
+    // What the server did not confirm must not go out later with the sync of somebody's lookup, so this copy of the budget goes now.
+    if (!settled) await closeNodeRuntime().catch(() => undefined);
+  }
 }
 
 async function lookup(raw: unknown): Promise<McpAnswer> {
@@ -112,6 +121,6 @@ async function lookup(raw: unknown): Promise<McpAnswer> {
 
 export const mcpTaskHandlers = {
   [MCP_KEPT_TASK]: lookup, [MCP_PREPARE_TASK]: prepare, [MCP_APPLY_TASK]: apply,
-  /** The last task of a kept worker: the task host closes the budget after it. */
-  "mcp.close": async () => { kept = null; return { ok: true }; },
+  /** The last task of a kept worker. The budget is closed before the answer, because the thread is ended on it. */
+  "mcp.close": async () => { kept = null; const { closeNodeRuntime } = await import("@/lib/actual/runtime/nodeHost"); await closeNodeRuntime().catch(() => undefined); return { ok: true }; },
 };
