@@ -8,6 +8,7 @@ import type { ToolSource } from "@/lib/ai/tools/source";
 import * as automationsRoute from "@/app/api/automations/route";
 import * as automationRoute from "@/app/api/automations/[automationId]/route";
 import { createAutomation, getAutomation, listAutomations, pauseAutomationForHealth, recordAutomationOutcome, updateAutomation } from "@/lib/app-db/automationRepository";
+import { finishDebtWrite, startDebtWrite } from "@/lib/app-db/debtTrackingRepository";
 import { saveDepreciationSettings } from "@/lib/app-db/assetDepreciationRepository";
 import { deleteSyncCredential, upsertSyncCredential } from "@/lib/credentials/unattendedCredentials";
 import { answerLocally, whileWriting } from "@/lib/mcp/localApi";
@@ -260,14 +261,53 @@ it("goes by the type an account will have, which its group decides", async () =>
   } finally { grouped.groupId = null; all.getAccountGroups = none; }
 });
 
-it("posts the months of depreciation that are due, once, and takes them back", async () => {
+const depreciating = async () => {
   entries.length = 0;
   await applied("assets", { items: [{ do: "add", asset: "Home", account: "house", type: "real-estate" }] });
   const asset = (await bench.registry()).assets[0];
   saveDepreciationSettings(getAppDb(), { budgetSyncId: BUDGET, assetId: asset.id, assetRevision: asset.revision, expectedUpdatedAt: null, settings: { method: "straight-line", basisMinor: 1_200_00, residualMinor: 0, startDate: "2026-04-01", lifeMonths: 12, annualRateBps: null } });
   const reads = source as unknown as { query: () => Promise<unknown> }; reads.query = async () => entries.map((e) => ({ id: e.id }));
-  const months = { items: [{ do: "depreciate", asset: "Home" }] }, before = await everything(), { undo } = await applied("assets", months);
+  return { items: [{ do: "depreciate", asset: "Home" }] };
+};
+
+it("posts the months of depreciation that are due, once, and takes them back", async () => {
+  const months = await depreciating(), before = await everything(), { undo } = await applied("assets", months);
   expect(entries.map((e) => [e.date, e.amount])).toEqual([["2026-04-30", -10_000], ["2026-05-31", -10_000]]);
   expect(await prepare("assets", months)).toMatchObject({ ok: false, error: expect.stringContaining("No month of the depreciation of Home is due") });
   expect((await apply(undo)).items.every((i) => i.ok)).toBe(true); expect(entries).toEqual([]); expect(await everything()).toEqual(before);
+});
+
+it("makes no second entry for a month that was posted meanwhile, and none below the residual value", async () => {
+  const months = await depreciating(), waiting = await plan("assets", months);
+  expect(await prepare("assets", { items: [...months.items, ...months.items] })).toMatchObject({ ok: false, error: expect.stringContaining("twice") });
+  // Written down by hand after the change was prepared: 150.00 is left, enough for one month.
+  entries.push({ id: "write-down", accountId: "house", amount: -(30_000_000 - 15_000) });
+  expect(await prepare("assets", months)).toMatchObject({ ok: false, error: expect.stringContaining("below its residual value") });
+  expect((await apply(waiting)).items).toEqual([{ ok: true }, { ok: false, reason: expect.stringContaining("residual") }]);
+  entries.shift();
+  expect((await apply(waiting)).items[0]).toEqual({ ok: false, reason: expect.stringContaining("posted since") });
+  expect(entries).toHaveLength(2);
+});
+
+it("keeps a month of depreciation posted when its entry was changed and cannot be taken back", async () => {
+  const { undo } = await applied("assets", await depreciating());
+  entries[0].notes = "Mine now";
+  const back = await apply(undo);
+  expect(back.items.filter((i) => i.ok)).toHaveLength(1); expect(entries).toHaveLength(1);
+  expect((await bench.registry()).metadata.map((m) => m.actualTransactionId)).toEqual([entries[0].id]);
+});
+
+it("holds repayments back while a write to the loan is not settled, or when the loan was changed", async () => {
+  await applied("loans", { items: [{ do: "add", loan: "Home", amount: "200000", rate_percent: "5.1", term_months: 240, start_date: "2026-01-01", account: "mortgage" }] });
+  const [{ id, currentRevision: revision }] = await bench.debts(), planned = { accountId: "mortgage", revision };
+  expect(await bench.loanBlocked(id, planned)).toBeNull();
+  const write = startDebtWrite(getAppDb(), id, { kind: "split", targetIds: ["t"], before: null, after: null });
+  expect(await bench.loanBlocked(id)).toContain("not settled");
+  finishDebtWrite(getAppDb(), id, write.id, { status: "uncertain" }); expect(await bench.loanBlocked(id)).toContain("not settled");
+  finishDebtWrite(getAppDb(), id, write.id, { status: "applied" }); expect(await bench.loanBlocked(id)).toBeNull();
+  expect(await bench.loanBlocked(id, { accountId: "house" })).toContain("was changed");
+  const both = [{ do: "rate", loan: "Home", rate_percent: "4.5", date: "2026-03-01" }, { do: "record", loan: "Home" }];
+  expect(await prepare("loans", { items: both })).toMatchObject({ ok: false, error: expect.stringContaining("without any other line") });
+  await applied("loans", { items: both.slice(0, 1) });
+  expect(await bench.loanBlocked(id, planned)).toContain("was changed");
 });

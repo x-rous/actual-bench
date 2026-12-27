@@ -119,13 +119,18 @@ describe.each(HARNESS_MODES)("applying loan tracking writes (%s)", (mode) => {
 });
 
 describe.each(HARNESS_MODES)("repayments recorded by a change the assistant prepared (%s)", (mode) => {
-  it("splits what is unrecorded through the same journal, and takes it back", async () => {
-    const s = setup(mode);
-    const bench = { debts: async () => [{ id: "d1", name: "Mortgage" }], loan: async () => ({ simulation: {}, tracking: {}, value: {} }) } as unknown as Bench;
+  const prepare = async () => {
+    const s = setup(mode), blocked = jest.fn().mockResolvedValue(null);
+    const bench = { loanBlocked: blocked, debts: async () => [{ id: "d1", name: "Mortgage", currentRevision: 3 }], loan: async () => ({ simulation: {}, tracking: {}, value: {} }) } as unknown as Bench;
     const source = { trackedLoan: async () => { const { result, reads } = await s.plan(); return { state: "ready", loan: { debt: s.debt, plan: result, forWrites: { context: proposalContext(s.debt, s.accounts, reads.transferPayeeByAccount), unresolved: false } } }; } };
     const before = await s.plan(), ask = () => planChange({ today: TODAY, source, state: createState(s.transport), bench } as unknown as ChangeReader, "loans", { items: [{ do: "record", loan: "Mortgage" }] });
     const prepared = await ask();
     if (!prepared.ok) throw new Error(prepared.error);
+    return { s, bench, blocked, before, ask, items: prepared.plan.items, prepared };
+  };
+
+  it("splits what is unrecorded through the same journal, and takes it back", async () => {
+    const { s, bench, blocked, before, ask, prepared } = await prepare();
     expect(prepared.plan.items.map((i) => [i.now, i.next])).toEqual(before.result.installments.filter((i) => i.status === "unrecorded").map(() => ["-3,411.26 as one transaction", expect.stringMatching(/^principal 1,\d{3}\.\d\d, interest 2,\d{3}\.\d\d$/)]));
     // Nothing but a person's own Apply may write it: an app has to wait, and without the page's writer nothing happens.
     expect(waitsForPerson(prepared.plan)).toBe(true);
@@ -137,5 +142,16 @@ describe.each(HARNESS_MODES)("repayments recorded by a change the assistant prep
     const back = await applyItems(s.transport, done.undo, { bench, loanWriter: applyProposals });
     expect(back.items).toEqual([{ ok: true }, { ok: true }]);
     const after = await s.plan(); expect(after.result.installments.map((i) => [i.dueDate, i.status])).toEqual(before.result.installments.map((i) => [i.dueDate, i.status]));
+    // Taking it back is not tied to the terms the split was worked out from, only to the loan's account.
+    expect(blocked.mock.calls.slice(-4).map(([, planned]) => planned)).toEqual([3, 3, undefined, undefined].map((revision) => ({ accountId: "loan", revision })));
+  });
+
+  it("writes nothing more to a loan after a write that did not work out, or while one is not settled", async () => {
+    const { s, bench, blocked, items } = await prepare();
+    const writer = jest.fn(async (_: unknown, [proposal]: readonly { kind: string }[]) => ({ outcomes: [{ proposal, status: "uncertain" as const, message: "The read failed." }], clearingProblem: null }));
+    const done = await applyItems(s.transport, items, { bench, loanWriter: writer as unknown as typeof applyProposals });
+    expect(done.items).toEqual([{ ok: false, reason: expect.stringContaining("asks what became of it") }, { ok: false, reason: expect.stringContaining("Not begun") }]); expect(writer).toHaveBeenCalledTimes(1);
+    blocked.mockResolvedValue("An earlier write to this loan is not settled.");
+    expect((await applyItems(s.transport, items, { bench, loanWriter: applyProposals })).items).toEqual([1, 2].map(() => ({ ok: false, reason: "An earlier write to this loan is not settled." }))); expect(mockStart).not.toHaveBeenCalled();
   });
 });
