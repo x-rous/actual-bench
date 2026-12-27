@@ -7,6 +7,7 @@ import {
   resumeAutomation,
   updateAutomation,
 } from "@/lib/app-db/automationRepository";
+import { stillHolds } from "@/lib/automation/editable";
 import { isAutomationRunning } from "@/lib/automation/engine";
 import { describeSchedule } from "@/lib/automation/schedule";
 
@@ -32,8 +33,17 @@ export async function GET(_request: Request, context: RouteContext) {
   }
 }
 
+/** Refuses a write whose caller saw something else. Nothing runs between this and the write. */
+function changedSince(db: ReturnType<typeof getAppDb>, automationId: string, expected: unknown) {
+  const automation = expected === undefined ? null : getAutomation(db, automationId);
+  return automation && !stillHolds(automation, expected)
+    ? NextResponse.json({ error: "The automation was changed in the meantime." }, { status: 409 })
+    : null;
+}
+
 /**
- * Edit an automation. `resume: true` is handled separately from `enabled: true`
+ * Edit an automation. `expected` holds what the caller saw, when it matters.
+ * `resume: true` is handled separately from `enabled: true`
  * on purpose: resuming clears the auto-pause and the failure streak, which is a
  * decision the user is making about a broken automation, not a config edit.
  */
@@ -55,6 +65,8 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json({ automation: resumed });
     }
 
+    const changed = changedSince(db, automationId, payload.expected);
+    if (changed) return changed;
     const automation = updateAutomation(db, automationId, payload);
     if (!automation) return NextResponse.json({ error: "Automation not found" }, { status: 404 });
     return NextResponse.json({ automation });
@@ -63,10 +75,14 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 }
 
-export async function DELETE(_request: Request, context: RouteContext) {
+/** A body is optional: `{ expected }` deletes only what the caller saw. */
+export async function DELETE(request: Request, context: RouteContext) {
   try {
     const { automationId } = await context.params;
-    const deleted = deleteAutomation(getAppDb(), automationId);
+    const db = getAppDb(), body = request.headers.get("content-type")?.includes("application/json") ? await readJsonBody(request) : null;
+    const changed = changedSince(db, automationId, (body as { expected?: unknown } | null)?.expected);
+    if (changed) return changed;
+    const deleted = deleteAutomation(db, automationId);
     if (!deleted) return NextResponse.json({ error: "Automation not found" }, { status: 404 });
     return new NextResponse(null, { status: 204 });
   } catch (error) {

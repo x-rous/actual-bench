@@ -1,11 +1,11 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { APICallError, generateText, tool, type LanguageModel } from "ai";
+import { APICallError, generateText, tool, wrapLanguageModel, type LanguageModel } from "ai";
 import { z } from "zod";
 import { readBoundedBody } from "@/lib/http/boundedBody";
 import { guardedFetch } from "@/lib/security/outboundGuard";
 import type { AiModel, AiProvider } from "../providers";
-import { describeAiError } from "./errors";
+import { describeAiError, statusOf } from "./errors";
 
 /** Requests to AI providers. Node-only: the key is used here and nowhere else. */
 
@@ -36,6 +36,31 @@ export function languageModel(provider: AiProvider, apiKey: string | null, model
     },
   })(modelId);
 }
+
+/**
+ * For one step of an answer, which the library asks for again by itself when the provider reports an error before the first word or
+ * lookup. OpenRouter gives the same number for a server that is down and for a model that wrote nothing it could read, and the same
+ * request tends to end the same way: so from the second time on the model is told. The library also drops the reason that comes with
+ * such an error; it is put back here, for the log and for telling a bad call from an outage.
+ */
+export function tellingWhatFailed(model: LanguageModel): LanguageModel {
+  if (typeof model === "string" || model.specificationVersion !== "v4") return model;
+  let unreadable = false;
+  return wrapLanguageModel({ model, middleware: { specificationVersion: "v4", wrapStream: async ({ model: asked, params }) => {
+    const prompt = unreadable ? [...params.prompt, { role: "user" as const, content: [{ type: "text" as const, text: UNREADABLE }] }] : params.prompt;
+    const answer = await asked.doStream({ ...params, prompt, includeRawChunks: true });
+    let last: { error?: { metadata?: unknown }; choices?: { native_finish_reason?: unknown }[] } | undefined;
+    return { ...answer, stream: answer.stream.pipeThrough(new TransformStream<Part, Part>({ transform(part, controller) {
+      if (part.type === "raw") { last = part.rawValue as typeof last; if (params.includeRawChunks) controller.enqueue(part); return; }
+      if (part.type !== "error") { controller.enqueue(part); return; }
+      if ((statusOf(part.error) ?? 0) >= 500) unreadable = true;
+      const plain = !!part.error && typeof part.error === "object" && !(part.error instanceof Error), reason = last?.choices?.[0]?.native_finish_reason;
+      controller.enqueue(plain ? { ...part, error: { ...(part.error as object), ...(last?.error?.metadata ? { metadata: last.error.metadata } : {}), ...(reason ? { native_finish_reason: reason } : {}) } } : part);
+    } })) };
+  } } });
+}
+type Part = Awaited<ReturnType<Extract<LanguageModel, { specificationVersion: "v4" }>["doStream"]>>["stream"] extends ReadableStream<infer P> ? P : never;
+const UNREADABLE = "[From Actual Bench, not from the user] Your last try ended without anything that could be read. If you need a tool, call one now with plain, valid JSON as its input and no code. Otherwise answer in words. Do not mention this message.";
 
 /** Whether the server understands "do not call a tool now". Local servers ignore or refuse it. */
 export const supportsToolChoice = (provider: AiProvider) => provider.kind === "openrouter" || provider.kind === "anthropic" || provider.kind === "openai";

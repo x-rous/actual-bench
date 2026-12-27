@@ -1,51 +1,50 @@
 import { money } from "@/features/financial-insights/format";
 import { accountClassLabel, isLiability } from "@/lib/account-class";
-import { incomeBreakdown, monthlyFlows, payeeSpending, spendingBreakdown, type SpendingRow } from "@/lib/financial-insights/breakdowns";
+import { incomeBreakdown, monthlyFlows, payeeSpending, SPECIAL_ROW, spendingBreakdown, type CategoryInfo, type SpendingRow } from "@/lib/financial-insights/breakdowns";
 import { percentChange } from "@/lib/financial-insights/compare";
 import { buildLedger, positionsAt, type Ledger } from "@/lib/financial-insights/measures";
 import { addMonths, lastDayOf, monthLabel, monthOf, type ResolvedPeriod } from "@/lib/financial-insights/period";
 import type { AiToolInput, ToolCell, ToolResult } from "./definitions";
+import { categoryScope } from "./names";
 import { bothTotals, moneyOut, moneyOutTotals, putAwayTotals } from "./moneyOut";
-import { comparedPeriods, monthsPeriod, oneMonth, periodLabel } from "./periods";
+import { comparedPeriods, monthsPeriod, periodLabel } from "./periods";
 import { readableLabel } from "./readable";
-import { fold, isUncategorized, moneyOrNull, percent, periodNotes, pick, pickCategory, range, readLedger, sum, withOthers, type Runner } from "./shared";
+import { fold, isUncategorized, moneyOrNull, percent, periodNotes, range, readLedger, sum, withOthers, type Runner } from "./shared";
 import { ToolError, type InsightsSnapshot, type ToolSource } from "./source";
 
 /** Balances, income, spending, net worth and the budget. All figures come from the calculators the Bench pages use. */
 
 type Scope = { kind: "spending" | "income"; category?: string; group?: string };
 
-function scopedRows(ledger: Ledger, period: ResolvedPeriod, snapshot: InsightsSnapshot, today: string, scope: Scope): { rows: (SpendingRow & { groupName: string })[]; label: string; /** The categories asked for; null for all of them. */ only: ReadonlySet<string> | null } {
+function scopedRows(ledger: Ledger, period: ResolvedPeriod, snapshot: InsightsSnapshot, today: string, scope: Scope): { rows: (SpendingRow & { groupName: string })[]; label: string; /** The categories asked for; null for all of them. */ only: ReadonlySet<string> | null; notes: string[] } {
   const monthly = monthlyFlows(ledger, period, today, true);
   const breakdown = (scope.kind === "income" ? incomeBreakdown : spendingBreakdown)(ledger, period, snapshot.categories, monthly);
   // Income rows carry their own name as the group, for the charts; here the budget's group is wanted.
   let rows = breakdown.rows.map((r) => ({ ...r, groupName: (r.id !== null && snapshot.categories.get(r.id)?.groupName) || r.group }));
   const all = [...snapshot.categories.values()];
   let label = "";
-  let only: Set<string> | null = null;
-  if (scope.group) {
-    const names = [...new Set([...all.map((c) => c.groupName), ...rows.map((r) => r.groupName)])];
-    const group = pick(names, scope.group, (n) => n, "category group");
-    if (all.some((c) => c.groupName === group) && !all.some((c) => c.groupName === group && c.isIncome === (scope.kind === "income"))) throw wrongKind(group, scope.kind);
-    rows = rows.filter((r) => r.groupName === group);
-    only = new Set(all.filter((c) => c.groupName === group).map((c) => c.id));
-    label = ` in ${group}`;
+  let only: Set<string> | null = null, notes: string[] = [];
+  const kindOf = (c: CategoryInfo) => c.isIncome === (scope.kind === "income");
+  // What Bench adds itself, such as loan interest, is no category of the budget.
+  const special = rows.filter((r) => r.special && (scope.category ? fold(r.name) === fold(scope.category) : !!scope.group && fold(r.groupName) === fold(scope.group)));
+  const named = (scope.kind === "income" ? [SPECIAL_ROW.offBudgetIncome] : [SPECIAL_ROW.loanInterest, SPECIAL_ROW.loanFees]).find((r) => (scope.category ? fold(r.name) === fold(scope.category) : !!scope.group && fold(r.group) === fold(scope.group)));
+  // The budget can have a group of the same name; then both belong to it, as in the list by group.
+  const ownGroup = !scope.category && all.some((c) => kindOf(c) && fold(c.groupName) === fold(scope.group ?? ""));
+  if (isUncategorized(scope.category ?? scope.group ?? "")) { rows = rows.filter((r) => r.id === null); label = " with no category"; only = new Set(); }
+  else if (special.length && !ownGroup) { rows = special; label = `: ${scope.category ? special[0].name : special[0].groupName}`; only = new Set(); }
+  // Bench's own rows are only there in months that have them. Asked for by name, such a month has nothing, which is not a wrong name.
+  else if (named && !ownGroup && !all.some((c) => kindOf(c) && fold(c.name) === fold(scope.category ?? ""))) { rows = []; label = `: ${scope.category ? named.name : named.group}`; only = new Set(); }
+  else if (scope.category || scope.group) {
+    // A name that also fits categories of the other kind means the ones of this kind.
+    let found = categoryScope(all, scope)!;
+    if (!found.items.some(kindOf)) throw wrongKind(found.label, scope.kind);
+    if (!found.items.every(kindOf)) found = categoryScope(all.filter(kindOf), scope)!;
+    only = new Set(found.items.map((c) => c.id));
+    const wanted = only;
+    rows = [...rows.filter((r) => r.id !== null && wanted.has(r.id)), ...special];
+    label = ` ${scope.category ? "on" : "in"} ${found.label}`; notes = found.notes;
   }
-  if (scope.category) {
-    if (isUncategorized(scope.category)) { rows = rows.filter((r) => r.id === null); label = " with no category"; only = new Set(); }
-    else {
-      const special = rows.find((r) => r.special && fold(r.name) === fold(scope.category!));
-      if (special) { rows = [special]; label = `: ${special.name}`; only = new Set(); }
-      else {
-        const category = pickCategory(all, scope.category);
-        if (category.isIncome !== (scope.kind === "income")) throw wrongKind(category.name, scope.kind);
-        rows = rows.filter((r) => r.id === category.id);
-        only = new Set([category.id]);
-        label = ` on ${category.name}`;
-      }
-    }
-  }
-  return { rows, label, only };
+  return { rows, label, only, notes };
 }
 
 const wrongKind = (name: string, kind: Scope["kind"]) => new ToolError(kind === "income" ? `${name} is for spending, not income. Use kind "spending".` : `${name} is for income, not spending. Use kind "income".`);
@@ -116,7 +115,7 @@ function standsOut(period: ResolvedPeriod, parts: readonly { name: string; byMon
 const MAX_PAYEE_MONTHS = 24;
 
 /** Spending at (or income from) one payee. A name that fits several, such as the branches of a shop, counts them all and lists them. */
-async function atPayee(source: ToolSource, input: AiToolInput<"get_spending"> & { payee: string }, ledger: Ledger, period: ResolvedPeriod, snapshot: InsightsSnapshot, only: ReadonlySet<string> | null): Promise<{ name: string; totals: Record<string, ToolCell>; columns: string[]; rows: ToolCell[][]; notes: string[] }> {
+async function atPayee(source: ToolSource, input: AiToolInput<"get_spending"> & { payee: string }, ledger: Ledger, period: ResolvedPeriod, snapshot: InsightsSnapshot, only: ReadonlySet<string> | null): Promise<{ name: string; /** The rows as amounts. */ parts: { name: string; amount: number }[]; totals: Record<string, ToolCell>; columns: string[]; rows: ToolCell[][]; notes: string[] }> {
   const all = (await source.payees()).filter((p) => !p.transferAccountId), wanted = fold(input.payee);
   const partly = all.filter((p) => fold(p.name).includes(wanted)), exact = partly.filter((p) => fold(p.name) === wanted);
   const payees = new Map((exact.length ? exact : partly).map((p) => [p.id, p.name]));
@@ -161,7 +160,7 @@ async function atPayee(source: ToolSource, input: AiToolInput<"get_spending"> & 
     notes.push(`${payees.size} payees have "${input.payee}" in their name and are counted together${used.length ? `: ${used.slice(0, 8).map(([id, v]) => `${payees.get(id)} ${money(v)}`).join("; ")}${used.length > 8 ? "; and others" : ""}` : ""}.`);
   } else if (partly.length > 1 && exact.length) notes.push(`Not counted, with a similar name: ${partly.filter((p) => !payees.has(p.id)).slice(0, 6).map((p) => p.name).join("; ")}.`);
   return {
-    name: payees.size === 1 ? [...payees.values()][0] : `"${input.payee}"`, notes,
+    name: payees.size === 1 ? [...payees.values()][0] : `"${input.payee}"`, notes, parts: list,
     totals: { total: money(total), transactions: sum(list.map((g) => g.count)) }, columns: [input.group_by, "amount", "transactions"],
     rows: monthly ? list.map((g) => [g.name, money(g.amount), g.count]) : withOthers(list, input.limit, (g) => [g.name, money(g.amount), g.count], (left, name) => [name, money(sum(left.map((g) => g.amount))), sum(left.map((g) => g.count))]),
   };
@@ -195,19 +194,19 @@ export const listAccounts: Runner<"list_accounts"> = async (source, input): Prom
 export const getSpending: Runner<"get_spending"> = async (source, input): Promise<ToolResult> => {
   const { snapshot, ledger, notes, accountLabel } = await readLedger(source, input.account);
   const period = monthsPeriod(input.period, source.today, ledger.firstMonth);
-  const { rows, label, only } = scopedRows(ledger, period, snapshot, source.today, input);
+  const { rows, label, only, notes: scopeNotes } = scopedRows(ledger, period, snapshot, source.today, input);
   const total = sum(rows.map((r) => r.totalMinor));
   const title = `${input.kind === "income" ? "Income" : "Spending"}${label}${accountLabel ? ` from ${accountLabel}` : ""} by ${input.group_by}, ${periodLabel(period)}`;
   const head = { title, period: range(period), totals: { total: money(total) } as Record<string, ToolCell> };
-  const allNotes = [...periodNotes(ledger, period), ...notes];
+  const allNotes = [...scopeNotes, ...periodNotes(ledger, period), ...notes];
   // Income has no such second total, and part of the budget or one account cannot have one.
   const whole = input.kind === "spending" && !input.category && !input.group && !input.payee && !accountLabel;
   if (input.monthly && (input.payee || input.group_by === "payee")) throw new ToolError("Payees cannot also be split by month. Use group_by month with one payee, or leave out monthly.");
   if (input.count === "money-out" && (input.monthly || input.group_by === "account")) throw new ToolError("Money out cannot be split by account. Use group_by category, group or month without monthly.");
   if (input.count === "money-out" && !whole) throw new ToolError("Money out is known for the whole budget only. Leave out count, or leave out category, group, payee, account and kind.");
   if (input.payee) {
-    const { name, notes: payeeNotes, ...found } = await atPayee(source, { ...input, payee: input.payee }, ledger, period, snapshot, only);
-    return { ...head, ...found, title: title.replace(" by ", ` ${input.kind === "income" ? "from" : "at"} ${name} by `), notes: [...allNotes, ...payeeNotes] };
+    const { name, notes: payeeNotes, totals, columns, rows: found } = await atPayee(source, { ...input, payee: input.payee }, ledger, period, snapshot, only);
+    return { ...head, totals, columns, rows: found, title: title.replace(" by ", ` ${input.kind === "income" ? "from" : "at"} ${name} by `), notes: [...allNotes, ...payeeNotes] };
   }
   const hints: string[] = [];
   const out = whole ? moneyOut(ledger, period, snapshot.categories) : null;
@@ -236,6 +235,7 @@ export const getSpending: Runner<"get_spending"> = async (source, input): Promis
     const groupTotals = [...byGroup(rows).keys()].map((name) => { const own = rows.filter((r) => r.groupName === name); return { name, totalMinor: sum(own.map((r) => r.totalMinor)), byMonth: period.months.map((_, i) => sum(own.map((r) => r.byMonth[i]))) }; });
     const parts = each ? accounts : input.group_by === "group" ? groupTotals.sort((a, b) => b.totalMinor - a.totalMinor) : rows;
     if (each) hints.push("An account's figure is what was paid from it. A card counts on the day of purchase.", ...(accountLabel ? [] : ["This is every account. If only cards or another type were asked about, call again with account, such as credit-card."]));
+    if (input.monthly || input.group_by === "month") hints.push(ALL_MONTHS);
     if (input.monthly || input.group_by === "month") return { ...head, title: title.replace(` by ${input.group_by},`, ` by ${what} and month,`), ...splitByMonth(period, parts), notes: [...standsOut(period, parts, input.kind), ...allNotes], hints: [...hints, `Say which ${what} was the largest and which month the highest, from the first two notes.`] };
     return { ...head, columns: ["account", "amount", "share", "type"], rows: withOthers(accounts, input.limit, (a) => [a.name, money(a.totalMinor), percent(a.totalMinor, total), a.type], (left, name) => { const amount = sum(left.map((a) => a.totalMinor)); return [name, money(amount), percent(amount, total), null]; }), notes: allNotes, hints };
   }
@@ -287,16 +287,18 @@ export const getIncomeAndSpending: Runner<"get_income_and_spending"> = async (so
     title: `Income and spending${accountLabel ? ` in ${accountLabel}` : ""}, ${periodLabel(period)}`, period: range(period),
     totals: {
       received: money(received), spent: money(spent), kept: money(received - spent), kept_as_share_of_received: received > 0 ? `${(Math.round(((received - spent) * 1000) / received) / 10).toFixed(1)}%` : null,
-      average_received_per_month: average((m) => m.received), average_spent_per_month: average((m) => m.spent), months_in_average: complete.length,
-      ...(withDebts ? { [out!.label.replace(" ", "_")]: money(out!.debtMinor), money_out: money(spent + out!.debtMinor), left_after_money_out: money(received - spent - out!.debtMinor), average_money_out_per_month: average((m) => m.spent + repaidIn(m.month)) } : {}),
+      average_received_per_month: average((m) => m.received), average_spent_per_month: average((m) => m.spent), average_kept_per_month: average((m) => m.received - m.spent), months_in_average: complete.length,
+      ...(withDebts ? { [out!.label.replace(" ", "_")]: money(out!.debtMinor), money_out: money(spent + out!.debtMinor), left_after_money_out: money(received - spent - out!.debtMinor), average_money_out_per_month: average((m) => m.spent + repaidIn(m.month)), average_left_after_money_out_per_month: average((m) => m.received - m.spent - repaidIn(m.month)) } : {}),
       ...(out ? putAwayTotals(out) : {}),
     },
     columns: ["month", "received", "spent", ...(withDebts ? [out!.label, "money out"] : []), "kept"],
     rows: months.filter((m) => m.hasData).map((m) => [m.month, money(m.received), money(m.spent), ...(withDebts ? [money(repaidIn(m.month)), money(m.spent + repaidIn(m.month))] : []), money(m.received - m.spent)]),
     notes: [...periodNotes(ledger, period), ...(period.partial ? ["Averages count complete months only."] : []), "Kept is received less spent. Transfers between your own accounts are not income or spending.", ...(out?.notes ?? []), ...notes],
-    ...(withDebts ? { hints: [bothTotals(spent, out!)] } : {}),
+    hints: ["What is kept or saved a month is average_kept_per_month, which counts complete months only. Money moved to savings is a part of what was kept, not more of it.", ...(withDebts ? [bothTotals(spent, out!)] : [])],
   };
 };
+
+const ALL_MONTHS = "The totals are for all the months together, not for each month.";
 
 function netWorthAt(ledger: Ledger, month: string): { assets: number; debts: number } {
   let assets = 0, debts = 0;
@@ -314,20 +316,28 @@ export const getNetWorth: Runner<"get_net_worth"> = async (source, input): Promi
   const before = netWorthAt(ledger, addMonths(period.startMonth, -1)), after = netWorthAt(ledger, period.endMonth);
   const positions = positionsAt(ledger, period.endMonth);
   // What moved it: the change of each kind of account, so a large purchase with a loan is seen on both sides.
-  const byType = new Map<string, number>();
+  const byType = new Map<string, number>(), byAccount: { name: string; change: number; debt: boolean }[] = [], debtTypes = new Set<string>();
+  // In words: a model reads a debt with a minus as one that got smaller.
+  const told = (name: string, change: number, debt: boolean) => (debt ? `${name}: ${money(Math.abs(change))} ${change < 0 ? "more" : "less"} owed` : `${name} ${change > 0 ? "+" : ""}${money(change)}`);
   for (const a of ledger.account.values()) {
     const change = ledger.balanceAt(a.id, period.endMonth) - ledger.balanceAt(a.id, addMonths(period.startMonth, -1));
+    if (change !== 0) { byAccount.push({ name: a.name, change, debt: isLiability(a.accountClass) }); if (isLiability(a.accountClass)) debtTypes.add(accountClassLabel(a.accountClass)); }
     if (change !== 0) byType.set(accountClassLabel(a.accountClass), (byType.get(accountClassLabel(a.accountClass)) ?? 0) + change);
   }
-  const moved = [...byType].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 6).map(([type, change]) => `${type} ${change > 0 ? "+" : ""}${money(change)}`);
+  const moved = [...byType].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 6).map(([type, change]) => told(type, change, debtTypes.has(type)));
+  // "What is my net worth" means now, whatever months were looked up.
+  const current = monthOf(source.today), today = period.endMonth < current ? netWorthAt(ledger, current) : null;
+  const accounts = byAccount.sort((a, b) => Math.abs(b.change) - Math.abs(a.change)).slice(0, 5).map((a) => told(a.name, a.change, a.debt));
   return {
     title: `Net worth, ${periodLabel(period)}`, period: range(period),
     totals: {
+      ...(today ? { net_worth_today: money(today.assets - today.debts), assets_today: money(today.assets), debts_today: money(today.debts) } : {}),
       net_worth_before: money(before.assets - before.debts), net_worth_at_end: money(after.assets - after.debts), change: money(after.assets - after.debts - before.assets + before.debts),
       assets_at_end: money(after.assets), debts_at_end: money(after.debts), cash_and_checking_at_end: money(positions.eligibleCash), savings_at_end: money(positions.savings + positions.fixedDeposits), investments_at_end: money(positions.investments),
     },
     columns: ["end of month", "assets", "debts", "net worth"], rows: months.map((m) => [m.month, money(m.assets), money(m.debts), money(m.assets - m.debts)]),
-    notes: [...(moved.length ? [`Effect on net worth by type of account: ${moved.join("; ")}. A loan is minus when more is owed.`] : []), ...periodNotes(ledger, period), ...notes],
+    notes: [...(moved.length ? [`What changed, by type of account: ${moved.join("; ")}. More owed makes net worth smaller.`, `Accounts that changed most: ${accounts.join("; ")}.`] : []), ...periodNotes(ledger, period), ...notes],
+    ...(today ? { hints: ["If the user asked what their net worth is, start with net_worth_today, assets_today and debts_today, then say what changed it in the period."] } : {}),
   };
 };
 
@@ -335,9 +345,13 @@ export const comparePeriods: Runner<"compare_periods"> = async (source, input): 
   const { snapshot, ledger, notes, accountLabel } = await readLedger(source, input.account);
   const asked = monthsPeriod(input.period, source.today, ledger.firstMonth, "last-month");
   const { later, earlier, leftOut } = comparedPeriods(input.compare_to, asked, source.today, ledger.firstMonth, input.period);
-  const totalsOf = (period: ResolvedPeriod) => {
-    const { rows } = scopedRows(ledger, period, snapshot, source.today, { kind: input.kind });
-    return input.group_by === "group" ? byGroup(rows) : byName(rows);
+  const { category, group, payee, kind } = input, scoped = !!(category || group || payee);
+  /** The part that was asked about: its rows by name, and month by month. */
+  const read = async (period: ResolvedPeriod) => {
+    const { rows, label, only, notes: said } = scopedRows(ledger, period, snapshot, source.today, { kind, category, group });
+    if (!payee) return { totals: input.group_by === "group" ? byGroup(rows) : byName(rows), byMonth: period.months.map((_, i) => sum(rows.map((r) => r.byMonth[i]))), label, said };
+    const at = await atPayee(source, { payee, kind, category, group, group_by: "month", limit: 100 }, ledger, period, snapshot, only), byMonth = at.parts.map((p) => p.amount);
+    return { totals: new Map([[at.name, sum(byMonth)]]), byMonth, label: ` ${kind === "income" ? "from" : "at"} ${at.name}${label}`, said: [...said, ...at.notes] };
   };
   // Two categories may have the same name in the same group.
   function byName(rows: { id: string | null; groupName: string; name: string; totalMinor: number }[]) {
@@ -345,18 +359,19 @@ export const comparePeriods: Runner<"compare_periods"> = async (source, input): 
     for (const r of rows) { const name = r.id === null ? "Uncategorized" : `${r.groupName} > ${r.name}`; totals.set(name, (totals.get(name) ?? 0) + r.totalMinor); }
     return totals;
   }
-  const now = totalsOf(later), was = totalsOf(earlier);
+  const nowRead = await read(later), wasRead = await read(earlier), now = nowRead.totals, was = wasRead.totals;
   const lines = [...new Set([...now.keys(), ...was.keys()])].map((name) => ({ name, now: now.get(name) ?? 0, was: was.get(name) ?? 0 })).sort((a, b) => Math.abs(b.now - b.was) - Math.abs(a.now - a.was));
   const change = (a: number, b: number): ToolCell => { const p = percentChange(a, b); return p === null ? null : `${p.toFixed(1)}%`; };
   const totalNow = sum(lines.map((l) => l.now)), totalWas = sum(lines.map((l) => l.was));
   const warnings: string[] = [];
-  if (leftOut) warnings.push(`${monthLabel(leftOut)} is not over, so it is left out of both sides. So far it holds ${money(sum([...totalsOf(monthsPeriod(leftOut, source.today, ledger.firstMonth)).values()]))}.`);
+  if (leftOut) warnings.push(`${monthLabel(leftOut)} is not over, so it is left out of both sides. So far it holds ${money(sum((await read(monthsPeriod(leftOut, source.today, ledger.firstMonth))).byMonth))}.`);
   if (later.months.length !== earlier.months.length) warnings.push(`The periods differ in length: ${later.months.length} and ${earlier.months.length} months.`);
   for (const p of [later, earlier]) if (p.partial) warnings.push(`${periodLabel(p)} is not over, so it covers fewer days.`);
   if (ledger.firstMonth && ledger.firstMonth > earlier.startMonth) warnings.push(`The first transactions are in ${monthLabel(ledger.firstMonth)}, so ${periodLabel(earlier)} is not complete.`);
   const hints = leftOut ? [`Say that ${monthLabel(leftOut)} is left out of both sides, because it is not over.`] : [];
+  if (!scoped) hints.push("This is everything together. If one category, group, shop or person was asked about, these totals are not the answer: call again with category, group or payee.");
   const both: Record<string, ToolCell> = {};
-  if (input.kind === "spending" && !accountLabel) {
+  if (input.kind === "spending" && !accountLabel && !scoped) {
     const outNow = moneyOut(ledger, later, snapshot.categories), outWas = moneyOut(ledger, earlier, snapshot.categories);
     if (outNow.debtMinor || outWas.debtMinor) {
       const x = totalNow + outNow.debtMinor, y = totalWas + outWas.debtMinor;
@@ -367,11 +382,21 @@ export const comparePeriods: Runner<"compare_periods"> = async (source, input): 
     const a = budgetView(ledger, later, snapshot, null), b = budgetView(ledger, earlier, snapshot, null);
     if (a.main || b.main) warnings.push(`Money moved between your own accounts is not spending, even with a category. The budget counts it, and so shows ${money(a.budgetMinor)} spent in ${periodLabel(later)} and ${money(b.budgetMinor)} in ${periodLabel(earlier)}.`);
   }
-  return {
-    title: `${input.kind === "income" ? "Income" : "Spending"}${accountLabel ? ` from ${accountLabel}` : ""} by ${input.group_by}, ${periodLabel(later)} compared with ${periodLabel(earlier)}`,
+  // Of one thing there is nothing to rank, so its months are put side by side instead.
+  const byMonth = scoped && lines.length < 3 && later.months.length > 1 && later.months.length === earlier.months.length;
+  const told = [...new Set([...nowRead.said, ...wasRead.said])], what = `${input.kind === "income" ? "Income" : "Spending"}${nowRead.label}${accountLabel ? ` from ${accountLabel}` : ""}`;
+  const head = {
+    title: `${what}${byMonth || payee ? "" : ` by ${input.group_by}`}, ${periodLabel(later)} compared with ${periodLabel(earlier)}`,
     totals: { [`total ${periodLabel(later)}`]: money(totalNow), [`total ${periodLabel(earlier)}`]: money(totalWas), change: money(totalNow - totalWas), change_percent: change(totalNow, totalWas), ...both },
-    columns: [input.group_by, periodLabel(later), periodLabel(earlier), "change", "change %"],
-    rows: withOthers(lines, input.limit, (l) => [l.name, money(l.now), money(l.was), money(l.now - l.was), change(l.now, l.was)], (left, name) => { const a = sum(left.map((l) => l.now)), b = sum(left.map((l) => l.was)); return [name, money(a), money(b), money(a - b), change(a, b)]; }), notes: [...warnings, ...notes], hints,
+  };
+  if (byMonth) return {
+    ...head, columns: ["month", periodLabel(later), periodLabel(earlier), "change", "change %"],
+    rows: later.months.map((m, i) => [m, money(nowRead.byMonth[i]), money(wasRead.byMonth[i]), money(nowRead.byMonth[i] - wasRead.byMonth[i]), change(nowRead.byMonth[i], wasRead.byMonth[i])]),
+    notes: [...told, "Each month stands beside the matching month of the earlier period.", ...warnings, ...notes], hints,
+  };
+  return {
+    ...head, columns: [input.group_by, periodLabel(later), periodLabel(earlier), "change", "change %"],
+    rows: withOthers(lines, input.limit, (l) => [l.name, money(l.now), money(l.was), money(l.now - l.was), change(l.now, l.was)], (left, name) => { const a = sum(left.map((l) => l.now)), b = sum(left.map((l) => l.was)); return [name, money(a), money(b), money(a - b), change(a, b)]; }), notes: [...told, ...warnings, ...notes], hints,
   };
 };
 
@@ -390,45 +415,3 @@ export const getCashBuffer: Runner<"get_cash_buffer"> = async (source): Promise<
     notes: [`A typical month is the ${settings.method} of the last ${b.spendingMonths} complete months. Cash means ${settings.cashBasis === "cash" ? "checking and cash accounts" : "checking, cash and savings that can be used now"}. Both are your settings on Financial Insights.`, ...(b.loans.length ? ["Loans are averages of what is scheduled for the next 12 months, or of what was recorded, so they can differ a little from the next payment."] : []), ...(buffer.warning ? [buffer.warning] : [])],
   };
 };
-
-export const getBudgetMonth: Runner<"get_budget_month"> = async (source, input): Promise<ToolResult> => {
-  const month = oneMonth(input.month, source.today), name = monthLabel(month);
-  const known = await source.budgetMonths();
-  if (known.length && !known.includes(month)) throw new ToolError(`There is no budget for ${name}. Budgets run from ${monthLabel(known[0])} to ${monthLabel(known[known.length - 1])}.`);
-  const data = await source.budgetMonth(month), type = await source.budgetType();
-  const group = input.group ? pick(data.categoryGroups, input.group, (g) => g.name, "category group") : null;
-  const groups = group ? [group] : data.categoryGroups;
-  const rows: ToolCell[][] = [];
-  const overspent: { group: string; name: string; budgeted: number; spent: number; balance: number; earlier: number }[] = [];
-  for (const g of groups) {
-    for (const c of g.categories) {
-      const balance = c.balance ?? 0, budgeted = c.budgeted ?? 0, spent = 0 - (c.spent ?? 0);
-      if (g.is_income) { if ((c.received ?? 0) !== 0 || c.budgeted) rows.push([c.name, c.budgeted == null ? null : money(c.budgeted), money(c.received ?? 0), null, g.name]); continue; }
-      // What was already missing when the month began: the balance without this month's budget and spending.
-      if (balance < 0) overspent.push({ group: g.name, name: c.name, budgeted, spent, balance, earlier: Math.min(-balance, Math.max(0, budgeted - spent - balance)) });
-      if (budgeted || spent || balance) rows.push([c.name, money(budgeted), money(spent), money(balance), g.name]);
-    }
-  }
-  overspent.sort((a, b) => a.balance - b.balance);
-  const over = -sum(overspent.map((o) => o.balance)), earlier = sum(overspent.map((o) => o.earlier));
-  const overTotals = { overspent_categories: overspent.length, total_overspent: money(over), ...(earlier > 0 ? { of_which_from_earlier_months: money(earlier), of_which_from_this_month: money(over - earlier) } : {}) };
-  const head = { title: `${input.only_overspent ? "Overspent in" : "Budget for"} ${name}${group ? `, ${group.name}` : ""}`, period: range(monthsOf(month, source.today)) };
-  const ahead = month > monthOf(source.today) ? [data.totalBudgeted ? "This month has not started: these are planned amounts." : "Nothing has been budgeted for this month yet; balances are what is carried over."] : [];
-  if (input.only_overspent) {
-    return { ...head, totals: overTotals, columns: ["category", "overspent by", "budgeted", "spent", ...(earlier > 0 ? ["from earlier months"] : []), "group"], rows: overspent.map((o) => [o.name, money(-o.balance), money(o.budgeted), money(o.spent), ...(earlier > 0 ? [o.earlier ? money(o.earlier) : null] : []), o.group]), notes: [...ahead, "Largest first. Overspent means the category's balance is below zero, as in Budget Cockpit."] };
-  }
-  return {
-    ...head,
-    totals: group ? overTotals : {
-      income: money(data.totalIncome), budgeted: money(Math.abs(data.totalBudgeted)), spent: money(0 - data.totalSpent), balance: money(data.totalBalance), ...(type === "envelope" ? { to_budget: money(data.toBudget) } : {}), ...overTotals,
-    },
-    columns: ["category", "budgeted", "spent (income: received)", "balance", "group"], rows,
-    notes: [...ahead, `A ${type} budget. On-budget accounts only; transfers with a category count as spent, as Actual counts them.`],
-  };
-};
-
-/** A single month as a period; a month ahead is given whole, since a budget can be. */
-function monthsOf(month: string, today: string): ResolvedPeriod {
-  const current = monthOf(today);
-  return { startMonth: month, endMonth: month, months: [month], startDate: `${month}-01`, endDate: month === current ? today : lastDayOf(month), partial: month === current, label: monthLabel(month) };
-}

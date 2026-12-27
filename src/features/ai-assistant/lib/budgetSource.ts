@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { listDebts } from "@/features/assets-debt/lib/debtsApi";
+import { getDebt, listDebts } from "@/features/assets-debt/lib/debtsApi";
+import { readTrackedLoan } from "@/features/assets-debt/lib/trackedLoan";
 import { bufferSpendingGroups } from "@/features/financial-insights/lib/bufferSpending";
 import { assetBookOf, heldAssets, loanRefs, tooManyEntries } from "@/features/financial-insights/lib/assetBooks";
 import { factsFromInsightsData, readInsightsData } from "@/features/financial-insights/lib/insightsData";
@@ -17,6 +18,7 @@ import { readBook } from "@/lib/asset-registry/ledger";
 import { DEFAULT_BUFFER_SETTINGS, parseBufferSettings } from "@/lib/financial-insights/bufferScenario";
 import { buildLedger, cashBuffer, type LoanScheduleInput } from "@/lib/financial-insights/measures";
 import { readPayeeRows } from "@/lib/financial-insights/reads";
+import { createReconciliationTransport } from "@/lib/reconciliation/transportAdapter";
 import { assetValues, homeEquity, type AssetBook } from "@/lib/financial-insights/wealth";
 import type { ConnectionInstance } from "@/store/connection";
 import { connectionFingerprint } from "@/lib/sync/connectionRef";
@@ -74,12 +76,16 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
     payees: () => once("payees", () => transport().getPayees()),
     rules: () => once("rules", () => transport().getRules()),
     schedules: () => once("schedules", () => transport().getSchedules()),
+    tags: () => once("tags", () => transport().getTags()),
+    notes: () => once("notes", () => transport().getAllNotes()),
+    categories: () => once("categories", () => transport().getCategoryGroups()),
     budgetType: () => once("budgetType", async () => (await fetchBudgetPreferences(connection)).budgetMode),
     budgetMonths: () => once("months", async () => [...(await transport().getBudgetMonths())].sort()),
     budgetMonth: (month) => once(`month:${month}`, () => transport().getBudgetMonth(month)),
     insights: async () => (await insights()).snapshot,
     payeeRows: (startDate, endDate) => once(`payees:${startDate}:${endDate}`, () => readPayeeRows(connection, startDate, endDate, today)),
     loans: () => once("loans", () => loanFacts(connection, today)),
+    trackedLoan: async (id) => readTrackedLoan(connection, await getDebt(id), today),
     cards: () => once("cards", () => cardFacts(connection)),
     assets: (period) => once(`assets:${period.startMonth}:${period.endMonth}`, async () => {
       const { raw, snapshot } = await insights();
@@ -101,6 +107,7 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
       const spendingMinor = settings.method === "median" ? bufferSpendingGroups(ledger, today, snapshot.categories, settings)?.spendingMinor : undefined;
       return { buffer: cashBuffer(ledger, today, schedules, { months: settings.averageMonths, method: settings.method, spendingMinor }), settings };
     }),
+    accountEntries: (accountId, from, to) => once(`entries:${accountId}:${from}:${to}`, async () => (await createReconciliationTransport(transport()).loadTransactions({ accountId, startDate: from, endDate: to })).transactions),
     status: () => once("status", () => readBench<BenchStatus>("/api/ai/status", connection.budgetSyncId, { connection: connectionFingerprint(connection) })),
     upkeep: () => once("upkeep", async () => {
       const { categories, groups } = await transport().getCategoryGroups();

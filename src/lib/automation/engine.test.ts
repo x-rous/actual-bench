@@ -502,6 +502,20 @@ describe("automation engine", () => {
     }
   });
 
+  it("runs a daily automation at its first time after it was set up, and not at once", () => {
+    const { root, db } = tempDb();
+    try {
+      const id = definition(db, { scheduleKind: "cron", cronExpression: "30 6 * * *", intervalMinutes: undefined, timezone: "UTC" });
+      db.prepare("UPDATE automation_definitions SET created_at = ?, updated_at = ? WHERE id = ?").run("2026-08-25T12:00:00.000Z", "2026-08-25T12:00:00.000Z", id);
+      const due = (at: string) => selectDueAutomations(db, Date.parse(at)).map((d) => d.id);
+      expect(due("2026-08-25T12:01:00Z")).toEqual([]);
+      expect(due("2026-08-26T06:29:00Z")).toEqual([]);
+      expect(due("2026-08-26T06:30:00Z")).toEqual([id]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("runs due automations on a tick and skips ones that are not due yet", async () => {
     const { root, db } = tempDb();
     try {

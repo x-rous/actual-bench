@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { factText } from "../memory";
+import { upTo } from "../text";
 import { ACCOUNT_CLASSES } from "@/lib/account-class";
 import { CHANGE_SUBJECTS, type ChangeSubject } from "./types";
 
@@ -11,44 +12,56 @@ import { CHANGE_SUBJECTS, type ChangeSubject } from "./types";
 const amount = z.string().regex(/^-?\d{1,12}(\.\d{1,2})?$/, "Use a plain amount such as 1250.00");
 const positive = z.string().regex(/^\d{1,12}(\.\d{1,2})?$/, "Use a plain amount without a sign, such as 1250.00");
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
-const name = z.string().trim().min(1).max(200);
-const note = z.string().max(4000);
+const name = upTo(200, 1);
+const note = upTo(4000);
 const splitLines = z.array(z.strictObject({ amount: amount.optional().describe("Left out on one line: the rest"), category: name.optional(), notes: note.optional() })).min(2).max(20);
+
+/** As cron counts them. */
+export const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 
 export const CHANGE_TOOLS = {
   budget: {
     name: "change_budget",
     title: "Prepare a budget change",
-    description: "Prepare changes to budgeted amounts. Shows before and after; nothing is written until the user applies it.",
+    description: "Prepare changes to budgeted amounts. Nothing is written until the user applies it.",
     input: z.strictObject({
       month: z.string().max(40).optional().describe("this-month (default), next-month or 2026-03"),
       months: z.number().int().min(1).max(24).default(1).describe("Do the same in this many months from there"),
       set: z.array(z.strictObject({ category: name, amount: amount.optional(), add: amount.optional().describe("Instead of amount: more, or less with a minus") })).max(100).optional(),
       move: z.array(z.strictObject({ from: name, to: name, amount: positive })).max(30).optional().describe("Between two categories"),
-      fill: z.strictObject({ from: z.enum(["last-month", "average-3", "average-6", "average-12", "overspent", "zero"]).describe("last-month: budgeted then. average-N: spent on average in N complete months. overspent: cover what is overspent"), group: name.optional(), only_empty: z.boolean().optional() }).optional().describe("Many categories at once"),
+      fill: z.strictObject({ from: z.enum(["last-month", "average-3", "average-6", "average-12", "overspent", "zero", "draft"]).describe("draft: bills due that month and usual spending, cut to what there is. last-month: budgeted then. average-N: spent on average in N complete months. overspent: cover what is overspent"), group: name.optional(), only_empty: z.boolean().optional() }).optional().describe("Many categories at once"),
       rollover: z.array(z.strictObject({ category: name, on: z.boolean() })).max(50).optional().describe("Rollover of overspending, from this month on"),
       hold_for_next_month: positive.optional().describe("The whole amount held; 0 for none. Envelope budgets only"),
     }),
-    guidance: "Give set, move, fill, rollover or hold_for_next_month, or several. Income categories have no budget in an envelope budget. To cover overspending from one category use move; fill with overspent takes it from To Budget.",
+    guidance: "Give set, move, fill, rollover or hold_for_next_month, or several. Income categories have no budget in an envelope budget. To cover overspending from one category use move; fill with overspent takes it from To Budget. A tracking budget has no money in it: there both only change the plan. To draft the budget of any month give only month and fill with from draft, such as {\"month\":\"next-month\",\"fill\":{\"from\":\"draft\"}}: Bench works out the amounts, so do not ask for them.",
   },
   transactions: {
     name: "change_transactions",
     title: "Prepare transactions",
-    description: "Prepare new transactions, or edits, splits or deletion of existing ones. Shows before and after; nothing is written until the user applies it.",
+    description: "Prepare new transactions, changes to existing ones, or a settled statement. Nothing is written until the user applies it.",
     input: z.strictObject({
       where: z.strictObject({
-        text: z.string().max(100).optional().describe("In payee, imported payee or notes"), payee: name.optional(), category: name.optional().describe("Or 'Uncategorized'"), account: name.optional(), period: z.string().max(80).optional(),
+        text: upTo(100).optional().describe("In payee, imported payee or notes"), payee: name.optional(), category: name.optional().describe("Or 'Uncategorized'"), account: name.optional(), period: upTo(80).optional(),
         min_amount: positive.optional(), max_amount: positive.optional(), direction: z.enum(["in", "out", "purchase"]).optional(), transfers: z.enum(["exclude", "include", "only"]).optional(),
-      }).optional().describe("Which existing ones; the same words as search_transactions"),
-      set: z.strictObject({ category: name.optional().describe("Or 'none'"), payee: name.optional(), notes: note.optional(), add_note: z.string().max(500).optional(), cleared: z.boolean().optional(), date: day.optional(), amount: amount.optional() }).optional(),
-      split: splitLines.optional().describe("Split the one that where finds"),
+      }).optional().describe("As in search_transactions"),
+      set: z.strictObject({ category: name.optional().describe("Or 'none'"), payee: name.optional(), notes: note.optional(), add_note: upTo(500).optional(), cleared: z.boolean().optional(), date: day.optional(), amount: amount.optional() }).optional(),
+      split: splitLines.optional(),
       delete: z.boolean().optional(),
+      run_rules: upTo(400, 1).optional().describe("'all', or one rule's words"),
+      transfer_to: name.optional().describe("The other own account"),
+      merge: z.boolean().optional().describe("Two that are one payment"),
       add: z.array(z.strictObject({
-        account: name, date: day, amount: amount.describe("Negative is money out"), payee: name.optional(), transfer_to: name.optional().describe("Another own account, instead of a payee"), category: name.optional(), notes: note.optional(), cleared: z.boolean().optional(), split: splitLines.optional(),
+        account: name, date: day, amount: amount.describe("Negative is money out"), payee: name.optional(), transfer_to: name.optional().describe("Instead of a payee"), category: name.optional(), notes: note.optional(), cleared: z.boolean().optional(), split: splitLines.optional(),
       })).max(100).optional(),
-      bank_sync: name.optional().describe("Fetch new transactions from the bank: an account, or 'all'"),
+      add_missing: z.strictObject({
+        account: name, file: upTo(200).optional(), text: upTo(200_000).optional().describe("Or the rows"), cleared: z.boolean().optional(),
+        settle: z.strictObject({ closing_balance: amount.optional(), closing_date: upTo(10).optional().describe("If after the last entry"), correct_amounts: z.boolean().optional().describe("Where only that differs"), book_rest: name.optional().describe("Category, or 'none'") }).optional().describe("Also mark what matches as cleared"),
+        as: z.array(z.strictObject({ text: upTo(200, 1).describe("Part of the bank's text"), payee: name.optional(), category: name.optional(), skip: z.boolean().optional() })).max(200).optional().describe("For new texts, or to skip"),
+      }).optional().describe("From check_statement"),
+      correct_balance: z.strictObject({ account: name, balance: amount.describe("Really there"), category: name.optional(), payee: name.optional(), notes: note.optional(), date: day.optional() }).optional(),
+      bank_sync: name.optional().describe("An account, or 'all'"),
     }),
-    guidance: "Either where with one of set, split or delete, or add, or bank_sync. Search first with the same words, so you know what is meant. Up to 200 transactions at a time. date, amount and split need where to find exactly one. Amounts out are negative, in split lines too. A payee that does not exist yet is made.",
+    guidance: "Either where with one of set, split, delete, run_rules, transfer_to or merge, or add, or add_missing, or correct_balance, or bank_sync. For a bank statement: check_statement first, then add_missing; Bench takes dates and amounts from the file and reuses the payee and category the same bank text had before, so give as only for the others, one line a shop. To settle a statement in one go add settle, with the closing balance and date the user reads from it; book_rest only when the user wants the rest booked. Payments to the user's own other account are transfers: skip them there and put them in add with transfer_to, and cleared true. Search first with the same words, so you know what is meant. Up to 200 transactions at a time. date, amount and split need where to find exactly one. Amounts out are negative, in split lines too. A payee that does not exist yet is made. correct_balance books the difference. Before it look for what is missing or there twice: it is booked without a reason.",
   },
   names: {
     name: "change_names",
@@ -56,7 +69,7 @@ export const CHANGE_TOOLS = {
     description: "Prepare new, renamed, moved, hidden, closed, merged or deleted accounts, groups, categories, payees and tags, and their notes. Shows before and after; nothing is written until the user applies it.",
     input: z.strictObject({
       items: z.array(z.strictObject({
-        do: z.enum(["create", "rename", "move", "hide", "show", "close", "reopen", "delete", "merge", "note", "describe"]),
+        do: z.enum(["create", "rename", "move", "hide", "show", "close", "reopen", "on-budget", "off-budget", "delete", "merge", "note", "describe"]),
         kind: z.enum(["account", "account-group", "category", "category-group", "payee", "tag", "month"]),
         name: name.describe("As it is now; 'Group > Category' if two share a name; 2026-03 for a month"),
         to: name.optional().describe("rename: the new name. move: the group. merge: the payee that stays. close and delete: the account or category that takes over"),
@@ -96,12 +109,12 @@ export const CHANGE_TOOLS = {
         then: z.array(z.strictObject({ set: z.enum(["category", "payee", "notes", "cleared", "account", "date", "amount", "add_before_notes", "add_after_notes", "delete_transaction"]), to: z.union([z.string().max(1000), z.number(), z.boolean()]).optional() })).max(20).optional(),
       })).min(1).max(50),
     }),
-    guidance: "op: text and names take is, isNot, contains, doesNotContain, matches, oneOf, notOneOf; amounts take is, isapprox, isbetween (value [from, to]), gt, gte, lt, lte; dates is, isapprox, gt, gte, lt, lte; notes also hasTags. Amounts are plain, such as 12.50; amount-outflow compares money out without a sign. A bank's text is imported_payee. A new rule works on new transactions only: use change_transactions for the ones already there. change replaces the whole when or then that is given.",
+    guidance: "op: text and names take is, isNot, contains, doesNotContain, matches, oneOf, notOneOf; amounts take is, isapprox, isbetween (value [from, to]), gt, gte, lt, lte; dates is, isapprox, gt, gte, lt, lte; notes also hasTags. Amounts are plain, such as 12.50; amount-outflow compares money out without a sign. A bank's text is imported_payee. A new rule works on new transactions only: for the ones already there use run_rules in change_transactions. change replaces the whole when or then that is given.",
   },
   settings: {
     name: "change_settings",
     title: "Prepare Bench settings",
-    description: "Prepare account types, what Financial Insights leaves out, the cash buffer, a saved query, what to remember about this budget, or an automation to run or turn off. Shows before and after; nothing is written until the user applies it.",
+    description: "Prepare account types, what Financial Insights leaves out, the cash buffer, a saved query, what to remember about this budget, when bank syncs run, or an automation to run or turn off. Shows before and after; nothing is written until the user applies it.",
     input: z.strictObject({
       account_types: z.array(z.strictObject({ account: name.optional(), account_group: name.optional(), type: z.enum([...ACCOUNT_CLASSES, "none"]) })).max(100).optional().describe("bank is a checking account"),
       leave_out: z.array(z.strictObject({ account: name.optional(), account_group: name.optional(), out: z.boolean() })).max(100).optional().describe("Leave off-budget accounts out of Financial Insights, or count them again"),
@@ -110,6 +123,7 @@ export const CHANGE_TOOLS = {
       save_query: z.strictObject({ name: z.string().trim().min(1).max(120), query: z.string().max(20_000).describe("ActualQL as JSON text") }).optional(),
       remember: z.array(factText).max(10).optional().describe("Facts to know in later conversations, one short sentence each"), forget: z.array(z.string().max(300)).max(40).optional().describe("Kept facts that no longer hold, word for word"),
       automations: z.array(z.strictObject({ automation: name, do: z.enum(["run", "turn-on", "turn-off"]) })).max(20).optional().describe("Backups, bank syncs and budget syncs, by the name check_upkeep gives"),
+      bank_sync_schedule: z.strictObject({ at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM").optional(), days: z.array(z.enum(DAYS)).max(7).optional().describe("With at; every day if left out"), every_hours: z.number().int().min(1).max(168).optional().describe("Instead of at") }).optional().describe("When Bench fetches from the linked banks by itself; sets it up if there is none"),
     }),
     guidance: "Give one or more parts. A group's type wins over its accounts' own, unless the own one is a narrower kind, such as savings in a bank group. Run a query first, then save it as it worked.",
   },
@@ -151,28 +165,38 @@ export const CHANGE_TOOLS = {
   assets: {
     name: "change_assets",
     title: "Prepare Assets",
-    description: "Prepare a new asset, its details, or what it is worth now. Shows before and after; nothing is written until the user applies it.",
+    description: "Prepare a new asset, its details, what it is worth now, or the months of depreciation that are due. Shows before and after; nothing is written until the user applies it.",
     input: z.strictObject({
       items: z.array(z.strictObject({
-        do: z.enum(["add", "change", "value", "archive", "restore"]), asset: name, account: name.optional().describe("add: its own off-budget account"), type: z.enum(["real-estate", "vehicle", "precious-metal", "collectible", "other"]).optional(),
-        value: positive.optional().describe("value: what it is worth today"), note: z.string().max(200).optional(), rename: name.optional(), description: z.string().max(2000).optional(), owned_percent: z.number().min(0).max(100).optional(), earns_income: z.boolean().optional(),
+        do: z.enum(["add", "change", "value", "depreciate", "archive", "restore"]), asset: name, account: name.optional().describe("add: its own off-budget account"), type: z.enum(["real-estate", "vehicle", "precious-metal", "collectible", "other"]).optional(),
+        value: positive.optional().describe("value: what it is worth today"), note: z.string().max(200).optional(), rename: name.optional(), description: z.string().max(2000).optional(), owned_percent: z.number().min(0).max(100).optional(), earns_income: z.boolean().optional(), until: day.optional().describe("depreciate: months ending up to then"),
       })).min(1).max(40),
     }),
-    guidance: "add needs account and type; make the account first with change_names if there is none. value writes the difference as an entry of today in the asset's account. Buying, selling, depreciation and linked costs are done on the Assets page.",
+    guidance: "add needs account and type; make the account first with change_names if there is none. value writes the difference as an entry of today in the asset's account. depreciate posts the months that are due by the asset's own schedule. That schedule, buying, selling and linked costs are done on the Assets page.",
   },
   loans: {
     name: "change_loans",
     title: "Prepare Loans",
-    description: "Prepare a new loan, a rate change, a planned extra repayment or a new name. Shows before and after; nothing is written until the user applies it.",
+    description: "Prepare a new loan, a rate change, a planned extra repayment, a new name, or its payments split into principal and interest. Shows before and after; nothing is written until the user applies it.",
     input: z.strictObject({
       items: z.array(z.strictObject({
-        do: z.enum(["add", "rate", "extra", "rename"]), loan: name, rename: name.optional(),
+        do: z.enum(["add", "rate", "extra", "rename", "record"]), loan: name, rename: name.optional(),
         amount: positive.optional().describe("add: what was borrowed at start_date. extra: the repayment"), rate_percent: z.string().regex(/^\d{1,2}(\.\d{1,6})?$/, "Use a plain percentage such as 5.4").optional().describe("A year"), term_months: z.number().int().min(1).max(600).optional(), start_date: day.optional(), first_payment: day.optional(),
         type: z.enum(["mortgage", "personal-loan", "car-loan", "student-loan", "other"]).optional(), account: name.optional().describe("add: the loan's own off-budget account"), pay_from: name.optional(), lent: z.boolean().optional().describe("Money lent to somebody else"),
-        date: day.optional().describe("rate and extra: from this day"), until: day.optional().describe("extra: every month until then"), note: z.string().max(500).optional(),
+        date: day.optional().describe("rate and extra: from this day"), until: day.optional().describe("extra: every month until then. record: due up to then"), note: z.string().max(500).optional(),
       })).min(1).max(20),
     }),
-    guidance: "add needs amount, rate_percent, term_months and start_date, and makes an ordinary loan with a level monthly repayment; other kinds are set up on the Loans page. Ask for what is missing, never guess terms.",
+    guidance: "add needs amount, rate_percent, term_months and start_date, and makes an ordinary loan with a level monthly repayment; other kinds are set up on the Loans page. record takes the payments that are in Actual already and splits each into principal and interest, or makes it a transfer to the loan; it needs a loan whose payments Bench follows. Ask for what is missing, never guess terms.",
+  },
+  tidy: {
+    name: "change_tidy",
+    title: "Prepare tidying up",
+    description: "Prepare one change from what check_upkeep finds, with only what is certain: categories, payees, rules. Nothing is written until the user applies it.",
+    input: z.strictObject({
+      categories: z.boolean().optional().describe("Transactions without a category get the one the rules or their payee's past say"), payees: z.boolean().optional().describe("Merge payees that are plainly the same"),
+      unused_payees: z.boolean().optional().describe("Delete payees nothing uses"), rules: z.boolean().optional().describe("Delete rules that can never do anything, and copies"), leave: z.array(name).max(50).optional().describe("Payees to leave alone"),
+    }),
+    guidance: "Take the parts the user wants. categories and rules can be undone; payees and unused_payees cannot, and then the whole change waits for the user in Bench, so prepare those apart from the others. What is left over is named: decide it with the user, line by line.",
   },
 } as const satisfies Record<ChangeSubject, { name: string; title: string; description: string; input: z.ZodType; guidance: string }>;
 
@@ -182,10 +206,10 @@ export const CHANGE_TOOLS = {
  */
 export const PREPARE_TOOL = "prepare_change";
 export const PREPARE = {
-  description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes. settings: account types, cash buffer, saved queries, automations. cards, plans (cashflow), assets and loans: those pages.",
+  description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes. settings: account types, cash buffer, saved queries, what to remember, automations. cards, plans (cashflow), assets, loans: those pages. tidy: clean up categories, payees and rules.",
   input: z.strictObject({ subject: z.enum(CHANGE_SUBJECTS) }),
 };
-export const prepareText = (subject: ChangeSubject): string => `${CHANGE_TOOLS[subject].guidance} Look up the exact names or transactions first if you do not have them, then call ${CHANGE_TOOLS[subject].name}.`;
+export const prepareText = (subject: ChangeSubject): string => `${CHANGE_TOOLS[subject].guidance} Look up the exact names or transactions first if you do not have them, then call ${CHANGE_TOOLS[subject].name} in this answer. If the user asked to pay somebody, say first that Bench cannot pay anyone.`;
 
 export const isChangeTool = (tool: string): boolean => tool === PREPARE_TOOL || subjectOfTool(tool) !== null;
 

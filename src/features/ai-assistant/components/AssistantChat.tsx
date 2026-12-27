@@ -28,7 +28,7 @@ export function WhatIsSent({ provider }: { provider?: AiProvider }) {
   return (
     <>
       <p>To answer, the assistant sends your question, the conversation so far, what you asked it to remember and the budget data it looks up to {provider ? <><span className="font-medium">{provider.label}</span>{to}</> : "the provider of the model you use"}.</p>
-      <p>That can include account names and balances, categories, payees, amounts, dates and notes, the budget, rules and schedules, your loans, credit cards, assets and cashflow plans, and the name of the page you are on. Your Actual password, encryption password and API keys are never sent.</p>
+      <p>That can include account names and balances, categories, payees, amounts, dates and notes, the budget, rules and schedules, your loans, credit cards, assets and cashflow plans, the name of the page you are on, and entries of a bank statement you attach. Your Actual password, encryption password and API keys are never sent.</p>
       <p>Conversations, prepared changes and what the assistant knows are saved on your Bench server, where you can delete them.</p>
     </>
   );
@@ -66,6 +66,6 @@ export function AssistantChat({ session, providers, sources, onPage, onAsked }: 
     <Conversation key={session.chat.id} session={session} sources={sources} onPage={onPage} onAsked={onAsked} renderChange={(id) => connection && <ChangeCard id={id} connection={connection} />} ideas={[...questions, ...ideasFor(feature?.href).filter((idea) => !questions.includes(idea))].slice(0, Math.max(5, questions.length + 2))} saved={saved} connection={connection}
       blocked={blocked && <div className="space-y-3 text-[13px]">{blocked}</div>}
       notice={unsaved || unsavedBudget ? "You have unsaved changes. Answers use only what is saved." : null}
-      picker={anyOn ? <><div className="flex w-64 min-w-0"><ModelSelect quiet ariaLabel="Model" providers={providers} value={provider && model ? modelKey(provider.id, model) : ""} onChange={(key) => { const next = readModelKey(key); if (next) choose(next.providerId, next.model); }} /></div>{provider && providers.filter((p) => p.enabled).length > 1 && <span className="hidden max-w-28 shrink-0 truncate sm:block text-xs text-muted-foreground" title={provider.label}>{provider.label}</span>}</> : null} />
+      picker={anyOn ? <><div className="flex max-w-72 min-w-0"><ModelSelect quiet ariaLabel="Model" providers={providers} value={provider && model ? modelKey(provider.id, model) : ""} onChange={(key) => { const next = readModelKey(key); if (next) choose(next.providerId, next.model); }} /></div>{provider && providers.filter((p) => p.enabled).length > 1 && <span className="hidden max-w-28 shrink-0 truncate pl-1 text-xs text-muted-foreground sm:block" title={provider.label}>{provider.label}</span>}</> : null} />
   );
 }

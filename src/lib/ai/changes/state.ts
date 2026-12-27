@@ -29,6 +29,8 @@ const preflightOf = (t: SyncSourceTransaction): TransactionPreflight => ({
   id: t.id, accountId: t.accountId, date: t.date, amount: t.amount, payeeId: t.payeeId, categoryId: t.categoryId, notes: t.notes, reconciled: t.reconciled,
   transferId: t.transferId ?? null, isParent: t.isParent, isChild: t.isChild, parentId: t.parentId, childCount: t.splitLines.length,
 });
+/** What Bench stores with an entry it added from a statement. The bank's number is in it, so that the same payment is known again, but not as if the bank had sent it. */
+export const bankMarker = (id: string) => `actual-bench:bank:${id}`;
 export const rowStateOf = (t: SyncSourceTransaction): RowState => ({ ...preflightOf(t), cleared: t.cleared, importedId: t.importedId, importedPayee: t.importedPayee ?? null });
 /** A split and its lines, as Actual's own guards want to see them. */
 export const splitStateOf = (t: SyncSourceTransaction): SplitState => ({ parent: preflightOf(t), children: linesOf(t).map(preflightOf).sort((a, b) => a.id.localeCompare(b.id)) });
@@ -68,7 +70,7 @@ export function createState(transport: ActualBenchTransport) {
 
   const months = () => once("months", () => transport.getBudgetMonths());
 
-  return {
+  const reading = {
     months, month, cell,
     /** Where the rollover of a category turns after a month. */
     async turnsAfter(from: string, id: string): Promise<Turns> {
@@ -97,6 +99,19 @@ export function createState(transport: ActualBenchTransport) {
       const { data } = await transport.runQuery<{ data: { count: number }[] }>({ ActualQLquery: { table: "transactions", options: { splits: "inline" }, filter: { [field]: id }, select: [{ count: { $count: "$id" } }] } });
       return data[0]?.count ?? 0;
     },
+    /** What is cleared in an account up to a day, and of these later entries as far as they are cleared, right now. */
+    clearedUpTo: async (accountId: string, to: string, late: readonly string[]): Promise<number> => {
+      const { data } = await transport.runQuery<{ data: { total: number | null }[] }>({ ActualQLquery: { table: "transactions", options: { splits: "all" }, filter: { $and: [{ account: accountId }, { is_child: false }, { cleared: true }, { date: { $lte: to } }] }, select: [{ total: { $sum: "$amount" } }] } });
+      let total = data[0]?.total ?? 0;
+      for (const id of new Set(late)) { const row = (await reading.entry(id))?.row; if (row && row.cleared && row.date > to && !row.isChild) total += row.amount; }
+      return total;
+    },
+    /** The entries of an account with this amount between two days, or with the bank's own number, right now. */
+    alike: async (accountId: string, amount: number, { from, to, id }: { from: string; to: string; id?: string }): Promise<{ id: string; sameNumber: boolean }[]> => {
+      const numbers = id ? [id, bankMarker(id)] : [];
+      const { data } = await transport.runQuery<{ data: { id: string; imported_id?: string | null }[] }>({ ActualQLquery: { table: "transactions", options: { splits: "all" }, filter: { $and: [{ account: accountId }, { is_child: false }, { $or: [{ $and: [{ amount }, { date: { $gte: from } }, { date: { $lte: to } }] }, ...(id ? [{ imported_id: { $oneof: numbers } }] : [])] }] }, select: ["id", "imported_id"] } });
+      return data.map((r) => ({ id: r.id, sameNumber: !!r.imported_id && numbers.includes(r.imported_id) }));
+    },
     /** A write changed this much. */
     forget(step: Step) {
       if (step.do === "budget" || step.do === "move" || step.do === "carryover" || step.do === "hold") { for (const key of [...kept.keys()]) if (key.startsWith("month:")) kept.delete(key); return; }
@@ -107,5 +122,6 @@ export function createState(transport: ActualBenchTransport) {
     },
     forgetAll: () => kept.clear(),
   };
+  return reading;
 }
 export type BudgetState = ReturnType<typeof createState>;

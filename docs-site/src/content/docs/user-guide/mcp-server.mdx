@@ -11,7 +11,7 @@ It is off until you connect an app.
 
 ## Connect an app
 
-1. Open the budget the app may use, then open **AI Assistant** and choose **Settings**.
+1. Open the budget the app may use, then open **AI Assistant** and choose **Assistant Settings**.
 2. Under **Connected apps**, choose **Connect an app** and give it a name.
    Choose what it may do: see [What an app can do](#what-an-app-can-do).
 3. If you have not done so before, enrol the budget. The app asks your Bench server, not your browser, so the server
@@ -22,35 +22,62 @@ It is off until you connect an app.
 |---|---|
 | Claude Code | A command to run in a terminal |
 | Claude Desktop | Settings, Developer, Edit Config. It needs Node.js on that computer |
+| Claude on the web | A custom connector in Claude's settings. See [Claude on the web](#claude-on-the-web) |
 | VS Code | The command **MCP: Open User Configuration** |
 | Cursor | The file `~/.cursor/mcp.json` |
 | Other apps | Any app that supports MCP over Streamable HTTP and lets you set a header |
 
-The address is your Bench address followed by `/mcp`. The app must be able to reach it. Claude on the web, on a phone
-and ChatGPT connect from the internet and need a sign-in method Bench does not have yet, so they cannot be used.
+The address is your Bench address followed by `/mcp`. The app must be able to reach it.
+
+**Everyday tools** gives the app only what daily questions need: accounts, spending, the budget and transactions. Small and
+local models answer better with fewer tools. It adds `?tools=everyday` to the address, so you can switch later by changing
+the address in the app.
+
+### Claude on the web
+
+Claude's servers connect to Bench, not your own device, so Bench has to be reachable from the internet at an `https`
+address on the usual port (443). Then:
+
+1. In Claude's settings, add a custom connector with your Bench address followed by `/mcp`.
+2. Choose the API key way to sign in, sent as `Authorization: Bearer`, and paste the token.
+
+If a login page of a reverse proxy stands in front of Bench, it has to let `/mcp` through. The token protects that
+address: nothing is answered without it. Since anybody can reach the address, connect with **Read** or **Read and suggest**.
+
+This way is new and has not been tried with every plan of Claude. ChatGPT may need a sign-in method Bench does not have yet.
 
 ## What an app can do
 
 Each app gets **one budget**. It cannot choose or see another.
 
 An app can read what the AI Assistant can: accounts, spending, income, net worth, the budget, loans, credit cards, assets,
-cashflow plans, schedules, rules and transactions, and it can run read-only [ActualQL](../actualql/) queries.
+cashflow plans, schedules, rules, payees, tags, notes and transactions, and it can run read-only [ActualQL](../actualql/) queries.
+
+That includes what is budgeted, spent and left for any category or group over several months, past or future, what an account
+held on a day, why your bank shows another balance, whether the month will stay within budget, and which debt to pay off first. Names do not have to be exact.
+
+An app cannot change Actual's dashboards and custom reports, apply budget templates, change Actual's
+preferences, or import, switch or delete budget files.
 
 You choose what each app may do when you connect it:
 
 | Choice | What it means |
 |---|---|
 | **Read** | The app looks things up. It cannot prepare a change |
-| **Read and suggest** | The app can also prepare the same [changes](../assistant/#make-changes) as the AI Assistant. They wait in Bench, under **AI Assistant**, **Changes**, until you apply or decline them. This is the default |
+| **Read and suggest** | The app can also prepare the same [changes](../assistant/#make-changes) as the AI Assistant. They wait in Bench, under **AI Assistant**, **Assistant Changes**, until you apply or decline them. This is the default |
 | **Read and change** | The app may also apply what it prepared, and undo it. Your app normally asks you before each step; that is up to the app |
 
-A change that cannot be undone, such as merging payees, always waits for you in Bench. Bench takes no recovery point for what an app applies itself. An app sees only the changes it
+A change that cannot be undone, such as merging payees or two transactions, always waits for you in Bench. So does moving an account on or off budget, because it changes every month, and recording the payments of a loan. Bench takes no recovery point for what an app applies itself. An app sees only the changes it
 prepared itself. To change what an app may do, disconnect it and connect it again.
+
+An app can compare a bank statement with an account when you give it the rows, prepare the missing entries, or [settle the whole statement](../assistant/#settle-the-whole-statement).
+The app passes the rows on, so compare the dates and amounts on the card with your statement. With more than 40 rows, only
+you can apply the change, because an app is not shown all of them.
 
 An app is also told what you asked the assistant to know about the budget. It can suggest another fact, but only you can
 accept it.
 
-Many apps also list six ready-made requests, often as slash commands: **How does my month look?**, **Review my month**, **Find what I could spend
+Many apps also list seven ready-made requests, often as slash commands: **How does my month look?**, **Review my month**, **Look back at my year**, **Find what I could spend
 less on**, **Tidy up my budget**, **Check my debts** and **Can I afford it?**
 
 The first question after a while takes longer in Direct mode, because Bench opens the budget first. It then stays open
@@ -66,7 +93,7 @@ for about five minutes. What was read is reused for up to 30 seconds, so a chang
 - Text in your budget, such as a payee or a note from a bank, is read by the app's model and could try to mislead it.
   With **Read and suggest** you see everything before it is written, so choose **Read and change** only for an app you watch.
 - **Disconnect** stops a token at once. If the app is in the middle of a change, the line being written is finished and no
-  other is begun. **Changes** shows which were done, and you can undo them there. The list shows when each app was last used.
+  other is begun. **Assistant Changes** shows which were done, and you can undo them there. The list shows when each app was last used.
 - Web pages cannot use the address, and signing in to Bench gives no access to it.
 - The public demo has no MCP server.
 

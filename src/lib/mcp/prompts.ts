@@ -9,16 +9,22 @@ export const MCP_PROMPTS = [
     text: "Review my last complete month. Look up income and spending with money out, compare it with the month before, check the budget for overspent categories, and list what is due in the next 30 days. Give me the three things that matter most first, then a short table of the main figures. Say which month it is.",
   },
   {
+    name: "year_review", title: "Look back at my year", description: "The year beside the one before: income, spending, savings, net worth and debts.",
+    text: "Look back at my year. Use this year, or the last complete year if this one has barely begun. Compare it with the year before: received, spent, money out and what was left. Say which categories and payees changed most, the largest single purchases, how net worth moved, and what was paid off my loans. Begin with the three things worth remembering, then a short table. Say which months are not complete.",
+  },
+  {
     name: "find_savings", title: "Find what I could spend less on", description: "Where spending grew, and regular payments worth a second look.",
     text: "Find where I could spend less. Compare spending by category for the last 6 months with the 6 months before, look at the largest payees, and use check_payments for repeated payments. Point out what grew and regular payments worth a second look, with the amount a month for each. Do not judge; let me decide.",
   },
   {
     name: "tidy_up", title: "Tidy up my budget", description: "Broken rules, payees that are the same, entries with no category, and automations that failed.",
-    text: "Help me tidy up my budget. Use check_upkeep for rules, then for payees, then for automations, and count the entries with no category in the last 3 months. Give me a short list, the most useful first, and say what you can prepare for me. Prepare nothing until I choose.",
+    text: "Help me tidy up my budget. Use check_upkeep for rules, then for payees, then for automations, and count the entries with no category in the last 3 months. Give me a short list, the most useful first.",
+    /** Only for an app that may prepare changes. */
+    changes: " Say what you can prepare for me. Prepare nothing until I choose. What is certain can go in one change, with prepare_change and subject tidy.",
   },
   {
     name: "debt_check", title: "Check my debts", description: "Loans and cards: what is owed, what is due, and when it ends.",
-    text: "Check my debts. Look up my loans and credit cards. For each, give what is owed, the next payment and its date, and when it will be paid off if that is known. Then say how much of a typical month's income the repayments take.",
+    text: "Check my debts. Look up my loans and credit cards. For each, give what is owed, the next payment and its date, and when it will be paid off if that is known. With more than one debt, compare paying the highest rate first with the smallest first, and say what an extra amount each month would save. Then say how much of a typical month's income the repayments take.",
   },
   {
     name: "can_i_afford", title: "Can I afford it?", description: "Checks a purchase against cash, bills and the budget.",
