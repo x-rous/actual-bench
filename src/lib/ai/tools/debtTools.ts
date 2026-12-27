@@ -63,11 +63,13 @@ export const planDebts: Runner<"plan_debts"> = async (source, input): Promise<To
   return {
     title: "Paying off your debts",
     totals: {
+      pay_first_to_save_interest: order(highest.at)[0], pay_first_to_close_one_soonest: order(smallest.at)[0],
       owed: money(sum(debts.map((d) => d.balanceMinor))), paid_each_month_now: money(regular), ...(extra ? { extra_each_month: money(extra) } : {}), ...(once ? { paid_once: money(once) } : {}),
       as_now_free_of_debt: asNow ? when(asNow.months) : never, as_now_interest_to_come: asNow ? money(asNow.interest) : null,
       highest_rate_first_free_of_debt: end(highest.result), highest_rate_first_interest: highest.result.feasible ? money(highest.result.interestMinor) : null, highest_rate_first_saves: saved(highest.result),
       smallest_first_free_of_debt: end(smallest.result), smallest_first_interest: smallest.result.feasible ? money(smallest.result.interestMinor) : null, smallest_first_saves: saved(smallest.result),
     },
+    hints: ["Start with the name of the debt to pay first, then what that saves."],
     columns: ["debt", "owed", "rate", "paid each month", "paid off as now", "paid off, highest rate first", "paid off, smallest first"],
     rows: [...debts].sort((a, b) => (highest.at.get(a.id) ?? 9_999) - (highest.at.get(b.id) ?? 9_999)).map((d) => {
       const own = alone.get(d.id)!;

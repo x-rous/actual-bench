@@ -67,12 +67,14 @@ export function createSession(options: SessionOptions) {
   };
 
   /** What is wrong with a finished answer, while there is still a try left to write it again: figures that no result has, and names only the model knows. */
-  const faults = (messages: AssistantMessage[]): { unfounded?: string[]; named?: string[] } | null => {
+  const faults = (messages: AssistantMessage[]): { unfounded?: string[]; named?: string[]; unprepared?: true } | null => {
     const last = messages[messages.length - 1];
     if (stopped || sentBack || !working || last?.role !== "assistant" || stepFollows(last) || stepsOf(last) >= MAX_STEPS || last.metadata?.cutShort || !textOf(last).trim()) return null;
     const figures = lookupsOf(last).some((p) => p.state === "output-available") ? checkFigures(messages).get(last.id)?.slice(0, 20).map((f) => f.slice(0, 60)) : undefined;
     const question = messages.findLast((m) => m.role === "user"), named = toolsNamedIn(textOf(last)).filter((name) => !question || !textOf(question).includes(name)).slice(0, 20);
-    return figures?.length || named.length ? { ...(figures?.length ? { unfounded: figures } : {}), ...(named.length ? { named } : {}) } : null;
+    // It read how to prepare a change, and then prepared none.
+    const calls = lookupsOf(last).map(lookupName).filter(isChangeTool), unprepared = calls.length > 0 && calls.every((name) => name === PREPARE_TOOL);
+    return figures?.length || named.length || unprepared ? { ...(unprepared ? { unprepared } : {}), ...(figures?.length ? { unfounded: figures } : {}), ...(named.length ? { named } : {}) } : null;
   };
   const goesOn = (messages: AssistantMessage[]) => !stopped && stepsOf(messages[messages.length - 1]) < MAX_STEPS && (lastAssistantMessageIsCompleteWithToolCalls({ messages }) || !!faults(messages));
 

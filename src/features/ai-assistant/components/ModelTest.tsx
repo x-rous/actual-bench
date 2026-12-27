@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Loader2, XCircle } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Copy, Loader2, XCircle } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import type { SampleOutcome } from "../lib/modelTest";
 import type { AiProvider } from "@/lib/ai/providers";
@@ -21,6 +22,12 @@ export function ModelTest({ providers, standard }: { providers: AiProvider[]; /*
   const [state, setState] = useState<{ outcomes: SampleOutcome[]; of: number; running: boolean; error: string | null } | null>(null);
   const running = useRef<AbortController | null>(null);
   useEffect(() => () => running.current?.abort(), []);
+
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    const { outcomesText } = await import("../lib/modelTest");
+    try { await navigator.clipboard.writeText(outcomesText(readModelKey(modelKey)?.model ?? "", state?.outcomes ?? [])); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { toast.error("The results could not be copied."); }
+  }
 
   async function start() {
     const control = new AbortController(), picked = readModelKey(modelKey), provider = providers.find((p) => p.id === picked?.providerId);
@@ -63,12 +70,13 @@ export function ModelTest({ providers, standard }: { providers: AiProvider[]; /*
           {outcomes.map((o) => (
             <li key={o.about} className="flex items-start gap-2 px-3 py-1.5">
               {o.unanswered ? <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-label="Not answered" /> : o.problem ? <XCircle className="mt-px h-3.5 w-3.5 shrink-0 text-destructive" aria-label="Wrong" /> : <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="Right" />}
-              <span className="min-w-0 flex-1">{o.about}{o.problem && <span className="block text-muted-foreground">{o.problem}</span>}</span>
+              <span className="min-w-0 flex-1">{o.about}{o.problem && <span className="block text-muted-foreground">{o.problem}</span>}{o.problem && o.said && <span className="mt-0.5 block break-words whitespace-pre-line text-muted-foreground">It said: “{o.said}”</span>}</span>
               <span className="shrink-0 text-muted-foreground tabular-nums">{o.seconds} s</span>
             </li>
           ))}
         </ul>
       )}
+      {!state?.running && outcomes.length > 0 && <Button variant="outline" size="sm" title="Every question with what the model looked up and answered. Only the made-up budget is in it." onClick={() => void copy()}>{copied ? <Check /> : <Copy />}{copied ? "Copied" : "Copy the results"}</Button>}
       {past.length > 1 && (
         <table className="w-full text-xs">
           <caption className="pb-1 text-left text-muted-foreground">Tested since you opened this page</caption>

@@ -35,6 +35,11 @@ it("trusts a calculation with a percentage written as a part of one", () => {
   expect(check("464.98 * 0.1849")).toEqual(["81.37"]);
 });
 
+it("accepts how much more a prepared change gives", () => {
+  const change: Lookup = { name: "change_budget", result: { title: "Budget", columns: ["what", "now", "will be"], rows: [["Groceries", "450.00", "500.00"]] } };
+  expect(check("That is 50.00 more, not 75.00.", [change])).toEqual(["75.00"]);
+});
+
 it("reports a day no lookup returned, however it is written", () => {
   const bought: Lookup = { name: "search_transactions", result: { title: "Purchases", period: { from: "2026-01-01", to: "2026-06-15" }, rows: [["2026-02-02", "Shop", "-50.00"], ["2026-06-06", "Shop", "-60.00"]] } };
   expect(check("50.00 on February 2, June 1 and 6 June 2026, up to June 15, 2026. In May 2026 nothing.", [bought])).toEqual(["June 1"]);

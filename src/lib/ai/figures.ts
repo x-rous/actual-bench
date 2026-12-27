@@ -90,6 +90,11 @@ export class FigureCheck {
       return;
     }
     addResult(known, result);
+    // Of a prepared change, how much more or less a line gets is plain from the two amounts beside each other.
+    if (result.columns?.[1] === "now" && result.columns[2] === "will be") for (const row of result.rows ?? []) {
+      const [now, next] = [row[1], row[2]].map((cell) => (typeof cell === "string" ? figuresIn(cell)[0] : undefined));
+      if (now && next) known.add(Math.abs(next.value - now.value));
+    }
     const { period, totals = {}, rows = [], notes = [], text = "" } = result;
     for (const cell of [period?.from, period?.to, ...Object.values(totals), ...rows.flat(), ...notes, text]) if (typeof cell === "string") for (const d of daysIn(cell)) { this.days.add(d.day); this.hasDays = true; }
   }

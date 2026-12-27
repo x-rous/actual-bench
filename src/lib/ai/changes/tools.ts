@@ -33,7 +33,7 @@ export const CHANGE_TOOLS = {
       rollover: z.array(z.strictObject({ category: name, on: z.boolean() })).max(50).optional().describe("Rollover of overspending, from this month on"),
       hold_for_next_month: positive.optional().describe("The whole amount held; 0 for none. Envelope budgets only"),
     }),
-    guidance: "Give set, move, fill, rollover or hold_for_next_month, or several. Income categories have no budget in an envelope budget. To cover overspending from one category use move; fill with overspent takes it from To Budget. A tracking budget has no money in it: there both only change the plan. For next month's budget use month next-month with fill from draft.",
+    guidance: "Give set, move, fill, rollover or hold_for_next_month, or several. Income categories have no budget in an envelope budget. To cover overspending from one category use move; fill with overspent takes it from To Budget. A tracking budget has no money in it: there both only change the plan. To draft the budget of any month give only month and fill with from draft, such as {\"month\":\"next-month\",\"fill\":{\"from\":\"draft\"}}: Bench works out the amounts, so do not ask for them.",
   },
   transactions: {
     name: "change_transactions",
@@ -209,7 +209,7 @@ export const PREPARE = {
   description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes. settings: account types, cash buffer, saved queries, automations. cards, plans (cashflow), assets and loans: those pages. tidy: clean up categories, payees and rules in one go.",
   input: z.strictObject({ subject: z.enum(CHANGE_SUBJECTS) }),
 };
-export const prepareText = (subject: ChangeSubject): string => `${CHANGE_TOOLS[subject].guidance} Look up the exact names or transactions first if you do not have them, then call ${CHANGE_TOOLS[subject].name}.`;
+export const prepareText = (subject: ChangeSubject): string => `${CHANGE_TOOLS[subject].guidance} Look up the exact names or transactions first if you do not have them, then call ${CHANGE_TOOLS[subject].name} in this answer. If the user asked to pay somebody, say first that Bench cannot pay anyone.`;
 
 export const isChangeTool = (tool: string): boolean => tool === PREPARE_TOOL || subjectOfTool(tool) !== null;
 

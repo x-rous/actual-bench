@@ -28,7 +28,9 @@ export type Prepared = { ok: true; plan: ChangePlan } | { ok: false; error: stri
 
 /** Prepares a change, without writing. Never throws: a problem comes back in words the model can act on. */
 export async function planChange(reader: ChangeReader, subject: ChangeSubject, input: unknown, explain?: (error: unknown) => string | null): Promise<Prepared> {
-  const parsed = CHANGE_TOOLS[subject].input.safeParse(tidy(input ?? {}));
+  const given = tidy(input ?? {}) as Record<string, unknown>;
+  // "fill": "draft" says all there is to say.
+  const parsed = CHANGE_TOOLS[subject].input.safeParse(subject === "budget" && typeof given.fill === "string" ? { ...given, fill: { from: given.fill } } : given);
   if (!parsed.success) return { ok: false, error: `Invalid input. ${parsed.error.issues.slice(0, 4).map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ")}. ${CHANGE_TOOLS[subject].guidance}` };
   try {
     const plan = await (PLANNERS[subject] as (r: ChangeReader, i: unknown) => Promise<ChangePlan>)(reader, parsed.data);

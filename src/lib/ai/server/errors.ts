@@ -39,6 +39,13 @@ export function statusOf(error: unknown): number | null {
   return typeof status === "number" && status >= 400 && status < 600 ? status : null;
 }
 
+/** For the log: the status and the kind of failure. Only a plain code word gets through, never a sentence of the provider's. */
+export function detailOf(error: unknown): string {
+  if (RetryError.isInstance(error)) return detailOf(error.lastError);
+  const kind = (error as { metadata?: { error_type?: unknown } } | null)?.metadata?.error_type;
+  return [statusOf(error), typeof kind === "string" && /^[a-z_]{3,40}$/.test(kind) ? kind : null].filter((x) => x !== null).map((x) => ` ${x}`).join("");
+}
+
 export function describeAiError(error: unknown, provider: AiProvider): AiFailure {
   if (RetryError.isInstance(error)) return describeAiError(error.lastError, provider);
   if (wroteBadCall(error)) return { code: "BAD_CALL", message: "The model wrote a lookup that could not be read. Ask again, or choose another model." };

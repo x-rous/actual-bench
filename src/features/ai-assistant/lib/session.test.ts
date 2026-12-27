@@ -65,6 +65,14 @@ it("sends an answer that names a tool back once, but not when the user named it"
   expect(second.bodies).toHaveLength(1);
 });
 
+it("sends an answer back that read how to prepare a change and prepared none", async () => {
+  const read = step({ type: "tool-input-available", toolCallId: "p", toolName: "prepare_change", input: { subject: "budget" } });
+  const { session, bodies, settled } = start([read, step(...text("Which amounts do you want?")), step(...text("It cannot be done."))]);
+  void session.ask("Draft my budget");
+  await until(() => settled.length === 1);
+  expect(bodies.map((b) => (b as { unprepared?: boolean }).unprepared)).toEqual([undefined, undefined, true]);
+});
+
 it("finishes an answer whose step says something after its lookup, with the provider it was asked with", async () => {
   const { session, bodies, settled, using } = start([step(lookup("a", "1 + 1"), ...text("Let me see.")), step(...text("It is 2.00"))]);
   void session.ask("Q");
