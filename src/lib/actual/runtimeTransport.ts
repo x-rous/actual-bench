@@ -1722,6 +1722,11 @@ export function createActualRuntimeTransport(
     adjustSplitAmounts: (input) => adjustSplitAmounts(directStructurePrimitives(host, connection), input),
     inspectSplitAmounts: (input) => inspectSplitAmounts(directStructurePrimitives(host, connection), input),
     unlinkTransfer: (input) => unlinkTransfer(directStructurePrimitives(host, connection), input),
+    mergeTransactions: async (ids) => {
+      const api = await host.getRuntime(connection);
+      if (typeof api.mergeTransactions !== "function") throw new Error("This version of Actual cannot merge transactions.");
+      return api.mergeTransactions(ids);
+    },
     convertToTransfer: (input) => convertToTransfer(directStructurePrimitives(host, connection), input),
     revertTransferConversion: (input) => revertTransferConversion(directStructurePrimitives(host, connection), input),
     canVerifyTransferLinks: (input) => directReportsTransferIds(host, connection, input.accountId, input.sinceDate),

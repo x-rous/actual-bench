@@ -12,12 +12,12 @@ const MIN_ROWS = 3, MAX_BARS = 60;
 
 /** The columns worth drawing where a result has many; for other lookups, the amounts in the order they come. */
 const COLUMNS: Partial<Record<AiToolName, readonly string[]>> = {
-  get_income_and_spending: ["received", "spent"], get_net_worth: ["assets", "debts", "net worth"], get_cashflow_plan: ["cash at end", "savings at end"],
-  get_loans: ["owed"], get_credit_cards: ["owed", "left to pay"], get_assets: ["value", "linked debt"], get_budget_month: ["budgeted", "spent (income: received)", "overspent by"],
+  get_income_and_spending: ["received", "spent", "kept"], get_net_worth: ["assets", "debts", "net worth"], get_cashflow_plan: ["cash at end", "savings at end"],
+  get_loans: ["owed"], plan_debts: ["owed"], get_credit_cards: ["owed", "left to pay"], get_assets: ["value", "linked debt"], get_budget: ["budgeted", "spent", "received", "spent (income: received)", "overspent by"], get_account_balance: ["balance at end", "balance"], get_month_forecast: ["budgeted", "likely spent"],
 };
-const LINES = new Set<AiToolName>(["get_net_worth", "get_cashflow_plan"]);
+const LINES = new Set<AiToolName>(["get_net_worth", "get_cashflow_plan", "get_account_balance"]);
 /** Entries one by one say little as bars. */
-const NO_CHART = new Set<AiToolName>(["search_transactions", "get_upcoming", "list_schedules", "list_rules", "find"]);
+const NO_CHART = new Set<AiToolName>(["search_transactions", "get_upcoming", "list_schedules", "list_rules", "find", "get_briefing", "check_statement", "get_details"]);
 
 export function chartOf(name: AiToolName, result: ToolResult): ResultChart | null {
   const { columns = [], rows = [] } = result;
@@ -26,7 +26,6 @@ export function chartOf(name: AiToolName, result: ToolResult): ResultChart | nul
   if (!amounts.length) return null;
   const byTime = rows.every((r) => isMonth(r[0]));
   if (byTime && amounts.includes("spent") && amounts.includes("money out") && !amounts.includes("received")) return { type: "stacked", columns: amounts.filter((c) => c !== "money out") };
-  if (byTime && amounts.includes("received") && amounts.includes("money out")) return { type: "bars", columns: ["received", "money out"] };
   // One column for each account or category, and their total.
   if (byTime && name === "get_spending" && amounts.length > 2 && amounts.at(-1) === "total") return { type: "stacked", columns: amounts.slice(0, -1) };
   const chosen = COLUMNS[name]?.filter((c) => amounts.includes(c));
@@ -35,7 +34,7 @@ export function chartOf(name: AiToolName, result: ToolResult): ResultChart | nul
 }
 
 /** Drawn only when asked for: steps on the way to an answer, and lists that are far longer than most questions about them. All others are drawn, because small models forget to ask and then write the rows out. */
-const NOT_BY_ITSELF = new Set<AiToolName>(["list_accounts", "find", "get_budget_month", "get_cash_buffer", "calculate", "read_guide"]);
+const NOT_BY_ITSELF = new Set<AiToolName>(["list_accounts", "find", "get_details", "get_cash_buffer", "get_briefing", "calculate", "read_guide"]);
 
 export function presented(name: AiToolName, show: unknown, result: ToolResult): ToolResult {
   const rows = result.rows?.length ?? 0, chart = chartOf(name, result);

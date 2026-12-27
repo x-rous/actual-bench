@@ -1,4 +1,5 @@
 import type { RowState, TransactionPreflight } from "@/lib/actual/transactionStructure";
+import type { Proposal } from "@/lib/assets-debt/tracking/proposals";
 import type { ScheduleWriteInput } from "@/lib/actual/transport";
 import type { Rule } from "@/types/entities";
 
@@ -19,7 +20,7 @@ export type SplitState = { parent: TransactionPreflight; children: TransactionPr
 export type Turns = [month: string, on: boolean][];
 
 /** What Bench itself keeps about a budget, by the page it belongs to. */
-export const BENCH_KINDS = ["accountType", "accountFlag", "buffer", "query", "cards", "plan", "planPart", "asset", "assetEntry", "loan"] as const;
+export const BENCH_KINDS = ["accountType", "accountFlag", "buffer", "query", "cards", "plan", "planPart", "asset", "assetEntry", "loan", "fact", "automation", "automationRun", "automationTiming", "bankSyncRule"] as const;
 export type BenchKind = (typeof BENCH_KINDS)[number];
 /**
  * One record of Bench's own, as a whole, before and after; null is a record that is not there. Its shape is the owner's (see
@@ -38,20 +39,28 @@ export type Step =
   /** `ref` stands for the id until there is one: a later step can use it. */
   | { do: "create"; kind: EntityKind; ref: string; values: Values }
   | { do: "update"; kind: EntityKind; id: string; before: Values; after: Values }
-  /** `moveTo`: the category that takes what a category or group held. `uses`: refused when more transactions than this use it by now. `inside`: the categories a group is to be deleted with. */
-  | { do: "delete"; kind: EntityKind; id: string; before: Values; moveTo?: string | null; uses?: number; inside?: string[] }
+  /** `moveTo`: the category that takes what a category or group held. `uses`: refused when more transactions than this use it by now. `inside`: the categories a group is to be deleted with. `noRule`: refused when a rule names it by now. */
+  | { do: "delete"; kind: EntityKind; id: string; before: Values; moveTo?: string | null; uses?: number; inside?: string[]; noRule?: true }
   | { do: "merge"; into: string; ids: string[] }
   | { do: "close"; id: string; balance: number; moveTo: string | null; categoryId: string | null }
   | { do: "note"; on: "account" | "category" | "month"; id: string; before: string; after: string }
   /** `balance`: refused when the account holds something else by now, because the amount was worked out from it. */
-  | { do: "addEntry"; ref: string; accountId: string; values: EntryValues; split?: SplitLine[]; balance?: number }
+  | { do: "addEntry"; ref: string; accountId: string; values: EntryValues; split?: SplitLine[]; balance?: number; /** What is cleared in the account up to a day, with some matched entries after it, just before this one: it is the rest that was worked out from that. */ cleared?: { to: string; late: string[]; total: number }; /** From a statement: the bank's own text, and the entries of this amount the account had between two days when it was compared. Another one since then may be this entry, so it is refused. */ bank?: { text: string; from: string; to: string; seen: string[]; /** The bank's own number, which another import may have used. */ id?: string } }
   | { do: "editEntry"; id: string; accountId: string; before: EntryValues; after: Partial<EntryValues> }
   /** `lines` are those of a split. `again`: it can be made again on undo. */
   | { do: "deleteEntry"; id: string; accountId: string; before: EntryValues; lines?: SplitLine[]; again: boolean }
   | { do: "split"; id: string; accountId: string; before: RowState; lines: SplitLine[] }
   /** Only ever the way back from a split. */
   | { do: "unsplit"; id: string; accountId: string; before: SplitState; restoreTo: RowState }
+  /** `to`: the other account, `payeeId` its transfer payee. `ref` stands for the entry Actual makes there. */
+  | { do: "toTransfer"; ref: string; id: string; accountId: string; to: string; payeeId: string; before: RowState }
+  /** Only ever the way back from that. `other` is the entry in the other account. */
+  | { do: "fromTransfer"; id: string; accountId: string; before: RowState; other: RowState; restoreTo: RowState; /** The loan it was a repayment of. */ debtId?: string }
+  /** Two entries of one account that are the same payment. `before` has null for one that is made in this same change. */
+  | { do: "mergeEntries"; accountId: string; ids: [string, string]; before: [RowState | null, RowState | null] }
   | { do: "bankSync"; accountId: string | null }
+  /** A payment of a loan, split into principal and interest or made a transfer, or put back, as the loan's own page writes it. `payees`: the transfer payees it needs, by account. `offBudget`: which of its accounts are. `revision`: the loan's, when the amounts were worked out from its terms. */
+  | { do: "loanRepayment"; debtId: string; revision?: number; loanAccountId: string; payees: Record<string, string>; offBudget: string[]; proposal: Proposal }
   | BenchStep;
 
 export type RuleValues = Omit<Rule, "id">;
@@ -65,7 +74,7 @@ export type ChangeItem = {
   steps: Step[];
 };
 
-export const CHANGE_SUBJECTS = ["budget", "transactions", "names", "schedules", "rules", "settings", "cards", "plans", "assets", "loans"] as const;
+export const CHANGE_SUBJECTS = ["budget", "transactions", "names", "schedules", "rules", "settings", "cards", "plans", "assets", "loans", "tidy"] as const;
 export type ChangeSubject = (typeof CHANGE_SUBJECTS)[number];
 
 export type ChangePlan = {
@@ -73,6 +82,8 @@ export type ChangePlan = {
   items: ChangeItem[];
   /** What a person should know before saying yes. */
   warnings: string[];
+  /** Worked out from a bank statement that went through the model or an app. */
+  statement?: true;
 };
 
 export type ItemOutcome = { ok: true } | { ok: false; reason: string };
@@ -82,6 +93,8 @@ export type ChangeOutcome = {
   undo: ChangeItem[];
   /** Something was written, or may have been. */
   wrote: boolean;
+  /** The server did not confirm what was written. */
+  unsent?: boolean;
   notes: string[];
 };
 
@@ -111,7 +124,17 @@ export type ChangeRecord = {
 };
 
 /** Whether every step of it can be taken back. What cannot is only ever applied by a person, in Bench. */
-export const isReversible = (plan: ChangePlan): boolean => plan.items.every((i) => i.steps.every((s) =>
-  s.do === "delete" ? s.kind === "tag" || s.kind === "rule" || s.kind === "schedule" : s.do === "merge" || s.do === "bankSync" || s.do === "unsplit" ? false : s.do === "close" ? !s.moveTo : s.do === "deleteEntry" ? s.again : true));
+export const isReversible = (plan: Pick<ChangePlan, "items">): boolean => plan.items.every((i) => i.steps.every((s) =>
+  s.do === "delete" ? s.kind === "tag" || s.kind === "rule" || s.kind === "schedule" : s.do === "merge" || s.do === "mergeEntries" || s.do === "bankSync" || s.do === "unsplit" ? false : s.do === "close" ? !s.moveTo : s.do === "deleteEntry" ? s.again : s.do !== "bench" || s.kind !== "automationRun"));
+
+const PERSONAL: readonly BenchKind[] = ["fact", "automation", "automationTiming", "bankSyncRule"];
+/** Lines of a change that an app is shown. */
+export const SHOWN_TO_APPS = 40;
+/** A statement's rows went through the app, so somebody has to be able to compare all of them. */
+const hasUnseenRows = ({ items, statement }: ChangePlan) => items.length > SHOWN_TO_APPS && (!!statement || items.some((i) => i.steps.some((s) => s.do === "addEntry" && s.bank)));
+/** An account on or off budget changes what every month of the budget says. A loan's payments are only ever written from a person's own Apply, as on the Loans page. */
+const movesBudget = (s: Step) => s.do === "update" && s.kind === "account" && "offBudget" in s.after;
+/** Some things are only ever approved by a person: an app must not write what later conversations go by, or decide what runs by itself. */
+export const waitsForPerson = (plan: ChangePlan): boolean => !isReversible(plan) || hasUnseenRows(plan) || plan.items.some((i) => i.steps.some((s) => (s.do === "bench" && PERSONAL.includes(s.kind)) || movesBudget(s) || s.do === "loanRepayment"));
 
 export const canUndo = (r: Pick<ChangeRecord, "state" | "outcome">) => (r.state === "applied" || r.state === "partly") && !!r.outcome?.undo.length;

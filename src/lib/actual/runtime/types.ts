@@ -166,6 +166,7 @@ export type ActualApi = {
   ): Promise<"ok">;
   updateTransaction(id: string, fields: Partial<ApiImportTransaction>): Promise<unknown>;
   deleteTransaction(id: string): Promise<unknown>;
+  mergeTransactions?(ids: [string, string]): Promise<string>;
   importTransactions(
     accountId: string,
     transactions: ApiImportTransaction[],

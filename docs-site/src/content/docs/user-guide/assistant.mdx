@@ -27,7 +27,7 @@ It is off until you connect an AI provider, and it is marked experimental while 
 ## Choose a provider
 
 The AI Assistant uses a model from a provider you pick, on your own account with it. On the
-AI Assistant page, open **Settings** below the list of conversations, choose **Add provider**, enter its key, then choose a **Default model**. Bench
+AI Assistant page, open **Assistant Settings** below the list of conversations, choose **Add provider** under **Models**, enter its key, then choose a **Default model**. Bench
 then checks the model with one small question that contains no budget data.
 
 | Provider | What you need | Good to know |
@@ -51,13 +51,39 @@ given, pick another one.
   choice lasts until you reload Bench; after that the default model is used again.
 - **Ask again** under the last answer puts the same question to the model picked there, which is a quick way to
   compare two.
-- **Favourites** in **Settings** are listed first wherever you pick a model.
-- **Compare models** in **Settings** puts seven questions about a made-up budget to a model and checks the answers.
+- **Favourites**, under **Models** in Assistant Settings, are listed first wherever you pick a model.
+- **Compare models**, in the same place, puts 17 questions about a made-up budget to a model and checks the answers.
   Test two models to see which is right more often, and what each costs. Nothing of yours is sent.
 - Switch a provider off with the switch in its row. Nothing is sent to it while it is off, and its key, name and
   favourites stay. If it holds the default model, there is no default until you switch it on or choose another
   model: Bench never moves your questions to another provider by itself.
 - **Edit** changes the name, address or key. **Remove** deletes the provider with its key.
+
+## Your month
+
+Ask **How does my month look?** It compares what you spent, all money out and what you received with a usual month, which is
+the average of up to 6 complete months before this one, and lists what needs a look:
+
+- a budget with no new payments for more than a week, so the figures are behind
+- payments that should have been made and are not recorded
+- more to pay before your next scheduled income than you have in bank and cash accounts
+- overspent categories
+- a payment that may have been made twice, or one far above what that payee usually gets
+- entries with no category
+
+After those come what is due in the next 14 days, repeated payments that went up, and categories that are already above a
+usual month. Bench works all of this out itself; the model only puts it into words.
+
+## Envelope and tracking budgets
+
+Actual has [two kinds of budget](https://actualbudget.org/docs/getting-started/tracking-budget), and the same word means something else in each. The assistant looks up which one you have.
+
+| | Envelope | Tracking |
+|---|---|---|
+| A category's balance | Money still set aside | What is left of the plan |
+| The headline | **To Budget** | Savings planned, and saved so far |
+| Hidden categories | Count | Are left out |
+| Covering overspending | Moves money between categories | Only changes the plan |
 
 ## What you can ask
 
@@ -65,19 +91,42 @@ given, pick another one.
 |---|---|
 | Spending and income | "Compare this year with last year" · "What did I spend on groceries in October?" · "How much did I spend at one shop this year?" |
 | Your accounts | "What did I spend on each credit card, by month, this year?" · "How did spending from my savings accounts change?" |
+| One account | "What was in my checking account on 30 September?" · "My bank says 1,250.00. Why does Actual show something else?" · "Which transactions are not cleared?" |
 | Balances and net worth | "Why did my net worth change in July?" · "What do I have in savings accounts?" |
-| The budget | "Which categories are overspent, and by how much?" · "What have I budgeted for next month?" |
+| The budget | "What is budgeted for Fuel in October, November and December?" · "Budget against actual for this year" · "Will I stay within budget this month?" · "Which categories are overspent, and by how much?" · "What have I budgeted for next month?" |
 | What is coming | "What is due in the next 30 days?" · "What does my plan expect me to spend next March?" |
-| [Loans](../assets-debt/), [Credit Cards](../credit-cards/), [Assets](../asset-registry/) | "How much interest will I pay in the next 12 months?" · "What do I still have to pay on my cards?" |
-| Single entries | "Show my five largest purchases this month" |
+| [Loans](../assets-debt/), [Credit Cards](../credit-cards/), [Assets](../asset-registry/) | "How much interest will I pay in the next 12 months?" · "What do I still have to pay on my cards?" · "Which debt should I pay off first if I add 200 a month?" |
+| Repeated payments | "What do my subscriptions cost in a year, and which went up?" · "Which payments may have been made twice?" |
+| A purchase you have in mind | "Can I afford 2,000 in March?" · "What if I pay 150 more every month?" It is tried in your [cashflow plan](../cashflow-planning/), which is not changed |
+| Single entries | "Show my five largest purchases this month" · "What is tagged #holiday?" |
+| Anything in Actual | "What does the note on Groceries say?" · "When did I last use this payee, and which rules mention it?" |
+| What needs tidying | "Which rules are broken?" · "Which payees are the same shop?" · "Did my backup work last night?" |
 | Bench itself | "Where do I set an account's type?" · "How do I link a loan to Actual?" |
 | Anything else | It can write and run its own read-only [ActualQL](../actualql/) query, which can also use your account types |
 
-Questions about the future are answered from what you planned: your [cashflow plan](../cashflow-planning/),
-budget and schedules. The AI Assistant does not predict.
+You do not need the exact name. "Fuel" finds a category called "T:Fuel", and the name of a category group works where a
+category does. The closest match wins: with both a "Fuel" and
+a "T:Fuel", "Fuel" means only the first. When a name fits several categories equally well, all of them are counted, and the
+answer says how many and names up to 15. A change is only
+prepared for one that is certain.
 
-It cannot see Bank Reconciliation sessions, Cross Budget Sync flows, backups, automations or exchange
-rates. It can only tell you how those pages work.
+Questions about the future are answered from what you planned: your [cashflow plan](../cashflow-planning/),
+budget and schedules. The AI Assistant does not predict, with two exceptions it says are estimates: how this month may
+end, from what you usually spend after this day of the month, and when your debts would be paid off.
+
+### Which debt to pay first
+
+Ask how to pay off your debts, with an amount you could add each month or have once. The answer puts your loans and the
+cards that carry a balance side by side: paying as now, the highest rate first, and the smallest debt first. For each way you
+see when every debt ends, what interest is still to come and what you save. When a debt is paid off, its payment goes to the
+next one.
+
+It uses the payment of each loan and the minimum payment of each card. A card without one is counted with 3% of what is owed,
+and the answer says so. A card whose last statement is paid is left out, and so are instalment plans.
+
+Rules and payees are checked the way [Rule Diagnostics](../rule-diagnostics/) and [Payee Cleanup](../payee-cleanup/) do it,
+without what you dismissed there. For automations, backups, syncs and bank reconciliations it sees whether they worked, not
+the entries in them. It cannot read exchange rates, or the dashboards and custom reports made in Actual.
 
 ## Spent and money out
 
@@ -91,7 +140,7 @@ Credit card payments are in neither, because the purchases are already counted. 
 an account that took over a card balance, such as an instalment plan. Money moved to savings or investments is
 shown apart, and money moved to another account of yours is named in the source.
 
-Choose which figure comes first in **Settings**, under **Spending**. You can also ask for money out by month, or
+Choose which figure comes first in **Assistant Settings**, under **Answers**. You can also ask for money out by month, or
 by category, where each loan is a row of its own.
 
 ## Make changes
@@ -101,19 +150,23 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 
 | About | For example |
 |---|---|
-| The budget | "Budget the average of the last 3 months for everything in Food" · "Move 50 from Fuel to Groceries" · "Cover what is overspent" |
+| The budget | "Budget the average of the last 3 months for everything in Food" · "Move 50 from Fuel to Groceries" · "Cover what is overspent" · "Draft next month's budget" |
 | Transactions | "Put last month's Amazon orders under Household" · "Split yesterday's supermarket entry: 20 for Gifts, the rest Groceries" · "Add 12.50 cash for lunch today" |
-| Categories, payees, accounts, tags and notes | "Merge these two payees" · "Hide the categories I have not used this year" |
+| Transactions that are there already | "Run my rules over the uncategorized transactions of this year" · "That payment to my savings is a transfer" · "These two are the same payment, merge them" |
+| A balance that is off | "My wallet really holds 85. Book the difference under Cash" |
+| Tidying up | "Tidy up my categories and rules" · "Merge the payees that are plainly the same" |
+| Categories, payees, accounts, tags and notes | "Merge these two payees" · "Hide the categories I have not used this year" · "Move my wallet off budget" |
 | [Schedules](../schedules/) | "Add my gym, 30 on the last Friday of every month" |
 | [Rules](../rules/) | "Always put this shop under Groceries" |
+| Automations | "Run the backup now" · "Turn off the bank sync until I say so" · "Fetch from my banks every weekday at 6:30" |
 | Account types, the cash buffer and saved queries | "Set the type of my brokerage account to Investment" · "Save that query as Card spending" |
 | Credit cards | "My card's limit is 9,000 from today" · "Enter the statement: closed 15 December, 812.40 due 5 January, minimum 40" |
 | Cashflow plans | "Make a 3-year plan from my income and spending groups" · "Add 2,500 for a holiday in July" |
-| Assets | "The car is worth 24,000 now" |
-| Loans | "The mortgage rate is 4.5% from March" · "Plan an extra 5,000 in June" |
+| Assets | "The car is worth 24,000 now" · "Post the depreciation of the car that is due" |
+| Loans | "The mortgage rate is 4.5% from March" · "Plan an extra 5,000 in June" · "Record the mortgage payments up to today" |
 
-- **Undo** on the same card takes the change back. A few things cannot be undone: merging payees, deleting an account,
-  category, group or payee, closing an account that still holds money, and a bank sync. The card says so before you apply.
+- **Undo** on the same card takes the change back. A few things cannot be undone: merging payees or transactions, deleting an account,
+  category, group or payee, closing an account that still holds money, a bank sync, and running an automation. The card says so before you apply.
 - Bench takes a recovery point first when a change deletes or merges something, or has 25 steps or more, and
   [recovery points](../backups/#recovery-points) are turned on in Backups and a backup rule covers this budget. They are off until you do. When there is a recent one, Bench uses that again, and it does not hold what changed since. A single bank sync or closing an account does not take one.
 - If Bench is closed in the middle of a change, it shows within about 10 minutes which lines were done, and those can still be undone.
@@ -123,12 +176,77 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 - Save or discard your own unsaved changes first. Bench does not apply a prepared change on top of them.
 - One change can cover up to 200 transactions. Deleting reconciled entries, or an account that has transactions, is
   refused.
-- **Changes**, below the list of conversations, lists everything prepared for this budget and what became of it,
-  including what [connected apps](../mcp-server/) suggested.
-- To keep the assistant to questions only, switch off **Let the assistant prepare changes** in **Settings**.
+- A drafted budget gives each category the bills due that month plus what you usually spend besides them, from the last 3
+  complete months. When there is not enough, counting scheduled income, what is not a bill is cut evenly, by half at most.
+  The card shows both parts of every amount.
+- Rules are run in the same order as in Actual, and the card shows what each transaction becomes. Transactions that a rule
+  would delete or split, or change with a formula, are left out, and so are splits and transfers.
+- When you turn a payment into a transfer and the other account already has the matching entry within 5 days, the two are
+  joined. Otherwise Actual makes the entry there.
+- A new or changed rule is tried on the last 12 months first. The card says how many transactions it fits, how many would
+  have got another category or payee, and names a few. A rule that fits nothing is pointed out.
+- Before something is deleted, the card names the rules, schedules, loans, cards, assets and cashflow plans that still use it.
+- Tidying up takes only what is certain: a category from your rules, or the one a payee had at least 4 of 5 times; payees that
+  are plainly the same; payees nothing uses; and rules that are copies or can never do anything. The rest is named, for you to decide.
+- Recording loan payments takes the payments that are in Actual already and splits each into principal and interest, with the
+  loan's own calculation, like **Apply** on its Repayments tab. The loan has to be linked to Actual. Payments that need a
+  decision, and payments that were not found, are named.
+- **Assistant Changes**, below the list of conversations, lists everything prepared for this budget and what became of it,
+  including what [connected apps](../mcp-server/) suggested. Search the list, or show only what is pending, applied, not completed,
+  declined or undone. **Open the conversation** goes back to where a change was prepared, while that is saved.
+- To keep the assistant to questions only, switch off **Let the assistant prepare changes** in **Assistant Settings**, under **Changes**.
 
-Some steps stay on their own pages: instalment plans and statement reviews in Credit Cards, buying, selling and
-depreciation in Assets, and linking a loan to its payments in Loans. The assistant tells you where to go.
+Some steps stay on their own pages: instalment plans and statement reviews in Credit Cards, buying and selling in Assets,
+and linking a loan to its payments in Loans. The assistant tells you where to go.
+
+## Attach a bank statement
+
+Press the paper clip in the question box, or drop a file on it. CSV, TSV, OFX, QFX and QIF files work, up to 1,000 entries.
+You can also paste a few rows into your question.
+
+1. Attach the file and ask, for example "What is missing from my checking account?"
+2. The answer lists what is missing in Actual, what is in Actual and not in the file, and what it is not sure about.
+3. Say "add what is missing". The card shows every entry with its payee and category. Correct it in words, such as "put the
+   bakery under Eating out", then press **Apply**.
+
+Dates and amounts are taken from the file by Bench, not written by the AI. If the same text from the bank was in your budget
+before, the entry gets the payee and category it had last time. Payments to another account of yours are transfers: say which
+account they went to.
+
+If an entry of the same amount arrives around the same day before you press Apply, for example from a bank sync, that line is
+not added. Ask for the comparison again to see what is still missing. When you paste rows instead of attaching a file, they
+reach Bench through the AI, so compare the dates and amounts on the card with your statement.
+
+### Settle the whole statement
+
+Ask to settle the statement and give its closing balance, for example "Settle this statement, it closes at 1,240.50". One card
+then does all of it:
+
+- adds what is missing
+- marks what matches as cleared
+- corrects an amount to the bank's, if you ask for that and it is the same payment with nearly the same amount
+- says whether the account then agrees with the closing balance, and if not, by how much and what may be the reason
+
+You can have a difference that is left booked under a category you name. That is refused as long as an entry is undecided,
+because that entry may be the difference.
+
+For a PDF, for entries it is not sure about, or to mark a statement as reconciled, use
+[Bank Reconciliation](../bank-reconciliation/).
+
+## Tell it what it should know
+
+Some things are not in your data: the school fee is paid three times a year, or the rent on one account is not yours. Add
+them in **Assistant Settings**, under **Answers**, at **What the assistant knows**, or say "remember that…" in a conversation and press **Apply**.
+Each is one short sentence, for this budget only, and goes with every question. [Connected apps](../mcp-server/) get them
+too. An app can suggest one, but only you can accept it. Remove one in the same place at any time.
+
+## Saved questions
+
+**Save** beside your last question keeps it for next time. Saved questions come first when you start a conversation. Add or
+remove them in **Assistant Settings**, under **Answers**.
+
+You can also ask from any page: press Ctrl+K (Cmd+K on a Mac), type your question and choose **Ask the AI Assistant**. It is
+put in the question box, so you can still change it before you send it.
 
 ## Charts, tables and next questions
 
@@ -142,12 +260,17 @@ Below the answer are a few questions that follow from it. Select one to ask it.
 ## Your conversations
 
 - **Edit** under your last question changes it and asks it again. The answer to it is replaced.
+- The search box above the list looks in the titles and in what you and the assistant wrote, not in the figures that were
+  looked up.
 - Conversations are listed by day. Pin one to keep it at the top, rename it, or delete it, with the buttons that appear
   when you point at it (always shown on a touch screen). The list keeps the latest 200 of each budget, and pinned ones for as long as you want.
-- **Export** at the top saves the open conversation as a Markdown file: questions, answers with their tables, and
+- **Export** under an answer saves that question and answer. **Export** at the top saves the open conversation as a Markdown file: questions, answers with their tables, and
   what each was based on. The download button on a table, chart or source saves its rows as CSV. Both files are made in
   your browser and hold your budget data, so keep them somewhere safe.
 - Each conversation has an address of its own, so the browser's Back button returns to the one before.
+- A question is saved when you ask it. If you close the page before the answer is complete, open the conversation and
+  select **Ask it again**.
+- If you go on with the same conversation in two tabs, the second one is kept as a conversation of its own.
 
 ## Ask and check
 
@@ -159,8 +282,8 @@ Below the answer are a few questions that follow from it. Select one to ask it.
 - **Your budget can show another total.** It counts every transfer with a category to an off-budget account.
   When it differs, the source says what your budget shows and why. See [Why My budget can differ](../financial-insights/#why-my-budget-can-differ).
 - When a year or a longer period includes the current month, comparisons use complete months only.
-- Bench compares the amounts, percentages and dates in an answer with the data that was looked up. One it
-  cannot find is pointed out below the answer. This does not prove an answer right: a true figure can
+- Bench compares the amounts, percentages and dates in an answer with the data that was looked up. An
+  answer with one it cannot find goes back to the model once, and what is then still not found is pointed out below the answer. This does not prove an answer right: a true figure can
   still be used in the wrong place, so open the sources before you act on it.
 - Name an account, or a type of account such as "my credit cards". Types are the classes you set in
   [Accounts](../accounts/), and an account's figure is what was paid from it.
@@ -169,6 +292,7 @@ Below the answer are a few questions that follow from it. Select one to ask it.
 - Changes you have not saved in Bench are not seen. The AI Assistant says when you have some.
 
 Drag the panel's left edge to resize it, or open the full page for wide tables. **Jump to latest** appears when you have scrolled up. **Copy** takes the answer as text, with its tables.
+The buttons, model and tokens of an older answer show when you point at it. On the full page, drag the edge of an open source to resize it, and use **Expand** to see a chart or table large.
 
 **Stop** ends an answer at once. An answer that reached the model's limit on length says so. A question can take up to 12 steps; an answer that reaches the limit
 says so.
@@ -185,13 +309,14 @@ page or on ActualQL only when a question needs it. Starting a new conversation f
 
 To answer, Bench sends your question and the results of its lookups to the provider you chose. That can
 include account names and balances, categories, payees, amounts, dates and notes, your
-budget, rules, schedules, loans, credit cards, assets and cashflow plans, and the name of the page you are
-on. Passwords and keys for Actual are never sent. You are asked to agree before your first question to each provider.
+budget, rules, schedules, loans, credit cards, assets and cashflow plans, the name of the page you are
+on, and the facts you asked it to remember. A file you attach is read in your browser and kept with the
+conversation. The provider gets its name, dates and totals, and the entries that a lookup lists. Passwords and keys for Actual are never sent. You are asked to agree before your first question to each provider.
 
 Your provider key is encrypted on your Bench server and is never sent back to the browser.
-Conversations and prepared changes are saved on your Bench server, separately for each budget. Delete one conversation
-from the list, or all of them in the AI Assistant's **Settings**. That does not delete prepared changes: remove those
-that are over with **Clear finished** on the **Changes** page. One that still waits has to be applied or declined first.
+Conversations, prepared changes, saved questions and what the assistant knows are kept on your Bench server, separately for each budget. Delete one conversation
+from the list, or all of them in **Assistant Settings**, under **Privacy & data**. That does not delete prepared changes: remove those
+that are over with **Clear finished** on the **Assistant Changes** page. One that still waits has to be applied or declined first.
 
 Bench cannot control what a provider does with what it receives. Read its privacy terms, and use a model
 on your own computer if the data should not leave your network.

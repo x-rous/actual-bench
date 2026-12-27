@@ -11,7 +11,7 @@ import { localToday } from "@/features/assets-debt/lib/calendarDate";
 import type { AiProvider } from "@/lib/ai/providers";
 import { cn } from "@/lib/utils";
 import { selectActiveInstance, useConnectionStore, type ConnectionInstance } from "@/store/connection";
-import { useAiProviders, useWaitingChanges } from "../api";
+import { useAiProviders, usePendingChanges } from "../api";
 import { conversationText, downloadText, fileName } from "../lib/exports";
 import { isLookup, titleOf, type AssistantSession } from "../lib/session";
 import { useAddressedAssistant } from "../lib/useAssistant";
@@ -21,6 +21,7 @@ import { AssistantSettings } from "./AssistantSettings";
 import { Changes } from "./Changes";
 import { History, useConversations } from "./History";
 import { SourceDetails } from "./Sources";
+import { SplitHandle, useSplit } from "./SplitHandle";
 
 /** From this width there is room for a source beside the conversation; below it, sources open under the answer. */
 const ROOMY = "(min-width: 1280px)";
@@ -35,7 +36,7 @@ const TOP_ROW = "flex min-h-12 shrink-0 items-center gap-2 border-b border-borde
 /** The title bar above the chat: the open conversation and what can be done with it. */
 function TitleBar({ connection, session, onList, onNew }: { connection: ConnectionInstance; session: AssistantSession; /** On a narrow screen, where the list takes the place of the conversation. */ onList: () => void; onNew: () => void }) {
   const { messages, status } = useChat({ chat: session.chat });
-  const saved = useConversations(connection.budgetSyncId).data?.conversations.find((c) => c.id === session.chat.id)?.title;
+  const saved = useConversations(connection.budgetSyncId).data?.conversations.find((c) => c.id === session.savedId())?.title;
   const title = messages.length ? saved ?? titleOf(messages) : null, answered = messages.some((m) => m.role === "assistant");
   const save = () => { const today = localToday(), name = title ?? "Conversation"; downloadText(fileName(name, today, "md"), conversationText(name, connection.label, today, messages)); };
   return (
@@ -45,7 +46,7 @@ function TitleBar({ connection, session, onList, onNew }: { connection: Connecti
       <Experimental />
       {title && <><span className="hidden text-muted-foreground/60 sm:inline" aria-hidden>/</span><h2 className="hidden min-w-0 truncate text-[13px] text-muted-foreground sm:block" title={title}>{title}</h2></>}
       <div className="ml-auto flex shrink-0 items-center gap-1">
-        {answered && <Button variant="ghost" size="sm" disabled={status === "streaming" || status === "submitted"} title="Save this conversation as a Markdown file" onClick={save}><Download />Export</Button>}
+        {answered && <Button variant="ghost" size="sm" aria-label="Export conversation" disabled={status === "streaming" || status === "submitted"} title="Save this conversation as a Markdown file" onClick={save}><Download /><span className="hidden sm:inline">Export conversation</span></Button>}
         <Button variant="ghost" size="icon-sm" className="lg:hidden" aria-label="New conversation" title="New conversation" onClick={onNew}><Plus /></Button>
       </div>
     </div>
@@ -57,6 +58,7 @@ function ChatArea({ session, providers, onAsked }: { session: AssistantSession; 
   const roomy = useRoomy();
   const { messages } = useChat({ chat: session.chat });
   const [openId, setOpenId] = useState<string | null>(null);
+  const split = useSplit("source", 42, 28, 60);
   const part = roomy && openId ? messages.flatMap((m) => m.parts).find((p) => isLookup(p) && p.toolCallId === openId) : undefined;
   const source = part && isLookup(part) && part.state === "output-available" ? part : undefined;
   const close = () => { document.querySelector<HTMLElement>(`[data-source="${CSS.escape(openId ?? "")}"]`)?.focus(); setOpenId(null); };
@@ -65,7 +67,10 @@ function ChatArea({ session, providers, onAsked }: { session: AssistantSession; 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <AssistantChat session={session} providers={providers} onPage onAsked={onAsked} sources={roomy ? { openId, onOpen: (id) => setOpenId(id === openId ? null : id) } : undefined} />
       </div>
-      {source && <div className="flex min-h-0 w-[46%] max-w-[820px] shrink-0 flex-col border-l border-border"><SourceDetails key={source.toolCallId} part={source} onClose={close} /></div>}
+      {source && <>
+        <SplitHandle split={split} sizes="right" label="Resize the source" />
+        <div className="flex min-h-0 shrink-0 flex-col border-l border-border" style={{ width: `${split.value}%` }}><SourceDetails key={source.toolCallId} part={source} onClose={close} /></div>
+      </>}
     </>
   );
 }
@@ -75,19 +80,20 @@ function Chat({ connection, providers }: { connection: ConnectionInstance; provi
   // On a narrow screen the list and the conversation take turns; from 1024px both are there.
   const [listOpen, setListOpen] = useState(false);
   const begin = () => { startNew(); setListOpen(false); };
-  const waiting = useWaitingChanges(connection.budgetSyncId);
-  const footLink = cn(buttonVariants({ variant: "ghost", size: "default" }), "w-full justify-start px-2 text-[13px]");
+  const pending = usePendingChanges(connection.budgetSyncId);
+  // The same rows as at the foot of the sidebar beside it, so the two feet line up.
+  const footLink = "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring";
   return (
     <div className="flex min-h-0 flex-1">
       <div className={cn("min-h-0 w-full shrink-0 flex-col border-border lg:flex lg:w-64 lg:border-r xl:w-72 2xl:w-80", listOpen ? "flex" : "hidden")}>
-        <div className="flex shrink-0 gap-1 px-3 pt-3">
+        <div className="flex h-12 shrink-0 items-center gap-1 px-3">
           <Button variant="ghost" size="icon" className="-ml-1 lg:hidden" aria-label="Back to conversation" title="Back to conversation" onClick={() => setListOpen(false)}><ArrowLeft /></Button>
           <Button variant="outline" className="min-w-0 flex-1 text-[13px]" onClick={begin}><Plus /><span className="truncate">New conversation</span></Button>
         </div>
-        <History budgetSyncId={connection.budgetSyncId} currentId={session?.chat.id} onOpen={(id) => { setListOpen(false); open(id); }} onDeleted={deleted} />
-        <div className="shrink-0 border-t border-border px-3 py-2">
-          <Link href={CHANGES_HREF} className={footLink} title="What the assistant and connected apps prepared for this budget"><ListChecks aria-hidden />Changes{waiting > 0 && <Badge variant="status-warning" className="ml-auto h-5 px-1.5 text-[10px]">{waiting} waiting</Badge>}</Link>
-          <Link href={SETTINGS_HREF} className={footLink}><Settings aria-hidden />Settings</Link>
+        <History budgetSyncId={connection.budgetSyncId} currentId={session?.savedId()} onOpen={(id) => { setListOpen(false); open(id); }} onDeleted={deleted} />
+        <div className="flex shrink-0 flex-col gap-0.5 border-t border-border p-2">
+          <Link href={CHANGES_HREF} className={footLink} title="What the assistant and connected apps prepared for this budget"><ListChecks className="h-4 w-4 shrink-0" aria-hidden />Assistant Changes{pending > 0 && <Badge variant="status-warning" className="ml-auto h-4 px-1.5 text-[10px]">{pending} pending</Badge>}</Link>
+          <Link href={SETTINGS_HREF} className={footLink}><Settings className="h-4 w-4 shrink-0" aria-hidden />Assistant Settings</Link>
         </div>
       </div>
       <div className={cn("min-h-0 min-w-0 flex-1 flex-col lg:flex", listOpen ? "hidden" : "flex")}>
@@ -103,7 +109,7 @@ function Chat({ connection, providers }: { connection: ConnectionInstance; provi
   );
 }
 
-const HEADINGS = { settings: "AI Assistant settings", changes: "Prepared changes" };
+const HEADINGS = { settings: "Assistant Settings", changes: "Assistant Changes" };
 
 export function AssistantPage({ view }: { /** Its settings or the prepared changes, in place of the conversation. */ view?: keyof typeof HEADINGS }) {
   const { data, error, refetch } = useAiProviders();
@@ -116,7 +122,7 @@ export function AssistantPage({ view }: { /** Its settings or the prepared chang
   return (
     <PageLayout scrollManaged isError={!!error && !data} error={error} onRetry={() => void refetch()} header={own ? <></> : (
       <div className={cn(TOP_ROW, "flex-wrap px-4 py-1")}>
-        {view && <Link href={conversationHref(current)} className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "-ml-2")}><ArrowLeft aria-hidden />Back to conversation</Link>}
+        {view && <><Link href={conversationHref(current)} title="Back to the conversation" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "-ml-2 text-muted-foreground")}><ArrowLeft aria-hidden />AI Assistant</Link><span className="-ml-1 text-muted-foreground/60" aria-hidden>/</span></>}
         <h1 className="text-sm font-semibold">{view ? HEADINGS[view] : "AI Assistant"}</h1>
         {!view && <Experimental />}
       </div>

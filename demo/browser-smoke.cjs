@@ -24,7 +24,8 @@ const { chromium } = require('playwright');
         if (href === '/loans') {
           for (const loan of ['Home Mortgage', 'Car Loan', 'Personal Loan', 'Investment Property Loan']) {
             await page.getByRole('link', { name: loan, exact: true }).click();
-            await page.getByRole('navigation', { name: 'Loan sections' }).getByRole('button', { name: 'Repayments', exact: true }).click();
+            // Its name goes on when something in it needs a look, as soon as that is worked out.
+            await page.getByRole('navigation', { name: 'Loan sections' }).getByRole('button', { name: /^Repayments/ }).click();
             await page.getByRole('table', { name: 'Repayments' }).getByText('Recorded', { exact: true }).first().waitFor({ state: 'visible' });
             await page.locator('aside a[href="/loans"]').click();
             await page.getByRole('link', { name: loan, exact: true }).waitFor({ state: 'visible' });

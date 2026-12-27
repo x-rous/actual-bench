@@ -1,12 +1,16 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { listDebts } from "@/features/assets-debt/lib/debtsApi";
+import { getDebt, listDebts } from "@/features/assets-debt/lib/debtsApi";
+import { readTrackedLoan } from "@/features/assets-debt/lib/trackedLoan";
 import { bufferSpendingGroups } from "@/features/financial-insights/lib/bufferSpending";
 import { assetBookOf, heldAssets, loanRefs, tooManyEntries } from "@/features/financial-insights/lib/assetBooks";
 import { factsFromInsightsData, readInsightsData } from "@/features/financial-insights/lib/insightsData";
+import { getPayeeCleanupMetadata } from "@/features/payee-cleanup/lib/payeeMetadata";
 import { getTransport } from "@/lib/actual";
 import { isAccountGroupsUnsupported } from "@/lib/api/accountGroups";
 import { fetchBudgetPreferences } from "@/lib/api/preferences";
-import { runQuery } from "@/lib/api/query";
+import { getAllTransactionCounts, runQuery } from "@/lib/api/query";
+import type { BenchStatus } from "@/lib/ai/status";
+import type { PayeeCleanupSuppressionRecord, RuleDiagnosticsDismissalRecord } from "@/lib/app-db/types";
 import { accountFacts, type AccountFlagRecordLike, type InsightsSnapshot, type ToolSource } from "@/lib/ai/tools/source";
 import { classMapsFromRecords, type AccountClassRecordLike } from "@/lib/account-class";
 import { flagMapsFromRecords } from "@/lib/account-class/flags";
@@ -14,12 +18,14 @@ import { readBook } from "@/lib/asset-registry/ledger";
 import { DEFAULT_BUFFER_SETTINGS, parseBufferSettings } from "@/lib/financial-insights/bufferScenario";
 import { buildLedger, cashBuffer, type LoanScheduleInput } from "@/lib/financial-insights/measures";
 import { readPayeeRows } from "@/lib/financial-insights/reads";
+import { createReconciliationTransport } from "@/lib/reconciliation/transportAdapter";
 import { assetValues, homeEquity, type AssetBook } from "@/lib/financial-insights/wealth";
 import type { ConnectionInstance } from "@/store/connection";
+import { connectionFingerprint } from "@/lib/sync/connectionRef";
 import { cardFacts, loanFacts, planReader } from "./pageReaders";
 
-async function readBench<T>(path: string, budgetSyncId: string): Promise<T> {
-  const response = await fetch(`${path}?budgetSyncId=${encodeURIComponent(budgetSyncId)}`);
+async function readBench<T>(path: string, budgetSyncId: string, more: Record<string, string> = {}): Promise<T> {
+  const response = await fetch(`${path}?${new URLSearchParams({ budgetSyncId, ...more })}`);
   if (!response.ok) throw new Error(`${path} answered ${response.status}`);
   return (await response.json()) as T;
 }
@@ -70,12 +76,16 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
     payees: () => once("payees", () => transport().getPayees()),
     rules: () => once("rules", () => transport().getRules()),
     schedules: () => once("schedules", () => transport().getSchedules()),
+    tags: () => once("tags", () => transport().getTags()),
+    notes: () => once("notes", () => transport().getAllNotes()),
+    categories: () => once("categories", () => transport().getCategoryGroups()),
     budgetType: () => once("budgetType", async () => (await fetchBudgetPreferences(connection)).budgetMode),
     budgetMonths: () => once("months", async () => [...(await transport().getBudgetMonths())].sort()),
     budgetMonth: (month) => once(`month:${month}`, () => transport().getBudgetMonth(month)),
     insights: async () => (await insights()).snapshot,
     payeeRows: (startDate, endDate) => once(`payees:${startDate}:${endDate}`, () => readPayeeRows(connection, startDate, endDate, today)),
     loans: () => once("loans", () => loanFacts(connection, today)),
+    trackedLoan: async (id) => readTrackedLoan(connection, await getDebt(id), today),
     cards: () => once("cards", () => cardFacts(connection)),
     assets: (period) => once(`assets:${period.startMonth}:${period.endMonth}`, async () => {
       const { raw, snapshot } = await insights();
@@ -96,6 +106,16 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
       const schedules = new Map<string, LoanScheduleInput>(raw.loans.schedules.map((l) => [l.accountId, l.state === "ready" ? { state: "ready", monthlyMinor: l.monthlyMinor } : { state: "unavailable", reason: l.reason }]));
       const spendingMinor = settings.method === "median" ? bufferSpendingGroups(ledger, today, snapshot.categories, settings)?.spendingMinor : undefined;
       return { buffer: cashBuffer(ledger, today, schedules, { months: settings.averageMonths, method: settings.method, spendingMinor }), settings };
+    }),
+    accountEntries: (accountId, from, to) => once(`entries:${accountId}:${from}:${to}`, async () => (await createReconciliationTransport(transport()).loadTransactions({ accountId, startDate: from, endDate: to })).transactions),
+    status: () => once("status", () => readBench<BenchStatus>("/api/ai/status", connection.budgetSyncId, { connection: connectionFingerprint(connection) })),
+    upkeep: () => once("upkeep", async () => {
+      const { categories, groups } = await transport().getCategoryGroups();
+      const payeeMetadata = await getPayeeCleanupMetadata(connection), uses = await getAllTransactionCounts(connection, "payee");
+      const [{ dismissals }, { suppressions }] = await Promise.all([
+        readBench<{ dismissals: RuleDiagnosticsDismissalRecord[] }>("/api/rule-diagnostics-dismissals", connection.budgetSyncId), readBench<{ suppressions: PayeeCleanupSuppressionRecord[] }>("/api/payee-cleanup-suppressions", connection.budgetSyncId),
+      ]);
+      return { categories, groups, payeeMetadata, uses, dismissals, suppressions };
     }),
     planNames: () => plans.names(),
     plan: (name) => once(`plan:${name}`, () => plans.compute(name)),

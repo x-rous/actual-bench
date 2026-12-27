@@ -2,8 +2,8 @@
 
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
-import { Search } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { BotMessageSquare, Search } from "lucide-react";
 import { useShallow } from "zustand/shallow";
 import { useStagedStore } from "@/store/staged";
 import { usePreloadEntities } from "@/hooks/useAllEntities";
@@ -11,6 +11,10 @@ import { useGlobalSearchStore } from "../store/useGlobalSearchStore";
 import { searchEntities } from "../lib/searchEntities";
 import { SearchResultGroup } from "./SearchResultGroup";
 import type { SearchResult } from "../types";
+import { useAiProviders } from "@/features/ai-assistant/api";
+import { ASSISTANT_HREF, conversationHref, isAssistantPage, useAssistantStore } from "@/features/ai-assistant/store";
+import { selectActiveInstance, useConnectionStore } from "@/store/connection";
+import { cn } from "@/lib/utils";
 
 function clampFocusedIndex(index: number, resultCount: number): number {
   if (resultCount === 0) return -1;
@@ -32,7 +36,7 @@ export function GlobalSearchModal() {
 
 function GlobalSearchModalContent() {
   const close = useGlobalSearchStore((s) => s.close);
-  const router = useRouter();
+  const router = useRouter(), pathname = usePathname();
 
   const [query, setQuery] = useState("");
   const [focusedIndex, setFocusedIndex] = useState(0);
@@ -58,18 +62,30 @@ function GlobalSearchModalContent() {
     () => groups.flatMap((g) => g.results),
     [groups]
   );
-  const activeIndex = clampFocusedIndex(focusedIndex, flatResults.length);
+  // After the results: the same words as a question. It is put in the question box, not sent, so nothing leaves Bench by a slip.
+  const { data: ai } = useAiProviders();
+  const budgetIsOpen = useConnectionStore((s) => !!selectActiveInstance(s)?.budgetSyncId);
+  const canAsk = !!ai?.available && budgetIsOpen && query.trim().length > 0;
+  const choices = flatResults.length + (canAsk ? 1 : 0);
+  const ask = useCallback(() => {
+    const { setDraft, setOpen, session } = useAssistantStore.getState();
+    setDraft(query.trim()); close();
+    // Its own page has no panel. The settings and the changes there have no question box either, so the conversation is opened.
+    if (!isAssistantPage(pathname)) setOpen(true);
+    else if (pathname !== ASSISTANT_HREF) router.push(conversationHref(session));
+  }, [close, query, pathname, router]);
+  const activeIndex = clampFocusedIndex(focusedIndex, choices);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       setFocusedIndex((index) => {
-        const nextIndex = clampFocusedIndex(index, flatResults.length);
+        const nextIndex = clampFocusedIndex(index, choices);
         return nextIndex === index ? index : nextIndex;
       });
     }, 0);
 
     return () => clearTimeout(timer);
-  }, [flatResults.length]);
+  }, [choices]);
 
   const handleSelect = useCallback(
     (result: SearchResult) => {
@@ -86,21 +102,22 @@ function GlobalSearchModalContent() {
         close();
         return;
       }
-      if (flatResults.length === 0) return;
+      if (choices === 0) return;
 
       if (e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey)) {
         e.preventDefault();
-        setFocusedIndex((i) => clampFocusedIndex(i + 1, flatResults.length));
+        setFocusedIndex((i) => clampFocusedIndex(i + 1, choices));
       } else if (e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey)) {
         e.preventDefault();
-        setFocusedIndex((i) => clampFocusedIndex(i - 1, flatResults.length));
+        setFocusedIndex((i) => clampFocusedIndex(i - 1, choices));
       } else if (e.key === "Enter") {
         e.preventDefault();
         const result = flatResults[activeIndex];
         if (result) handleSelect(result);
+        else if (canAsk) ask();
       }
     },
-    [flatResults, activeIndex, close, handleSelect]
+    [flatResults, activeIndex, choices, canAsk, ask, close, handleSelect]
   );
 
   const handleBackdropClick = useCallback(
@@ -123,7 +140,7 @@ function GlobalSearchModalContent() {
   const activedescendant =
     activeIndex >= 0 && flatResults[activeIndex]
       ? `search-result-${flatResults[activeIndex]!.id}`
-      : undefined;
+      : canAsk && activeIndex === flatResults.length ? "search-ask-assistant" : undefined;
 
   return createPortal(
     <div
@@ -149,7 +166,7 @@ function GlobalSearchModalContent() {
             autoFocus
             type="text"
             role="combobox"
-            aria-expanded={groups.length > 0}
+            aria-expanded={choices > 0}
             aria-haspopup="listbox"
             aria-autocomplete="list"
             aria-controls="global-search-results"
@@ -197,7 +214,15 @@ function GlobalSearchModalContent() {
             />
           ))}
 
-          {groups.length > 0 && (
+          {canAsk && (
+            <div id="search-ask-assistant" role="option" aria-selected={activeIndex === flatResults.length} onClick={ask}
+              className={cn("flex cursor-pointer items-center gap-2 border-t border-border px-3 py-2 text-sm hover:bg-muted", activeIndex === flatResults.length && "bg-accent text-accent-foreground")}>
+              <BotMessageSquare className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="shrink-0 text-muted-foreground">Ask the AI Assistant</span><span className="min-w-0 truncate">{query.trim()}</span>
+            </div>
+          )}
+
+          {choices > 0 && (
             <div className="border-t border-border px-3 py-1.5">
               <p className="text-[10px] text-muted-foreground">
                 ↑↓ navigate · Enter select · Esc close
