@@ -50,6 +50,8 @@ export function useAssistant(connection: ConnectionInstance, active: boolean) {
           if (session.isDiscarded()) return;
           copyOf = kept; kept = generateId(); isNew = true; basedOn = undefined;
           await put();
+          // Or while the copy was: nobody has seen it yet, so it goes too.
+          if (session.isDiscarded()) { await aiApi.removeConversation(budget, kept); return; }
           // The address and the list name what is on screen now.
           const address = conversationHref(session); session.keptAs(kept);
           if (window.location.pathname + window.location.search === address) window.history.replaceState(null, "", conversationHref(session));
