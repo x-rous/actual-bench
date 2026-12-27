@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 type Context = { params: Promise<{ id: string }> };
 const budgetOf = (request: Request) => new URL(request.url).searchParams.get("budgetSyncId") ?? "";
 const gone = () => NextResponse.json({ error: "This change is not kept any more" }, { status: 404 });
-const action = z.discriminatedUnion("action", [z.strictObject({ action: z.literal("release"), run: z.string().max(40) }), z.strictObject({ action: z.enum(["apply", "undo", "decline"]) }), z.strictObject({ action: z.literal("finish"), outcome: z.unknown(), run: z.string().max(40).optional() }), z.strictObject({ action: z.literal("progress"), run: z.string().max(40), progress: z.unknown().optional() })]);
+const action = z.discriminatedUnion("action", [z.strictObject({ action: z.literal("release"), run: z.string().max(40) }), z.strictObject({ action: z.enum(["apply", "undo", "decline"]) }), z.strictObject({ action: z.literal("finish"), outcome: z.unknown(), run: z.string().max(40) }), z.strictObject({ action: z.literal("progress"), run: z.string().max(40), progress: z.unknown().optional() })]);
 
 export async function GET(request: Request, { params }: Context) {
   const off = aiUnavailableResponse();

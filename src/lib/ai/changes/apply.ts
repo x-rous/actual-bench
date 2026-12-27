@@ -263,7 +263,7 @@ export type ApplyOptions = {
   /** After every item, and once before the first; the next one waits for it. Kept somewhere, it is enough to take back what was done when nothing comes after it. */
   onProgress?: (progress: ChangeProgress) => void | Promise<void>;
   /** Asked right before a line is written. Throws when it must not be: the app was disconnected, or somebody gave up on this run. */
-  mayWrite?: () => void;
+  mayWrite?: () => void | Promise<void>;
   /** The copy of the budget is thrown away afterwards, so nothing counts as done until the server has it. */
   mustArrive?: boolean;
 };
@@ -299,7 +299,7 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
         const ready = resolved(ids, step.do === "create" || step.do === "addEntry" ? { ...step, ref: "" } : step) as Step;
         await check(state, ready);
         // A line that was begun is finished.
-        if (step === item.steps[0]) try { mayWrite?.(); } catch (error) { stopped = `Not begun: ${reasonOf(error)}`; throw new Error(stopped); }
+        if (step === item.steps[0]) try { await mayWrite?.(); } catch (error) { stopped = `Not begun: ${reasonOf(error)}`; throw new Error(stopped); }
         started = ready; wrote = true;
         try { id = await write(transport, state, ready, notes); } finally { state.forget(ready); }
         if (id && (step.do === "create" || step.do === "addEntry")) ids.set(step.ref, id);
