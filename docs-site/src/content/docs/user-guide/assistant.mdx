@@ -115,8 +115,9 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 - **Undo** on the same card takes the change back. A few things cannot be undone: merging payees, deleting an account,
   category, group or payee, closing an account that still holds money, and a bank sync. The card says so before you apply.
 - Bench takes a recovery point first when a change deletes or merges something, or has 25 steps or more, and
-  [recovery points](../backups/#recovery-points) are turned on in Backups and a backup rule covers this budget. They are off until you do. A single bank sync or closing an account does not take one.
+  [recovery points](../backups/#recovery-points) are turned on in Backups and a backup rule covers this budget. They are off until you do. When there is a recent one, Bench uses that again, and it does not hold what changed since. A single bank sync or closing an account does not take one.
 - If Bench is closed in the middle of a change, it shows within about 10 minutes which lines were done, and those can still be undone.
+  Check the line it stopped at in Actual: it may have been written, and Undo may not cover it.
 - Right before writing, Bench compares each line with your budget again. A line that has changed since is left as it is
   and the card tells you; the others go ahead.
 - Save or discard your own unsaved changes first. Bench does not apply a prepared change on top of them.
