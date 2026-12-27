@@ -38,6 +38,21 @@ it("never has more than two threads, also while one takes its time to close", as
   expect(await later[1]).toMatchObject({ status: "done" });
 });
 
+it("waits for the thread that had the same budget, so two never work on it at once", async () => {
+  await runKeptTask("a", "t", null);
+  Thread.all[0].silent = true;
+  const change = runKeptTask("a", "change", null);
+  await new Promise((r) => setTimeout(r, 5));
+  const closed = retireKeptWorker("a"), next = runKeptTask("a", "t", null);
+  await new Promise((r) => setTimeout(r, 20));
+  expect(Thread.all).toHaveLength(1);
+  Thread.all[0].ended = true; Thread.all[0].emit("exit");
+  expect(await change).toMatchObject({ status: "failed" });
+  await closed;
+  expect(await next).toEqual({ status: "done", output: 1 });
+  expect(Thread.all).toHaveLength(2);
+});
+
 it("gives up on a thread that never comes up, for everybody who waits for it", async () => {
   __configureKeptWorkersForTests({ startMs: 20, spawn: () => { const t = new Thread(); t.emit = () => false; return t as never; } });
   expect(await Promise.all([runKeptTask("a", "t", 1), runKeptTask("a", "t", 2)])).toEqual(Array(2).fill({ status: "failed", message: expect.stringContaining("could not start") }));

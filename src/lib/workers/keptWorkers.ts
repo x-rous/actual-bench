@@ -26,7 +26,7 @@ const START_LIMIT_MS = 2 * 60_000;
 export type KeptOutcome = { status: "done"; output: unknown } | { status: "failed"; message: string } | { status: "busy" };
 
 type Waiting = { resolve: (outcome: KeptOutcome) => void; timer: ReturnType<typeof setTimeout> };
-type Kept = { worker: SupervisedWorker; threadId: number | undefined; ready: Promise<boolean>; tasks: Map<string, Waiting>; queue: Promise<unknown>; working: number; lastUsed: number; idle: ReturnType<typeof setTimeout> | null; ended: boolean; gone: Promise<void>; left: () => void };
+type Kept = { key: string; worker: SupervisedWorker; threadId: number | undefined; ready: Promise<boolean>; tasks: Map<string, Waiting>; queue: Promise<unknown>; working: number; lastUsed: number; idle: ReturnType<typeof setTimeout> | null; ended: boolean; gone: Promise<void>; left: () => void };
 type State = { kept: Map<string, Kept>; /** Closing, and still using memory. */ leaving: Set<Kept>; heapMb: number; idleMs: number; startMs: number; spawn?: (options: { heapMb: number }) => SupervisedWorker };
 
 const STATE_KEY = Symbol.for("actual-bench.keptWorkers");
@@ -59,7 +59,7 @@ function start(key: string): Kept {
   const worker = (spawn ?? spawnBenchWorker)({ heapMb });
   let up: (ready: boolean) => void = () => {}, left = () => {};
   const gone = new Promise<void>((resolve) => { left = resolve; });
-  const one: Kept = { worker, threadId: worker.threadId, ready: new Promise((resolve) => { up = resolve; }), tasks: new Map(), queue: Promise.resolve(), working: 0, lastUsed: Date.now(), idle: null, ended: false, gone, left };
+  const one: Kept = { key, worker, threadId: worker.threadId, ready: new Promise((resolve) => { up = resolve; }), tasks: new Map(), queue: Promise.resolve(), working: 0, lastUsed: Date.now(), idle: null, ended: false, gone, left };
   const late = setTimeout(() => { up(false); end(key, one, "The budget's worker could not start."); }, startMs);
   late.unref?.();
   const announce = (ready: boolean) => { clearTimeout(late); up(ready); };
@@ -110,8 +110,12 @@ async function retire(key: string, one: Kept): Promise<void> {
 /** Runs one task in the thread kept for `key`, starting one when there is none. Tasks for the same key run one after another. */
 export async function runKeptTask(key: string, kind: string, input: unknown): Promise<KeptOutcome> {
   const { kept, leaving, idleMs } = state();
-  // A thread that is closing still uses its memory, so a new one waits until it is gone.
-  while (!kept.has(key) && kept.size + leaving.size >= MAX_KEPT) {
+  // A thread that is closing may still be finishing a change and still uses its memory, so a new one waits: always for the
+  // one that had the same budget, and for any other when there is no room.
+  while (!kept.has(key)) {
+    const before = [...leaving].find((k) => k.key === key);
+    if (before) { await before.gone; continue; }
+    if (kept.size + leaving.size < MAX_KEPT) break;
     if (!leaving.size) {
       const spare = [...kept].filter(([, k]) => k.working === 0).sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
       if (!spare) return { status: "busy" };

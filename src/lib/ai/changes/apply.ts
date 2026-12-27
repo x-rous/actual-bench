@@ -360,7 +360,7 @@ function recreated(step: Extract<Step, { do: "delete" | "deleteEntry" }>): Step 
 }
 
 const TRIES = 3, BETWEEN_TRIES_MS = 2_000;
-const UNSENT = "It is written in Bench's copy of the budget, but the Actual server did not confirm it, so it may not have arrived. Check it in Actual.";
+const UNSENT = "It was written in Bench's copy of the budget, but the Actual server did not confirm it, so it may not have arrived. Check it in Actual.";
 /** Sends what was written to the server. In a tab the copy stays, and a later sync sends it. */
 async function sent(transport: ActualBenchTransport, tries: number): Promise<boolean> {
   for (let left = tries; left > 0; left--) {

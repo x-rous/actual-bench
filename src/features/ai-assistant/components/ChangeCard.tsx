@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, Check, ListChecks, Loader2, Undo2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -25,12 +25,15 @@ export const shortTime = (iso: string) => { const at = new Date(iso), old = at.g
 
 const Note = ({ children }: { children: React.ReactNode }) => <p className="flex items-start gap-1.5"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden /><span className="min-w-0">{children}</span></p>;
 
+const CARRY_OUT = ["ai-assistant", "carry-out"];
+
 /** A change that was prepared: every line of it before and after, and the buttons that decide. Nothing is written until Apply is pressed. */
 export function ChangeDetails({ record, connection, tall, link }: { record: ChangeRecord; connection: ConnectionInstance; /** On its own page: as tall as there is room for, with the buttons always in sight. */ tall?: boolean; /** Where else it can be seen, at the end of the last row. */ link?: React.ReactNode }) {
   const queryClient = useQueryClient(), budget = connection.budgetSyncId;
   const [progress, setProgress] = useState<string | null>(null);
   const [recoveryPoint, setRecoveryPoint] = useState<string | null>(null);
   const run = useMutation({
+    mutationKey: CARRY_OUT, gcTime: 0, // Forgotten as soon as its card has moved on, so an old failure holds nothing back.
     mutationFn: async ({ action, anyway, again }: { action: "apply" | "undo"; anyway?: boolean; /** Only records what came of it. */ again?: NotRecorded }) => again ? { change: await again.again().catch(() => { throw again; }), recoveryPoint } : carryOut(connection, queryClient, record, action, { withoutRecoveryPoint: anyway, onProgress: (done, of) => setProgress(of > 1 ? `${done} of ${of}` : null) }),
     onSuccess: (done) => setRecoveryPoint(done.recoveryPoint),
     onSettled: () => setProgress(null),
@@ -51,8 +54,9 @@ export function ChangeDetails({ record, connection, tall, link }: { record: Chan
   // Counted in lines, as they are shown. When only some can be taken back there is no saying how many.
   const done = plan.items.length - failed, undoes = done > 1 && isReversible(plan) && (outcome?.undo.length ?? 0) >= done ? `Undo ${done} changes` : "Undo";
 
-  // What came of it is only known here until it is recorded, so nothing leads away from it before that.
-  const away = run.isPending || run.error instanceof NotRecorded ? null : link;
+  // What came of a change is only known on this page until it is recorded, so no card leads away from it before that.
+  const unrecorded = useMutationState({ filters: { mutationKey: CARRY_OUT }, select: ({ state: s }) => s.status === "pending" || s.error instanceof NotRecorded }).some(Boolean);
+  const away = unrecorded ? null : link;
 
   return (
     <section aria-label={`Prepared change: ${plan.title}`} className={cn("flex flex-col overflow-hidden rounded-lg border border-border text-xs", tall && "max-h-full min-h-0")}>
@@ -76,7 +80,7 @@ export function ChangeDetails({ record, connection, tall, link }: { record: Chan
                     {result && !result.ok && <span className="mt-0.5 block text-destructive">Not done: {result.reason}</span>}
                   </td>
                   <td className={cn("px-3 py-1.5 break-words text-muted-foreground", cell)}>{item.now === null ? "-" : readableDates(item.now)}</td>
-                  <td className={cn("px-3 py-1.5 break-words", left ? "text-muted-foreground" : "font-medium", cell)}>{left ? "Not changed" : item.next === null ? "-" : readableDates(item.next)}</td>
+                  <td className={cn("px-3 py-1.5 break-words", left ? "text-muted-foreground" : "font-medium", cell)}>{left ? "Not completed" : item.next === null ? "-" : readableDates(item.next)}</td>
                   {differences && <td className={cn("px-3 py-1.5", cell)}>{left ? "" : differences[i] ?? "-"}</td>}
                 </tr>
               );
