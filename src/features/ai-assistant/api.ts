@@ -1,5 +1,5 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AiMemory } from "@/lib/ai/memory";
+import type { AiMemory, MemoryInput } from "@/lib/ai/memory";
 import type { AiModel, AiProvider, AiProviderInput, AiProviderPatch } from "@/lib/ai/providers";
 import type { ChangeOutcome, ChangePlan, ChangeProgress, ChangeRecord } from "@/lib/ai/changes/types";
 import type { McpClient, McpClientInput } from "@/lib/mcp/clients";
@@ -55,7 +55,7 @@ export const aiApi = {
   reportChange: (budget: string, id: string, run: string, progress?: ChangeProgress) => call<{ kept: boolean }>(change(budget, id), "POST", { action: "progress", run, progress }),
   clearChanges: (budget: string) => call<{ deleted: number }>(change(budget), "DELETE"),
   memory: (budget: string) => call<AiMemory>(memory(budget)),
-  saveMemory: (budget: string, change: Partial<AiMemory>) => call<AiMemory>(memory(budget), "PUT", change),
+  saveMemory: (budget: string, change: MemoryInput) => call<AiMemory>(memory(budget), "PATCH", change),
   /** `budget` is null when the budget is no longer enrolled. */
   apps: () => call<{ clients: (McpClient & { budget: string | null })[] }>("/api/mcp-clients"),
   connectApp: (input: McpClientInput) => call<{ client: McpClient; token: string }>("/api/mcp-clients", "POST", input),
@@ -66,7 +66,8 @@ export const aiApi = {
 export const useAiMemory = (budget: string | null | undefined) => useQuery({ queryKey: memoryKey(budget ?? ""), queryFn: () => aiApi.memory(budget!), enabled: !!budget, staleTime: 5 * 60_000 });
 export function useSaveAiMemory(budget: string) {
   const queryClient = useQueryClient();
-  return useMutation({ mutationFn: (change: Partial<AiMemory>) => aiApi.saveMemory(budget, change), onSuccess: (saved) => queryClient.setQueryData(memoryKey(budget), saved) });
+  // One after the other, so an earlier answer never replaces a later one on the screen.
+  return useMutation({ scope: { id: `aiMemory:${budget}` }, mutationFn: (change: MemoryInput) => aiApi.saveMemory(budget, change), onSuccess: (saved) => queryClient.setQueryData(memoryKey(budget), saved) });
 }
 
 export const useAiProviders = () => useQuery({ queryKey: PROVIDERS_KEY, queryFn: aiApi.providers, staleTime: 5 * 60_000 });

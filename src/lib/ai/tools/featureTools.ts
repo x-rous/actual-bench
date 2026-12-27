@@ -130,7 +130,7 @@ function whatIf(input: { amount: string; month?: string; every_month?: boolean }
   const start = input.month ? c.months.indexOf(input.month) : from;
   if (start < from) throw new ToolError(`The plan has no ${monthLabel(input.month!)} from now on. It runs from ${monthLabel(c.months[from])} to ${monthLabel(c.months[c.months.length - 1])}.`);
   const amount = toMinor(input.amount) * (input.amount.startsWith("-") ? -1 : 1), closing = c.closing.map((v, i) => (i < start ? v : v - amount * (input.every_month ? i - start + 1 : 1)));
-  const ahead = c.months.map((month, i) => ({ month, amount: closing[i], before: c.closing[i] })).slice(start), lowest = ahead.reduce((a, b) => (b.amount < a.amount ? b : a));
+  const ahead = c.months.map((month, i) => ({ month, amount: closing[i], before: c.closing[i] })).slice(from), lowest = ahead.reduce((a, b) => (b.amount < a.amount ? b : a));
   const floor = minimum ?? 0, below = ahead.find((m) => m.amount < floor), already = ahead.find((m) => m.before < floor);
   const what = `${money(Math.abs(amount))} ${amount < 0 ? "more in" : "out"}${input.every_month ? " every month from" : " in"} ${monthLabel(c.months[start])}`, limit = minimum === null ? "zero" : `the minimum of ${money(minimum)}`;
   return {

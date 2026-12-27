@@ -29,6 +29,8 @@ export type Briefing = {
   month: string; day: number; days: number; /** Complete months the usual is taken from. */ usualMonths: number;
   spent: Beside; /** Spent and debts repaid; null when no debt is repaid. */ out: Beside | null; received: Beside;
   lines: BriefingLine[]; unread: string[];
+  /** What to know about the figures, and what is missing from them, in sentences. */
+  notes: string[]; /** Something could not be checked, so "nothing needs a look" would claim too much. */ partial: boolean;
 };
 
 const USUAL_MONTHS = 6;
@@ -36,6 +38,11 @@ const USUAL_MONTHS = 6;
 const AHEAD = 14;
 /** Without a payment for longer than this, the budget has probably not been kept up. */
 const QUIET_DAYS = 7;
+/** An amount nobody has entered is said to be missing, not counted as nothing. */
+const totalOf = (items: readonly { minor: number | null }[]) => {
+  const open = items.filter((i) => i.minor === null).length;
+  return open === items.length ? "of which no amount is known" : `${money(sum(items.map((i) => i.minor ?? 0)))} in all${open ? `, without ${open} of which the amount is not known` : ""}`;
+};
 const s = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export async function monthBriefing(source: ToolSource): Promise<Briefing> {
@@ -46,25 +53,28 @@ export async function monthBriefing(source: ToolSource): Promise<Briefing> {
   const outNow = moneyOut(ledger, now, snapshot.categories).debtMinor, outBefore = moneyOut(ledger, before, snapshot.categories).debtMinor;
   const spentBefore = sum(known.map((m) => m.spent));
 
-  const lines: BriefingLine[] = [], unread: string[] = [];
+  const lines: BriefingLine[] = [], unread: string[] = [], gaps: string[] = [];
   const part = async (what: string, work: () => Promise<void>) => { try { await work(); } catch { unread.push(what); } };
   const add = (line: BriefingLine) => { lines.push(line); };
 
   await part("what is due", async () => {
     const due = await readDue(source, 45), late = due.items.filter((i) => i.date < today && i.kind !== "income"), ahead = due.items.filter((i) => i.date >= today);
-    if (due.notes.some((n) => n.includes("could not be read"))) unread.push("some loan or card payments");
+    gaps.push(...due.notes);
     if (due.unclear.length) unread.push(`the dates of ${listNames(due.unclear, 3)}`);
     if (late.length) add({ id: "overdue", look: true, text: `${s(late.length, "payment")} should have been made and ${late.length === 1 ? "is" : "are"} not recorded: ${listNames(late.map((i) => i.what), 3)}.`, ask: "What is overdue, and what is due in the next 30 days?", page: { label: "Schedules", href: "/schedules" } });
     const until = daysBefore(today, 1 - AHEAD), soon = ahead.filter((i) => i.date <= until && (i.kind === "bill" || i.kind === "loan" || i.kind === "card"));
-    if (soon.length) add({ id: "due", look: false, text: `${s(soon.length, "payment")} in the next ${AHEAD} days, ${money(sum(soon.map((i) => i.minor ?? 0)))} in all. First: ${soon[0].what} on ${formatDay(soon[0].date)}.`, ask: `What is due in the next ${AHEAD} days?`, page: { label: "Schedules", href: "/schedules" } });
+    if (soon.length) add({ id: "due", look: false, text: `${s(soon.length, "payment")} in the next ${AHEAD} days, ${totalOf(soon)}. First: ${soon[0].what} on ${formatDay(soon[0].date)}.`, ask: `What is due in the next ${AHEAD} days?`, page: { label: "Schedules", href: "/schedules" } });
     // Whether the cash lasts until money comes in. Only said when there is a scheduled income to count to.
     const income = ahead.find((i) => i.kind === "income" && i.minor);
     if (income) {
-      // A loan or card can be there as a scheduled bill too, and is then counted once. Transfers stay with the user, or are a loan or card already here.
-      const debts = ahead.filter((i) => i.kind === "loan" || i.kind === "card"), again = (i: (typeof ahead)[number]) => debts.some((d) => d.minor === i.minor && Math.abs(Date.parse(d.date) - Date.parse(i.date)) <= 3 * 86_400_000);
-      const bills = [...ahead.filter((i) => i.kind === "bill" && !again(i)), ...debts].filter((i) => i.date < income.date);
-      const cash = sum([...ledger.account.values()].filter((a) => a.accountClass === "bank" || a.accountClass === "cash").map((a) => ledger.balanceAt(a.id, month))), needed = sum(bills.map((i) => i.minor ?? 0));
-      if (needed > cash) add({ id: "cash", look: true, text: `${money(needed)} is due before the next income on ${formatDay(income.date)}, and there is ${money(cash)} in bank and cash accounts.`, ask: `Will my cash last until ${formatDay(income.date)}? List what is due before then.`, page: { label: "Cashflow Planning", href: "/cashflow-planning" } });
+      // Transfers stay with the user, or are a loan or card already here. A loan or card can be there as a scheduled bill too: the same
+      // amount around the same day suggests it but does not prove it, so then both sums are looked at and said for what they are.
+      const bills = ahead.filter((i) => (i.kind === "bill" || i.kind === "loan" || i.kind === "card") && i.date < income.date), debts = ahead.filter((i) => i.kind === "loan" || i.kind === "card");
+      const again = bills.filter((i) => i.kind === "bill" && i.minor && debts.some((d) => d.minor === i.minor && Math.abs(Date.parse(d.date) - Date.parse(i.date)) <= 3 * 86_400_000)), unknown = bills.filter((i) => i.minor === null);
+      const cash = sum([...ledger.account.values()].filter((a) => a.accountClass === "bank" || a.accountClass === "cash").map((a) => ledger.balanceAt(a.id, month))), most = sum(bills.map((i) => i.minor ?? 0)), least = most - sum(again.map((i) => i.minor!));
+      const doubt = most !== least ? ` ${listNames(again.map((i) => i.what), 3)} may be a loan or card payment that is counted twice; without it, ${money(least)} is due.` : "", more = unknown.length ? ` The amount of ${listNames(unknown.map((i) => i.what), 3)} is not known and comes on top.` : "";
+      if (most > cash) add({ id: "cash", look: true, text: `${least > cash ? "" : "Up to "}${money(most)} is due before the next income on ${formatDay(income.date)}, and there is ${money(cash)} in bank and cash accounts.${doubt}${more}`, ask: `Will my cash last until ${formatDay(income.date)}? List what is due before then.`, page: { label: "Cashflow Planning", href: "/cashflow-planning" } });
+      else if (unknown.length) gaps.push(`Whether the cash lasts until the next income on ${formatDay(income.date)} is not known: ${listNames(unknown.map((i) => i.what), 3)} ${unknown.length === 1 ? "has" : "have"} no amount.`);
     }
   });
 
@@ -79,9 +89,10 @@ export async function monthBriefing(source: ToolSource): Promise<Briefing> {
   if (entries) add({ id: "uncategorized", look: true, text: `${s(entries, "entry", "entries")} since ${monthLabel(addMonths(month, -1))} ${entries === 1 ? "has" : "have"} no category.`, ask: "Which transactions of this month and last month have no category, and what are they most likely?" });
 
   await part("payments", async () => {
-    const { payments } = await readPayments(source, daysBefore(today, REPEAT_DAYS)), from = daysBefore(today, 30);
+    const { payments, cutOff } = await readPayments(source, daysBefore(today, REPEAT_DAYS)), from = daysBefore(today, 30);
     const newest = payments.reduce((a, p) => (p.date > a ? p.date : a), ""), quiet = newest ? Math.round((Date.parse(today) - Date.parse(newest)) / 86_400_000) : 0;
     if (quiet > QUIET_DAYS) add({ id: "stale", look: true, text: `The last payment in the budget is from ${formatDay(newest)}, ${quiet} days ago. Import what came since; until then these figures are behind.`, ask: "How do I bring my accounts up to date with the bank?", page: { label: "Accounts", href: "/accounts" } });
+    if (cutOff) gaps.push("There are too many payments to read them all, so older ones were not looked at.");
     const twice = doublePayments(payments, from), odd = unusualPayments(payments, from, await worthNaming(source));
     if (twice.length) add({ id: "double", look: true, text: `${twice[0].second.payee} was paid ${money(twice[0].second.minor)} twice, on ${formatDay(twice[0].first.date)} and ${formatDay(twice[0].second.date)}${twice.length > 1 ? `, and ${s(twice.length - 1, "more payment")} may be double` : ""}.`, ask: "Which payments of the last 30 days may have been made twice?" });
     if (odd.length) add({ id: "unusual", look: true, text: `${odd[0].payment.payee} got ${money(odd[0].payment.minor)} on ${formatDay(odd[0].payment.date)}; ${money(odd[0].usualMinor)} is usual${odd.length > 1 ? `. ${s(odd.length - 1, "more payment is", "more payments are")} far above the usual` : ""}.`, ask: "Which payments of the last 30 days were unusually large?" });
@@ -109,7 +120,7 @@ export async function monthBriefing(source: ToolSource): Promise<Briefing> {
     month, day: Number(today.slice(8)), days: Number(lastDayOf(month).slice(8)), usualMonths: count,
     spent: { nowMinor: current.spent, usualMinor: usual(spentBefore) }, received: { nowMinor: current.received, usualMinor: usual(sum(known.map((m) => m.received))) },
     out: outNow || outBefore ? { nowMinor: current.spent + outNow, usualMinor: usual(spentBefore + outBefore) } : null,
-    lines: lines.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)), unread,
+    lines: lines.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)), unread, notes: [...new Set([...snapshot.notes, ...gaps])], partial: unread.length + gaps.length > 0,
   };
 }
 
@@ -122,7 +133,7 @@ export const getBriefing: Runner<"get_briefing"> = async (source): Promise<ToolR
     columns: ["needs a look", "what"], rows: b.lines.map((l) => [l.look ? "yes" : "good to know", l.text]),
     notes: [
       ...(b.usualMonths ? [`A usual month is the average of the ${b.usualMonths} complete months before this one.${b.day < b.days ? " This month is not over, so it covers fewer days." : ""}`] : ["There is no complete month yet to compare with."]), ...(b.out ? ["Money out is what was spent plus what was repaid on debts."] : []),
-      ...(b.lines.some((l) => l.look) ? [] : ["Nothing needs a look."]), ...(b.unread.length ? [`Could not be read, so not checked: ${listNames([...new Set(b.unread)])}.`] : []),
+      ...(b.lines.some((l) => l.look) ? [] : [b.partial ? "Nothing needs a look in what could be checked." : "Nothing needs a look."]), ...b.notes, ...(b.unread.length ? [`Could not be read, so not checked: ${listNames([...new Set(b.unread)])}.`] : []),
     ],
     hints: ["Say what needs a look first. Another lookup gives the details of any line."],
   };

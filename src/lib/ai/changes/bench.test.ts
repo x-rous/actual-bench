@@ -9,7 +9,7 @@ import { createAutomation } from "@/lib/app-db/automationRepository";
 import { upsertSyncCredential } from "@/lib/credentials/unattendedCredentials";
 import { answerLocally, whileWriting } from "@/lib/mcp/localApi";
 import { applyItems } from "./apply";
-import { createBench } from "./bench";
+import { assetValue, createBench } from "./bench";
 import { planChange } from "./plan";
 import { createState } from "./state";
 import { isReversible, waitsForPerson, type ChangeItem, type ChangeSubject } from "./types";
@@ -182,6 +182,34 @@ it("does not write over what another tab saved between the comparison and the wr
   // `write` is reached only after the comparison, so this is what it finds when somebody was faster.
   for (const item of [row, rate]) await expect(whileWriting(() => bench.write(item.steps[0] as never, async () => ({ loans: accounts, accounts }) as never))).rejects.toThrow("changed");
   expect(JSON.stringify(await bench.plans())).toContain("theirs");
+});
+
+it("takes back a new asset only while it is as it was, also when it got no further than archived", async () => {
+  const before = await everything(), { undo } = await applied("assets", { items: [{ do: "add", asset: "House", account: "house", type: "real-estate" }] });
+  const edit = undo[0].steps.find((s) => s.do === "bench" && s.kind === "asset") as never, theirs = await applied("assets", { items: [{ do: "change", asset: "House", description: "Theirs" }] });
+  await expect(whileWriting(() => bench.write(edit, async () => ({ loans: accounts, accounts }) as never))).rejects.toThrow("changed");
+  expect((await bench.registry()).assets[0]).toMatchObject({ description: "Theirs", status: "active" });
+  await apply(theirs.undo); await applied("assets", { items: [{ do: "archive", asset: "House" }] });
+  expect((await apply(undo)).items.every((i) => i.ok)).toBe(true);
+  expect(await everything()).toEqual(before);
+});
+
+it("keeps a first share of 0% when only a later one is known", async () => {
+  await applied("assets", { items: [{ do: "add", asset: "House", account: "house", type: "real-estate" }] });
+  const asset = (await bench.registry()).assets[0], later = { ...assetValue(asset), ownership: [{ effectiveFrom: "2027-01-01", ownershipBps: 5000 }] };
+  await whileWriting(() => bench.write({ do: "bench", kind: "asset", id: asset.id, before: assetValue(asset), after: later } as never, async () => ({ loans: accounts, accounts }) as never));
+  expect(await plan("assets", { items: [{ do: "change", asset: "House", owned_percent: 0 }] })).toMatchObject([{ now: "no share yet", next: "0% yours" }]);
+});
+
+it("adds and removes one fact, whatever was saved beside it meanwhile", async () => {
+  const save = (body: object) => fetch(`/api/ai/memory?budgetSyncId=${BUDGET}`, { method: "PATCH", body: JSON.stringify(body) }), fact = (before: unknown, after: unknown) => ({ do: "bench", kind: "fact", id: "B", before, after }) as never, none = async () => ({}) as never;
+  await whileWriting(() => save({ do: "add", list: "facts", text: "A" }));
+  // Settings saves C after the change was compared with [A], and the change does not know of it.
+  await whileWriting(async () => { await save({ do: "add", list: "facts", text: "C" }); await bench.write(fact(null, "B"), none); });
+  expect(await bench.facts()).toEqual(["A", "C", "B"]);
+  // Settings still showing B removes A: B, forgotten meanwhile, does not come back.
+  await whileWriting(async () => { await bench.write(fact("B", null), none); await save({ do: "remove", list: "facts", text: "A" }); });
+  expect(await bench.facts()).toEqual(["C"]);
 });
 
 it("goes by the type an account will have, which its group decides", async () => {

@@ -72,8 +72,9 @@ export async function planPlans(reader: ChangeReader, input: ChangeInput<"plans"
   /** What a row takes its figures from, by name: two rows with the same forecast can follow different things. */
   const followed = (r: PlanRow): string => {
     const named = (list: readonly { id: string; name: string }[], ids: readonly string[]) => ids.map((id) => list.find((x) => x.id === id)?.name ?? "something deleted");
-    const names = r.basis.kind === "schedule" ? r.basis.scheduleIds.map((id) => schedules.find((s) => s.id === id)?.name || "a schedule without a name") : [...named(dir.categories, r.links.categories), ...named(dir.groups, r.links.categoryGroups), ...named(dir.accounts, r.links.accounts.map((a) => a.id))];
-    return names.length ? `following ${listNames(names)}` : "";
+    const due = r.basis.kind === "schedule" ? r.basis.scheduleIds.map((id) => schedules.find((s) => s.id === id)?.name || "a schedule without a name") : [];
+    const names = [...named(dir.categories, r.links.categories), ...named(dir.groups, r.links.categoryGroups), ...named(dir.accounts, r.links.accounts.map((a) => a.id))];
+    return [due.length ? `scheduled as ${listNames(due)}` : "", names.length ? `following ${listNames(names)}` : ""].filter(Boolean).join(", ");
   };
   for (const line of input.rows ?? []) {
     if (line.do === "remove") { const row = rowNamed(line.row); items.push(item(`Row ${row.name}`, `in ${SECTION_LABEL[row.section]}`, "removed", change(`row:${row.id}`, null))); continue; }

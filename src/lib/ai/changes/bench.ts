@@ -14,7 +14,7 @@ import type { PlanDocument, PlanGroup, PlanRecord, PlanRow, Goal } from "@/lib/c
 import { BANK_SYNC_JOB_TYPE } from "@/lib/automation/jobs/bankSyncType";
 import { inverseChanges, type ChangeSet } from "@/lib/credit-cards/changes";
 import type { BufferSettings } from "@/lib/financial-insights/bufferScenario";
-import type { AiMemory } from "../memory";
+import type { AiMemory, MemoryInput } from "../memory";
 import type { BenchStatus, Timing } from "../status";
 import { same } from "./state";
 import type { BenchStep } from "./types";
@@ -176,7 +176,7 @@ export function createBench(budgetSyncId: string) {
       case "accountType": { const [scope, ...rest] = id.split(":"); await call("/api/account-classes", "PUT", { budgetSyncId, changes: [{ scope, id: rest.join(":"), accountClass: after as AccountClass | null }] }); return back(); }
       case "accountFlag": { const [scope, flag, ...rest] = id.split(":"); await call("/api/account-flags", "PUT", { budgetSyncId, changes: [{ scope, id: rest.join(":"), flag, on: after }] }); return back(); }
       case "buffer": await call("/api/cash-buffer-settings", "PUT", { budgetSyncId, settings: after }); return back();
-      case "fact": { const others = (await facts()).filter((f) => f !== id); await call(`/api/ai/memory?${query}`, "PUT", { facts: after === null ? others : [...others, id] }); return back(); }
+      case "fact": await call(`/api/ai/memory?${query}`, "PATCH", { do: after === null ? "remove" : "add", list: "facts", text: id } satisfies MemoryInput); return back();
       // Turning it on again also forgets that it was paused after failures, as the page does.
       case "automation": await call(`/api/automations/${encodeURIComponent(id)}`, "PATCH", after ? { resume: true } : { enabled: false }); return back();
       case "automationRun": await call(`/api/automations/${encodeURIComponent(id)}/run`, "POST"); return null;
@@ -219,7 +219,12 @@ export function createBench(budgetSyncId: string) {
           return back(saved ? assetValue(saved) : after);
         }
         // Only a change's own new asset gets here, on the way back: it is archived first, as the page asks for.
-        if (was) { if (was.status !== "archived") await save({ ...assetValue(was), status: "archived" }, was.revision); await call("/api/assets-debt/assets", "DELETE", { budgetSyncId, assetId: id }); }
+        if (was) {
+          const archived = was.status === "archived", status = archived ? (goingAway(step) as AssetValue["status"] | undefined) ?? was.status : was.status;
+          unchanged({ ...assetValue(was), status }, step);
+          const revision = archived ? was.revision : (await save({ ...assetValue(was), status: "archived" }, was.revision)).assets.find((a) => a.id === id)?.revision;
+          await call("/api/assets-debt/assets", "DELETE", { budgetSyncId, assetId: id, revision });
+        }
         return back(null);
       }
       case "assetEntry": {

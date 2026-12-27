@@ -20,7 +20,7 @@ export function GET(request: Request) {
   }
 }
 
-export async function PUT(request: Request) {
+export async function PATCH(request: Request) {
   const off = aiUnavailableResponse();
   if (off) return off;
   try {

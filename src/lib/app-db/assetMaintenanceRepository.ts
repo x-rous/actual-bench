@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { planPrune, pruneEvidenceSchema, pruneSize } from "@/lib/asset-registry/prune";
 import { idSchema } from "@/lib/asset-registry/models";
-import { AppDbValidationError } from "./errors";
+import { AppDbConflictError, AppDbValidationError } from "./errors";
 import { readRegistry } from "./assetRepository";
 import type { SqliteDatabase } from "./types";
 
@@ -31,18 +31,19 @@ export function pruneStaleAssetMetadata(db: SqliteDatabase, input: unknown) {
   })();
 }
 
-const deleteSchema = z.object({ budgetSyncId: idSchema, assetId: idSchema }).strict();
+const deleteSchema = z.object({ budgetSyncId: idSchema, assetId: idSchema, /** Given, nothing is deleted when the asset was changed since. */ revision: z.number().int().optional() }).strict();
 /**
  * Permanently deletes an archived asset and everything Bench stored for it. Actual is not touched: the account, its
  * transactions and any transfer Bench created stay exactly as they are.
  */
 export function deleteArchivedAsset(db: SqliteDatabase, input: unknown) {
-  const { budgetSyncId: budget, assetId } = parse(deleteSchema, input);
+  const { budgetSyncId: budget, assetId, revision } = parse(deleteSchema, input);
   return db.transaction(() => {
     const registry = readRegistry(db, budget);
     const asset = registry.assets.find((a) => a.id === assetId);
     if (!asset) throw new AppDbValidationError("Asset not found");
     if (asset.status !== "archived") throw new AppDbValidationError("Archive the asset before deleting it permanently");
+    if (revision !== undefined && asset.revision !== revision) throw new AppDbConflictError("The asset was changed since. Load it again before deleting it.");
     db.prepare("DELETE FROM asset_transaction_metadata WHERE budget_sync_id=? AND asset_id=?").run(budget, assetId);
     db.prepare("DELETE FROM asset_debt_links WHERE budget_sync_id=? AND asset_id=?").run(budget, assetId);
     db.prepare("DELETE FROM asset_link_rules WHERE budget_sync_id=? AND asset_id=?").run(budget, assetId);

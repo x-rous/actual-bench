@@ -186,12 +186,12 @@ function Models({ providers }: { providers: AiProvider[] }) {
 }
 
 /** Facts and questions, one a line. Nothing gets here without the user: typed here, or applied from a change. */
-function Lines({ label, items, max, placeholder, pending, onChange }: { label: string; items: string[]; max: number; placeholder: string; pending: boolean; onChange: (items: string[], done?: () => void) => void }) {
+function Lines({ label, items, max, placeholder, pending, onChange }: { label: string; items: string[]; max: number; placeholder: string; pending: boolean; onChange: (action: "add" | "remove", text: string, done?: () => void) => void }) {
   const [draft, setDraft] = useState("");
-  const add = () => { const text = draft.trim(); if (text) onChange([...items, text], () => setDraft("")); };
+  const add = () => { const text = draft.trim(); if (text) onChange("add", text, () => setDraft((now) => (now.trim() === text ? "" : now))); };
   return (
     <div className="space-y-2">
-      {items.length > 0 && <ul className="divide-y divide-border rounded-md border border-border">{items.map((text) => <li key={text} className="flex min-h-9 items-center gap-2 py-1 pr-1 pl-3 text-[13px]"><span className="min-w-0 flex-1 break-words">{text}</span><Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" aria-label={`Remove: ${text}`} title="Remove" disabled={pending} onClick={() => onChange(items.filter((t) => t !== text))}><Trash2 /></Button></li>)}</ul>}
+      {items.length > 0 && <ul className="divide-y divide-border rounded-md border border-border">{items.map((text) => <li key={text} className="flex min-h-9 items-center gap-2 py-1 pr-1 pl-3 text-[13px]"><span className="min-w-0 flex-1 break-words">{text}</span><Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" aria-label={`Remove: ${text}`} title="Remove" disabled={pending} onClick={() => onChange("remove", text)}><Trash2 /></Button></li>)}</ul>}
       {items.length < max && <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); add(); }}><Input aria-label={label} className="min-w-0 flex-1" value={draft} placeholder={placeholder} maxLength={label === "Add a fact" ? 200 : 300} onChange={(e) => setDraft(e.target.value)} /><Button type="submit" variant="outline" disabled={!draft.trim() || pending}>Add</Button></form>}
     </div>
   );
@@ -202,12 +202,12 @@ function Memory({ connection }: { connection: ConnectionInstance }) {
   return (
     <>
       <Section title="What the assistant knows" about="Facts about this budget that go with every question, such as &quot;The school fee is paid three times a year&quot;. Connected apps get them too.">
-        {data && <Lines label="Add a fact" items={data.facts} max={MAX_FACTS} placeholder="One short sentence" pending={save.isPending} onChange={(facts, done) => save.mutate({ facts }, { onSuccess: done })} />}
+        {data && <Lines label="Add a fact" items={data.facts} max={MAX_FACTS} placeholder="One short sentence" pending={save.isPending} onChange={(action, text, done) => save.mutate({ do: action, list: "facts", text }, { onSuccess: done })} />}
         <p className="text-xs text-muted-foreground">You can also say &quot;remember that…&quot; in a conversation. It is kept once you press Apply.</p>
         {errorLine(error ?? save.error)}
       </Section>
       <Section title="Saved questions" about="Shown first when you start a conversation. Save under a question you asked does the same.">
-        {data && <Lines label="Add a question" items={data.questions} max={MAX_QUESTIONS} placeholder="Such as: What did I spend on groceries last month?" pending={save.isPending} onChange={(questions, done) => save.mutate({ questions }, { onSuccess: done })} />}
+        {data && <Lines label="Add a question" items={data.questions} max={MAX_QUESTIONS} placeholder="Such as: What did I spend on groceries last month?" pending={save.isPending} onChange={(action, text, done) => save.mutate({ do: action, list: "questions", text }, { onSuccess: done })} />}
       </Section>
     </>
   );
