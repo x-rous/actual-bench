@@ -1,9 +1,9 @@
 import { money } from "@/features/financial-insights/format";
 import type { Comparison } from "@/lib/ai/statement";
-import { fold, isUncategorized, listNames, sum } from "@/lib/ai/tools/shared";
+import { fold, isUncategorized, listNames } from "@/lib/ai/tools/shared";
 import { ToolError } from "@/lib/ai/tools/source";
 import type { Account } from "@/types/entities";
-import { item, plural, signed, type ChangeReader, type Directory } from "./directory";
+import { isDay, item, plural, signed, type ChangeReader, type Directory } from "./directory";
 import { entryOf } from "./state";
 import type { ChangeInput } from "./tools";
 import type { ChangeItem } from "./types";
@@ -14,7 +14,7 @@ type Settle = NonNullable<NonNullable<ChangeInput<"transactions">["add_missing"]
  * What a statement needs besides the entries that are missing: what the bank has is cleared, amounts can be put right, and what is then
  * still apart from the bank's closing balance is said, or booked when that was asked for.
  */
-export async function planSettle({ source, state }: ChangeReader, dir: Directory, account: Account, found: Comparison, asked: Settle, /** What the missing entries add up to. */ added: number, addedCleared: boolean, warnings: string[]): Promise<{ before: ChangeItem[]; after: ChangeItem[]; corrected: Set<Comparison["unsure"][number]> }> {
+export async function planSettle({ state }: ChangeReader, dir: Directory, account: Account, found: Comparison, asked: Settle, /** What the missing entries add up to. */ added: number, addedCleared: boolean, warnings: string[], /** The lines this change has before these. */ prior: readonly ChangeItem[]): Promise<{ before: ChangeItem[]; after: ChangeItem[]; corrected: Set<Comparison["unsure"][number]> }> {
   const fixes = asked.correct_amounts ? found.unsure.filter((u) => u.amountDiffers && u.maybe.length === 1) : [], used = new Set<string>(), before: ChangeItem[] = [], after: ChangeItem[] = [], corrected = new Set<Comparison["unsure"][number]>();
   await state.preload([...found.matched.map((m) => m.id), ...fixes.map((u) => u.maybe[0].id)]);
   /** How much more is cleared than now, up to the last day of the statement. */
@@ -43,17 +43,21 @@ export async function planSettle({ source, state }: ChangeReader, dir: Directory
     warnings.push("Give the closing balance on the statement to see whether the account then agrees with it.");
     return { before, after, corrected };
   }
+  const end = asked.closing_date ?? found.to, steps = prior.flatMap((i) => i.steps);
+  if (!isDay(end) || end < found.to) throw new ToolError(`closing_date has to be a day from ${found.to} on, the last one in the file.`);
+  if (steps.some((s) => ((s.do === "deleteEntry" || s.do === "mergeEntries") && s.accountId === account.id) || (s.do === "editEntry" && s.accountId === account.id && (s.after.amount !== undefined || s.after.date || s.after.cleared !== undefined)))) throw new ToolError(`This also changes other entries of ${account.name}, so its balance cannot be worked out. Prepare that as a change of its own first, then settle.`);
+  for (const s of steps) if (s.do === "addEntry" && s.accountId === account.id && s.values.cleared && s.values.date <= end) more += s.values.amount;
   // Entries cleared after the statement ends are the next one's. Matched entries can be booked some days later, and still belong to this one.
-  const late = new Set([...found.matched.map((m) => m.id), ...fixes.filter((u) => corrected.has(u)).map((u) => u.maybe[0].id)]);
-  const rows = await source.query<{ id: string; amount: number; date: string }>({ table: "transactions", options: { splits: "all" }, filter: { $and: [{ account: account.id }, { is_child: false }, { cleared: true }, { date: { $gt: found.to } }] }, select: ["id", "amount", "date"], limit: 5_000 });
-  const [all] = await source.query<{ total: number | null }>({ table: "transactions", options: { splits: "all" }, filter: { $and: [{ account: account.id }, { is_child: false }, { cleared: true }] }, select: [{ total: { $sum: "$amount" } }] });
-  const closing = signed(asked.closing_balance), then = (all?.total ?? 0) - sum(rows.filter((r) => !late.has(r.id)).map((r) => r.amount)) + more, apart = closing - then;
-  if (!apart) { warnings.push(`The account then agrees with the statement: ${money(closing)} on ${found.to}.`); return { before, after, corrected }; }
+  const late = [...new Set([...found.matched.map((m) => m.id), ...fixes.filter((u) => corrected.has(u)).map((u) => u.maybe[0].id)])];
+  const closing = signed(asked.closing_balance), then = (await state.clearedUpTo(account.id, end, late)) + more, apart = closing - then;
+  // The file only tells its last entry, not the day the bank closed the statement.
+  const unsaid = asked.closing_date ? "" : " That is the last day in the file: if the statement closes later, give its closing date too.";
+  if (!apart) { warnings.push(`The account then agrees with the statement: ${money(closing)} on ${end}.${unsaid}`); return { before, after, corrected }; }
   const extra = found.notInFile.filter((t) => t.cleared);
-  warnings.push(`The cleared balance on ${found.to} will be ${money(then)} and the statement says ${money(closing)}: ${money(Math.abs(apart))} apart.${extra.length ? ` Cleared in Actual but not in the file: ${listNames(extra.map((t) => `${t.date} ${money(t.amount)} ${t.payeeName ?? "no payee"}`), 5)}.` : ""}${undecided.length ? ` ${plural(undecided.length, "entry is", "entries are")} not decided yet.` : ""}`);
+  warnings.push(`The cleared balance on ${end} will be ${money(then)} and the statement says ${money(closing)}: ${money(Math.abs(apart))} apart.${extra.length ? ` Cleared in Actual but not in the file: ${listNames(extra.map((t) => `${t.date} ${money(t.amount)} ${t.payeeName ?? "no payee"}`), 5)}.` : ""}${undecided.length ? ` ${plural(undecided.length, "entry is", "entries are")} not decided yet.` : ""}${unsaid}`);
   if (asked.book_rest) {
     const none = isUncategorized(asked.book_rest) || fold(asked.book_rest) === "none", categoryId = none || account.offBudget ? null : dir.category(asked.book_rest).id;
-    after.push(item(`Difference to the statement, ${found.to}, in ${account.name}`, null, `${money(apart)}${account.offBudget ? "" : `, ${dir.categoryName(categoryId)}`}`, { do: "addEntry", ref: dir.newRef(), accountId: account.id, values: { date: found.to, amount: apart, payeeId: null, categoryId, notes: "Difference to the bank statement", cleared: true } }));
+    after.push(item(`Difference to the statement, ${end}, in ${account.name}`, null, `${money(apart)}${account.offBudget ? "" : `, ${dir.categoryName(categoryId)}`}`, { do: "addEntry", ref: dir.newRef(), accountId: account.id, values: { date: end, amount: apart, payeeId: null, categoryId, notes: "Difference to the bank statement", cleared: true }, cleared: { to: end, late, total: then } }));
     warnings.push("The rest is booked without knowing what it was.");
   }
   return { before, after, corrected };

@@ -21,7 +21,7 @@ const MAX_PER_BUDGET = 500;
 const MAX_WAITING_PER_APP = 25;
 
 const item = z.object({ what: z.string().max(1000), now: z.string().max(5000).nullable(), next: z.string().max(5000).nullable(), steps: z.array(z.looseObject({ do: z.string().max(20) })).min(1).max(50) });
-const planInput = z.object({ title: z.string().trim().min(1).max(500), items: z.array(item).min(1).max(MAX_ITEMS), warnings: z.array(z.string().max(1000)).max(50) });
+const planInput = z.object({ title: z.string().trim().min(1).max(500), items: z.array(item).min(1).max(MAX_ITEMS), warnings: z.array(z.string().max(1000)).max(50), statement: z.literal(true).optional() });
 /** One line can take several steps, and each has a way back of its own. */
 const MAX_UNDO = MAX_ITEMS * 50;
 const progressInput = z.object({ items: z.array(z.union([z.object({ ok: z.literal(true) }), z.object({ ok: z.literal(false), reason: z.string().max(1000) })])).max(MAX_UNDO), undo: z.array(item).max(MAX_UNDO), unsent: z.boolean().optional() });

@@ -61,7 +61,7 @@ export type Comparison = {
   matched: { entry: StatementEntry; id: string }[];
   missing: StatementEntry[];
   /** One entry in the file, and what in Actual may be it: a person has to say. */
-  unsure: { entry: StatementEntry; maybe: ActualTransactionSnapshot[]; /** The same payment by its text and day, with another amount. */ amountDiffers?: boolean }[];
+  unsure: { entry: StatementEntry; maybe: ActualTransactionSnapshot[]; /** The same payment by its text and day, with another amount. Not said when only the bank's reference is the same: banks use those again. */ amountDiffers?: boolean }[];
   /** In the account during the statement's days, and not in the file. */
   notInFile: ActualTransactionSnapshot[];
   /** What the account had when this was compared. */
@@ -105,7 +105,7 @@ export async function compareStatement(file: StatementFile, load: (from: string,
   return {
     entries: list, from, to, there: actual, turned, signsUnclear, swapped, inActual: graph.matched.length, matched: graph.matched.map((m) => ({ entry: list[Number(m.statementRowId)], id: m.actualTransactionId })),
     missing: graph.unmatchedStatementRowIds.map((id) => list[Number(id)]).sort((a, b) => a.date.localeCompare(b.date) || a.n - b.n),
-    unsure: graph.ambiguous.map((a) => ({ entry: list[Number(a.statementRowId)], maybe: a.candidates.flatMap((c) => byId.get(c.actualTransactionId) ?? []), ...(a.why === "amount-mismatch" ? { amountDiffers: true } : {}) })),
+    unsure: graph.ambiguous.map((a) => ({ entry: list[Number(a.statementRowId)], maybe: a.candidates.flatMap((c) => byId.get(c.actualTransactionId) ?? []), ...(a.why === "amount-mismatch" && !a.candidates.some((c) => c.reasons.some((r) => r.kind === "reference")) ? { amountDiffers: true } : {}) })),
     notInFile: graph.unmatchedActualTransactionIds.flatMap((id) => { const t = byId.get(id); return t && t.date >= from && t.date <= to && !offered.has(id) ? [t] : []; }).sort((a, b) => a.date.localeCompare(b.date)),
   };
 }
