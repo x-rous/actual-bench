@@ -10,12 +10,12 @@ export const runtime = "nodejs";
 const budgetOf = (request: Request) => new URL(request.url).searchParams.get("budgetSyncId") ?? "";
 
 /** The saved conversations of one budget, without their messages; with `search`, the ones that say it. */
-export function GET(request: Request) {
+export async function GET(request: Request) {
   const off = aiUnavailableResponse();
   if (off) return off;
   try {
     const search = new URL(request.url).searchParams.get("search");
-    if (search !== null) return NextResponse.json({ found: searchAiConversations(getAppDb(), budgetOf(request), search) });
+    if (search !== null) return NextResponse.json({ found: await searchAiConversations(getAppDb(), budgetOf(request), search) });
     return NextResponse.json({ conversations: listAiConversations(getAppDb(), budgetOf(request)) });
   } catch (error) {
     return appDbErrorResponse(error);

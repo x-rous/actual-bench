@@ -3,6 +3,7 @@ import { getAppDb } from "@/lib/app-db/connection";
 import { appDbErrorResponse, readJsonBody } from "@/lib/app-db/routeResponses";
 import { createAutomation, listAutomations } from "@/lib/app-db/automationRepository";
 import { ensureAutomationJobTypesRegistered } from "@/lib/automation/bootstrap";
+import { BANK_SYNC_JOB_TYPE } from "@/lib/automation/jobs/bankSyncType";
 import { getAutomationJobType, listAutomationJobTypes } from "@/lib/automation/registry";
 import { describeSchedule } from "@/lib/automation/schedule";
 import { buildAutomationHealth } from "@/lib/automation/health";
@@ -64,6 +65,13 @@ export async function GET() {
   }
 }
 
+/** Whether a bank sync is set up for the budget a stored access belongs to, through any access to it. */
+function hasBankSyncOfBudget(db: ReturnType<typeof getAppDb>, credentialRef: unknown): boolean {
+  const enrolments = listSyncCredentialMeta(db), budget = enrolments.find((m) => m.connectionFingerprint === credentialRef)?.budgetSyncId;
+  const same = new Set<unknown>([credentialRef, ...enrolments.filter((m) => m.budgetSyncId === budget).map((m) => m.connectionFingerprint)]);
+  return listAutomations(db, { type: BANK_SYNC_JOB_TYPE }).some((a) => same.has(a.config.data.connectionFingerprint ?? a.credentialRef));
+}
+
 export async function POST(request: Request) {
   try {
     ensureAutomationJobTypesRegistered();
@@ -89,7 +97,13 @@ export async function POST(request: Request) {
       );
     }
 
-    const automation = createAutomation(getAppDb(), payload);
+    const db = getAppDb();
+    // Asked for by a caller that wants the first one only, such as a change that
+    // was prepared when there was none. Nothing runs between this and the insert.
+    if (payload.onlyFirst === true && hasBankSyncOfBudget(db, payload.credentialRef)) {
+      return NextResponse.json({ error: "An automatic bank sync is set up for this budget already." }, { status: 409 });
+    }
+    const automation = createAutomation(db, payload);
     return NextResponse.json({ automation }, { status: 201 });
   } catch (error) {
     return appDbErrorResponse(error);

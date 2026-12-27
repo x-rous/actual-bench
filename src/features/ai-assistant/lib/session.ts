@@ -45,7 +45,7 @@ export function createSession(options: SessionOptions) {
   // A question is being worked on. Only then is there anything to stop, or to save.
   let working = false;
   let queue: Promise<unknown> = Promise.resolve();
-  let discarded = false;
+  let discarded = false, savedId = options.id;
   // The question was not sent yet.
   let fresh = false;
   // Chosen when a question is asked: the rest of its answer never goes to a provider picked meanwhile, or to another address of the same one.
@@ -90,6 +90,9 @@ export function createSession(options: SessionOptions) {
 
   return {
     chat,
+    /** The name it is kept under: another one than its chat has, once it goes on in a copy. */
+    savedId: () => savedId,
+    keptAs(id: string) { savedId = id; },
     /** The last answer was ended by the user. */
     wasStopped: () => stopped,
     /** An answer is being worked on, also between two steps. */

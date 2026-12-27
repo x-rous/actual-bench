@@ -19,6 +19,8 @@ const input = z.object({
   isNew: z.boolean(),
   /** When it was last saved, as far as the page knows. */
   basedOn: z.string().max(40).optional(),
+  /** The conversation this one is a copy of. */
+  copyOf: z.string().max(200).optional(),
   messages: z.array(z.looseObject({ id: z.string(), role: z.enum(["user", "assistant"]), parts: z.array(z.looseObject({ type: z.string() })) })).min(1).max(1000),
 });
 
@@ -42,18 +44,21 @@ export function getAiConversation(db: SqliteDatabase, budgetSyncId: string, id: 
 }
 
 const SNIPPET = 90;
-/** The conversations in which somebody wrote this, or an answer says it, with the words around it. Looked-up figures are not searched. */
-export function searchAiConversations(db: SqliteDatabase, budgetSyncId: string, text: string): { id: string; snippet: string }[] {
+/** The conversations in which somebody wrote this, or an answer says it, with the words around it. Looked-up figures are not searched. Other requests get their turn between two conversations. */
+export async function searchAiConversations(db: SqliteDatabase, budgetSyncId: string, text: string): Promise<{ id: string; snippet: string }[]> {
   const budget = requireId(budgetSyncId, "budgetSyncId"), wanted = text.trim().slice(0, 100).toLowerCase(), found: { id: string; snippet: string }[] = [];
   if (wanted.length < 2) return found;
   const read = db.prepare("SELECT messages FROM ai_conversations WHERE budget_sync_id = ? AND id = ?");
   // One at a time: a conversation can be large, and they are not all needed in memory together.
   for (const { id } of listAiConversations(db, budget)) {
+    await new Promise((resolve) => setImmediate(resolve));
     const messages = JSON.parse(read.get<{ messages: string }>(budget, id)?.messages ?? "[]") as { parts?: { type: string; text?: unknown }[] }[];
     for (const part of messages.flatMap((m) => m.parts ?? [])) {
       if (part.type !== "text" || typeof part.text !== "string") continue;
-      const said = part.text.replace(/[*_`#|]+/g, "").replace(/\s+/g, " "), at = said.toLowerCase().indexOf(wanted);
-      if (at < 0) continue;
+      // As it is shown first, without its formatting; then as it was written, for a #tag or a_name.
+      const said = [part.text.replace(/[*_`#|]+/g, ""), part.text].map((t) => t.replace(/\s+/g, " ")).find((t) => t.toLowerCase().includes(wanted));
+      if (said === undefined) continue;
+      const at = said.toLowerCase().indexOf(wanted);
       const from = Math.max(0, at - 25);
       found.push({ id, snippet: `${from ? "…" : ""}${said.slice(from, from + SNIPPET).trim()}${said.length > from + SNIPPET ? "…" : ""}` });
       break;
@@ -68,12 +73,14 @@ export function saveAiConversation(db: SqliteDatabase, budgetSyncId: string, id:
   const key = requireId(id, "id");
   const parsed = input.safeParse(body);
   if (!parsed.success) throw new AppDbValidationError("The conversation is not valid");
-  const { title, providerId, model, messages, isNew, basedOn } = parsed.data;
+  const { title, providerId, model, messages, isNew, basedOn, copyOf } = parsed.data;
   const json = JSON.stringify(messages);
   if (Buffer.byteLength(json) > CONVERSATION_MAX_BYTES) throw new AppDbValidationError("This conversation is too long to save. Start a new one.");
   if (!isNew && !db.prepare("SELECT 1 AS ok FROM ai_conversations WHERE budget_sync_id = ? AND id = ?").get(budget, key)) return null;
   // The page may not know that its first save arrived, and then still calls it new.
-  if (db.prepare("SELECT 1 AS ok FROM ai_conversation_deletions WHERE budget_sync_id = ? AND id = ?").get(budget, key)) return null;
+  const isDeleted = (which: string) => !!db.prepare("SELECT 1 AS ok FROM ai_conversation_deletions WHERE budget_sync_id = ? AND id = ?").get(budget, which);
+  // Nor does a copy bring back what was deleted before the copy was made.
+  if (isDeleted(key) || (isNew && copyOf && isDeleted(copyOf))) return null;
   db.transaction(() => {
     const was = db.prepare("SELECT updated_at FROM ai_conversations WHERE budget_sync_id = ? AND id = ?").get<{ updated_at: string }>(budget, key)?.updated_at;
     if (basedOn && was && was !== basedOn) throw new AppDbConflictError("This conversation was continued somewhere else.");

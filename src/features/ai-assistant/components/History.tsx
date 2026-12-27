@@ -98,6 +98,7 @@ export function History({ budgetSyncId, currentId, onOpen, onDeleted }: { budget
               </ul>
             </section>
           ))}
+        {!!text && !!groups.length && inside.isError && <p role="status" className="px-2 text-xs text-muted-foreground">What was said could not be searched. These are found by their title.</p>}
         {failed && <p role="alert" className="px-2 text-xs text-destructive">{failed.message}</p>}
       </div>
       <ConfirmDialog open={!!confirm} onOpenChange={(open) => { if (!open) setConfirm(null); }} state={confirm} />

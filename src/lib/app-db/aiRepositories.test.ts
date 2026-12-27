@@ -234,11 +234,23 @@ describe("prepared changes", () => {
   });
 });
 
-it("finds what was said in the conversations of one budget, and nothing that was only looked up", () => {
+it("keeps a copy of a conversation, unless what it is a copy of was deleted", () => {
+  const save = (id: string, more: object = {}) => saveAiConversation(db, "b", id, { title: "T", providerId: null, model: "m", isNew: true, messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "Hi" }] }], ...more });
+  save("a");
+  expect(save("copy", { copyOf: "a" })?.id).toBe("copy");
+  deleteAiConversation(db, "b", "a");
+  expect(save("late", { copyOf: "a" })).toBeNull();
+  // The copy made before is a conversation of its own.
+  expect(save("copy", { copyOf: "a", isNew: false })?.id).toBe("copy");
+});
+
+it("finds what was said in the conversations of one budget, and nothing that was only looked up", async () => {
   const save = (budget: string, id: string, ...parts: object[]) => saveAiConversation(db, budget, id, { title: "T", providerId: null, model: "m", isNew: true, messages: [{ id: "1", role: "assistant", parts }] });
   save("b", "said", { type: "text", text: "You spent most on **School fees**, \"twice\" as much." });
   save("b", "looked-up", { type: "tool-find", output: { rows: [["School fees"]] } }, { type: "text", text: "Done." });
   save("other", "theirs", { type: "text", text: "School fees" });
-  expect(searchAiConversations(db, "b", "SCHOOL fees, \"tw")).toEqual([{ id: "said", snippet: 'You spent most on School fees, "twice" as much.' }]);
-  expect(searchAiConversations(db, "b", "s")).toEqual([]);
+  expect(await searchAiConversations(db, "b", "SCHOOL fees, \"tw")).toEqual([{ id: "said", snippet: 'You spent most on School fees, "twice" as much.' }]);
+  expect(await searchAiConversations(db, "b", "s")).toEqual([]);
+  save("b", "tags", { type: "text", text: "Compare #holiday with my_trips" });
+  expect((await Promise.all(["#holiday", "my_trips"].map((t) => searchAiConversations(db, "b", t)))).map((f) => f[0]?.id)).toEqual(["tags", "tags"]);
 });

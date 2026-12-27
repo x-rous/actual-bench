@@ -5,8 +5,10 @@ import { join } from "node:path";
 import type { ActualBenchTransport } from "@/lib/actual/transport";
 import { getAppDb, resetAppDbForTests } from "@/lib/app-db/connection";
 import type { ToolSource } from "@/lib/ai/tools/source";
-import { createAutomation } from "@/lib/app-db/automationRepository";
-import { upsertSyncCredential } from "@/lib/credentials/unattendedCredentials";
+import * as automationsRoute from "@/app/api/automations/route";
+import * as automationRoute from "@/app/api/automations/[automationId]/route";
+import { createAutomation, getAutomation, listAutomations, pauseAutomationForHealth, recordAutomationOutcome, updateAutomation } from "@/lib/app-db/automationRepository";
+import { deleteSyncCredential, upsertSyncCredential } from "@/lib/credentials/unattendedCredentials";
 import { answerLocally, whileWriting } from "@/lib/mcp/localApi";
 import { applyItems } from "./apply";
 import { assetValue, createBench } from "./bench";
@@ -134,6 +136,34 @@ it("sets when bank syncs run, for a person to approve, and only where Bench may 
   // Set up meanwhile: a change that was to make the first one does not make a second.
   expect(await bench.current(change.items[0].steps[0] as never)).toMatchObject({ name: "Bank sync" });
   expect((await plan("settings", { bank_sync_schedule: { every_hours: 6 } }))[0]).toMatchObject({ now: "Every 24 hours", next: "Every 6 hours", steps: [{ kind: "automationTiming", after: { timezone: "Europe/Berlin", intervalMinutes: 360 } }] });
+});
+
+it("takes a bank sync back while it is as it was made, also without access, and makes only one", async () => {
+  // As in a browser, where these routes can be reached.
+  globalThis.fetch = (async (path: string, init?: RequestInit) => {
+    const [, id] = /^\/api\/automations(?:\/([^/]+))?$/.exec(path) ?? [null, null];
+    if (id === null) return answerLocally(path, init);
+    const request = new Request(`http://bench.test${path}`, init), method = (init?.method ?? "GET") as "GET";
+    return id ? automationRoute[method](request, { params: Promise.resolve({ automationId: id }) }) : (automationsRoute as unknown as Record<string, (r: Request) => Promise<Response>>)[method](request);
+  }) as typeof fetch;
+  const db = getAppDb(), enrol = () => upsertSyncCredential(db, { connectionFingerprint: "ours", mode: "browser-api", baseUrl: "http://actual.test", budgetSyncId: BUDGET, label: "Home", secret: { serverPassword: "x" } }), all = () => listAutomations(db, { type: "bank-sync" });
+  enrol();
+  const first = await plan("settings", { bank_sync_schedule: { at: "06:30" } }), step = first[0].steps[0] as never;
+  // Two tabs at once: both found none, and one of them makes it.
+  const both = await Promise.allSettled([bench.write(step, async () => ({}) as never), bench.write(step, async () => ({}) as never)]);
+  expect([both.map((r) => r.status).sort(), all().length]).toEqual([["fulfilled", "rejected"], 1]);
+  const [made] = all(), undo = [{ ...first[0], steps: [(both.find((r) => r.status === "fulfilled") as PromiseFulfilledResult<never>).value] }];
+
+  updateAutomation(db, made.id, { enabled: false });
+  expect((await apply(undo)).items[0]).toMatchObject({ ok: false, reason: expect.stringContaining("changed") });
+  updateAutomation(db, made.id, { enabled: true });
+  const timed = await applied("settings", { bank_sync_schedule: { every_hours: 6 } });
+  // It ran, was paused after failures, and Bench's access was withdrawn: none of it is an edit.
+  recordAutomationOutcome(db, made.id, { success: false, at: "2026-06-15T10:00:00.000Z" }); pauseAutomationForHealth(db, made.id, "2026-06-15T10:00:00.000Z", "no"); deleteSyncCredential(db, "ours");
+  expect((await apply(timed.undo)).items).toEqual([{ ok: true }]);
+  expect(getAutomation(db, made.id)).toMatchObject({ scheduleKind: "cron", cronExpression: made.cronExpression });
+  expect((await apply(undo)).items).toEqual([{ ok: true }]);
+  expect(all()).toEqual([]);
 });
 
 const HOME = { do: "add", loan: "Home", amount: "200000", rate_percent: "5.1", term_months: 240, start_date: "2026-01-01", account: "mortgage" };

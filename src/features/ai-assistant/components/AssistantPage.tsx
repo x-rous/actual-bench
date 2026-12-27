@@ -35,7 +35,7 @@ const TOP_ROW = "flex min-h-12 shrink-0 items-center gap-2 border-b border-borde
 /** The title bar above the chat: the open conversation and what can be done with it. */
 function TitleBar({ connection, session, onList, onNew }: { connection: ConnectionInstance; session: AssistantSession; /** On a narrow screen, where the list takes the place of the conversation. */ onList: () => void; onNew: () => void }) {
   const { messages, status } = useChat({ chat: session.chat });
-  const saved = useConversations(connection.budgetSyncId).data?.conversations.find((c) => c.id === session.chat.id)?.title;
+  const saved = useConversations(connection.budgetSyncId).data?.conversations.find((c) => c.id === session.savedId())?.title;
   const title = messages.length ? saved ?? titleOf(messages) : null, answered = messages.some((m) => m.role === "assistant");
   const save = () => { const today = localToday(), name = title ?? "Conversation"; downloadText(fileName(name, today, "md"), conversationText(name, connection.label, today, messages)); };
   return (
@@ -84,7 +84,7 @@ function Chat({ connection, providers }: { connection: ConnectionInstance; provi
           <Button variant="ghost" size="icon" className="-ml-1 lg:hidden" aria-label="Back to conversation" title="Back to conversation" onClick={() => setListOpen(false)}><ArrowLeft /></Button>
           <Button variant="outline" className="min-w-0 flex-1 text-[13px]" onClick={begin}><Plus /><span className="truncate">New conversation</span></Button>
         </div>
-        <History budgetSyncId={connection.budgetSyncId} currentId={session?.chat.id} onOpen={(id) => { setListOpen(false); open(id); }} onDeleted={deleted} />
+        <History budgetSyncId={connection.budgetSyncId} currentId={session?.savedId()} onOpen={(id) => { setListOpen(false); open(id); }} onDeleted={deleted} />
         <div className="shrink-0 border-t border-border px-3 py-2">
           <Link href={CHANGES_HREF} className={footLink} title="What the assistant and connected apps prepared for this budget"><ListChecks aria-hidden />Changes{waiting > 0 && <Badge variant="status-warning" className="ml-auto h-5 px-1.5 text-[10px]">{waiting} waiting</Badge>}</Link>
           <Link href={SETTINGS_HREF} className={footLink}><Settings aria-hidden />Settings</Link>

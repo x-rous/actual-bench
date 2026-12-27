@@ -31,7 +31,7 @@ export function useAssistant(connection: ConnectionInstance, active: boolean) {
     // Only the first save may make the conversation: once it was deleted, in another tab too, a later save must not bring it back.
     let isNew = messages.length === 0;
     // Where it is kept, and since when. Another tab can go on with the same conversation; then this one goes on in a copy.
-    let kept = id, basedOn = savedAt;
+    let kept = id, basedOn = savedAt, copyOf: string | undefined;
     opening.current += 1;
     // A session outlives many renders, so it looks up the current choice for each question instead of keeping one.
     const using = () => {
@@ -41,13 +41,18 @@ export function useAssistant(connection: ConnectionInstance, active: boolean) {
     };
     const save = (all: AssistantMessage[], asked: { providerId: string; model: string }) => {
       const body = { title: titleOf(all), providerId: asked.providerId || null, model: asked.model, messages: toSave(all) };
-      const put = async () => { basedOn = (await aiApi.saveConversation(budget, kept, { ...body, isNew, basedOn })).conversation.updatedAt; isNew = false; };
+      const put = async () => { basedOn = (await aiApi.saveConversation(budget, kept, { ...body, isNew, basedOn, copyOf })).conversation.updatedAt; isNew = false; };
       saving = saving.then(async () => {
         if (session.isDiscarded()) return;
         try { await put(); } catch (error) {
           if ((error as { status?: number }).status !== 409) throw error;
-          kept = generateId(); isNew = true; basedOn = undefined;
+          // Deleted while this was on its way: a copy would bring it back.
+          if (session.isDiscarded()) return;
+          copyOf = kept; kept = generateId(); isNew = true; basedOn = undefined;
           await put();
+          // The address and the list name what is on screen now.
+          const address = conversationHref(session); session.keptAs(kept);
+          if (window.location.pathname + window.location.search === address) window.history.replaceState(null, "", conversationHref(session));
           toast.info("This conversation was continued in another tab, so what you ask here is kept as a conversation of its own.");
         }
       }).then(() => queryClient.invalidateQueries({ queryKey: conversationsKey(budget) }), (error: Error) => { toast.error(`This conversation could not be saved. ${error.message}`); });
@@ -71,11 +76,11 @@ export function useAssistant(connection: ConnectionInstance, active: boolean) {
     startNew: () => start(),
     open: async (id: string) => {
       const mine = (opening.current += 1);
-      if (id === session?.chat.id) return;
+      if (id === session?.savedId()) return;
       try { const saved = await read(id); if (mine === opening.current) start(id, ...saved); } catch (error) { if (mine === opening.current) toast.error((error as Error).message); }
     },
     /** One conversation was deleted; null when all were. */
-    deleted: (id: string | null) => { if (id === null || id === session?.chat.id) { session?.discard(); start(); } },
+    deleted: (id: string | null) => { if (id === null || id === session?.savedId()) { session?.discard(); start(); } },
   };
 }
 
@@ -100,10 +105,10 @@ export function useAddressedAssistant(connection: ConnectionInstance) {
       else if (!own || own.chat.messages.length) start();
       return;
     }
-    if (own?.chat.id === wanted) return;
+    if (own?.savedId() === wanted) return;
     const startOver = () => { window.history.replaceState(null, "", ASSISTANT_HREF); start(); };
     // Another budget was opened on this page: the address still names a conversation of the one before.
-    if (shown && !own && shown.chat.id === wanted) { setDraft(""); setFile(null); startOver(); return; }
+    if (shown && !own && shown.savedId() === wanted) { setDraft(""); setFile(null); startOver(); return; }
     let current = true;
     read(wanted).then((saved) => { if (current && !leaving.current && latest.current === wanted) start(wanted, ...saved); }, () => {
       if (!current || leaving.current || latest.current !== wanted) return;
@@ -115,11 +120,11 @@ export function useAddressedAssistant(connection: ConnectionInstance) {
 
   return {
     /** Null while a saved one is being read. */
-    session: wanted && session?.chat.id !== wanted ? null : session,
+    session: wanted && session?.savedId() !== wanted ? null : session,
     startNew: () => { leaving.current = !!wanted; start(); if (wanted) router.push(ASSISTANT_HREF); },
     open: (id: string) => { if (id === wanted) return; leaving.current = true; router.push(`${ASSISTANT_HREF}?c=${encodeURIComponent(id)}`); },
     /** The first question gives a new conversation its address. */
-    asked: () => { if (!wanted && session) window.history.replaceState(null, "", `${ASSISTANT_HREF}?c=${encodeURIComponent(session.chat.id)}`); },
+    asked: () => { if (!wanted && session) window.history.replaceState(null, "", `${ASSISTANT_HREF}?c=${encodeURIComponent(session.savedId())}`); },
     deleted: (id: string | null) => { if (id === null || id === wanted) { window.history.replaceState(null, "", ASSISTANT_HREF); deleted(id); } },
   };
 }
