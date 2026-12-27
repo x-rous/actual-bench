@@ -2,7 +2,7 @@ import { money } from "@/features/financial-insights/format";
 import { accountClassLabel, classMapsFromRecords, resolveAccountClass } from "@/lib/account-class";
 import { ToolError } from "@/lib/ai/tools/source";
 import { pick } from "@/lib/ai/tools/shared";
-import { ASSET_TYPES, defaultIncomeGenerating, type Asset } from "@/lib/asset-registry/models";
+import { ASSET_TYPES, defaultIncomeGenerating, ownershipAt, type Asset } from "@/lib/asset-registry/models";
 import { withTypeTag } from "@/lib/asset-registry/tags";
 import { generateId } from "@/lib/uuid";
 import type { Account } from "@/types/entities";
@@ -51,9 +51,10 @@ export async function planAssets(reader: ChangeReader, input: ChangeInput<"asset
     }
     const after: AssetValue = { ...before, ...(line.rename ? { name: line.rename } : {}), ...(line.description !== undefined ? { description: line.description || null } : {}), ...(line.earns_income !== undefined ? { incomeGenerating: line.earns_income } : {}), ...(line.do === "archive" ? { status: "archived" } : line.do === "restore" ? { status: "active" } : {}),
       ...(line.owned_percent !== undefined ? { ownership: [...before.ownership.filter((o) => o.effectiveFrom !== today), { effectiveFrom: today, ownershipBps: Math.round(line.owned_percent * 100) }] } : {}) };
-    const say = (v: AssetValue) => [line.rename ? v.name : "", line.do !== "change" ? v.status : "", line.description !== undefined ? v.description ?? "no description" : "", line.earns_income !== undefined ? (v.incomeGenerating ? "earns income" : "earns no income") : "", line.owned_percent !== undefined ? share([...v.ownership].sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0].ownershipBps) : ""].filter(Boolean).join(", ");
+    const say = (v: AssetValue) => [line.rename ? v.name : "", line.do !== "change" ? v.status : "", line.description !== undefined ? v.description ?? "no description" : "", line.earns_income !== undefined ? (v.incomeGenerating ? "earns income" : "earns no income") : "", line.owned_percent !== undefined ? share(ownershipAt(v, today) ?? 0) : ""].filter(Boolean).join(", ");
     if (say(before) !== say(after)) items.push(item(`Asset ${asset.name}`, say(before), say(after), { do: "bench", kind: "asset", id: asset.id, before, after }));
-    asset.name = after.name;
+    // The next line about it goes on from here.
+    Object.assign(asset, after);
   }
   return { title: items.length === 1 ? titleOf(items[0]) : plural(items.length, "asset change"), items, warnings: [...warnings] };
 }

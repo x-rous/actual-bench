@@ -87,6 +87,6 @@ export function eligibility(account: Account | undefined, assetType: string, map
   if (resolveAccountClass(account.id, account.groupId, maps).accountClass !== type.accountClass) return `Requires the ${accountClassLabel(type.accountClass)} account class (including group inheritance)`;
   return null;
 }
-export function ownershipAt(asset: Asset, date: string): number | null {
+export function ownershipAt(asset: Pick<Asset, "ownership">, date: string): number | null {
   return [...asset.ownership].filter((p) => p.effectiveFrom <= date).sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0]?.ownershipBps ?? null;
 }

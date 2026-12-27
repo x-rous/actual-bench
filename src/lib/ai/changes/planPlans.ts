@@ -2,13 +2,13 @@ import { money } from "@/features/financial-insights/format";
 import { ToolError } from "@/lib/ai/tools/source";
 import { oneMonth } from "@/lib/ai/tools/periods";
 import { fold, listNames, pick } from "@/lib/ai/tools/shared";
-import { addGroup, countOutside, createPlanDocument, createRow, parsePlanDocument, PlanDocumentError, planEndMonth, setCells } from "@/lib/cashflow-planning/document";
+import { addGroup, createPlanDocument, createRow, parsePlanDocument, PlanDocumentError, planEndMonth, setCells } from "@/lib/cashflow-planning/document";
 import { addMonths, monthRange, monthsBetween } from "@/lib/cashflow-planning/months";
 import { MAX_MONTHS, MIN_MONTHS, SECTION_LABEL, type Basis, type PlanDocument, type PlanRow } from "@/lib/cashflow-planning/types";
 import { monthLabel } from "@/lib/financial-insights/period";
 import { generateId } from "@/lib/uuid";
 import type { Schedule } from "@/types/entities";
-import { infoOf, readPart, writePart } from "./bench";
+import { infoOf, PAST_END, pastEnd, readPart, writePart } from "./bench";
 import { benchOf, item, plural, readDirectory, signed, titleOf, type ChangeReader } from "./directory";
 import type { ChangeInput } from "./tools";
 import type { BenchStep, ChangeItem, ChangePlan } from "./types";
@@ -49,13 +49,13 @@ export async function planPlans(reader: ChangeReader, input: ChangeInput<"plans"
   if (input.settings) {
     const { rename, months, minimum_cash, savings_growth_percent } = input.settings, before = infoOf(doc);
     const after = { ...before, ...(rename ? { name: rename } : {}), ...(months ? { months } : {}), ...(minimum_cash !== undefined ? { minimumCash: minimum_cash === "none" ? null : signed(minimum_cash) } : {}), ...(savings_growth_percent !== undefined ? { savingsGrowthPct: savings_growth_percent } : {}) };
-    if (after.months !== before.months && countOutside(doc, after.startMonth, after.months)) throw new ToolError("Typed amounts lie past the new end. Remove them first, or keep the plan as long as it is.");
+    if (after.months !== before.months && pastEnd(doc, after)) throw new ToolError(PAST_END);
     if (rename && records.some((r) => r.id !== planId && fold(r.name) === fold(rename))) throw new ToolError(`There is already a plan called "${rename}".`);
     const say = (i: typeof before) => [rename ? i.name : "", months ? `${i.months} months` : "", minimum_cash !== undefined ? `minimum cash ${i.minimumCash === null ? "none" : money(i.minimumCash)}` : "", savings_growth_percent !== undefined ? `savings grow ${i.savingsGrowthPct}% a year` : ""].filter(Boolean).join(", ");
     if (say(before) !== say(after)) items.push(item(`Plan ${before.name}`, say(before), say(after), change("info", after)));
   }
 
-  const schedules = input.rows?.some((r) => r.schedules) ? ((await reader.state.entities("schedule")) as Schedule[]) : [];
+  const schedules = input.rows?.some((r) => r.schedules) || (input.rows?.length && doc.rows.some((r) => r.basis.kind === "schedule")) ? ((await reader.state.entities("schedule")) as Schedule[]) : [];
   const linksOf = (line: RowLine) => ({
     categories: (line.categories ?? []).map((c) => dir.category(c).id), categoryGroups: (line.category_groups ?? []).map((g) => dir.group(g).id),
     accounts: (line.accounts ?? []).map((a) => ({ id: dir.account(a).id })),
@@ -63,11 +63,17 @@ export async function planPlans(reader: ChangeReader, input: ChangeInput<"plans"
   const basisOf = (line: RowLine, linked: boolean, now: Basis): Basis => {
     if (line.schedules) return { kind: "schedule", scheduleIds: line.schedules.map((s) => pick(schedules, s, (x) => x.name ?? "", "schedule").id) };
     const from = line.forecast ?? (line.amount ? "manual" : linked ? now.kind === "manual" ? "average-12" : null : null);
-    if (from === null) return now;
+    if (from === null) return now.kind === "average" && line.growth_percent !== undefined ? { kind: "average", months: now.months, ...(line.growth_percent ? { growthPct: line.growth_percent } : {}) } : now;
     if (from === "manual") return { kind: "manual" };
     if (from === "budget") return { kind: "budget" };
     if (from === "loan") return { kind: "loan" };
     return { kind: "average", months: Number(from.slice(8)) as 3 | 6 | 12 | 24, ...(line.growth_percent && !line.amount ? { growthPct: line.growth_percent } : {}) };
+  };
+  /** What a row takes its figures from, by name: two rows with the same forecast can follow different things. */
+  const followed = (r: PlanRow): string => {
+    const named = (list: readonly { id: string; name: string }[], ids: readonly string[]) => ids.map((id) => list.find((x) => x.id === id)?.name ?? "something deleted");
+    const names = r.basis.kind === "schedule" ? r.basis.scheduleIds.map((id) => schedules.find((s) => s.id === id)?.name || "a schedule without a name") : [...named(dir.categories, r.links.categories), ...named(dir.groups, r.links.categoryGroups), ...named(dir.accounts, r.links.accounts.map((a) => a.id))];
+    return names.length ? `following ${listNames(names)}` : "";
   };
   for (const line of input.rows ?? []) {
     if (line.do === "remove") { const row = rowNamed(line.row); items.push(item(`Row ${row.name}`, `in ${SECTION_LABEL[row.section]}`, "removed", change(`row:${row.id}`, null))); continue; }
@@ -86,11 +92,14 @@ export async function planPlans(reader: ChangeReader, input: ChangeInput<"plans"
     if (taken.length) throw new ToolError(`Another row of the plan follows ${listNames(taken.map((id) => dir.categories.find((c) => c.id === id)?.name ?? dir.groups.find((g) => g.id === id)?.name ?? "it"))} already, so it would count twice.`);
     const base = old ?? createRow({ name: line.row, section }), basis = basisOf(line, linked, base.basis);
     if ((basis.kind === "average" || basis.kind === "budget" || basis.kind === "loan") && !linked && !base.links.categories.length && !base.links.categoryGroups.length && !base.links.accounts.length) throw new ToolError(`Row "${line.row}" has to follow categories, category_groups or accounts for its forecast to come from them.`);
+    // Growth alone: of the forecast the row has, or of its repeating amounts.
+    const regrown = line.growth_percent !== undefined && !line.amount && basis.kind === "manual" && base.rules.length ? base.rules.map(({ growthPct: _was, ...r }) => { void _was; return { ...r, ...(line.growth_percent ? { growthPct: line.growth_percent } : {}) }; }) : null;
+    if (line.growth_percent !== undefined && !line.amount && !regrown && basis.kind !== "average") throw new ToolError(`Row "${line.row}" cannot grow by a percentage: it follows ${basisWords(basis)}. Give an amount or an average forecast with it.`);
     const rule = line.amount ? { id: generateId(), amount: signed(line.amount), start: line.from ? month(line.from) : doc.startMonth > today.slice(0, 7) ? doc.startMonth : addMonths(today.slice(0, 7), 1), ...(line.until ? { end: month(line.until) } : {}), every: line.every_months ?? 1, ...(line.growth_percent ? { growthPct: line.growth_percent } : {}) } : null;
     if (rule?.end && rule.end < rule.start) throw new ToolError(`The amount of "${line.row}" ends before it starts.`);
-    const row: PlanRow = { ...base, name: line.rename ?? base.name, groupId, links: linked ? links : base.links, basis, rules: rule ? [rule] : base.rules, ...(line.note !== undefined ? { notes: line.note } : {}) };
+    const row: PlanRow = { ...base, name: line.rename ?? base.name, groupId, links: linked ? links : base.links, basis, rules: rule ? [rule] : regrown ?? base.rules, ...(line.note !== undefined ? { notes: line.note } : {}) };
     if (!row.notes) delete row.notes;
-    const say = (r: PlanRow) => [line.rename ? r.name : "", r.rules.length ? r.rules.map(ruleWords).join(" and ") : `from ${basisWords(r.basis)}`, line.group ? `in ${doc.groups.find((g) => g.id === r.groupId)?.name ?? "no group"}` : "", line.note !== undefined ? `note "${r.notes ?? ""}"` : ""].filter(Boolean).join(", ");
+    const say = (r: PlanRow) => [line.rename ? r.name : "", r.basis.kind === "manual" && r.rules.length ? r.rules.map(ruleWords).join(" and ") : `from ${basisWords(r.basis)}`, followed(r), line.group ? `in ${doc.groups.find((g) => g.id === r.groupId)?.name ?? "no group"}` : "", line.note !== undefined ? `note "${r.notes ?? ""}"` : ""].filter(Boolean).join(", ");
     items.push(item(old ? `Row ${old.name}` : `New row ${line.row}`, old ? say(old) : null, `${old ? "" : `${SECTION_LABEL[section]}, `}${say(row)}`, ...steps, change(`row:${row.id}`, row)));
   }
 
