@@ -294,6 +294,12 @@ export async function deleteHttpTransactionForSync(
   await apiRequest(connection, `/transactions/${input.transactionId}`, { method: "DELETE" });
 }
 
+/** Needs a server that has it (Actual 26.10). */
+export async function mergeHttpTransactions(connection: ConnectionInstance, ids: [string, string]): Promise<string> {
+  const { data } = await apiRequest<{ data: string }>(connection, "/transactions/merge", { method: "POST", body: { transactionIds: ids } });
+  return data;
+}
+
 export async function createHttpTransactionsForSync(
   connection: ConnectionInstance,
   inputs: SyncTargetTransactionInput[]

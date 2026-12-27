@@ -16,12 +16,15 @@ export type PayoffDebt = {
   /** Purchase APR in basis points; null counts as 0 and is reported. */
   aprBps: number | null;
   card: Pick<Card, "minimumPercentBps" | "minimumFloorMinor">;
+  /** The same payment every month, as a loan has, in place of the card's minimum. */
+  fixedMinor?: number;
 };
 
+type PaidOff = { id: string; name: string; month: number; interestMinor: number };
 export type PayoffResult =
   | { feasible: false; reason: "below-minimums"; minimumsMinor: number }
   /** Not repaid within MAX_PAYOFF_MONTHS. */
-  | { feasible: false; reason: "too-long"; months: number }
+  | { feasible: false; reason: "too-long"; months: number; /** What is paid off by then all the same. */ order: PaidOff[] }
   /** Interest outgrows the payment: the balance never falls. */
   | { feasible: false; reason: "never" }
   | {
@@ -43,7 +46,7 @@ function monthlyInterest(balanceMinor: number, aprBps: number | null) {
 }
 
 const minimumOf = (debt: PayoffDebt, balanceMinor: number) =>
-  Math.min(balanceMinor, minimumEstimate(debt.card as Card, balanceMinor) ?? 0);
+  Math.min(balanceMinor, debt.fixedMinor ?? minimumEstimate(debt.card as Card, balanceMinor) ?? 0);
 
 function targetOrder(debts: PayoffDebt[], balances: Map<string, number>, strategy: PayoffStrategy) {
   return debts.filter((debt) => balances.get(debt.id)! > 0).sort((a, b) => {
@@ -63,7 +66,7 @@ export function payoffPlan(debts: PayoffDebt[], monthlyMinor: number, strategy: 
   let month = 0;
   while ([...balances.values()].some((value) => value > 0)) {
     month += 1;
-    if (month > MAX_PAYOFF_MONTHS) return { feasible: false, reason: "too-long", months: MAX_PAYOFF_MONTHS };
+    if (month > MAX_PAYOFF_MONTHS) return { feasible: false, reason: "too-long", months: MAX_PAYOFF_MONTHS, order };
     for (const debt of owing) {
       const balance = balances.get(debt.id)!;
       if (balance <= 0) continue;

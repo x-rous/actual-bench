@@ -19,9 +19,12 @@ import { MCP_KEPT_TASK, type McpAnswer } from "./worker";
 
 const TITLES: Record<AiToolName, string> = {
   list_accounts: "List accounts", find: "Find names", get_spending: "Spending", get_income_and_spending: "Income and spending", compare_periods: "Compare periods", get_net_worth: "Net worth", get_cash_buffer: "Cash buffer",
-  get_budget_month: "Budget month", get_upcoming: "What is due", list_schedules: "Schedules", get_loans: "Loans", get_credit_cards: "Credit cards", get_assets: "Assets", get_cashflow_plan: "Cashflow plan",
+  get_budget: "Budget and actual", get_account_balance: "Account balance", get_month_forecast: "How the month may end", plan_debts: "Plan debts", get_details: "Details", get_upcoming: "What is due", list_schedules: "Schedules", get_loans: "Loans", get_credit_cards: "Credit cards", get_assets: "Assets", get_cashflow_plan: "Cashflow plan",
   get_briefing: "Briefing for this month", check_payments: "Check payments", check_statement: "Compare a bank statement", check_upkeep: "Check rules, payees and automations", search_transactions: "Search transactions", list_rules: "Rules", run_query: "Run an ActualQL query", calculate: "Calculate", read_guide: "Read the guide",
 };
+
+/** Enough for daily questions. Every tool takes room in the model's memory, and a small model chooses better among few. Chosen by the address, so nothing has to be connected again. */
+export const EVERYDAY: readonly AiToolName[] = ["list_accounts", "find", "get_spending", "get_income_and_spending", "get_budget", "get_account_balance", "get_upcoming", "get_briefing", "search_transactions"];
 
 /** The options of a lookup, without the one that only concerns how Bench draws a result. */
 function inputOf(name: AiToolName) {
@@ -43,24 +46,25 @@ function factsFor(client: McpClient): string[] {
   } catch { return []; }
 }
 
-function serverFor(client: McpClient): McpServer {
-  const server = new McpServer({ name: "actual-bench", title: "Actual Bench", version: process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0" }, { instructions: mcpInstructions(client.access, factsFor(client)) });
-  for (const name of Object.keys(AI_TOOLS) as AiToolName[]) {
+function serverFor(client: McpClient, everyday: boolean): McpServer {
+  const server = new McpServer({ name: "actual-bench", title: "Actual Bench", version: process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0" }, { instructions: mcpInstructions(client.access, factsFor(client), everyday) });
+  for (const name of everyday ? EVERYDAY : (Object.keys(AI_TOOLS) as AiToolName[])) {
     server.registerTool(name, { title: TITLES[name], description: AI_TOOLS[name].description, inputSchema: inputOf(name), annotations: { readOnlyHint: true, openWorldHint: false } }, (input: unknown) => answer(client, name, input));
   }
-  if (client.access !== "read") registerChangeTools(server, client);
-  for (const prompt of MCP_PROMPTS) {
+  if (client.access !== "read") registerChangeTools(server, client, everyday);
+  // The ready-made requests need all the lookups.
+  for (const prompt of everyday ? [] : MCP_PROMPTS) {
     const said = (text: string) => ({ messages: [{ role: "user" as const, content: { type: "text" as const, text } }] });
     const about = { title: prompt.title, description: prompt.description };
     if ("argument" in prompt) server.registerPrompt(prompt.name, { ...about, argsSchema: z.object({ [prompt.argument.name]: z.string().max(300).describe(prompt.argument.description) }) }, (args) => said(prompt.text.replace(`{${prompt.argument.name}}`, String(args[prompt.argument.name]))));
-    else server.registerPrompt(prompt.name, about, () => said(prompt.text));
+    else server.registerPrompt(prompt.name, about, () => said("changes" in prompt && client.access !== "read" ? prompt.text + prompt.changes : prompt.text));
   }
   return server;
 }
 
-const handler = createMcpHandler(({ authInfo }) => serverFor(authInfo!.extra!.client as McpClient));
+const handler = createMcpHandler(({ authInfo }) => serverFor(authInfo!.extra!.client as McpClient, authInfo!.extra!.everyday === true));
 
 export const answerMcp = (request: Request, client: McpClient): Promise<Response> => {
-  const authInfo: AuthInfo = { token: "", clientId: client.id, scopes: [client.access], extra: { client } };
+  const authInfo: AuthInfo = { token: "", clientId: client.id, scopes: [client.access], extra: { client, everyday: new URL(request.url).searchParams.get("tools") === "everyday" } };
   return handler.fetch(request, { authInfo });
 };
