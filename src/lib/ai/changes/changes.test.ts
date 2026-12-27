@@ -292,7 +292,7 @@ it("names the entries of a statement it is not sure about, in warnings short eno
   expect(plan.items).toHaveLength(1);
   const left = plan.warnings.filter((w) => /^(Left|Also left) out/.test(w));
   expect(left).toHaveLength(5);
-  expect([left[0].includes("2026-06-01 -500.00"), left[4].endsWith("39.")]).toEqual([true, true]);
+  expect(left.join(" ").match(/ -5\d\d\.00 UNCLEAR/g)).toHaveLength(40);
   expect(Math.max(...plan.warnings.map((w) => w.length))).toBeLessThanOrEqual(1000);
 });
 
