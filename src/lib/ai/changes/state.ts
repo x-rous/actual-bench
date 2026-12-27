@@ -70,7 +70,7 @@ export function createState(transport: ActualBenchTransport) {
 
   const months = () => once("months", () => transport.getBudgetMonths());
 
-  return {
+  const reading = {
     months, month, cell,
     /** Where the rollover of a category turns after a month. */
     async turnsAfter(from: string, id: string): Promise<Turns> {
@@ -99,6 +99,13 @@ export function createState(transport: ActualBenchTransport) {
       const { data } = await transport.runQuery<{ data: { count: number }[] }>({ ActualQLquery: { table: "transactions", options: { splits: "inline" }, filter: { [field]: id }, select: [{ count: { $count: "$id" } }] } });
       return data[0]?.count ?? 0;
     },
+    /** What is cleared in an account up to a day, and of these later entries as far as they are cleared, right now. */
+    clearedUpTo: async (accountId: string, to: string, late: readonly string[]): Promise<number> => {
+      const { data } = await transport.runQuery<{ data: { total: number | null }[] }>({ ActualQLquery: { table: "transactions", options: { splits: "all" }, filter: { $and: [{ account: accountId }, { is_child: false }, { cleared: true }, { date: { $lte: to } }] }, select: [{ total: { $sum: "$amount" } }] } });
+      let total = data[0]?.total ?? 0;
+      for (const id of new Set(late)) { const row = (await reading.entry(id))?.row; if (row && row.cleared && row.date > to && !row.isChild) total += row.amount; }
+      return total;
+    },
     /** The entries of an account with this amount between two days, or with the bank's own number, right now. */
     alike: async (accountId: string, amount: number, { from, to, id }: { from: string; to: string; id?: string }): Promise<{ id: string; sameNumber: boolean }[]> => {
       const numbers = id ? [id, bankMarker(id)] : [];
@@ -115,5 +122,6 @@ export function createState(transport: ActualBenchTransport) {
     },
     forgetAll: () => kept.clear(),
   };
+  return reading;
 }
 export type BudgetState = ReturnType<typeof createState>;
