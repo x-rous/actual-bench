@@ -98,7 +98,9 @@ usual month. **Ask** puts a question about the line to the assistant.
 | Anything else | It can write and run its own read-only [ActualQL](../actualql/) query, which can also use your account types |
 
 You do not need the exact name. "Fuel" finds a category called "T:Fuel", and the name of a category group works where a
-category does. When a name fits several categories, all of them are counted and the answer says which. A change is only
+category does. The closest match wins: with both a "Fuel" and
+a "T:Fuel", "Fuel" means only the first. When a name fits several categories equally well, all of them are counted, and the
+answer says how many and names up to 15. A change is only
 prepared for one that is certain.
 
 Questions about the future are answered from what you planned: your [cashflow plan](../cashflow-planning/),

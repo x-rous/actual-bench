@@ -124,7 +124,7 @@ async function knownTexts(source: ChangeReader["source"], texts: string[]): Prom
 
 async function matching({ source, state }: ChangeReader, where: NonNullable<ChangeInput<"transactions">["where"]>): Promise<EntryNow[]> {
   // A name that is only nearly an account must not decide what is changed: the search refuses it with the names there are.
-  const { filters } = await transactionFilters(source, where);
+  const { filters } = await transactionFilters(source, where, { forChange: true });
   if (!filters.length) throw new ToolError("Say which transactions: this would be all of them.");
   const rows = await source.query<{ id: string }>({ table: "transactions", options: { splits: "inline" }, filter: { $and: filters }, select: ["id"], orderBy: [{ date: "desc" }], limit: MAX_ITEMS + 1 });
   if (!rows.length) throw new ToolError("No transaction matches. Search with the same words to see what there is; transfers are left out unless transfers says include.");

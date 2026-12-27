@@ -144,7 +144,7 @@ export const getDetails: Runner<"get_details"> = async (source, { kind, name }):
   const { categories, groups } = await source.categories(), groupName = new Map(groups.map((g) => [g.id, g.name])), named = categories.map((c) => ({ ...c, groupName: groupName.get(c.groupId) ?? "" }));
   const asGroup = matching(groups, name, (g) => g.name), asCategory = matching(named, name, (c) => c.name);
   if (!asGroup.found.length && !asCategory.found.length && !name.includes(">")) throw notFound(kind, name, [...named.map((c) => c.name), ...groups.map((g) => g.name)]);
-  if (!name.includes(">") && (kind === "group" ? asGroup.found.length > 0 : !asCategory.found.length)) {
+  if (!name.includes(">") && (asGroup.level < asCategory.level || (asGroup.level === asCategory.level && kind === "group"))) {
     const group = pick(groups, name, (g) => g.name, "category group"), own = named.filter((c) => c.groupId === group.id);
     return about(`Category group ${group.name}`, { categories: own.length }, [["for", group.isIncome ? "income" : "spending"], ["shown", group.hidden ? "hidden" : "shown"], ["categories", own.length ? cut(own.map((c) => `${c.name}${c.hidden ? " (hidden)" : ""}`), 60).rows.join("; ") : "none"]], noteOf((await source.notes()).get(group.id)));
   }
