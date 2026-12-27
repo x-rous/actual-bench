@@ -344,6 +344,10 @@ describe("transactions", () => {
     expect(text).toContain('{"payee.transfer_acct":null}');
     expect(text).not.toContain("50%?");
   });
+  it("says which money out is only a change in value", async () => {
+    const query = (async (q: { limit?: number }) => (q.limit ? [] : JSON.stringify(q).includes('"account.offbudget":true') ? [{ total: -650_000, count: 2 }] : [{ total: -700_000, count: 5 }])) as ToolSource["query"];
+    expect((await run("search_transactions", { direction: "out" }, { query })).notes?.join(" ")).toContain("2 of the matches, -6,500.00 together, are in off-budget accounts and have no payee. That is usually a change in value, not money paid. Without them: -500.00.");
+  });
   it("filters a query by Bench's account types and says each account's type", async () => {
     const seen: Record<string, unknown>[] = [];
     const query = (async (q: Record<string, unknown>) => { seen.push(q); return [{ "account.name": "Visa", total: -5_000 }]; }) as ToolSource["query"];
