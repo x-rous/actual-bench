@@ -79,7 +79,7 @@ export async function planTransactions(reader: ChangeReader, input: ChangeInput<
   }
 
   if (input.add_missing) {
-    const made = await planMissing(reader, dir, rules!, input.add_missing, warnings);
+    const made = await planMissing(reader, dir, rules!, input.add_missing, warnings, items);
     items.push(...made.items); titles.push(input.add_missing.settle ? `Settle ${made.from}` : `Add ${plural(made.items.length, "transaction")} from ${made.from}`);
   }
 
@@ -90,14 +90,14 @@ export async function planTransactions(reader: ChangeReader, input: ChangeInput<
     items.push(item(all ? "Bank sync of all linked accounts" : `Bank sync of ${account!.name}`, null, "new transactions from the bank", { do: "bankSync", accountId: account?.id ?? null }));
     titles.push("Bank sync"); warnings.push("What a bank sync brings in cannot be undone from here.");
   }
-  return { title: titles.join(", "), items, warnings };
+  return { title: titles.join(", "), items, warnings, ...(input.add_missing ? { statement: true as const } : {}) };
 }
 
 /** Several entries left out go in one warning, which stays short enough to keep. */
 const IN_ONE = 8;
 
 /** What the statement has and the account does not. Dates and amounts come from the file, never from the model. */
-async function planMissing(reader: ChangeReader, dir: Directory, rules: Rules, asked: NonNullable<ChangeInput<"transactions">["add_missing"]>, warnings: string[]): Promise<{ items: ChangeItem[]; /** What they were read from, for the title. */ from: string }> {
+async function planMissing(reader: ChangeReader, dir: Directory, rules: Rules, asked: NonNullable<ChangeInput<"transactions">["add_missing"]>, warnings: string[], /** The lines this change has already. */ prior: readonly ChangeItem[]): Promise<{ items: ChangeItem[]; /** What they were read from, for the title. */ from: string }> {
   const { source } = reader, account = dir.openAccount(asked.account), { file, typed, found } = await comparedStatement(source, { ...asked, account: account.name }), used = new Set<number>();
   if (found.signsUnclear) throw new ToolError("It is not clear which amounts of this file are money out, because nothing in the account bears it out. Make sure it is the right account, or use Bank Reconciliation for this file.");
   const tooMany = tooManyUnsure(found);
@@ -130,8 +130,8 @@ async function planMissing(reader: ChangeReader, dir: Directory, rules: Rules, a
   if (ruled) warnings.push(`A rule of the budget gives ${plural(ruled, "of these", "of these")} another category than asked for.`);
   if (bare) warnings.push(`${plural(bare, "entry has", "entries have")} no category.`);
   if (stuck) warnings.push(`A rule that only Actual can work out also changes ${plural(stuck, "of these", "of these")} when added.`);
-  const settled = asked.settle ? await planSettle(reader, dir, account, found, asked.settle, rows.reduce((s, r) => s + r.e.minor, 0), asked.cleared ?? true, warnings) : null, open = found.unsure.filter((u) => !settled?.corrected.has(u));
-  if (settled) { items.unshift(...settled.before); items.push(...settled.after); if (!items.length) throw new ToolError(`Nothing is left to add or to clear. ${warnings.join(" ")}`.trim()); }
+  const settled = asked.settle ? await planSettle(reader, dir, account, found, asked.settle, rows.reduce((s, r) => s + r.e.minor, 0), asked.cleared ?? true, warnings, prior) : null, open = found.unsure.filter((u) => !settled?.corrected.has(u));
+  if (settled) { items.unshift(...settled.before); items.push(...settled.after); if (!items.length && !prior.length) throw new ToolError(`Nothing is left to add or to clear. ${warnings.join(" ")}`.trim()); }
   if (open.length) warnings.push(`${plural(open.length, "entry", "entries")} of the file may be in the account already, with another date or amount, and ${open.length === 1 ? "is" : "are"} left out. Bank Reconciliation lets you decide.`);
   const named = open.map(({ entry: u }) => `row ${u.n}: ${u.date} ${money(u.minor)} ${shorten(u.text || u.notes, 60) ?? ""}`.trim());
   for (let i = 0; i < named.length; i += IN_ONE) warnings.push(`${i ? "Also left out" : "Left out"}: ${named.slice(i, i + IN_ONE).join("; ")}.`);

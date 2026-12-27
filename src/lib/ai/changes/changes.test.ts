@@ -61,13 +61,14 @@ function budget() {
     },
     mergeTransactions: async ([keep, drop]: string[]) => { wrote("merge entries"); const [a, b] = [keep, drop].map((id) => db.entries.find((e) => e.id === id)!), linked = a.transferId ? a : b; db.entries = db.entries.filter((e) => e.id !== drop); if (linked.transferId) { Object.assign(a, { transferId: linked.transferId, payeeId: linked.payeeId, categoryId: null }); db.entries.find((e) => e.id === linked.transferId)!.transferId = keep; } if (db.failOn === "merge answer") { db.failOn = ""; throw new Error("no answer"); } return keep; },
     deleteTransactionForSync: async ({ transactionId }: { transactionId: string }) => { wrote("delete entry"); db.entries.splice(db.entries.findIndex((e) => e.id === transactionId), 1); },
-    runQuery: async ({ ActualQLquery: { filter } }: { ActualQLquery: { filter: Row & { $and?: [{ account: string }, unknown, { $or: [{ $and: [{ amount: number }, { date: { $gte: string } }, { date: { $lte: string } }] }, { imported_id: { $oneof: string[] } }?] }] } } }) => {
+    runQuery: async ({ ActualQLquery: { filter, select } }: { ActualQLquery: { select?: unknown; filter: Row & { $and?: [{ account: string }, unknown, { $or: [{ $and: [{ amount: number }, { date: { $gte: string } }, { date: { $lte: string } }] }, { imported_id: { $oneof: string[] } }?] }] } } }) => {
+      if (filter.$and && JSON.stringify(select).includes("$sum")) { const to = (filter.$and as unknown as { date?: { $lte: string } }[]).find((f) => f.date)!.date!.$lte; return { data: [{ total: db.entries.filter((e) => e.accountId === filter.$and![0].account && e.cleared && String(e.date) <= to).reduce((s, e) => s + Number(e.amount), 0) }] }; }
       if (filter.$and) { const [{ account }, , { $or: [{ $and: [{ amount }, { date: { $gte } }, { date: { $lte } }] }, byId] }] = filter.$and; return { data: db.entries.filter((e) => e.accountId === account && ((e.amount === amount && String(e.date) >= $gte && String(e.date) <= $lte) || (byId && byId.imported_id.$oneof.includes(String(e.importedId))))).map((e) => ({ id: e.id, imported_id: e.importedId })) }; }
       return { data: [{ count: db.entries.filter((e) => !filter.payee || e.payeeId === filter.payee).length }] };
     }, sync: async () => {},
   } as unknown as ActualBenchTransport;
   const source = {
-    today: "2026-06-15", budgetType: async () => "envelope", accounts: async () => copy(db.accounts),
+    today: "2026-06-15", budgetType: async () => "envelope", accounts: async () => copy(db.accounts), payees: async () => copy(db.payees),
     insights: async () => ({ facts: { accounts: [], reclassified: [] }, categories: new Map(db.categories.map((c) => [c.id, { ...c, groupName: String(db.groups.find((g) => g.id === c.groupId)?.name) }])), excluded: [], notes: [] }),
     query: async (q: { select: string[]; filter?: { $and: [{ account: string }] } }) => (q.select.includes("reconciled") ? db.entries.filter((e) => e.accountId === q.filter!.$and[0].account) : q.select.includes("imported_payee") ? [{ imported_payee: "SHOP 0042", payee: "shop", category: "food" }] : db.entries.map((e) => ({ id: e.id }))),
     accountEntries: async (accountId: string) => db.entries.filter((e) => e.accountId === accountId).map((e) => ({ payeeName: null, importedPayee: null, importedId: null, transferId: null, isChild: false, splitLines: [], ...e })),
@@ -111,6 +112,21 @@ it("drafts a month from its bills and what is usually spent, and cuts to what th
   // 300.00 is to budget: 30.00 for the gym leaves 270.00 of the usual 400.00.
   const cut = await ask(spent(40_000)); expect(cut.lines[0]).toEqual(["Food, Jul 2026", "270.00 (usual 400.00)"]); expect(cut.said).toContain("cut to 67% of the usual");
   expect((await ask(spent(400_000))).said).toContain("nothing was cut");
+});
+
+it("drafts later months with what the earlier ones leave, keeps the money of paid bills, and takes no transfer for income", async () => {
+  const b = budget(), draft = async (input: object, over: object) => { Object.assign(b.source, { schedules: async () => [], ...over }); return b.planned("budget", { fill: { from: "draft" }, ...input }); };
+  const usual = (food: number, paid: object[] = []) => (async (q: { select: unknown[] }) => { const text = JSON.stringify(q); return q.select[0] === "schedule" ? [] : text.includes("2026-06-01") ? paid : text.includes("2026-05-01") ? [{ category: "food", total: -food }] : []; }) as never;
+  b.db.budgeted["2026-06"].fun = 0; b.db.budgeted["2026-07"] = { food: 0, fun: 0 }; b.db.budgeted["2026-08"] = { food: 0, fun: 0 };
+  // The test budget has spending in July already; rolled over, it takes nothing from August.
+  b.db.rollover["2026-07 food"] = true;
+  // 300.00 in all: 200.00 for July leaves 100.00 for August, which is half of what is usual.
+  const two = await draft({ month: "2026-07", months: 2 }, { query: usual(20_000) });
+  expect(two.items.map((i) => i.next)).toEqual(["200.00 (usual 200.00)", "100.00 (usual 200.00)"]);
+  const paid = await draft({}, { query: usual(20_000, [{ category: "fun", total: -10_100 }]) });
+  expect(paid.items.map((i) => i.next)).toContain("101.00 (bills 101.00)");
+  const moved = await draft({ month: "2026-07" }, { query: usual(50_000), payees: async () => [{ id: "to-card", name: "Card", transferAccountId: "card" }], schedules: async () => [{ id: "s", name: "Top up", payeeId: "to-card", completed: false, nextDate: "2026-07-05", date: "2026-07-05", amount: 50_000, accountId: "bank" }] });
+  expect(moved.warnings.join(" ")).not.toContain("is scheduled"); expect(moved.items[0].next).toBe("300.00 (usual 500.00)");
 });
 
 it("leaves a value alone that was changed after the change was prepared", async () => {
@@ -474,9 +490,24 @@ describe("entries that are there already", () => {
   });
 });
 
+it("books the rest of a statement only on the balance it was worked out from", async () => {
+  const text = "Date,Description,Amount\n2026-06-03,Shop,-25.00\n2026-06-04,Kiosk,-40.00", settle = (over: object) => ({ add_missing: { account: "Card", text, settle: { closing_balance: "-66.00", book_rest: "Fun", ...over } } });
+  const start = () => { const b = budget(); b.db.entries[0].payeeName = "Shop"; b.db.entries[1].payeeName = "Kiosk"; b.db.entries.forEach((e) => { e.cleared = true; }); return b; };
+  const late = start(), plan = await late.planned("transactions", settle({}));
+  expect(plan.items.map((i) => i.next)).toEqual(["-1.00, Fun"]); expect(plan.warnings.join(" ")).toContain("give its closing date too");
+  late.db.entries.push({ id: "own", accountId: "card", date: "2026-06-04", amount: -100, payeeId: "shop", categoryId: null, notes: null, cleared: true });
+  expect((await late.apply(plan.items)).items).toEqual([{ ok: false, reason: expect.stringContaining("cleared balance is not the one") }]); expect(late.db.entries).toHaveLength(3);
+  // An entry given in the same change counts, and so does one between the last row and the closing date.
+  const both = start(), fee = { account: "Card", date: "2026-06-04", amount: "-1", cleared: true };
+  expect((await both.planned("transactions", { add: [fee], ...settle({}) })).warnings.join(" ")).toContain("then agrees with the statement: -66.00");
+  both.db.entries.push({ id: "own", accountId: "card", date: "2026-06-20", amount: -100, payeeId: "shop", categoryId: null, notes: null, cleared: true });
+  expect(await both.prepare("transactions", settle({ closing_date: "2026-06-30" }))).toMatchObject({ ok: false, error: expect.stringContaining("agrees with the statement: -66.00 on 2026-06-30") });
+  // More rows than an app is shown wait for a person, also when nothing of it is new.
+  expect(waitsForPerson({ ...plan, items: Array.from({ length: 41 }, () => plan.items[0]) })).toBe(true);
+});
+
 it("settles a statement: clears, adds, corrects when asked, and says or books what is still apart", async () => {
-  const b = budget(), usual = b.source.query; b.db.entries[0].cleared = false; b.db.entries[0].payeeName = "Shop"; b.db.entries[1].payeeName = "Kiosk Central";
-  Object.assign(b.source, { query: async (q: { select: unknown[]; filter: object }) => (JSON.stringify(q.select).includes("$sum") ? [{ total: b.db.entries.filter((e) => e.accountId === "card" && e.cleared).reduce((n, e) => n + Number(e.amount), 0) }] : JSON.stringify(q.filter).includes('"cleared":true') ? [] : usual(q as never)) });
+  const b = budget(); b.db.entries[0].cleared = false; b.db.entries[0].payeeName = "Shop"; b.db.entries[1].payeeName = "Kiosk Central";
   const text = "Date,Description,Amount\n2026-06-03,Shop,-25.00\n2026-06-04,Kiosk Central,-42.00\n2026-06-05,Bakery,-6.00", ask = (settle: object) => ({ add_missing: { account: "Card", text, settle } });
   const said = await b.planned("transactions", ask({ closing_balance: "-73.00" }));
   expect(said.items.map((i) => [i.now, i.next])).toEqual([["not cleared", "cleared"], [null, expect.stringContaining("-6.00")]]);

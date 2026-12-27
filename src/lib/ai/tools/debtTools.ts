@@ -31,7 +31,8 @@ export const planDebts: Runner<"plan_debts"> = async (source, input): Promise<To
   };
   for (const [i, l] of loans.entries()) {
     if (out.has(l.name)) continue;
-    const payment = l.schedule?.repaymentMinor ?? null;
+    // Some loans are repaid every two weeks, or once a quarter.
+    const perYear = l.schedule?.perYear === undefined ? 12 : l.schedule.perYear, payment = l.schedule?.repaymentMinor && perYear ? Math.round((l.schedule.repaymentMinor * perYear) / 12) : null;
     if (l.owedMinor === null || !payment) { unknown.push(l.name); continue; }
     if (l.schedule?.overdue) overdue.push(l.name);
     add(`loan${i}`, l.name, l.owedMinor, l.ratePercent, payment);
@@ -39,7 +40,7 @@ export const planDebts: Runner<"plan_debts"> = async (source, input): Promise<To
   for (const [i, c] of cards.entries()) {
     if (out.has(c.name)) continue;
     if (c.owedMinor === null) { unknown.push(c.name); continue; }
-    const owed = c.owedMinor - c.inPlansMinor;
+    const owed = c.owedMinor - c.inPlansMinor - (c.inBalancePlansMinor ?? 0);
     if (owed <= 0) continue;
     // A card whose last statement is paid costs nothing: what is on it are new purchases.
     if (c.bill && c.bill.leftToPayMinor === 0) { paidInFull.push(c.name); continue; }
@@ -54,7 +55,7 @@ export const planDebts: Runner<"plan_debts"> = async (source, input): Promise<To
   const stuck = debts.filter((d) => !alone.get(d.id)!.feasible), asNow = stuck.length ? null : { months: Math.max(...debts.map((d) => (alone.get(d.id) as Extract<PayoffResult, { feasible: true }>).months)), interest: sum(debts.map((d) => (alone.get(d.id) as Extract<PayoffResult, { feasible: true }>).interestMinor)) };
   const ways = (["avalanche", "snowball"] as const).map((by) => {
     const left = once ? afterOnce(debts, once, by) : debts, result = payoffPlan(left, regular + extra, by), at = new Map(left.filter((d) => !d.balanceMinor).map((d) => [d.id, 0]));
-    if (result.feasible) for (const o of result.order) at.set(o.id, o.month);
+    if ("order" in result) for (const o of result.order) at.set(o.id, o.month);
     return { by, result, at };
   });
   const [highest, smallest] = ways, end = (r: PayoffResult) => (r.feasible ? when(r.months) : never), cell = (at: Map<string, number>, id: string): ToolCell => (at.has(id) ? when(at.get(id)!) : never);
@@ -82,7 +83,7 @@ export const planDebts: Runner<"plan_debts"> = async (source, input): Promise<To
       ...(noRate.length ? [`No interest rate is entered for ${listNames(noRate)}, so none is counted there.`] : []), ...(assumed.length ? [`No minimum payment is entered for ${listNames(assumed)}, so 3% of what is owed today is assumed.`] : []),
       ...(overdue.length ? [`Overdue payments of ${listNames(overdue)} come on top.`] : []), ...(unknown.length ? [`Not counted, because what is owed or paid each month is not known: ${listNames(unknown)}.`] : []),
       ...(paidInFull.length ? [`Not counted, because the last statement is paid: ${listNames(paidInFull)}.`] : []), ...(out.size ? [`Left out as asked: ${listNames([...out])}.`] : []), ...(unreadable ? ["Some saved cards could not be read."] : []),
-      ...(cards.some((c) => c.inPlansMinor > 0 && !out.has(c.name)) ? ["Instalment plans of cards are not counted."] : []),
+      ...(cards.some((c) => c.inPlansMinor + (c.inBalancePlansMinor ?? 0) > 0 && !out.has(c.name)) ? ["Instalment plans of cards are not counted."] : []),
     ],
   };
 };

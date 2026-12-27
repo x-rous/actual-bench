@@ -29,9 +29,15 @@ export async function draftBudget(source: ToolSource, month: string, wanted: rea
   // The category of a bill is the one its last payment had.
   const paid = await source.query<{ schedule: string; category: string }>({ table: "transactions", options: { splits: "inline" }, filter: { $and: [{ schedule: { $ne: null } }, ...base] }, select: ["schedule", "category"], orderBy: [{ date: "desc" }], limit: 2_000 });
   const categoryOf = new Map([...paid].reverse().map((r) => [r.schedule, r.category])), bills = new Map<string, number>(), loose: string[] = [], unread: string[] = [], offBudget = new Set((await source.accounts()).filter((a) => a.offBudget).map((a) => a.id));
+  // What is paid already has no date to come any more, but the month still has to hold the money for it.
+  if (month <= now) for (const r of await source.query<{ category: string; total: number }>({ table: "transactions", options: { splits: "inline" }, filter: { $and: [...base, { schedule: { $ne: null } }, { date: { $gte: `${month}-01` } }, { date: { $lte: lastDayOf(month) } }] }, select: ["category", { total: { $sum: "$amount" } }], groupBy: ["category"] })) bills.set(r.category, r.total);
+  const payees = new Map((await source.payees()).map((p) => [p.id, p]));
   let income = 0;
   for (const s of await source.schedules()) {
     if (s.completed || (s.accountId && offBudget.has(s.accountId))) continue;
+    // Between two accounts of the budget nothing comes in and nothing is spent.
+    const to = s.payeeId ? payees.get(s.payeeId)?.transferAccountId : null;
+    if (to && !offBudget.has(to)) continue;
     const name = s.name?.trim() || "a schedule without a name", found = scheduleDates(s, lastDayOf(month)), amount = s.amount == null ? 0 : typeof s.amount === "number" ? s.amount : Math.round((s.amount.num1 + s.amount.num2) / 2);
     if (!found.ok) { unread.push(name); continue; }
     const total = amount * found.dates.filter((d) => d >= `${month}-01`).length, category = categoryOf.get(s.id);
@@ -52,7 +58,7 @@ export async function draftBudget(source: ToolSource, month: string, wanted: rea
   if (short > 0) {
     const flexible = sum(spending.map((c) => by.get(c.id)!.usual)), part = flexible ? 1 - short / flexible : 0, needs = `${money(needed)} would be needed and there is ${money(there)}${income ? " with the scheduled income" : ""}`;
     if (part >= LEAST_PART) {
-      for (const c of spending) { const d = by.get(c.id)!; if (d.usual) by.set(c.id, { ...d, amount: d.bills + Math.floor((d.usual * part) / 100) * 100 }); }
+      for (const c of spending) { const d = by.get(c.id)!; if (!d.usual) continue; const exact = Math.floor(d.usual * part), whole = Math.floor(exact / 100) * 100; by.set(c.id, { ...d, amount: d.bills + (whole >= d.usual * LEAST_PART ? whole : exact) }); }
       notes.push(`${needs}, so what is not a bill was cut to ${Math.floor(part * 100)}% of the usual.`);
     } else notes.push(`${needs}: too little to only cut the usual spending, so nothing was cut. Decide with the user what gets less.`);
   }
