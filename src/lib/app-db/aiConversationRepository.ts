@@ -43,6 +43,11 @@ export function getAiConversation(db: SqliteDatabase, budgetSyncId: string, id: 
   return row ? { ...toSummary(row), messages: JSON.parse(row.messages) as unknown[] } : null;
 }
 
+/** The conversation a change was prepared in, the one used last when it was continued in a copy. Null when it is not saved any more. */
+export function conversationOfChange(db: SqliteDatabase, budgetSyncId: string, changeId: string): { id: string; title: string } | null {
+  return db.prepare("SELECT id, title FROM ai_conversations WHERE budget_sync_id = ? AND instr(messages, ?) > 0 ORDER BY updated_at DESC LIMIT 1").get<{ id: string; title: string }>(requireId(budgetSyncId, "budgetSyncId"), `"change":${JSON.stringify(requireId(changeId, "change"))}`) ?? null;
+}
+
 const SNIPPET = 90;
 /** The conversations in which somebody wrote this, or an answer says it, with the words around it. Looked-up figures are not searched. Other requests get their turn between two conversations. */
 export async function searchAiConversations(db: SqliteDatabase, budgetSyncId: string, text: string): Promise<{ id: string; snippet: string }[]> {

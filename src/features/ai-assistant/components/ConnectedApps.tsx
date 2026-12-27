@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Loader2, Plug, Trash2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, type ConfirmState } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -14,6 +15,7 @@ import { connectionFingerprint } from "@/lib/sync/connectionRef";
 import type { McpAccess } from "@/lib/mcp/clients";
 import type { ConnectionInstance } from "@/store/connection";
 import { aiApi, MCP_CLIENTS_KEY } from "../api";
+import { SettingsHead } from "./SettingsParts";
 import { appSetup, SETUP_APPS, type SetupApp } from "../lib/appSetup";
 
 function CopyBlock({ label, text }: { label: string; text: string }) {
@@ -85,7 +87,7 @@ function ConnectDialog({ connection, onClose }: { connection: ConnectionInstance
   );
 }
 
-const when = (iso: string | null) => (iso ? `last used ${new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "not used yet");
+const when = (iso: string | null) => (iso ? `Last used ${new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "Not used yet");
 
 /** The AI apps that may use a budget through Bench's MCP server. */
 export function ConnectedApps({ connection }: { connection: ConnectionInstance }) {
@@ -96,17 +98,17 @@ export function ConnectedApps({ connection }: { connection: ConnectionInstance }
   const remove = useMutation({ mutationFn: aiApi.disconnectApp, onSuccess: () => void queryClient.invalidateQueries({ queryKey: MCP_CLIENTS_KEY }) });
   const clients = data?.clients ?? [], problem = error ?? remove.error;
   return (
-    <section aria-label="Connected apps" className="space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div><h2 className="text-[13px] font-semibold">Connected apps</h2><p className="text-xs text-muted-foreground">Use your budget from Claude, VS Code and other apps that speak MCP, with the same lookups and changes. No provider is needed here.</p></div>
-        <Button size="sm" variant="outline" onClick={() => setAdding(true)}><Plug />Connect an app</Button>
-      </div>
-      {clients.length > 0 && <ul className="divide-y divide-border rounded-md border border-border">
+    <section aria-label="Connected apps" className="space-y-4">
+      <SettingsHead title="Connected apps" about="Use your budget from Claude, VS Code and other apps that speak MCP, with the same lookups and changes. No provider is needed here." action={<Button size="sm" variant="outline" onClick={() => setAdding(true)}><Plug />Connect an app</Button>} />
+      {data && !clients.length && <p className="rounded-lg border border-dashed border-border p-4 text-xs text-muted-foreground">No app is connected yet.</p>}
+      {clients.length > 0 && <ul className="space-y-2">
         {clients.map((c) => (
-          <li key={c.id} className="flex items-center gap-3 px-3 py-2 text-xs">
-            <div className="min-w-0 flex-1"><p className="truncate font-medium">{c.label}</p><p className="truncate text-muted-foreground">{c.budget ? `${ACCESS.find((a) => a.value === c.access)?.short ?? "Reads"} ${c.budget}` : "Its budget is no longer enrolled, so it cannot be used"}, {when(c.lastUsedAt)}</p></div>
-            <Button variant="ghost" size="icon-sm" aria-label={`Disconnect ${c.label}`} title="Disconnect" disabled={remove.isPending}
-              onClick={() => setConfirm({ title: `Disconnect ${c.label}?`, message: "Its token stops working at once. What it already read stays with that app and its AI provider.", destructiveLabel: "Disconnect", onConfirm: () => remove.mutate(c.id) })}><Trash2 aria-hidden /></Button>
+          <li key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border px-3 py-2.5 text-xs">
+            <Plug className="h-4 w-4 shrink-0" aria-hidden />
+            <div className="min-w-0 flex-1"><p className="truncate text-[13px] font-medium">{c.label}</p><p className="truncate text-muted-foreground">{c.budget ? `Uses ${c.budget}` : "Its budget is no longer enrolled, so it cannot be used"}. {when(c.lastUsedAt)}.</p></div>
+            <Badge variant="outline">{ACCESS.find((a) => a.value === c.access)?.label ?? "Read"}</Badge>
+            <Button variant="ghost" size="sm" className="text-muted-foreground" aria-label={`Disconnect ${c.label}`} title="Disconnect" disabled={remove.isPending}
+              onClick={() => setConfirm({ title: `Disconnect ${c.label}?`, message: "Its token stops working at once. What it already read stays with that app and its AI provider.", destructiveLabel: "Disconnect", onConfirm: () => remove.mutate(c.id) })}><Trash2 aria-hidden />Disconnect</Button>
           </li>
         ))}
       </ul>}

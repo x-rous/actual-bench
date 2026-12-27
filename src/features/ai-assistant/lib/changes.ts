@@ -38,6 +38,7 @@ export async function prepareChange(connection: ConnectionInstance, queryClient:
     const { change } = await aiApi.saveChange(connection.budgetSyncId, answer.plan);
     queryClient.setQueryData(changeKey(connection.budgetSyncId, change.id), { change });
     void queryClient.invalidateQueries({ queryKey: changesKey(connection.budgetSyncId) });
+    void queryClient.invalidateQueries({ queryKey: waitingKey(connection.budgetSyncId) });
     return { ok: true, result: { ...planResult(answer.plan, "prepared, not applied: the user decides"), hints: [NOT_DONE], change: change.id } };
   } catch (error) {
     return { ok: false, error: `The change could not be kept, so it cannot be applied. ${(error as Error).message}` };

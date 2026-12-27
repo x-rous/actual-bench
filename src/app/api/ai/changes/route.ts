@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { aiUnavailableResponse } from "@/lib/ai/server/open";
-import { CHANGE_MAX_BYTES, clearAiChanges, countWaitingChanges, listAiChanges, saveAiChange } from "@/lib/app-db/aiChangeRepository";
+import { CHANGE_MAX_BYTES, clearAiChanges, countPendingChanges, countWaitingChanges, listAiChanges, saveAiChange } from "@/lib/app-db/aiChangeRepository";
 import { getAppDb } from "@/lib/app-db/connection";
 import { AppDbValidationError } from "@/lib/app-db/errors";
 import { appDbErrorResponse } from "@/lib/app-db/routeResponses";
@@ -12,13 +12,13 @@ export const runtime = "nodejs";
 const query = (request: Request) => new URL(request.url).searchParams;
 const budgetOf = (request: Request) => query(request).get("budgetSyncId") ?? "";
 
-/** The changes prepared for one budget, `limit` of them. With `count`, only how many suggestions of apps wait. */
+/** The changes prepared for one budget, `limit` of them. With `count`, only how many wait: `waiting` are suggestions of apps, `pending` all of them. */
 export function GET(request: Request) {
   const off = aiUnavailableResponse();
   if (off) return off;
   try {
-    const waiting = countWaitingChanges(getAppDb(), budgetOf(request));
-    return NextResponse.json(query(request).has("count") ? { waiting } : { waiting, changes: listAiChanges(getAppDb(), budgetOf(request), Number(query(request).get("limit")) || undefined) });
+    const counts = { waiting: countWaitingChanges(getAppDb(), budgetOf(request)), pending: countPendingChanges(getAppDb(), budgetOf(request)) };
+    return NextResponse.json(query(request).has("count") ? counts : { ...counts, changes: listAiChanges(getAppDb(), budgetOf(request), Number(query(request).get("limit")) || undefined) });
   } catch (error) {
     return appDbErrorResponse(error);
   }
