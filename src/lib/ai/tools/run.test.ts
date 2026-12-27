@@ -32,7 +32,8 @@ const insights: FinancialFacts = {
 
 function source(over: Partial<ToolSource> = {}): ToolSource {
   return {
-    today: TODAY, budgetName: "Test", accounts: async () => accounts, payees: async () => [{ id: "shop", name: "Shop" }, { id: "cafe", name: "Cafe" }] as never, rules: async () => [], schedules: async () => [],
+    today: TODAY, budgetName: "Test", accounts: async () => accounts, payees: async () => [{ id: "shop", name: "Shop" }, { id: "cafe", name: "Cafe" }] as never, rules: async () => [], schedules: async () => [], tags: async () => [], notes: async () => new Map(),
+    categories: async () => ({ groups: [], categories: [] }),
     budgetType: async () => "envelope", budgetMonths: async () => ["2026-04", "2026-05", "2026-06"], budgetMonth: async () => { throw new Error("not used"); },
     insights: async () => ({ facts: insights, categories, excluded: [], notes: [] }), payeeRows: async () => [], query: async () => [],
     loans: async () => [], cards: async () => ({ cards: [], unreadable: 0 }), assets: async () => ({ rows: [], equity: { state: "notLinked" } }), cashBuffer: async () => { throw new Error("not used"); }, planNames: async () => ({ names: [], unreadable: 0 }), plan: async () => { throw new Error("not used"); }, upkeep: async () => ({ categories: [], groups: [], payeeMetadata: new Map(), uses: new Map(), dismissals: [], suppressions: [] }), accountEntries: async () => [],
@@ -123,12 +124,13 @@ it("adds up the rows it does not list, so the table always reaches the total", a
 });
 
 describe("names and input", () => {
-  it("asks instead of choosing when a name fits two categories", async () => {
-    expect(await failure("get_spending", { category: "Other" })).toContain("Living > Other; Extras > Other");
+  it("counts every category a name fits, and says which", async () => {
+    const both = await run("get_spending", { category: "Other" });
+    expect(both.notes?.join(" ")).toContain("Living > Other; Extras > Other");
     expect((await run("get_spending", { category: "Extras > Other" })).totals?.total).toBe("0.00");
   });
   it("refuses unknown names, tools and arguments with something the model can act on", async () => {
-    expect(await failure("get_spending", { category: "Boats" })).toContain("Use find");
+    expect(await failure("get_spending", { category: "Boats" })).toMatch(/no category or category group called "Boats".*Groceries/);
     expect(await failure("delete_everything", {})).toContain("no tool");
     // An option that does not exist is refused: ignoring it would answer about another period without saying so.
     expect(await failure("get_spending", { start_month: "2026-05" })).toMatch(/start_month.*get_spending takes period, .*payee/);
@@ -243,7 +245,7 @@ describe("accounts by name and by type", () => {
 describe("overspent", () => {
   const month = (categories: object[]) => ({ month: "2026-06", totalIncome: 0, totalBudgeted: 0, totalSpent: 0, totalBalance: 0, toBudget: 0, categoryGroups: [{ id: "g", name: "Living", is_income: false, categories }] });
   it("puts the largest first and tells this month's part from what was carried in", async () => {
-    const result = await run("get_budget_month", { only_overspent: true }, { budgetMonth: async () => month([
+    const result = await run("get_budget", { only_overspent: true }, { budgetMonth: async () => month([
       { id: "a", name: "Food", budgeted: 10_000, spent: -12_000, balance: -2_000 }, { id: "b", name: "Car", budgeted: 0, spent: -1_000, balance: -9_000 }, { id: "c", name: "Fine", budgeted: 100, spent: 0, balance: 100 },
     ]) as never });
     expect(result.totals).toEqual({ overspent_categories: 2, total_overspent: "110.00", of_which_from_earlier_months: "80.00", of_which_from_this_month: "30.00" });

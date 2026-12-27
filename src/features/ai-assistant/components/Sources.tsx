@@ -66,7 +66,7 @@ export function Source({ part, active, corrected, view }: { /** Set where source
   const Icon = !failed ? (active ? Loader2 : Minus) : corrected ? Minus : AlertTriangle;
   const text = !failed ? (active ? `${doing}…` : `${doing}: stopped`)
     : corrected ? `${doing}: the first try was not valid, so it was asked again`
-    : `${doing} did not work. ${reasonFor(part.errorText ?? "")}`;
+    : `${doing}: ${reasonFor(part.errorText ?? "") || "it did not work."}`;
   return (
     <p className="flex w-full items-start gap-1.5 py-1 text-xs text-muted-foreground">
       <Icon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", !failed && active && "animate-spin")} aria-hidden />

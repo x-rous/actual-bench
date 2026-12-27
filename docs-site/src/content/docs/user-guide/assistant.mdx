@@ -52,7 +52,7 @@ given, pick another one.
 - **Ask again** under the last answer puts the same question to the model picked there, which is a quick way to
   compare two.
 - **Favourites** in **Settings** are listed first wherever you pick a model.
-- **Compare models** in **Settings** puts seven questions about a made-up budget to a model and checks the answers.
+- **Compare models** in **Settings** puts nine questions about a made-up budget to a model and checks the answers.
   Test two models to see which is right more often, and what each costs. Nothing of yours is sent.
 - Switch a provider off with the switch in its row. Nothing is sent to it while it is off, and its key, name and
   favourites stay. If it holds the default model, there is no default until you switch it on or choose another
@@ -84,23 +84,29 @@ usual month. **Ask** puts a question about the line to the assistant.
 |---|---|
 | Spending and income | "Compare this year with last year" · "What did I spend on groceries in October?" · "How much did I spend at one shop this year?" |
 | Your accounts | "What did I spend on each credit card, by month, this year?" · "How did spending from my savings accounts change?" |
+| One account | "What was in my checking account on 30 September?" · "My bank says 1,250.00. Why does Actual show something else?" · "Which transactions are not cleared?" |
 | Balances and net worth | "Why did my net worth change in July?" · "What do I have in savings accounts?" |
-| The budget | "Which categories are overspent, and by how much?" · "What have I budgeted for next month?" |
+| The budget | "What is budgeted for Fuel in October, November and December?" · "Budget against actual for this year" · "Which categories are overspent, and by how much?" · "What have I budgeted for next month?" |
 | What is coming | "What is due in the next 30 days?" · "What does my plan expect me to spend next March?" |
 | [Loans](../assets-debt/), [Credit Cards](../credit-cards/), [Assets](../asset-registry/) | "How much interest will I pay in the next 12 months?" · "What do I still have to pay on my cards?" |
 | Repeated payments | "What do my subscriptions cost in a year, and which went up?" · "Which payments may have been made twice?" |
 | A purchase you have in mind | "Can I afford 2,000 in March?" · "What if I pay 150 more every month?" It is tried in your [cashflow plan](../cashflow-planning/), which is not changed |
-| Single entries | "Show my five largest purchases this month" |
+| Single entries | "Show my five largest purchases this month" · "What is tagged #holiday?" |
+| Anything in Actual | "What does the note on Groceries say?" · "When did I last use this payee, and which rules mention it?" |
 | What needs tidying | "Which rules are broken?" · "Which payees are the same shop?" · "Did my backup work last night?" |
 | Bench itself | "Where do I set an account's type?" · "How do I link a loan to Actual?" |
 | Anything else | It can write and run its own read-only [ActualQL](../actualql/) query, which can also use your account types |
+
+You do not need the exact name. "Fuel" finds a category called "T:Fuel", and the name of a category group works where a
+category does. When a name fits several categories, all of them are counted and the answer says which. A change is only
+prepared for one that is certain.
 
 Questions about the future are answered from what you planned: your [cashflow plan](../cashflow-planning/),
 budget and schedules. The AI Assistant does not predict.
 
 Rules and payees are checked the way [Rule Diagnostics](../rule-diagnostics/) and [Payee Cleanup](../payee-cleanup/) do it,
 without what you dismissed there. For automations, backups, syncs and bank reconciliations it sees whether they worked, not
-the entries in them. It cannot read exchange rates.
+the entries in them. It cannot read exchange rates, or the dashboards and custom reports made in Actual.
 
 ## Spent and money out
 

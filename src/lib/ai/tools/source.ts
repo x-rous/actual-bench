@@ -15,7 +15,7 @@ import type { PayeeCleanupSuppressionRecord, RuleDiagnosticsDismissalRecord } fr
 import type { ActualTransactionSnapshot } from "@/lib/reconciliation/types";
 import type { StatementFile } from "../statement";
 import type { BenchStatus } from "../status";
-import type { Account, AccountGroup, Category, CategoryGroup, Payee, Rule, Schedule } from "@/types/entities";
+import type { Account, AccountGroup, Category, CategoryGroup, Payee, Rule, Schedule, Tag } from "@/types/entities";
 
 /**
  * Everything the assistant's tools can reach. It has no way to write: the connection itself is never handed to a tool, so whatever
@@ -29,6 +29,10 @@ export type ToolSource = {
   payees(): Promise<Payee[]>;
   rules(): Promise<Rule[]>;
   schedules(): Promise<Schedule[]>;
+  tags(): Promise<Tag[]>;
+  /** Notes of accounts, categories, groups and budget months, by the id Actual keeps them under. */
+  notes(): Promise<Map<string, string>>;
+  categories(): Promise<{ groups: CategoryGroup[]; categories: Category[] }>;
   budgetType(): Promise<"envelope" | "tracking">;
   budgetMonths(): Promise<string[]>;
   budgetMonth(month: string): Promise<TransportBudgetMonth>;

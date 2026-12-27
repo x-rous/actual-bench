@@ -142,7 +142,7 @@ function whatIf(input: { amount: string; month?: string; every_month?: boolean }
 export const getCashflowPlan: Runner<"get_cashflow_plan"> = async (source, input): Promise<ToolResult> => {
   const { names, unreadable } = await source.planNames();
   const broken = unreadable ? [`${unreadable} saved ${unreadable === 1 ? "plan" : "plans"} could not be read.`] : [];
-  if (!names.length) return { title: "Cashflow plans", totals: { plans: 0 }, notes: ["No cashflow plan has been made on the Cashflow Planning page.", ...broken], hints: ["For a future month, get_budget_month, get_upcoming and past averages can still help."] };
+  if (!names.length) return { title: "Cashflow plans", totals: { plans: 0 }, notes: ["No cashflow plan has been made on the Cashflow Planning page.", ...broken], hints: ["For a future month, get_budget, get_upcoming and past averages can still help."] };
   const { doc, computed: c, failedReads } = await source.plan(input.plan ? pick(names, input.plan, (n) => n, "plan") : names[0]);
   const from = Math.max(0, c.currentIndex);
   const shown = c.months.map((month, i) => ({ month, i })).slice(from, from + input.months);

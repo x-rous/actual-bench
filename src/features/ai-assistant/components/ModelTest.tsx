@@ -50,7 +50,7 @@ export function ModelTest({ providers, standard }: { providers: AiProvider[]; /*
   return (
     <div className="space-y-2">
       <div className="space-y-1.5"><h3 className="text-xs font-medium">Compare models</h3>
-        <p className="text-xs text-muted-foreground">Asks seven questions about a made-up budget and checks the answers. Nothing of yours is sent. It uses tokens like seven normal questions.</p></div>
+        <p className="text-xs text-muted-foreground">Asks nine questions about a made-up budget and checks the answers. Nothing of yours is sent. It uses tokens like seven normal questions.</p></div>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <div className="flex w-80 max-w-full"><ModelSelect ariaLabel="Model to test" providers={providers} value={modelKey} disabled={state?.running} onChange={(key) => { setPicked(key); setState(null); }} /></div>
         {state?.running

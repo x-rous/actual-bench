@@ -1,6 +1,7 @@
 import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import type { FinancialFacts, MovementRow } from "@/lib/financial-insights/measures";
 import type { ToolResult } from "@/lib/ai/tools/definitions";
+import type { TransportBudgetMonth } from "@/lib/actual/transport";
 import { runAiTool } from "@/lib/ai/tools/run";
 import type { ToolSource } from "@/lib/ai/tools/source";
 import { checkFigures, createSession, lookupName, lookupsOf, textOf, type AssistantMessage } from "./session";
@@ -27,12 +28,27 @@ const facts: FinancialFacts = {
   ]),
   transfersIn: MONTHS.flatMap((month) => [{ month, accountId: "loan", transferAccountId: "bank", amountMinor: 38_765 }, { month, accountId: "fund", transferAccountId: "bank", amountMinor: 50_000 }]),
 };
-const categories = new Map([category("pay", "Salary", "Income", true), category("rent", "Rent", "Home"), category("food", "Groceries", "Living"), category("fun", "Going out", "Living")]);
+const categories = new Map([category("pay", "Salary", "Income", true), category("rent", "Rent", "Home"), category("food", "Groceries", "Living"), category("fun", "Going out", "Living"), category("fuel", "T:Fuel", "[L3] Transport")]);
 const schedule = (id: string, amount: number, nextDate: string) => ({ id, name: id, payeeId: "shop", accountId: "bank", amount, nextDate, date: nextDate, completed: false });
+// Named as people name things in a budget: with codes in front that nobody says.
+const PLANNED: Record<string, number> = { rent: 150_000, food: 45_000, fun: 10_000, fuel: 23_150 };
+const budgetMonth = async (month: string): Promise<TransportBudgetMonth> => {
+  const cells = [...categories.values()].map((c) => {
+    const moved = facts.movement.filter((m) => m.month === month && m.categoryId === c.id).reduce((n, m) => n + m.amountMinor, 0), budgeted = PLANNED[c.id] ?? 0;
+    return { group: c.groupName, cell: { id: c.id, group_id: c.groupName, name: c.name, is_income: c.isIncome, hidden: false, budgeted, spent: moved, balance: budgeted + moved, carryover: false, received: c.isIncome ? moved : 0 } };
+  });
+  const totalOf = (income: boolean, key: "budgeted" | "spent" | "balance") => cells.filter((c) => c.cell.is_income === income).reduce((n, c) => n + c.cell[key], 0);
+  const received = totalOf(true, "spent"), budgeted = totalOf(false, "budgeted");
+  return {
+    month, incomeAvailable: received, lastMonthOverspent: 0, forNextMonth: 0, totalBudgeted: -budgeted, toBudget: received - budgeted, fromLastMonth: 0, totalIncome: received, totalSpent: totalOf(false, "spent"), totalBalance: totalOf(false, "balance"),
+    categoryGroups: [...new Set(cells.map((c) => c.group))].map((g) => ({ id: g, name: g, is_income: g === "Income", hidden: false, budgeted: 0, spent: 0, balance: 0, received: 0, categories: cells.filter((c) => c.group === g).map((c) => c.cell) })),
+  } as unknown as TransportBudgetMonth;
+};
 const none = async () => { throw new Error("not in the sample"); };
 
 export const sampleSource = (): ToolSource => ({
-  today: TODAY, budgetName: "Sample", rules: async () => [], budgetType: async () => "envelope", budgetMonths: async () => MONTHS, budgetMonth: none, payeeRows: async () => [],
+  today: TODAY, budgetName: "Sample", rules: async () => [], budgetType: async () => "envelope", budgetMonths: async () => [...MONTHS, "2026-07", "2026-08", "2026-09"], budgetMonth, tags: async () => [], notes: async () => new Map(),
+  categories: async () => ({ groups: [...new Set([...categories.values()].map((c) => c.groupName))].map((g) => ({ id: g, name: g, isIncome: g === "Income", hidden: false, categoryIds: [] })), categories: [...categories.values()].map((c) => ({ id: c.id, name: c.name, groupId: c.groupName, isIncome: c.isIncome, hidden: false })) }) as never, payeeRows: async () => [],
   accounts: async () => facts.accounts.map((a) => ({ id: a.id, name: a.name, offBudget: a.offBudget, closed: false })) as never,
   payees: async () => [{ id: "shop", name: "Sample Shop" }] as never,
   schedules: async () => [schedule("Gym", -5_490, "2026-06-20"), schedule("Internet", -18_275, "2026-06-28"), schedule("Insurance", -73_615, "2026-05-02")] as never,
@@ -59,6 +75,11 @@ export const SAMPLES: Sample[] = [
     const right = await runAiTool(sampleSource(), "get_spending", { period: "2026-01 to 2026-05", account: "credit-card", group_by: "account", monthly: true });
     const each = right.ok ? (right.result.rows ?? []).flatMap((row) => row.slice(1, -1)) : [];
     return each.length > 0 && each.every((figure) => cells.includes(String(figure))) ? null : "It did not look up both cards for every month.";
+  } },
+  { about: "Finds a budget by the name you use", question: "What is budgeted for Fuel in July, August and September 2026?", check: async ({ text, results }) => (!results.some((r) => r.name === "get_budget") ? "It did not look at the budget." : holds(text, "231.50") || holds(text, "694.50") ? null : "The budgeted amount, 231.50 a month, is missing.") },
+  { about: "Compares the budget with what was spent", question: "How much was budgeted and how much was spent on Groceries in April 2026?", check: async ({ text }) => {
+    const input = { period: "2026-04", category: "Groceries" }, spent = await total("get_budget", input, "spent"), budgeted = await total("get_budget", input, "budgeted");
+    return holds(text, spent) && holds(text, budgeted) ? null : `The budget is ${budgeted} and ${spent} was spent.`;
   } },
   { about: "Keeps overdue apart from what is due", question: "What is due in the next 30 days?", check: async ({ text, results }) => {
     if (!results.some((r) => r.name === "get_upcoming")) return "It did not look up what is due.";

@@ -1,0 +1,109 @@
+import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
+import { ToolError } from "./source";
+
+/**
+ * Finds things by the name a person says. Names in a budget carry codes, emoji and prefixes that nobody says ("[L3] Transportation",
+ * "🚗 T:Fuel"), so what is asked for is compared with the words of a name, the closest way first.
+ */
+
+export const fold = (text: string) => text.trim().toLocaleLowerCase();
+
+const wordsOf = (text: string): string[] => fold(text).normalize("NFKD").replace(/\p{M}/gu, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+/** The words that say something: without a code such as L3 or T, unless there is nothing else. */
+const spoken = (text: string): string[] => { const all = wordsOf(text), said = all.filter((w) => w.length > 2 || (w.length === 2 && /^\p{L}+$/u.test(w))); return said.length ? said : all; };
+/** "utility" and "Utilities", but not "car" and "care". */
+const sameWord = (a: string, b: string): boolean => {
+  if (a === b) return true;
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  return short.length >= 4 && (long.startsWith(short) || (short.length >= 5 && long.length - short.length <= 3 && long.startsWith(short.slice(0, -1))));
+};
+
+/** 0 the same name, 1 the same words, 2 a part of the name, 3 every word is in it; null for no match. */
+function closeness(name: string, wanted: string): number | null {
+  if (fold(name) === fold(wanted)) return 0;
+  const a = spoken(name), b = spoken(wanted);
+  if (b.length && a.join(" ") === b.join(" ")) return 1;
+  if (fold(wanted) && fold(name).includes(fold(wanted))) return 2;
+  return b.length && b.every((w) => a.some((x) => sameWord(x, w))) ? 3 : null;
+}
+
+/** Whether a search for this text should list the name. */
+export const fits = (name: string, wanted: string): boolean => !wanted.trim() || closeness(name, wanted) !== null;
+
+/** The items whose name fits best. Only the closest kind of match counts, so an exact name never brings others along. */
+export function matching<T>(items: readonly T[], wanted: string, labelOf: (item: T) => string): { found: T[]; level: number } {
+  let level = Infinity, found: T[] = [];
+  for (const item of items) {
+    const at = closeness(labelOf(item), wanted);
+    if (at === null || at > level) continue;
+    if (at < level) { level = at; found = []; }
+    found.push(item);
+  }
+  return { found, level };
+}
+
+/** Names that share a word or the start of one: what may have been meant. */
+function similar(names: readonly string[], wanted: string): string[] {
+  const starts = spoken(wanted).filter((w) => w.length >= 3).map((w) => w.slice(0, 4));
+  return [...new Set(names)].filter((n) => wordsOf(n).some((w) => starts.some((s) => w.startsWith(s) || (w.length >= 3 && s.startsWith(w))))).slice(0, 12);
+}
+export function notFound(what: string, name: string, names: readonly string[]): ToolError {
+  const near = similar(names, name), few = near.length ? near : names.length <= 40 ? [...new Set(names)] : [];
+  return new ToolError(`There is no ${what} called "${name}". ${few.length ? `${near.length ? "Close to it" : "There are"}: ${few.join("; ")}. Call again with one of them if it is meant.` : "Use find to look for it."}`);
+}
+
+/** The one item a name refers to. Several, or none, is an error that lists the choices. */
+export function pick<T>(items: readonly T[], name: string, labelOf: (item: T) => string, what: string): T {
+  const { found } = matching(items, name, labelOf);
+  if (found.length === 1) return found[0];
+  if (found.length === 0) throw notFound(what, name, items.map(labelOf));
+  throw new ToolError(`"${name}" matches more than one ${what}: ${found.slice(0, 10).map(labelOf).join("; ")}. Ask for one of them.`);
+}
+
+export const fullName = (c: Pick<CategoryInfo, "name" | "groupName">) => `${c.groupName} > ${c.name}`;
+
+/** One category, for a change: when several fit, it has to be said which. */
+export function pickCategory<T extends Pick<CategoryInfo, "name" | "groupName">>(categories: readonly T[], name: string): T {
+  if (name.includes(">")) return pick(categories, name.replace(/\s*>\s*/, " > "), fullName, "category");
+  const { found, level } = matching(categories, name, (c) => c.name), group = matching(categories, name, (c) => c.groupName);
+  // "Transportation" is the group of that name, not the category "Public transport" that is only like it.
+  const groupMeant = group.found.length > 0 && group.level < level;
+  if (found.length === 1 && !groupMeant) return found[0];
+  // Two categories with the same name are told apart by their group.
+  if (found.length && !groupMeant) throw new ToolError(`"${name}" matches more than one category: ${found.slice(0, 10).map(fullName).join("; ")}. Ask for one of them.`);
+  if (group.found.length) throw new ToolError(`"${name}" is a category group, not a category. In it: ${group.found.slice(0, 40).map((c) => c.name).join("; ")}.`);
+  throw notFound("category", name, categories.map((c) => c.name));
+}
+
+type Named = Pick<CategoryInfo, "name" | "groupName">;
+export type CategoryScope<T extends Named> = { items: T[]; label: string; /** What to say about how the name was read. */ notes: string[] };
+
+/**
+ * The categories meant by a name, for reading. Money is budgeted for categories and people also think in groups, and a model does not
+ * know which of the two a name is: both are looked at, and what was asked for only decides when both fit equally well. A name that
+ * fits several categories means all of them, and the answer says which.
+ */
+export function categoryScope<T extends Named>(all: readonly T[], { category, group }: { category?: string; group?: string }): CategoryScope<T> | null {
+  if (!category && !group) return null;
+  if (category && group) {
+    const inGroup = categoryScope(all, { group })!;
+    // A model that fills in both can also mean one thing twice.
+    const { found } = matching(inGroup.items, category, (c) => c.name);
+    return found.length ? told(found, category) : categoryScope(all, { category });
+  }
+  const name = (category ?? group)!;
+  if (name.includes(">")) { const one = pickCategory(all, name); return { items: [one], label: one.name, notes: [] }; }
+  const categories = matching(all, name, (c) => c.name), groups = matching([...new Set(all.map((c) => c.groupName))], name, (g) => g);
+  const useGroup = groups.found.length > 0 && (groups.level < categories.level || (groups.level === categories.level && !category));
+  if (useGroup) {
+    const wanted = new Set(groups.found);
+    return { items: all.filter((c) => wanted.has(c.groupName)), label: groups.found.join(", "), notes: [...(category ? [`"${name}" is a category group, so all its categories are counted.`] : []), ...(groups.found.length > 1 ? [`"${name}" fits ${groups.found.length} category groups; all are counted.`] : [])] };
+  }
+  if (!categories.found.length) throw notFound("category or category group", name, all.flatMap((c) => [c.name, c.groupName]));
+  return told(categories.found, name);
+}
+function told<T extends Named>(found: T[], name: string): CategoryScope<T> {
+  if (found.length === 1) return { items: found, label: found[0].name, notes: [] };
+  const shown = found.slice(0, 15).map(fullName);
+  return { items: found, label: `${found.length} categories with "${name}"`, notes: [`"${name}" fits ${found.length} categories, all counted: ${shown.join("; ")}${found.length > shown.length ? "; and more" : ""}.`] };
+}

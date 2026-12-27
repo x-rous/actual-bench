@@ -32,14 +32,14 @@ export const AI_TOOLS = {
     input: z.strictObject({ type: z.enum(ACCOUNT_CLASSES).optional() }),
   },
   find: {
-    description: "Look up the exact names of accounts, categories, groups and payees by part of a name. With kind and no text, lists them all.",
-    input: z.strictObject({ text: z.string().max(100).optional(), kind: z.enum(["account", "category", "payee"]).optional() }),
+    description: "Look up names by a part of them, or notes by their text. With kind and no text, lists them all.",
+    input: z.strictObject({ text: z.string().max(100).optional(), kind: z.enum(["account", "account-group", "category", "group", "payee", "tag", "note"]).optional() }),
   },
   get_spending: {
     description: "Spending or income of a period with its total, by category, group, payee, account or month, and money out: spent plus loan principal repaid. With payee: at one shop or person. For each credit card: account credit-card with group_by account.",
     input: z.strictObject({
       period, group_by: z.enum(["category", "group", "payee", "account", "month"]).default("category"), monthly: z.boolean().optional().describe("Also split by month: one row a month, one column for each account, category or group"), kind,
-      category: z.string().optional().describe("Only this category; 'Group > Category' if two share a name"), group: z.string().optional().describe("Only this category group"), payee: z.string().max(100).optional().describe("Only this payee; part of the name will do"), account, limit: limit(100, 10),
+      category: z.string().optional().describe("Only this category; part of the name will do"), group: z.string().optional().describe("Only this category group"), payee: z.string().max(100).optional().describe("Only this payee; part of the name will do"), account, limit: limit(100, 10),
       count: z.enum(["spent", "money-out"]).optional().describe("money-out adds each loan repaid to the rows; whole budget only"), show,
     }),
   },
@@ -59,9 +59,20 @@ export const AI_TOOLS = {
     description: "How many months the user's cash would last, and what a typical month needs.",
     input: z.strictObject({}),
   },
-  get_budget_month: {
-    description: "One month of the budget, past or future: budgeted, spent and balance per category, or what is overspent.",
-    input: z.strictObject({ month: z.string().max(40).optional(), group: z.string().optional(), only_overspent: z.boolean().optional(), show }),
+  get_budget: {
+    description: "The budget, past or future: budgeted, spent and balance of a category, a group or everything, for one month or several. Budget against actual.",
+    input: z.strictObject({
+      period: period.describe("Default this-month; also months ahead"), category: z.string().max(200).optional().describe("Part of the name will do"), group: z.string().max(200).optional().describe("A category group"),
+      by: z.enum(["category", "group", "month"]).optional(), only: z.enum(["overspent", "money-left", "not-budgeted"]).optional(), show,
+    }),
+  },
+  get_account_balance: {
+    description: "Balance of an account on a day, cleared and not cleared, or over a period. With bank_says: why the bank shows another balance.",
+    input: z.strictObject({ account: z.string().max(200).describe("Name or type"), on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").optional(), period, bank_says: amount.optional(), show }),
+  },
+  get_details: {
+    description: "All Actual keeps about one account, category, group, payee, tag or budget month: its note, settings, use, and the rules and schedules on it.",
+    input: z.strictObject({ kind: z.enum(["account", "category", "group", "payee", "tag", "month"]), name: z.string().min(1).max(200) }),
   },
   get_upcoming: {
     description: "What is due in the next days: scheduled bills and income, loan repayments and credit card payments.",
@@ -69,7 +80,7 @@ export const AI_TOOLS = {
   },
   list_schedules: {
     description: "All recurring bills, subscriptions and income, with amount, next date and how often.",
-    input: z.strictObject({ include_completed: z.boolean().optional() }),
+    input: z.strictObject({ text: z.string().max(100).optional().describe("In name, payee or account"), include_completed: z.boolean().optional() }),
   },
   get_loans: {
     description: "Loans on the Loans page: owed, rate, next payment, interest paid and to come, payoff date.",
@@ -109,9 +120,9 @@ export const AI_TOOLS = {
   search_transactions: {
     description: "Single transactions, such as the largest purchases (direction purchase, sort largest), with the count and total of all matches even when only some are listed.",
     input: z.strictObject({
-      text: z.string().max(100).optional().describe("In payee, imported payee or notes"), payee: z.string().optional(), category: z.string().optional().describe("Or 'Uncategorized'"), account, period,
+      text: z.string().max(100).optional().describe("In payee, imported payee or notes"), payee: z.string().optional(), category: z.string().optional().describe("Or a group, or 'Uncategorized'"), account, period, tag: z.string().max(100).optional(), state: z.enum(["not-cleared", "cleared", "reconciled"]).optional(),
       min_amount: amount.optional(), max_amount: amount.optional(), direction: z.enum(["in", "out", "purchase"]).optional(), transfers: z.enum(["exclude", "include", "only"]).default("exclude"),
-      sort: z.enum(["newest", "oldest", "largest"]).default("newest"), limit: limit(50, 20), show,
+      sort: z.enum(["newest", "oldest", "largest"]).default("newest"), limit: limit(50, 20), skip: z.number().int().min(0).max(100_000).optional().describe("For the next ones"), show,
     }),
   },
   list_rules: {
@@ -146,6 +157,8 @@ const ACCOUNT_NAMES = ["account_types", "account_type", "accounts"];
 export function tidied(name: AiToolName, input: unknown): unknown {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input ?? {};
   const given = Object.fromEntries(Object.entries(input).filter(([k, v]) => v !== null && v !== "" && !(k === "show" && v === "none"))), known = AI_TOOLS[name].input.shape;
+  // As the budget was asked for before it could cover several months, and as models still write it.
+  if (name === "get_budget") { const { month, only_overspent, ...rest } = given; return { ...(month !== undefined ? { period: month } : {}), ...(only_overspent ? { only: "overspent" } : {}), ...rest }; }
   const other = ACCOUNT_NAMES.find((n) => n in given && !(n in known));
   if (!other || !("account" in known) || "account" in given) return given;
   const { [other]: value, ...rest } = given, one = Array.isArray(value) && value.length === 1 ? (value[0] as unknown) : value;

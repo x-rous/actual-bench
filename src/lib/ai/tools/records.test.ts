@@ -1,0 +1,102 @@
+import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
+import type { ToolSource } from "./source";
+import { categoryScope, pickCategory } from "./names";
+import { runAiTool } from "./run";
+
+/** What people ask about their budget in Actual's own terms, with names as they really look in a budget. */
+
+type Row = { id: string; name: string; group: string; isIncome?: boolean; hidden?: boolean };
+const rows: Row[] = [
+  { id: "fuel", name: "T:Fuel", group: "[L3] Transportation" }, { id: "bus", name: "T:Public transport", group: "[L3] Transportation" },
+  { id: "food", name: "🛒 Groceries", group: "[L1] Living" }, { id: "care", name: "Healthcare", group: "[L1] Living" }, { id: "power", name: "Utilities - Power", group: "[L1] Living" }, { id: "water", name: "Utilities - Water", group: "[L1] Living" },
+  { id: "old", name: "Old", group: "[L1] Living", hidden: true }, { id: "pay", name: "Salary", group: "Income", isIncome: true },
+];
+const infos: CategoryInfo[] = rows.map((r) => ({ id: r.id, name: r.name, groupName: r.group, groupId: r.group, hidden: !!r.hidden, isIncome: !!r.isIncome }));
+
+/** Budgeted, spent and carried over, for each category and month. */
+const cells: Record<string, Record<string, [number, number, number]>> = {
+  "2026-05": { fuel: [120_000, 90_000, 30_000], bus: [5_000, 7_500, -2_500], food: [60_000, 60_000, 0], care: [0, 4_000, -4_000], pay: [0, 500_000, 0] },
+  "2026-06": { fuel: [120_000, 20_000, 130_000], food: [60_000, 10_000, 50_000], pay: [0, 500_000, 0] },
+  "2026-07": { fuel: [125_000, 0, 255_000] }, "2026-08": { fuel: [130_000, 0, 385_000] }, "2026-09": {},
+};
+const budgetMonth = async (month: string) => ({
+  month, incomeAvailable: 0, lastMonthOverspent: -6_500, forNextMonth: 1_000, totalBudgeted: 0, toBudget: 4_200, fromLastMonth: 0, totalIncome: cells[month].pay?.[1] ?? 0, totalSpent: 0, totalBalance: 0,
+  categoryGroups: [...new Set(rows.map((r) => r.group))].map((g) => ({ id: g, name: g, is_income: g === "Income", hidden: false, categories: rows.filter((r) => r.group === g).map((r) => { const [budgeted, spent, balance] = cells[month][r.id] ?? [0, 0, 0]; return { id: r.id, name: r.name, group_id: g, is_income: !!r.isIncome, hidden: !!r.hidden, budgeted, spent: r.isIncome ? 0 : 0 - spent, received: r.isIncome ? spent : 0, balance, carryover: r.id === "care" }; }) })),
+});
+
+const asked: object[] = [];
+const source = (over: Partial<ToolSource> = {}) => ({
+  today: "2026-06-15", budgetName: "Test", budgetType: async () => "envelope", budgetMonths: async () => Object.keys(cells), budgetMonth, rules: async () => [], schedules: async () => [], payees: async () => [],
+  accounts: async () => [{ id: "bank", name: "Main Bank", offBudget: false, closed: false }, { id: "card", name: "Visa", offBudget: false, closed: false }],
+  tags: async () => [{ id: "t", name: "trip", description: "Holidays" }], notes: async () => new Map([["fuel", "Full tank twice a month"], ["account-bank", "Joint account"], ["budget-2026-06", "Tight month"]]),
+  categories: async () => ({ groups: [...new Set(rows.map((r) => r.group))].map((g) => ({ id: g, name: g, isIncome: g === "Income", hidden: false, categoryIds: [] })), categories: rows.map((r) => ({ id: r.id, name: r.name, groupId: r.group, isIncome: !!r.isIncome, hidden: !!r.hidden })) }),
+  insights: async () => ({ facts: { accounts: [{ id: "bank", name: "Main Bank", accountClass: "bank", offBudget: false }, { id: "card", name: "Visa", accountClass: "credit-card", offBudget: false }], movement: [], startingBalances: [] }, categories: new Map(infos.map((c) => [c.id, c])), excluded: [], notes: [] }),
+  query: async (q: object) => { asked.push(q); return []; }, ...over,
+}) as unknown as ToolSource;
+const run = async (name: string, input: object, over?: Partial<ToolSource>) => { const r = await runAiTool(source(over), name, input); if (!r.ok) throw new Error(r.error); return r.result; };
+const failure = async (name: string, input: object) => { const r = await runAiTool(source(), name, input); return r.ok ? null : r.error; };
+
+describe("names as people say them", () => {
+  const scope = (o: { category?: string; group?: string }) => categoryScope(infos, o)!.items.map((c) => c.id);
+  it("finds a category or a group behind codes and emoji, whichever of the two was said", () => {
+    expect([scope({ category: "Fuel" }), scope({ group: "fuel" }), scope({ category: "groceries" })]).toEqual([["fuel"], ["fuel"], ["food"]]);
+    expect([scope({ category: "Transportation" }), scope({ group: "transportation" })]).toEqual([["fuel", "bus"], ["fuel", "bus"]]);
+    expect(scope({ category: "utility" })).toEqual(["power", "water"]);
+    expect(scope({ category: "Fuel", group: "Living" })).toEqual(["fuel"]);
+  });
+  it("lets a change touch one category only, and says when the name is a group", () => {
+    expect(pickCategory(infos, "fuel").id).toBe("fuel");
+    expect(() => pickCategory(infos, "utilities")).toThrow(/more than one category/);
+    expect(() => pickCategory(infos, "transportation")).toThrow(/is a category group, not a category\. In it: T:Fuel; T:Public transport/);
+  });
+});
+
+describe("the budget", () => {
+  it("gives one category over months, also those to come", async () => {
+    const r = await run("get_budget", { category: "Fuel", period: "2026-06 to 2026-08" });
+    expect(r.rows).toEqual([["2026-06", "1,200.00", "200.00", "1,000.00", "1,300.00"], ["2026-07", "1,250.00", "0.00", "1,250.00", "2,550.00"], ["2026-08", "1,300.00", "0.00", "1,300.00", "3,850.00"]]);
+    expect(r.totals).toMatchObject({ budgeted: "3,750.00", spent: "200.00", balance_at_end: "3,850.00" });
+    expect(await run("get_budget", { group: "Fuel", period: "2026-06 to 2026-08" })).toMatchObject({ rows: r.rows, totals: r.totals });
+  });
+  it("tells nothing budgeted from no budget", async () => {
+    const r = await run("get_budget", { category: "Fuel", period: "2026-09" });
+    expect([r.totals?.budgeted, r.notes?.[0]]).toEqual(["0.00", expect.stringContaining("Nothing is budgeted")]);
+    expect(await failure("get_budget", { category: "Fuel", period: "2027-05" })).toContain("Budgets run from May 2026 to Sep 2026");
+  });
+  it("adds up a group, and compares a whole budget with what was spent", async () => {
+    expect((await run("get_budget", { group: "Transportation", month: "2026-05" })).totals).toMatchObject({ budgeted: "1,250.00", spent: "975.00", balance: "275.00" });
+    const all = await run("get_budget", { period: "2026-05 to 2026-06" });
+    expect(all.totals).toMatchObject({ income: "10,000.00", budgeted: "3,650.00", spent: "1,915.00" });
+    expect(all.rows?.find((r) => r[0] === "T:Public transport")).toEqual(["T:Public transport", "50.00", "75.00", "-25.00", 1, "0.00", "[L3] Transportation"]);
+    expect((await run("get_budget", {})).totals).toMatchObject({ to_budget: "42.00", held_for_next_month: "10.00", overspent_last_month: "65.00" });
+  });
+  it("lists what was spent without a budget, and income as received", async () => {
+    expect((await run("get_budget", { period: "2026-05", only: "not-budgeted" })).rows?.map((r) => r[0])).toEqual(["Healthcare"]);
+    expect((await run("get_budget", { period: "2026-05", category: "Salary" })).totals).toMatchObject({ received: "5,000.00" });
+  });
+});
+
+describe("one account or name", () => {
+  const entry = (id: string, date: string, amount: number, cleared = true) => ({ id, date, amount, cleared, "payee.name": "Shop", notes: null });
+  const bank = (balance: number, open: number, entries: object[]): Partial<ToolSource> => ({ query: (async (q: { select: unknown[]; groupBy?: unknown }) => (q.groupBy ? [{ account: "bank", cleared: true, total: balance - open, count: 9 }, { account: "bank", cleared: false, total: open, count: 1 }] : q.select.includes("cleared") ? entries : [])) as never });
+  it("explains why the bank shows another balance", async () => {
+    const waiting = await run("get_account_balance", { account: "main", bank_says: "100.00" }, bank(7_500, -2_500, [entry("a", "2026-06-14", -2_500, false)]));
+    expect(waiting.totals).toMatchObject({ bank: "100.00", balance: "75.00", cleared: "100.00", difference: "25.00" });
+    expect(waiting.notes?.[0]).toContain("agrees with the cleared entries");
+    const twice = await run("get_account_balance", { account: "main", bank_says: "100.00" }, bank(7_500, 0, [entry("a", "2026-06-14", -2_500), entry("b", "2026-06-13", -2_500)]));
+    expect(twice.rows?.map((r) => r[0])).toEqual(["possibly entered twice", "possibly entered twice"]);
+  });
+  it("gives the note and the settings, and finds notes by their text", async () => {
+    const r = await run("get_details", { kind: "group", name: "fuel" });
+    expect([r.title, r.notes?.[0]]).toEqual(["Category T:Fuel", "Note: Full tank twice a month"]);
+    expect((await run("get_details", { kind: "month", name: "2026-06" })).notes).toEqual(["Note: Tight month"]);
+    expect((await run("find", { kind: "note", text: "joint" })).rows).toEqual([["note", "account Main Bank", "Joint account"]]);
+    expect((await run("find", { kind: "tag" })).rows).toEqual([["tag", "#trip", "Holidays"]]);
+  });
+  it("asks Actual for entries by state, group and page", async () => {
+    asked.length = 0;
+    await run("search_transactions", { category: "Transportation", state: "not-cleared", tag: "trip", skip: 20 }, { query: (async (q: { limit?: number }) => { asked.push(q); return q.limit ? [] : [{ total: -100, count: 30 }]; }) as never });
+    const q = JSON.stringify(asked);
+    expect(q).toContain('{"category":{"$oneof":["fuel","bus"]}}'); expect(q).toContain('{"cleared":false}'); expect(q).toContain("#trip"); expect(q).toContain('"offset":20');
+  });
+});

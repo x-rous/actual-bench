@@ -1,51 +1,45 @@
 import { money } from "@/features/financial-insights/format";
 import { accountClassLabel, isLiability } from "@/lib/account-class";
-import { incomeBreakdown, monthlyFlows, payeeSpending, spendingBreakdown, type SpendingRow } from "@/lib/financial-insights/breakdowns";
+import { incomeBreakdown, monthlyFlows, payeeSpending, spendingBreakdown, type CategoryInfo, type SpendingRow } from "@/lib/financial-insights/breakdowns";
 import { percentChange } from "@/lib/financial-insights/compare";
 import { buildLedger, positionsAt, type Ledger } from "@/lib/financial-insights/measures";
 import { addMonths, lastDayOf, monthLabel, monthOf, type ResolvedPeriod } from "@/lib/financial-insights/period";
 import type { AiToolInput, ToolCell, ToolResult } from "./definitions";
+import { categoryScope } from "./names";
 import { bothTotals, moneyOut, moneyOutTotals, putAwayTotals } from "./moneyOut";
-import { comparedPeriods, monthsPeriod, oneMonth, periodLabel } from "./periods";
+import { comparedPeriods, monthsPeriod, periodLabel } from "./periods";
 import { readableLabel } from "./readable";
-import { fold, isUncategorized, moneyOrNull, percent, periodNotes, pick, pickCategory, range, readLedger, sum, withOthers, type Runner } from "./shared";
+import { fold, isUncategorized, moneyOrNull, percent, periodNotes, range, readLedger, sum, withOthers, type Runner } from "./shared";
 import { ToolError, type InsightsSnapshot, type ToolSource } from "./source";
 
 /** Balances, income, spending, net worth and the budget. All figures come from the calculators the Bench pages use. */
 
 type Scope = { kind: "spending" | "income"; category?: string; group?: string };
 
-function scopedRows(ledger: Ledger, period: ResolvedPeriod, snapshot: InsightsSnapshot, today: string, scope: Scope): { rows: (SpendingRow & { groupName: string })[]; label: string; /** The categories asked for; null for all of them. */ only: ReadonlySet<string> | null } {
+function scopedRows(ledger: Ledger, period: ResolvedPeriod, snapshot: InsightsSnapshot, today: string, scope: Scope): { rows: (SpendingRow & { groupName: string })[]; label: string; /** The categories asked for; null for all of them. */ only: ReadonlySet<string> | null; notes: string[] } {
   const monthly = monthlyFlows(ledger, period, today, true);
   const breakdown = (scope.kind === "income" ? incomeBreakdown : spendingBreakdown)(ledger, period, snapshot.categories, monthly);
   // Income rows carry their own name as the group, for the charts; here the budget's group is wanted.
   let rows = breakdown.rows.map((r) => ({ ...r, groupName: (r.id !== null && snapshot.categories.get(r.id)?.groupName) || r.group }));
   const all = [...snapshot.categories.values()];
   let label = "";
-  let only: Set<string> | null = null;
-  if (scope.group) {
-    const names = [...new Set([...all.map((c) => c.groupName), ...rows.map((r) => r.groupName)])];
-    const group = pick(names, scope.group, (n) => n, "category group");
-    if (all.some((c) => c.groupName === group) && !all.some((c) => c.groupName === group && c.isIncome === (scope.kind === "income"))) throw wrongKind(group, scope.kind);
-    rows = rows.filter((r) => r.groupName === group);
-    only = new Set(all.filter((c) => c.groupName === group).map((c) => c.id));
-    label = ` in ${group}`;
+  let only: Set<string> | null = null, notes: string[] = [];
+  const kindOf = (c: CategoryInfo) => c.isIncome === (scope.kind === "income");
+  // What Bench adds itself, such as loan interest, is no category of the budget.
+  const special = rows.filter((r) => r.special && (scope.category ? fold(r.name) === fold(scope.category) : !!scope.group && fold(r.groupName) === fold(scope.group) && !all.some((c) => c.groupName === r.groupName)));
+  if (scope.category && isUncategorized(scope.category)) { rows = rows.filter((r) => r.id === null); label = " with no category"; only = new Set(); }
+  else if (special.length) { rows = special; label = `: ${scope.category ? special[0].name : special[0].groupName}`; only = new Set(); }
+  else if (scope.category || scope.group) {
+    // A name that also fits categories of the other kind means the ones of this kind.
+    let found = categoryScope(all, scope)!;
+    if (!found.items.some(kindOf)) throw wrongKind(found.label, scope.kind);
+    if (!found.items.every(kindOf)) found = categoryScope(all.filter(kindOf), scope)!;
+    only = new Set(found.items.map((c) => c.id));
+    const wanted = only;
+    rows = rows.filter((r) => r.id !== null && wanted.has(r.id));
+    label = ` ${scope.category ? "on" : "in"} ${found.label}`; notes = found.notes;
   }
-  if (scope.category) {
-    if (isUncategorized(scope.category)) { rows = rows.filter((r) => r.id === null); label = " with no category"; only = new Set(); }
-    else {
-      const special = rows.find((r) => r.special && fold(r.name) === fold(scope.category!));
-      if (special) { rows = [special]; label = `: ${special.name}`; only = new Set(); }
-      else {
-        const category = pickCategory(all, scope.category);
-        if (category.isIncome !== (scope.kind === "income")) throw wrongKind(category.name, scope.kind);
-        rows = rows.filter((r) => r.id === category.id);
-        only = new Set([category.id]);
-        label = ` on ${category.name}`;
-      }
-    }
-  }
-  return { rows, label, only };
+  return { rows, label, only, notes };
 }
 
 const wrongKind = (name: string, kind: Scope["kind"]) => new ToolError(kind === "income" ? `${name} is for spending, not income. Use kind "spending".` : `${name} is for income, not spending. Use kind "income".`);
@@ -195,11 +189,11 @@ export const listAccounts: Runner<"list_accounts"> = async (source, input): Prom
 export const getSpending: Runner<"get_spending"> = async (source, input): Promise<ToolResult> => {
   const { snapshot, ledger, notes, accountLabel } = await readLedger(source, input.account);
   const period = monthsPeriod(input.period, source.today, ledger.firstMonth);
-  const { rows, label, only } = scopedRows(ledger, period, snapshot, source.today, input);
+  const { rows, label, only, notes: scopeNotes } = scopedRows(ledger, period, snapshot, source.today, input);
   const total = sum(rows.map((r) => r.totalMinor));
   const title = `${input.kind === "income" ? "Income" : "Spending"}${label}${accountLabel ? ` from ${accountLabel}` : ""} by ${input.group_by}, ${periodLabel(period)}`;
   const head = { title, period: range(period), totals: { total: money(total) } as Record<string, ToolCell> };
-  const allNotes = [...periodNotes(ledger, period), ...notes];
+  const allNotes = [...scopeNotes, ...periodNotes(ledger, period), ...notes];
   // Income has no such second total, and part of the budget or one account cannot have one.
   const whole = input.kind === "spending" && !input.category && !input.group && !input.payee && !accountLabel;
   if (input.monthly && (input.payee || input.group_by === "payee")) throw new ToolError("Payees cannot also be split by month. Use group_by month with one payee, or leave out monthly.");
@@ -390,45 +384,3 @@ export const getCashBuffer: Runner<"get_cash_buffer"> = async (source): Promise<
     notes: [`A typical month is the ${settings.method} of the last ${b.spendingMonths} complete months. Cash means ${settings.cashBasis === "cash" ? "checking and cash accounts" : "checking, cash and savings that can be used now"}. Both are your settings on Financial Insights.`, ...(b.loans.length ? ["Loans are averages of what is scheduled for the next 12 months, or of what was recorded, so they can differ a little from the next payment."] : []), ...(buffer.warning ? [buffer.warning] : [])],
   };
 };
-
-export const getBudgetMonth: Runner<"get_budget_month"> = async (source, input): Promise<ToolResult> => {
-  const month = oneMonth(input.month, source.today), name = monthLabel(month);
-  const known = await source.budgetMonths();
-  if (known.length && !known.includes(month)) throw new ToolError(`There is no budget for ${name}. Budgets run from ${monthLabel(known[0])} to ${monthLabel(known[known.length - 1])}.`);
-  const data = await source.budgetMonth(month), type = await source.budgetType();
-  const group = input.group ? pick(data.categoryGroups, input.group, (g) => g.name, "category group") : null;
-  const groups = group ? [group] : data.categoryGroups;
-  const rows: ToolCell[][] = [];
-  const overspent: { group: string; name: string; budgeted: number; spent: number; balance: number; earlier: number }[] = [];
-  for (const g of groups) {
-    for (const c of g.categories) {
-      const balance = c.balance ?? 0, budgeted = c.budgeted ?? 0, spent = 0 - (c.spent ?? 0);
-      if (g.is_income) { if ((c.received ?? 0) !== 0 || c.budgeted) rows.push([c.name, c.budgeted == null ? null : money(c.budgeted), money(c.received ?? 0), null, g.name]); continue; }
-      // What was already missing when the month began: the balance without this month's budget and spending.
-      if (balance < 0) overspent.push({ group: g.name, name: c.name, budgeted, spent, balance, earlier: Math.min(-balance, Math.max(0, budgeted - spent - balance)) });
-      if (budgeted || spent || balance) rows.push([c.name, money(budgeted), money(spent), money(balance), g.name]);
-    }
-  }
-  overspent.sort((a, b) => a.balance - b.balance);
-  const over = -sum(overspent.map((o) => o.balance)), earlier = sum(overspent.map((o) => o.earlier));
-  const overTotals = { overspent_categories: overspent.length, total_overspent: money(over), ...(earlier > 0 ? { of_which_from_earlier_months: money(earlier), of_which_from_this_month: money(over - earlier) } : {}) };
-  const head = { title: `${input.only_overspent ? "Overspent in" : "Budget for"} ${name}${group ? `, ${group.name}` : ""}`, period: range(monthsOf(month, source.today)) };
-  const ahead = month > monthOf(source.today) ? [data.totalBudgeted ? "This month has not started: these are planned amounts." : "Nothing has been budgeted for this month yet; balances are what is carried over."] : [];
-  if (input.only_overspent) {
-    return { ...head, totals: overTotals, columns: ["category", "overspent by", "budgeted", "spent", ...(earlier > 0 ? ["from earlier months"] : []), "group"], rows: overspent.map((o) => [o.name, money(-o.balance), money(o.budgeted), money(o.spent), ...(earlier > 0 ? [o.earlier ? money(o.earlier) : null] : []), o.group]), notes: [...ahead, "Largest first. Overspent means the category's balance is below zero, as in Budget Cockpit."] };
-  }
-  return {
-    ...head,
-    totals: group ? overTotals : {
-      income: money(data.totalIncome), budgeted: money(Math.abs(data.totalBudgeted)), spent: money(0 - data.totalSpent), balance: money(data.totalBalance), ...(type === "envelope" ? { to_budget: money(data.toBudget) } : {}), ...overTotals,
-    },
-    columns: ["category", "budgeted", "spent (income: received)", "balance", "group"], rows,
-    notes: [...ahead, `A ${type} budget. On-budget accounts only; transfers with a category count as spent, as Actual counts them.`],
-  };
-};
-
-/** A single month as a period; a month ahead is given whole, since a budget can be. */
-function monthsOf(month: string, today: string): ResolvedPeriod {
-  const current = monthOf(today);
-  return { startMonth: month, endMonth: month, months: [month], startDate: `${month}-01`, endDate: month === current ? today : lastDayOf(month), partial: month === current, label: monthLabel(month) };
-}

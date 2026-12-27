@@ -3,12 +3,14 @@ import { recurSummary } from "@/features/schedules/lib/recurSummary";
 import { money } from "@/features/financial-insights/format";
 import { accountClassLabel } from "@/lib/account-class";
 import { notStarting } from "@/lib/financial-insights/reads";
+import { toAccountNoteId } from "@/lib/api/noteIds";
 import type { BaseEntity, Schedule } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
 import { ArithmeticError, calculate } from "./arithmetic";
 import type { AiToolInput, ToolCell } from "./definitions";
 import { daysPeriod } from "./periods";
-import { cut, fold, isUncategorized, pickAccounts, pickCategory, shorten, type Runner } from "./shared";
+import { categoryScope, fits } from "./names";
+import { cut, fold, isUncategorized, pickAccounts, shorten, type Runner } from "./shared";
 import { ToolError, type ToolSource } from "./source";
 
 /** Single entries and lists: transactions, schedules, rules, names, free queries, sums and the guide. */
@@ -16,20 +18,32 @@ import { ToolError, type ToolSource } from "./source";
 export const find: Runner<"find"> = async (source, input) => {
   const wanted = fold(input.text ?? "");
   if (!wanted && !input.kind) throw new ToolError("Give text to look for, or a kind to list.");
-  const hit = (name: string) => fold(name).includes(wanted);
+  const hit = (name: string) => fits(name, wanted);
   const asked = (kind: string) => !input.kind || input.kind === kind;
   const { categories } = await source.insights();
   const infos = [...categories.values()].sort((x, y) => (x.order ?? 0) - (y.order ?? 0));
   const rows: ToolCell[][] = [];
   if (asked("account")) rows.push(...(await source.accounts()).filter((a) => hit(a.name)).map((a) => ["account", a.name, a.closed ? "closed" : null]));
+  if (asked("account-group")) rows.push(...[...new Set((await source.insights()).facts.accounts.flatMap((a) => a.groupName ?? []))].filter(hit).map((g) => ["account group", g, null]));
+  if (asked("group") && (wanted || input.kind)) {
+    const { groups, categories: all } = await source.categories();
+    rows.push(...groups.filter((g) => hit(g.name)).map((g) => ["category group", g.name, `${all.filter((c) => c.groupId === g.id).length} categories${g.isIncome ? ", income" : ""}${g.hidden ? ", hidden" : ""}`]));
+  }
   if (asked("category")) {
-    if (wanted) rows.push(...[...new Set(infos.map((c) => c.groupName))].filter(hit).map((g) => ["category group", g, null]));
     rows.push(...infos.filter((c) => hit(c.name)).map((c) => [c.isIncome ? "income category" : "category", c.name, `in ${c.groupName}${c.hidden ? ", hidden" : ""}`]));
   }
   if (asked("payee")) rows.push(...(await source.payees()).filter((p) => !p.transferAccountId && hit(p.name)).map((p) => ["payee", p.name, null]));
-  const shown = cut(rows, input.kind === "category" ? 300 : 40);
+  if (asked("tag")) rows.push(...(await source.tags()).filter((t) => hit(t.name) || (wanted && fold(t.description ?? "").includes(wanted))).map((t) => ["tag", `#${t.name}`, t.description ?? null]));
+  if (input.kind === "note") {
+    const { groups, categories: all } = await source.categories(), named = new Map([...(await source.accounts()).map((a) => [toAccountNoteId(a.id), `account ${a.name}`] as const), ...all.map((c) => [c.id, `category ${c.name}`] as const), ...groups.map((g) => [g.id, `group ${g.name}`] as const)]);
+    for (const [id, text] of await source.notes()) {
+      const owner = named.get(id) ?? (/^budget-\d{4}-\d{2}$/.test(id) ? `month ${id.slice(7)}` : null);
+      if (owner && text.trim() && (fold(text).includes(wanted) || hit(owner))) rows.push(["note", owner, shorten(text.trim(), 300)]);
+    }
+  }
+  const shown = cut(rows, input.kind === "category" || input.kind === "group" ? 300 : 40);
   return {
-    title: wanted ? `Names containing "${input.text!.trim()}"` : input.kind === "category" ? "Categories" : `All ${input.kind}s`, columns: ["kind", "name", "detail"], ...shown,
+    title: wanted ? `Names containing "${input.text!.trim()}"` : input.kind === "category" ? "Categories" : `All ${input.kind!.replace("-", " ")}s`, columns: ["kind", "name", "detail"], ...shown,
     ...(rows.length === 0 ? { notes: ["Nothing matches."], hints: ["Try a shorter part of the word, or search transactions for the text."] } : {}),
   };
 };
@@ -39,28 +53,42 @@ export const toMinor = (text: string): number => {
   return Number(whole) * 100 + Number(decimals.padEnd(2, "0"));
 };
 
-type FoundTransaction = { id: string; date: string; amount: number; notes: string | null; "payee.name": string | null; "category.name": string | null; "account.name": string | null };
+type FoundTransaction = { id: string; date: string; amount: number; notes: string | null; "payee.name": string | null; "category.name": string | null; "account.name": string | null; cleared?: boolean; reconciled?: boolean; is_child?: boolean };
 
 const MAX_NAMED = 300;
 /** Which transactions somebody means. A change to several of them is made with the same words as a search. */
-export type EntryFilter = Partial<Pick<AiToolInput<"search_transactions">, "text" | "payee" | "category" | "account" | "period" | "min_amount" | "max_amount" | "direction" | "transfers">>;
+export type EntryFilter = Partial<Pick<AiToolInput<"search_transactions">, "text" | "payee" | "category" | "tag" | "state" | "account" | "period" | "min_amount" | "max_amount" | "direction" | "transfers">>;
 
 export async function transactionFilters(source: ToolSource, input: EntryFilter) {
   const { categories, facts } = await source.insights();
   const filters: Record<string, unknown>[] = [];
-  const said: string[] = [];
+  const said: string[] = [], readAs: string[] = [];
   // % and ? are wildcards in Actual's text match.
   const like = (text: string) => ({ $like: `%${text.replace(/[%?]/g, " ").trim()}%` });
   if (input.text) { filters.push({ $or: [{ "payee.name": like(input.text) }, { imported_payee: like(input.text) }, { notes: like(input.text) }] }); said.push(`containing "${input.text}"`); }
   if (input.payee) { filters.push({ "payee.name": like(input.payee) }); said.push(`payee "${input.payee}"`); }
+  if (input.tag?.replace(/^#/, "").trim()) {
+    // Written as the budget has it, and whole: #trip is not #tripod. The pattern is the one Actual itself uses.
+    const typed = input.tag.replace(/^#/, "").trim(), tag = (await source.tags()).find((t) => fold(t.name) === fold(typed))?.name ?? typed;
+    filters.push({ notes: { $regexp: tagPattern(tag) } }); said.push(`tagged #${tag}`);
+  }
+  if (input.state) {
+    filters.push(input.state === "reconciled" ? { reconciled: true } : { cleared: input.state === "cleared" });
+    said.push(input.state === "not-cleared" ? "not cleared" : input.state);
+  }
   let transfers = input.transfers ?? "exclude";
   if (input.category) {
-    if (isUncategorized(input.category)) { filters.push({ category: null }, { "account.offbudget": false }); said.push("uncategorized, in on-budget accounts"); }
+    if (isUncategorized(input.category)) { 
+      // As Actual counts them: money moved to an off-budget account needs a category too, between own budget accounts it does not.
+      filters.push({ category: null }, { "account.offbudget": false }); said.push("uncategorized, in on-budget accounts");
+      if (transfers === "exclude") { transfers = "include"; filters.push({ $or: [{ "payee.transfer_acct": null }, { "payee.transfer_acct.offbudget": true }] }); }
+    }
     else {
-      const category = pickCategory([...categories.values()], input.category);
+      const scope = categoryScope([...categories.values()], { category: input.category })!;
+      readAs.push(...scope.notes);
       // A transfer to an off-budget account can carry a category, and then belongs in the list.
       if (transfers === "exclude") transfers = "include";
-      filters.push({ category: category.id }); said.push(`in ${category.name}`);
+      filters.push({ category: scope.items.length === 1 ? scope.items[0].id : { $oneof: scope.items.map((c) => c.id) } }); said.push(`in ${scope.label}`);
     }
   }
   if (input.account) {
@@ -90,39 +118,43 @@ export async function transactionFilters(source: ToolSource, input: EntryFilter)
   }
   if (transfers === "exclude") filters.push({ "payee.transfer_acct": null });
   if (transfers === "only") { filters.push({ "payee.transfer_acct": { $ne: null } }); said.push("transfers only"); }
-  return { filters, said, days, transfers };
+  return { filters, said, days, transfers, readAs };
 }
 
+export const tagPattern = (tag: string) => `(?<!#)#${tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([\\s#]|$)`;
+
 export const searchTransactions: Runner<"search_transactions"> = async (source, input) => {
-  const { filters, said, days, transfers } = await transactionFilters(source, input);
+  const { filters, said, days, transfers, readAs } = await transactionFilters(source, input), skip = input.skip ?? 0;
   const base = { table: "transactions", options: { splits: "inline" } };
   const where = (extra: Record<string, unknown>[] = []) => { const all = [...filters, ...extra]; return all.length ? { filter: { $and: all } } : {}; };
   const [totals] = await source.query<{ total: number | null; count: number }>({ ...base, ...where(), select: [{ total: { $sum: "$amount" } }, { count: { $count: "$id" } }] });
   const count = totals?.count ?? 0;
-  const select = ["id", "date", "amount", "notes", "payee.name", "category.name", "account.name"];
-  const list = (orderBy: unknown[], extra?: Record<string, unknown>[]) => source.query<FoundTransaction>({ ...base, ...where(extra), select, orderBy, limit: input.limit });
+  const select = ["id", "date", "amount", "notes", "payee.name", "category.name", "account.name", "cleared", "reconciled", "is_child"];
+  const list = (orderBy: unknown[], extra?: Record<string, unknown>[]) => source.query<FoundTransaction>({ ...base, ...where(extra), select, orderBy, limit: input.limit + (input.sort === "largest" ? skip : 0), ...(skip && input.sort !== "largest" ? { offset: skip } : {}) });
   let rows: FoundTransaction[] = [];
   if (count > 0) {
     // The largest either way: the largest in and the largest out, put together.
     rows = input.sort === "largest"
-      ? [...(await list([{ amount: "desc" }], [{ amount: { $gt: 0 } }])), ...(await list([{ amount: "asc" }], [{ amount: { $lt: 0 } }]))].sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)).slice(0, input.limit)
-      : await list([{ date: input.sort === "oldest" ? "asc" : "desc" }]);
+      ? [...(await list([{ amount: "desc" }], [{ amount: { $gt: 0 } }])), ...(await list([{ amount: "asc" }], [{ amount: { $lt: 0 } }]))].sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)).slice(skip, skip + input.limit)
+      : await list([{ date: input.sort === "oldest" ? "asc" : "desc" }, { sort_order: input.sort === "oldest" ? "asc" : "desc" }]);
   }
   const part = rows.length > 1 && rows.length < count;
   return {
     title: `${input.direction === "purchase" ? "Purchases" : "Transactions"}${said.length ? ` ${said.join(", ")}` : ""}`,
     ...(days ? { period: days } : {}),
     totals: { ...(part ? { [`total_of_the_${rows.length}_listed`]: money(rows.reduce((sum, r) => sum + r.amount, 0)) } : {}), matching_transactions: count, total_of_all_matches: money(totals?.total ?? 0) },
-    columns: ["date", "payee", "amount", "category", "account", "notes"],
-    rows: rows.map((r) => [r.date, r["payee.name"], money(r.amount), r["category.name"], r["account.name"], shorten(r.notes)]),
+    columns: ["date", "payee", "amount", "category", "account", "notes", "state"],
+    rows: rows.map((r) => [r.date, r["payee.name"], money(r.amount), r["category.name"], r["account.name"], shorten(r.notes), [r.reconciled ? "reconciled" : r.cleared === undefined || r.cleared ? null : "not cleared", r.is_child ? "part of a split" : null].filter(Boolean).join(", ") || null]),
     ...(rows.length < count ? { listed: { shown: rows.length, of: count } } : {}),
     notes: [
-      ...(input.sort === "largest" && rows.length > 1 ? [`Largest: ${rows.slice(0, 3).map((r) => `${money(Math.abs(r.amount))} on ${r.date}, ${r["payee.name"] || "no payee"}`).join("; ")}.`] : []),
+      ...readAs, ...(skip ? [`The first ${skip} are left out.`] : []),
+      ...(input.sort === "largest" && !skip && rows.length > 1 ? [`Largest: ${rows.slice(0, 3).map((r) => `${money(Math.abs(r.amount))} on ${r.date}, ${r["payee.name"] || "no payee"}`).join("; ")}.`] : []),
       ...(input.direction === "purchase" ? ["Every payment that counts as spending is included, also bills and loan interest. Refunds are not taken off, so the total can be higher than what was spent."] : []),
       ...(transfers === "exclude" ? ["Transfers between accounts are not included."] : []),
+      ...(rows.some((r) => r.is_child) ? ["The parts of a split are listed and counted one by one."] : []),
       ...(!days ? ["No period was set, so all dates are included, also any in the future."] : []),
     ],
-    ...(part ? { hints: [`${count} transactions match and ${rows.length} are listed. total_of_all_matches belongs to all ${count}: never give it as the total of the ones listed.`] } : {}),
+    ...(part ? { hints: [`${count} transactions match and ${rows.length} are listed. total_of_all_matches belongs to all ${count}: never give it as the total of the ones listed. ${count > skip + rows.length ? `For the next ones, call again with skip ${skip + rows.length}.` : "These are the last ones."}`] } : {}),
   };
 };
 
@@ -136,11 +168,12 @@ function scheduleAmount(schedule: Schedule): ToolCell {
 export const listSchedules: Runner<"list_schedules"> = async (source, input) => {
   const [schedules, payees, accounts] = [await source.schedules(), await source.payees(), await source.accounts()];
   const payeeName = new Map(payees.map((p) => [p.id, p.name])), accountName = new Map(accounts.map((a) => [a.id, a.name]));
-  const shown = schedules.filter((s) => input.include_completed || !s.completed).sort((a, b) => (a.nextDate ?? "9999").localeCompare(b.nextDate ?? "9999"));
-  const done = schedules.length - shown.length;
+  const wantedOnes = schedules.filter((s) => !input.text || [s.name, s.payeeId && payeeName.get(s.payeeId), s.accountId && accountName.get(s.accountId)].some((n) => n && fits(n, input.text!)));
+  const shown = wantedOnes.filter((s) => input.include_completed || !s.completed).sort((a, b) => (a.nextDate ?? "9999").localeCompare(b.nextDate ?? "9999"));
+  const done = wantedOnes.length - shown.length;
   const kept = cut(shown, 100);
   return {
-    title: "Schedules", columns: ["name", "amount", "next date", "repeats", "payee", "account"], ...kept,
+    title: input.text ? `Schedules with "${input.text}"` : "Schedules", columns: ["name", "amount", "next date", "repeats", "payee", "account"], ...kept,
     rows: kept.rows.map((s) => [s.name ?? null, scheduleAmount(s), s.completed ? "completed" : s.nextDate ?? null, recurSummary(s.date) || null, (s.payeeId && payeeName.get(s.payeeId)) || null, (s.accountId && accountName.get(s.accountId)) || null]),
     notes: [`Money out is negative. Today is ${source.today}; a next date before it has not been recorded yet.`, ...(done ? [`${done} completed schedules are not listed.`] : [])],
   };
