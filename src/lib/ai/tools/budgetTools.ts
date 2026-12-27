@@ -11,6 +11,8 @@ import { ToolError } from "./source";
 
 const MAX_MONTHS = 36;
 
+const ONLY = { overspent: "Over budget", "money-left": "Money left", "not-budgeted": "Spent without a budget" } as const;
+
 /** One category in one month. `spent` is positive for money out; for an income category it is what was received. */
 type Cell = { month: string; id: string; name: string; groupName: string; isIncome: boolean; hidden: boolean; budgeted: number; spent: number; balance: number; rollover: boolean };
 
@@ -48,7 +50,8 @@ export const getBudget: Runner<"get_budget"> = async (source, input): Promise<To
   const all = data.flatMap((d, i) => cellsOf(d, months[i]));
   // A category can be missing from a month it did not exist in, so names come from all of them, as they are now.
   const names = [...new Map(all.map((c) => [c.id, c])).values()], scope = categoryScope(names, input), ids = scope && new Set(scope.items.map((c) => c.id));
-  const cells = ids ? all.filter((c) => ids.has(c.id)) : all;
+  // A tracking budget leaves hidden categories out of its totals, an envelope budget does not.
+  const cells = ids ? all.filter((c) => ids.has(c.id)) : type === "tracking" ? all.filter((c) => !c.hidden) : all;
   const current = monthOf(source.today), one = months.length === 1, period = periodOf(months, source.today);
   const incomeOnly = !!scope && scope.items.every((c) => c.isIncome), counted = cells.filter((c) => c.isIncome === incomeOnly);
   const used = incomeOnly ? "received" : "spent", single = scope?.items.length === 1;
@@ -91,20 +94,29 @@ export const getBudget: Runner<"get_budget"> = async (source, input): Promise<To
   if (!scope || !single) notes.push(kindNote);
 
   if (by === "month") {
-    const rows = months.map((m) => { const own = counted.filter((c) => c.month === m), b = sum(own.map((c) => c.budgeted)), s = sum(own.map((c) => c.spent)); return [m, money(b), money(s), money(b - s), ...(incomeOnly ? [] : [money(sum(own.map((c) => c.balance)))])] as ToolCell[]; });
+    // Asked for by month, the question is which months were over, had money left, or had no budget.
+    const fitsOnly = (m: string) => { const own = counted.filter((c) => c.month === m), b = sum(own.map((c) => c.budgeted)), s = sum(own.map((c) => c.spent)); return !input.only || (input.only === "overspent" ? s > b : input.only === "money-left" ? sum(own.map((c) => c.balance)) > 0 : !b && s > 0); };
+    const chosen = months.filter(fitsOnly), rows = chosen.map((m) => { const own = counted.filter((c) => c.month === m), b = sum(own.map((c) => c.budgeted)), s = sum(own.map((c) => c.spent)); return [m, money(b), money(s), money(b - s), ...(incomeOnly ? [] : [money(sum(own.map((c) => c.balance)))])] as ToolCell[]; });
     if (scope && !single && scope.items.length <= 15) notes.unshift(`Budgeted and ${used} for each: ${scope.items.map((c) => { const own = counted.filter((x) => x.id === c.id); return `${c.name} ${money(sum(own.map((x) => x.budgeted)))} and ${money(sum(own.map((x) => x.spent)))}`; }).join("; ")}.`);
+    if (input.only) {
+      const own = counted.filter((c) => chosen.includes(c.month));
+      return { ...head, title: `${ONLY[input.only]} by month, ${said}${label}`, totals: { months: chosen.length, budgeted: money(sum(own.map((c) => c.budgeted))), [used]: money(sum(own.map((c) => c.spent))) }, columns: ["month", "budgeted", used, "difference", ...(incomeOnly ? [] : ["balance"])], rows, notes: ["Only the months this is true for; the totals are theirs.", ...notes] };
+    }
     return { ...head, totals, columns: ["month", "budgeted", used, "difference", ...(incomeOnly ? [] : ["balance"])], rows, notes };
   }
 
   type Line = { name: string; group: string | null; isIncome: boolean; budgeted: number; spent: number; balance: number; over: number };
-  const lines = new Map<string, Line>();
+  const lines = new Map<string, Line>(), byMonth = new Map<string, { line: Line; month: string; over: number }>();
   for (const c of cells) {
     const key = by === "group" ? c.groupName : c.id, line = lines.get(key) ?? { name: by === "group" ? c.groupName : c.name, group: by === "group" ? null : c.groupName, isIncome: c.isIncome, budgeted: 0, spent: 0, balance: 0, over: 0 };
     line.budgeted += c.budgeted; line.spent += c.spent;
     if (c.month === months[months.length - 1]) line.balance += c.balance;
-    if (!c.isIncome && c.spent > c.budgeted && c.month <= current) line.over += 1;
+    const cell = byMonth.get(`${key} ${c.month}`) ?? { line, month: c.month, over: 0 };
+    if (!c.isIncome) cell.over += c.spent - c.budgeted;
+    byMonth.set(`${key} ${c.month}`, cell);
     lines.set(key, line);
   }
+  for (const { line, month, over: by } of byMonth.values()) if (by > 0 && month <= current) line.over += 1;
   // Of a part of the budget every category is listed, also with nothing in it: "nothing is budgeted" is an answer too.
   let shown = [...lines.values()].filter((l) => scope || l.budgeted || l.spent || l.balance);
   if (input.only) {
@@ -113,7 +125,7 @@ export const getBudget: Runner<"get_budget"> = async (source, input): Promise<To
     else if (input.only === "money-left") { shown = expenses.filter((l) => l.balance > 0).sort((a, b) => b.balance - a.balance); notes.unshift("Categories with a balance above zero, largest first."); }
     else { shown = expenses.filter((l) => !l.budgeted && l.spent > 0).sort((a, b) => b.spent - a.spent); notes.unshift("Money was spent and nothing is budgeted, largest first."); }
     // The totals of the whole would be read as those of the list.
-    return { ...head, title: `${{ overspent: "Over budget", "money-left": "Money left", "not-budgeted": "Spent without a budget" }[input.only]}, ${said}${label}`, totals: { categories: shown.length, budgeted: money(sum(shown.map((l) => l.budgeted))), spent: money(sum(shown.map((l) => l.spent))), balance: money(sum(shown.map((l) => l.balance))) }, columns: ["category", "budgeted", "spent", "balance", "group"], rows: shown.map((l) => [l.name, money(l.budgeted), money(l.spent), money(l.balance), l.group]), notes };
+    return { ...head, title: `${ONLY[input.only]}, ${said}${label}`, totals: { categories: shown.length, budgeted: money(sum(shown.map((l) => l.budgeted))), spent: money(sum(shown.map((l) => l.spent))), balance: money(sum(shown.map((l) => l.balance))) }, columns: ["category", "budgeted", "spent", "balance", "group"], rows: shown.map((l) => [l.name, money(l.budgeted), money(l.spent), money(l.balance), l.group]), notes };
   }
   return {
     ...head, title: `${head.title}${by === "group" ? " by group" : ""}`, totals, columns: [by, "budgeted", "spent (income: received)", ...(one ? [] : ["difference", "months over budget"]), "balance", ...(by === "group" ? [] : ["group"])],

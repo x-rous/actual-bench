@@ -1,6 +1,7 @@
 import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import type { ToolSource } from "./source";
 import { categoryScope, pickCategory } from "./names";
+import { transactionFilters } from "./detailTools";
 import { runAiTool } from "./run";
 
 /** What people ask about their budget in Actual's own terms, with names as they really look in a budget. */
@@ -81,9 +82,32 @@ describe("the budget", () => {
     expect(r.totals).toMatchObject({ spent_so_far: "300.00", likely_still_to_come: "550.00", categories_likely_short: 1, likely_short_by: "50.00" });
     expect(await failure("get_month_forecast", {})).toContain("no complete month");
   });
+  it("leaves hidden categories out of a whole tracking budget only", async () => {
+    const withHidden = { budgetType: async () => "tracking" as const, budgetMonth: async (m: string) => { const b = await budgetMonth(m); for (const g of b.categoryGroups) for (const c of g.categories) if (c.hidden) { c.budgeted = 7_000; c.spent = -9_000; } return b as never; } };
+    expect((await run("get_budget", { period: "2026-05" }, withHidden)).totals).toMatchObject({ budgeted: "1,850.00", spent: "1,615.00" });
+    expect((await run("get_budget", { period: "2026-05" }, { ...withHidden, budgetType: async () => "envelope" })).totals).toMatchObject({ budgeted: "1,920.00" });
+    expect((await run("get_budget", { period: "2026-05", category: "Old" }, withHidden)).totals).toMatchObject({ budgeted: "70.00", spent: "90.00" });
+  });
+  it("keeps to the months or groups a question is about", async () => {
+    expect((await run("get_budget", { category: "Fuel", period: "2026-05 to 2026-06", only: "not-budgeted" })).rows).toEqual([]);
+    expect((await run("get_budget", { category: "Public transport", period: "2026-05 to 2026-06", only: "overspent" })).rows).toEqual([["2026-05", "50.00", "75.00", "-25.00", "-25.00"]]);
+    const both = { budgetMonth: async (m: string) => { const b = await budgetMonth(m); for (const g of b.categoryGroups) for (const c of g.categories) if (!c.is_income) { c.budgeted = 0; c.spent = -100; } return b as never; } };
+    expect((await run("get_budget", { period: "2026-05 to 2026-06", by: "group" }, both)).rows?.map((r) => r[4])).toEqual([2, 2, null]);
+  });
   it("lists what was spent without a budget, and income as received", async () => {
     expect((await run("get_budget", { period: "2026-05", only: "not-budgeted" })).rows?.map((r) => r[0])).toEqual(["Healthcare"]);
     expect((await run("get_budget", { period: "2026-05", category: "Salary" })).totals).toMatchObject({ received: "5,000.00" });
+  });
+});
+
+describe("which entries a change is about", () => {
+  it("never widens what was asked for", async () => {
+    const s = source();
+    await expect(transactionFilters(s, { category: "utilities" }, { forChange: true })).rejects.toThrow(/more than one category/);
+    await expect(transactionFilters(s, { category: "transportation" }, { forChange: true })).rejects.toThrow(/is a category group/);
+    expect(JSON.stringify((await transactionFilters(s, { category: "Uncategorized" }, { forChange: true })).filters)).not.toContain("transfer_acct.offbudget");
+    expect((await transactionFilters(s, { category: "Uncategorized" }, { forChange: true })).transfers).toBe("exclude");
+    expect((await transactionFilters(s, { category: "utilities" })).filters).toHaveLength(1);
   });
 });
 
@@ -106,6 +130,7 @@ describe("one account or name", () => {
   it("gives the note and the settings, and finds notes by their text", async () => {
     const r = await run("get_details", { kind: "group", name: "fuel" });
     expect([r.title, r.notes?.[0]]).toEqual(["Category T:Fuel", "Note: Full tank twice a month"]);
+    expect((await run("get_details", { kind: "category", name: "Transportation" })).title).toBe("Category group [L3] Transportation");
     expect((await run("get_details", { kind: "month", name: "2026-06" })).notes).toEqual(["Note: Tight month"]);
     expect((await run("find", { kind: "note", text: "joint" })).rows).toEqual([["note", "account Main Bank", "Joint account"]]);
     expect((await run("find", { kind: "tag" })).rows).toEqual([["tag", "#trip", "Holidays"]]);

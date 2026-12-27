@@ -129,6 +129,9 @@ describe("names and input", () => {
     expect(both.notes?.join(" ")).toContain("Living > Other; Extras > Other");
     expect((await run("get_spending", { category: "Extras > Other" })).totals?.total).toBe("0.00");
   });
+  it("filters by every group it lists itself", async () => {
+    expect((await run("get_spending", { period: "2026-05", group: "Uncategorized" })).totals?.total).toBe("10.00");
+  });
   it("refuses unknown names, tools and arguments with something the model can act on", async () => {
     expect(await failure("get_spending", { category: "Boats" })).toMatch(/no category or category group called "Boats".*Groceries/);
     expect(await failure("delete_everything", {})).toContain("no tool");

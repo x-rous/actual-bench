@@ -26,9 +26,11 @@ function scopedRows(ledger: Ledger, period: ResolvedPeriod, snapshot: InsightsSn
   let only: Set<string> | null = null, notes: string[] = [];
   const kindOf = (c: CategoryInfo) => c.isIncome === (scope.kind === "income");
   // What Bench adds itself, such as loan interest, is no category of the budget.
-  const special = rows.filter((r) => r.special && (scope.category ? fold(r.name) === fold(scope.category) : !!scope.group && fold(r.groupName) === fold(scope.group) && !all.some((c) => c.groupName === r.groupName)));
-  if (scope.category && isUncategorized(scope.category)) { rows = rows.filter((r) => r.id === null); label = " with no category"; only = new Set(); }
-  else if (special.length) { rows = special; label = `: ${scope.category ? special[0].name : special[0].groupName}`; only = new Set(); }
+  const special = rows.filter((r) => r.special && (scope.category ? fold(r.name) === fold(scope.category) : !!scope.group && fold(r.groupName) === fold(scope.group)));
+  // The budget can have a group of the same name; then both belong to it, as in the list by group.
+  const ownGroup = !scope.category && all.some((c) => kindOf(c) && fold(c.groupName) === fold(scope.group ?? ""));
+  if (isUncategorized(scope.category ?? scope.group ?? "")) { rows = rows.filter((r) => r.id === null); label = " with no category"; only = new Set(); }
+  else if (special.length && !ownGroup) { rows = special; label = `: ${scope.category ? special[0].name : special[0].groupName}`; only = new Set(); }
   else if (scope.category || scope.group) {
     // A name that also fits categories of the other kind means the ones of this kind.
     let found = categoryScope(all, scope)!;
@@ -36,7 +38,7 @@ function scopedRows(ledger: Ledger, period: ResolvedPeriod, snapshot: InsightsSn
     if (!found.items.every(kindOf)) found = categoryScope(all.filter(kindOf), scope)!;
     only = new Set(found.items.map((c) => c.id));
     const wanted = only;
-    rows = rows.filter((r) => r.id !== null && wanted.has(r.id));
+    rows = [...rows.filter((r) => r.id !== null && wanted.has(r.id)), ...special];
     label = ` ${scope.category ? "on" : "in"} ${found.label}`; notes = found.notes;
   }
   return { rows, label, only, notes };

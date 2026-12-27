@@ -10,7 +10,7 @@ import type { StagedMap } from "@/types/staged";
 import { ArithmeticError, calculate } from "./arithmetic";
 import type { AiToolInput, ToolCell } from "./definitions";
 import { daysPeriod } from "./periods";
-import { categoryScope, fits } from "./names";
+import { categoryScope, fits, pickCategory } from "./names";
 import { cut, fold, isUncategorized, pickAccounts, shorten, type Runner } from "./shared";
 import { ToolError, type ToolSource } from "./source";
 
@@ -66,7 +66,8 @@ const MAX_NAMED = 300;
 /** Which transactions somebody means. A change to several of them is made with the same words as a search. */
 export type EntryFilter = Partial<Pick<AiToolInput<"search_transactions">, "text" | "payee" | "category" | "tag" | "state" | "account" | "period" | "min_amount" | "max_amount" | "direction" | "transfers">>;
 
-export async function transactionFilters(source: ToolSource, input: EntryFilter) {
+/** For a change nothing is widened: a category name has to mean exactly one, and transfers stay out unless they were asked for. */
+export async function transactionFilters(source: ToolSource, input: EntryFilter, { forChange = false } = {}) {
   const { categories, facts } = await source.insights();
   const filters: Record<string, unknown>[] = [];
   const said: string[] = [], readAs: string[] = [];
@@ -85,13 +86,13 @@ export async function transactionFilters(source: ToolSource, input: EntryFilter)
   }
   let transfers = input.transfers ?? "exclude";
   if (input.category) {
-    if (isUncategorized(input.category)) { 
+    if (isUncategorized(input.category)) {
       // As Actual counts them: money moved to an off-budget account needs a category too, between own budget accounts it does not.
       filters.push({ category: null }, { "account.offbudget": false }); said.push("uncategorized, in on-budget accounts");
-      if (transfers === "exclude") { transfers = "include"; filters.push({ $or: [{ "payee.transfer_acct": null }, { "payee.transfer_acct.offbudget": true }] }); }
+      if (transfers === "exclude" && !forChange) { transfers = "include"; filters.push({ $or: [{ "payee.transfer_acct": null }, { "payee.transfer_acct.offbudget": true }] }); }
     }
     else {
-      const scope = categoryScope([...categories.values()], { category: input.category })!;
+      const one = forChange ? pickCategory([...categories.values()], input.category) : null, scope = one ? { items: [one], label: one.name, notes: [] } : categoryScope([...categories.values()], { category: input.category })!;
       readAs.push(...scope.notes);
       // A transfer to an off-budget account can carry a category, and then belongs in the list.
       if (transfers === "exclude") transfers = "include";
