@@ -91,8 +91,11 @@ export async function planSettings(reader: ChangeReader, input: ChangeInput<"set
   if (input.automations) {
     const list = await store.automations();
     if (!list.length) throw new ToolError("There are no automations about this budget. They are made on the Automations, Backups and Cross Budget Sync pages.");
+    const named = new Set<string>();
     for (const { automation, do: what } of input.automations) {
-      const a = pick(list, automation, (x) => x.name, "automation"), label = `${a.type}: ${a.name}`;
+      const a = pick(list, automation, (x) => x.name, "automation"), label = `${a.type}: ${a.name}`, once = `${what === "run"} ${a.id}`;
+      if (named.has(once)) throw new ToolError(`"${a.name}" is in here twice. Say once what should happen to it.`);
+      named.add(once);
       if (what === "run") {
         if (a.inBrowser) throw new ToolError(`"${a.name}" runs in the browser, so it cannot be started here. Run it on the Cross Budget Sync page.`);
         items.push(item(label, a.lastRunAt ? `last run ${a.lastRunAt.slice(0, 10)}` : "never run", "run now, with the result on the Automations page", bench("automationRun", a.id, null, true)));

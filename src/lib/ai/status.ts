@@ -21,4 +21,6 @@ export type BenchStatus = {
   credentialsLocked: boolean;
   /** The connection Bench may use for this budget with nobody there; null when there is none. A name, not a secret. */
   enrolled: string | null;
+  /** Entries that need a person, over all syncs of this budget and each sync once, whether or not an automation runs it. */
+  waiting: number;
 };

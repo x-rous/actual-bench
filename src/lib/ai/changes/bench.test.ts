@@ -112,6 +112,7 @@ it("sees only this budget's automations, and never lets an app switch or run one
   for (const [name, connectionFingerprint] of [["Bank ours", "ours"], ["Bank theirs", "theirs"]]) createAutomation(getAppDb(), { type: "bank-sync", name, scheduleKind: "interval", intervalMinutes: 1440, timezone: "UTC", targetRef: { version: 1, data: {} }, config: { version: 1, data: { connectionFingerprint } } });
   expect((await bench.automations()).map((a) => [a.name, a.on, a.status])).toEqual([["Bank ours", true, "idle"]]);
   expect(await prepare("settings", { automations: [{ automation: "Bank theirs", do: "run" }] })).toMatchObject({ ok: false });
+  expect(await prepare("settings", { automations: [{ automation: "Bank ours", do: "turn-off" }, { automation: "Bank ours", do: "turn-on" }] })).toMatchObject({ ok: false, error: expect.stringContaining("twice") });
   for (const what of ["turn-off", "run"]) {
     const change = { title: "", items: await plan("settings", { automations: [{ automation: "Bank ours", do: what }] }), warnings: [] };
     expect([change.items.length, waitsForPerson(change), isReversible(change)]).toEqual([1, true, what === "turn-off"]);
