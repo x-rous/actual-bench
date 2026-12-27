@@ -213,10 +213,7 @@ async function landed(state: BudgetState, step: Step, id: string | null): Promis
       const now = await state.entity(step.kind, step.id), keys = Object.keys(step.after);
       return yes(!!now && (step.kind === "rule" || step.kind === "schedule" || holdsValues(now, step.after)), now && { ...step, before: Object.fromEntries(keys.map((k) => [k, now[k] ?? null])), after: Object.fromEntries(keys.map((k) => [k, step.before[k] ?? null])) });
     }
-    case "delete": {
-      const again = step.kind === "tag" || step.kind === "rule" || step.kind === "schedule" || step.kind === "accountGroup";
-      return yes(!(await state.entity(step.kind, step.id)), again && Object.keys(step.before).length ? { do: "create", kind: step.kind, ref: `new:${step.id}`, values: step.before } : null);
-    }
+    case "delete": return yes(!(await state.entity(step.kind, step.id)), recreated(step));
     case "merge": { const left = await Promise.all(step.ids.map((p) => state.entity("payee", p))); return yes(left.every((p) => !p), null); }
     case "close": return yes((await state.entity("account", step.id))?.closed === true, step.moveTo ? null : { do: "update", kind: "account", id: step.id, before: { closed: true }, after: { closed: false } });
     case "note": return yes(same(await state.note(step.on, step.id), step.after), { ...step, before: step.after, after: step.before });
@@ -225,7 +222,7 @@ async function landed(state: BudgetState, step: Step, id: string | null): Promis
       const now = await state.entry(step.id);
       return yes(!!now && holdsValues(entryOf(now) as unknown as Values, step.after as Values), now && { do: "editEntry", id: step.id, accountId: step.accountId, before: entryOf(now), after: pickFrom(step.before, Object.keys(step.after)) });
     }
-    case "deleteEntry": return yes(!(await state.entry(step.id)), step.again ? { do: "addEntry", ref: `new:${step.id}`, accountId: step.accountId, values: step.before, ...(step.lines ? { split: step.lines } : {}) } : null);
+    case "deleteEntry": return yes(!(await state.entry(step.id)), recreated(step));
     case "split": {
       const now = await state.entry(step.id), lines = now ? splitStateOf(now.row).children : [];
       return yes(lines.length === step.lines.length && step.lines.every((l) => lines.some((n) => n.amount === l.amount && same(n.categoryId, l.categoryId))), lines.length ? { do: "unsplit", id: step.id, accountId: step.accountId, before: splitStateOf(now!.row), restoreTo: step.before } : null);
@@ -245,8 +242,36 @@ const reasonOf = (error: unknown): string => (error instanceof Error && error.me
  */
 async function leftBehind(state: BudgetState, step: Step, id: string | null): Promise<Step | null> {
   if ((step.do === "create" || step.do === "addEntry") && !id) return null;
-  try { await check(state, step); return null; } catch (error) { if (!(error instanceof Refused)) return null; }
-  return landed(state, step, id).then((r) => r.undo, () => null);
+  try { await patiently(() => check(state, step)); return null; } catch (error) { if (!(error instanceof Refused)) return unread(step, false); }
+  return patiently(() => landed(state, step, id)).then((r) => r.undo, () => unread(step, false));
+}
+
+/** Reads again after a moment when the budget cannot be read. A refusal is an answer. */
+async function patiently<T>(read: () => Promise<T>): Promise<T> {
+  for (let left = TRIES; ; left--) {
+    try { return await read(); } catch (error) { if (left <= 1 || error instanceof Refused) throw error; await new Promise((resolve) => setTimeout(resolve, BETWEEN_TRIES_MS)); }
+  }
+}
+
+/**
+ * The way back when the budget could not be read after a write, taken from what was planned. It is compared with the budget before it is
+ * used, like any other. What was deleted is only made again when it is `sure` that the delete went through.
+ */
+function unread(step: Step, sure: boolean): Step | null {
+  switch (step.do) {
+    case "budget": case "hold": case "note": return { ...step, before: step.after, after: step.before } as Step;
+    case "move": return { ...step, from: step.to, to: step.from, before: [step.before[1] + step.amount, step.before[0] - step.amount] };
+    case "update": return { ...step, before: step.after, after: Object.fromEntries(Object.keys(step.after).map((k) => [k, step.before[k] ?? null])) };
+    case "editEntry": return { ...step, before: { ...step.before, ...step.after }, after: pickFrom(step.before, Object.keys(step.after)) };
+    case "delete": case "deleteEntry": return sure ? recreated(step) : null;
+    default: return null;
+  }
+}
+/** Makes again what a step deletes; null for what cannot be. */
+function recreated(step: Extract<Step, { do: "delete" | "deleteEntry" }>): Step | null {
+  if (step.do === "deleteEntry") return step.again ? { do: "addEntry", ref: `new:${step.id}`, accountId: step.accountId, values: step.before, ...(step.lines ? { split: step.lines } : {}) } : null;
+  const again = step.kind === "tag" || step.kind === "rule" || step.kind === "schedule" || step.kind === "accountGroup";
+  return again && Object.keys(step.before).length ? { do: "create", kind: step.kind, ref: `new:${step.id}`, values: step.before } : null;
 }
 
 const TRIES = 3, BETWEEN_TRIES_MS = 2_000;
@@ -262,8 +287,8 @@ async function sent(transport: ActualBenchTransport, tries: number): Promise<boo
 export type ApplyOptions = {
   /** After every item, and once before the first; the next one waits for it. Kept somewhere, it is enough to take back what was done when nothing comes after it. */
   onProgress?: (progress: ChangeProgress) => void | Promise<void>;
-  /** Asked right before a line is written. Throws when it must not be: the app was disconnected, or somebody gave up on this run. */
-  mayWrite?: () => void | Promise<void>;
+  /** Asked right before a line is written. Throws when it must not be: the app was disconnected, or somebody gave up on this run. True when it took a while to find out. */
+  mayWrite?: () => boolean | void | Promise<boolean | void>;
   /** The copy of the budget is thrown away afterwards, so nothing counts as done until the server has it. */
   mustArrive?: boolean;
 };
@@ -280,7 +305,8 @@ async function latest(transport: ActualBenchTransport): Promise<void> {
 
 /** Applies a change, or undoes one: the way back is a change like any other. */
 export async function applyItems(transport: ActualBenchTransport, items: readonly ChangeItem[], { onProgress, mayWrite, mustArrive = false }: ApplyOptions = {}): Promise<ChangeOutcome> {
-  const state = createState(transport), ids: Ids = new Map(), notes: string[] = [], undo: ChangeItem[] = [];
+  let state = createState(transport);
+  const ids: Ids = new Map(), notes: string[] = [], undo: ChangeItem[] = [];
   let outcomes: ItemOutcome[] = [], wrote = false, unkept = false, stopped: string | null = null;
   await latest(transport);
   // What cannot be kept is not gone on with: the lines so far still reach the caller with their way back.
@@ -299,13 +325,16 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
         const ready = resolved(ids, step.do === "create" || step.do === "addEntry" ? { ...step, ref: "" } : step) as Step;
         await check(state, ready);
         // A line that was begun is finished.
-        if (step === item.steps[0]) try { await mayWrite?.(); } catch (error) { stopped = `Not begun: ${reasonOf(error)}`; throw new Error(stopped); }
+        if (step === item.steps[0]) try {
+          // The budget may have changed while it waited for the answer, so it is fetched and compared again.
+          if (await mayWrite?.()) { await latest(transport); state = createState(transport); await check(state, ready); }
+        } catch (error) { if (error instanceof Refused) throw error; stopped = `Not begun: ${reasonOf(error)}`; throw new Error(stopped); }
         started = ready; wrote = true;
         try { id = await write(transport, state, ready, notes); } finally { state.forget(ready); }
         if (id && (step.do === "create" || step.do === "addEntry")) ids.set(step.ref, id);
         // Read back from Actual, not from what was sent, and before a later step goes on from it.
-        const result = await landed(state, ready, id).catch(() => null);
-        if (!result) { started = null; throw new Error("It was written, but could not be read back. Check it in Actual."); }
+        const result = await patiently(() => landed(state, ready, id)).catch(() => null);
+        if (!result) { started = null; keep(unread(ready, true)); throw new Error("It was written, but could not be read back. Check it in Actual."); }
         if (!result.ok) throw new Error(result.reason ?? "It was sent, but the budget does not show it. Check it in Actual.");
         keep(result.undo);
       } catch (error) {

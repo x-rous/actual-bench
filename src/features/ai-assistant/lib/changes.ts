@@ -56,13 +56,15 @@ const KEEP_MS = 10_000;
 function reporter(budget: string, id: string, run: string) {
   // When the server last said that this run is still the one that counts.
   let heard = Date.now();
-  const keep = async (progress: ChangeProgress) => { const answer = await Promise.race([aiApi.reportChange(budget, id, run, progress).catch(() => null), wait(KEEP_MS).then(() => null)]); if (answer?.kept) heard = Date.now(); return answer?.kept; };
+  const ask = (progress?: ChangeProgress) => Promise.race([aiApi.reportChange(budget, id, run, progress).catch(() => null), wait(KEEP_MS).then(() => null)]);
+  const keep = async (progress: ChangeProgress) => { const answer = await ask(progress); if (answer?.kept) heard = Date.now(); return answer?.kept; };
   const report = async (progress: ChangeProgress) => { if (!((await keep(progress)) ?? (await keep(progress)))) throw new Error("This line could not be kept."); };
   // A tab that was asleep may have been given up on meanwhile, and what it did taken back from another one. So it asks before it goes on.
   const mayWrite = async () => {
-    if (Date.now() - heard < 2 * 60_000) return;
-    if (!(await aiApi.reportChange(budget, id, run).catch(() => null))?.kept) throw new Error("Bench had given up on this tab, or could not be reached.");
+    if (Date.now() - heard < 2 * 60_000) return false;
+    if (!(await ask())?.kept) throw new Error("Bench had given up on this tab, or could not be reached.");
     heard = Date.now();
+    return true;
   };
   const alive = setInterval(() => void aiApi.reportChange(budget, id, run).then(({ kept }) => { if (kept) heard = Date.now(); }, () => undefined), 60_000);
   return { report, mayWrite, end: () => clearInterval(alive) };
