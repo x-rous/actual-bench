@@ -39,8 +39,8 @@ export type Step =
   /** `ref` stands for the id until there is one: a later step can use it. */
   | { do: "create"; kind: EntityKind; ref: string; values: Values }
   | { do: "update"; kind: EntityKind; id: string; before: Values; after: Values }
-  /** `moveTo`: the category that takes what a category or group held. `uses`: refused when more transactions than this use it by now. `inside`: the categories a group is to be deleted with. */
-  | { do: "delete"; kind: EntityKind; id: string; before: Values; moveTo?: string | null; uses?: number; inside?: string[] }
+  /** `moveTo`: the category that takes what a category or group held. `uses`: refused when more transactions than this use it by now. `inside`: the categories a group is to be deleted with. `noRule`: refused when a rule names it by now. */
+  | { do: "delete"; kind: EntityKind; id: string; before: Values; moveTo?: string | null; uses?: number; inside?: string[]; noRule?: true }
   | { do: "merge"; into: string; ids: string[] }
   | { do: "close"; id: string; balance: number; moveTo: string | null; categoryId: string | null }
   | { do: "note"; on: "account" | "category" | "month"; id: string; before: string; after: string }
@@ -122,7 +122,7 @@ export type ChangeRecord = {
 };
 
 /** Whether every step of it can be taken back. What cannot is only ever applied by a person, in Bench. */
-export const isReversible = (plan: ChangePlan): boolean => plan.items.every((i) => i.steps.every((s) =>
+export const isReversible = (plan: Pick<ChangePlan, "items">): boolean => plan.items.every((i) => i.steps.every((s) =>
   s.do === "delete" ? s.kind === "tag" || s.kind === "rule" || s.kind === "schedule" : s.do === "merge" || s.do === "mergeEntries" || s.do === "bankSync" || s.do === "unsplit" ? false : s.do === "close" ? !s.moveTo : s.do === "deleteEntry" ? s.again : s.do !== "bench" || s.kind !== "automationRun"));
 
 const PERSONAL: readonly BenchKind[] = ["fact", "automation", "automationTiming", "bankSyncRule"];

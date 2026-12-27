@@ -79,6 +79,7 @@ it("changes a loan and what an asset is worth, and puts both back", async () => 
   await applied("loans", { items: [{ do: "add", loan: "Home", amount: "200000", rate_percent: "5.1", term_months: 240, start_date: "2026-01-01", account: "mortgage" }] });
   await applied("assets", { items: [{ do: "add", asset: "House", account: "house", type: "real-estate" }] });
   const before = await everything();
+  expect(await bench.paymentRules((await bench.debts())[0].id)).toEqual([]);
   const loan = await applied("loans", { items: [{ do: "rate", loan: "Home", rate_percent: "4.5", date: "2027-03-01" }, { do: "extra", loan: "Home", amount: "5000", date: "2027-06-01" }] });
   const worth = await applied("assets", { items: [{ do: "value", asset: "House", value: "310000" }] });
   expect(entries).toEqual([expect.objectContaining({ accountId: "house", amount: 1000000 })]);
