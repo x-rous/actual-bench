@@ -44,7 +44,7 @@ export type Step =
   | { do: "close"; id: string; balance: number; moveTo: string | null; categoryId: string | null }
   | { do: "note"; on: "account" | "category" | "month"; id: string; before: string; after: string }
   /** `balance`: refused when the account holds something else by now, because the amount was worked out from it. */
-  | { do: "addEntry"; ref: string; accountId: string; values: EntryValues; split?: SplitLine[]; balance?: number; /** From a statement: the bank's own text, and the entries of this amount the account had between two days when it was compared. Another one since then may be this entry, so it is refused. */ bank?: { text: string; from: string; to: string; seen: string[] } }
+  | { do: "addEntry"; ref: string; accountId: string; values: EntryValues; split?: SplitLine[]; balance?: number; /** From a statement: the bank's own text, and the entries of this amount the account had between two days when it was compared. Another one since then may be this entry, so it is refused. */ bank?: { text: string; from: string; to: string; seen: string[]; /** The bank's own number, which another import may have used. */ id?: string } }
   | { do: "editEntry"; id: string; accountId: string; before: EntryValues; after: Partial<EntryValues> }
   /** `lines` are those of a split. `again`: it can be made again on undo. */
   | { do: "deleteEntry"; id: string; accountId: string; before: EntryValues; lines?: SplitLine[]; again: boolean }
@@ -115,7 +115,11 @@ export const isReversible = (plan: ChangePlan): boolean => plan.items.every((i) 
   s.do === "delete" ? s.kind === "tag" || s.kind === "rule" || s.kind === "schedule" : s.do === "merge" || s.do === "bankSync" || s.do === "unsplit" ? false : s.do === "close" ? !s.moveTo : s.do === "deleteEntry" ? s.again : s.do !== "bench" || s.kind !== "automationRun"));
 
 const PERSONAL: readonly BenchKind[] = ["fact", "automation", "automationTiming", "bankSyncRule"];
+/** Lines of a change that an app is shown. */
+export const SHOWN_TO_APPS = 40;
+/** A statement's rows went through the app, so somebody has to be able to compare all of them. */
+const hasUnseenRows = ({ items }: ChangePlan) => items.length > SHOWN_TO_APPS && items.some((i) => i.steps.some((s) => s.do === "addEntry" && s.bank));
 /** Some things are only ever approved by a person: an app must not write what later conversations go by, or decide what runs by itself. */
-export const waitsForPerson = (plan: ChangePlan): boolean => !isReversible(plan) || plan.items.some((i) => i.steps.some((s) => s.do === "bench" && PERSONAL.includes(s.kind)));
+export const waitsForPerson = (plan: ChangePlan): boolean => !isReversible(plan) || hasUnseenRows(plan) || plan.items.some((i) => i.steps.some((s) => s.do === "bench" && PERSONAL.includes(s.kind)));
 
 export const canUndo = (r: Pick<ChangeRecord, "state" | "outcome">) => (r.state === "applied" || r.state === "partly") && !!r.outcome?.undo.length;

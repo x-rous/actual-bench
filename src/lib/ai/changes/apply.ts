@@ -28,14 +28,14 @@ function assertRefs(ids: Ids, step: Step): void {
 }
 
 /** Refuses an entry of a statement when another one of its amount turned up around its day since the two were compared. */
-async function notArrived(state: BudgetState, step: Step, made: Ids): Promise<void> {
+async function notArrived(state: BudgetState, step: Step, made: ReadonlySet<string>): Promise<void> {
   if (step.do !== "addEntry" || !step.bank) return;
-  const known = new Set([...step.bank.seen, ...made.values()]);
-  if ((await state.ofAmount(step.accountId, step.values.amount, step.bank.from, step.bank.to)).some((id) => !known.has(id))) throw new Refused("Another entry of this amount was added around this day since this was prepared, and may be this one. Compare the statement again.");
+  const known = new Set([...step.bank.seen, ...made]);
+  if ((await state.alike(step.accountId, step.values.amount, step.bank)).some((id) => !known.has(id))) throw new Refused("Another entry of this amount was added around this day since this was prepared, and may be this one. Compare the statement again.");
 }
 
 /** Refuses a step whose starting point is not there any more. */
-async function check(state: BudgetState, bench: Bench | null, step: Step, /** What this change made so far. */ made: Ids = new Map()): Promise<void> {
+async function check(state: BudgetState, bench: Bench | null, step: Step, /** What this change added from a statement so far. */ made: ReadonlySet<string> = new Set()): Promise<void> {
   const cellOf = async (month: string, id: string) => { const cell = await state.cell(month, id); if (!cell) throw new Refused("The category is not in that month of the budget."); return cell; };
   switch (step.do) {
     case "budget": if (((await cellOf(step.month, step.categoryId)).budgeted ?? 0) !== step.before) throw new Refused(CHANGED); return;
@@ -325,7 +325,7 @@ async function latest(transport: ActualBenchTransport): Promise<void> {
 /** Applies a change, or undoes one: the way back is a change like any other. */
 export async function applyItems(transport: ActualBenchTransport, items: readonly ChangeItem[], { bench = null, onProgress, mayWrite, mustArrive = false }: ApplyOptions = {}): Promise<ChangeOutcome> {
   let state = createState(transport);
-  const ids: Ids = new Map(), notes: string[] = [], undo: ChangeItem[] = [];
+  const ids: Ids = new Map(), fromStatement = new Set<string>(), notes: string[] = [], undo: ChangeItem[] = [];
   let outcomes: ItemOutcome[] = [], wrote = false, wroteActual = false, unkept = false, stopped: string | null = null;
   if (items.some((i) => i.steps.some((s) => s.do !== "bench"))) await latest(transport);
   // What cannot be kept is not gone on with: the lines so far still reach the caller with their way back.
@@ -341,14 +341,14 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
       let started: Exclude<Step, BenchStep> | null = null, id: string | null = null;
       try {
         // Before its payee is made, so that a line that is refused leaves nothing behind.
-        if (step === item.steps[0]) for (const later of item.steps.slice(1)) await notArrived(state, later, ids);
+        if (step === item.steps[0]) for (const later of item.steps.slice(1)) await notArrived(state, later, fromStatement);
         assertRefs(ids, step);
         const ready = resolved(ids, step.do === "create" || step.do === "addEntry" ? { ...step, ref: "" } : step) as Step;
-        await check(state, bench, ready, ids);
+        await check(state, bench, ready, fromStatement);
         // A line that was begun is finished.
         if (step === item.steps[0]) try {
           // The budget may have changed while it waited for the answer, so it is fetched and compared again.
-          if (await mayWrite?.()) { if (ready.do !== "bench") await latest(transport); state = createState(transport); await check(state, bench, ready, ids); }
+          if (await mayWrite?.()) { if (ready.do !== "bench") await latest(transport); state = createState(transport); await check(state, bench, ready, fromStatement); }
         } catch (error) { if (error instanceof Refused) throw error; stopped = `Not begun: ${reasonOf(error)}`; throw new Error(stopped); }
         wrote = true;
         // Its route answers with what it saved, so the way back is known already.
@@ -356,6 +356,8 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
         started = ready; wroteActual = true;
         try { id = await write(transport, state, ready, notes); } finally { state.forget(ready); }
         if (id && (step.do === "create" || step.do === "addEntry")) ids.set(step.ref, id);
+        // Only these are known to be other rows of the file: one added by hand in the same change may be the same payment.
+        if (id && step.do === "addEntry" && step.bank) fromStatement.add(id);
         // Read back from Actual, not from what was sent, and before a later step goes on from it.
         const result = await patiently(() => landed(state, ready, id)).catch(() => null);
         if (!result) { started = null; keep(unread(ready, true)); throw new Error("It was written, but could not be read back. Check it in Actual."); }

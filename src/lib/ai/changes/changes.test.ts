@@ -3,7 +3,7 @@ import type { ToolSource } from "@/lib/ai/tools/source";
 import { applyItems, NotBegun } from "./apply";
 import { planChange } from "./plan";
 import { createState } from "./state";
-import type { ChangeSubject } from "./types";
+import { waitsForPerson, type ChangeSubject } from "./types";
 
 type Row = Record<string, unknown> & { id: string };
 
@@ -49,8 +49,8 @@ function budget() {
     createTransactionsForSync: async ([v]: Row[]) => { wrote("create entry"); const id = `entry-${(n += 1)}`; let payeeId = v.payeeId; if (!payeeId && v.payeeName) payeeId = (await payees.create({ name: v.payeeName })).id; db.entries.push({ id, accountId: v.accountId, date: v.date, amount: v.amount, payeeId, categoryId: v.categoryId, notes: v.notes, cleared: v.cleared }); return { created: [{ transactionId: id, applied: { categoryId: v.categoryId } }] }; },
     updateTransactionForSync: async ({ transactionId, payeeName, ...v }: Row) => { wrote("update entry"); delete v.accountId; delete v.returnApplied; if (payeeName) v.payeeId = (await payees.create({ name: payeeName })).id; Object.assign(db.entries.find((e) => e.id === transactionId)!, v); return null; },
     deleteTransactionForSync: async ({ transactionId }: { transactionId: string }) => { wrote("delete entry"); db.entries.splice(db.entries.findIndex((e) => e.id === transactionId), 1); },
-    runQuery: async ({ ActualQLquery: { filter } }: { ActualQLquery: { filter: Row & { $and?: [{ account: string }, { amount: number }, { date: { $gte: string } }, { date: { $lte: string } }] } } }) => {
-      if (filter.$and) { const [{ account }, { amount }, { date: { $gte } }, { date: { $lte } }] = filter.$and; return { data: db.entries.filter((e) => e.accountId === account && e.amount === amount && String(e.date) >= $gte && String(e.date) <= $lte).map((e) => ({ id: e.id })) }; }
+    runQuery: async ({ ActualQLquery: { filter } }: { ActualQLquery: { filter: Row & { $and?: [{ account: string }, unknown, { $or: [{ $and: [{ amount: number }, { date: { $gte: string } }, { date: { $lte: string } }] }, { imported_id: string }?] }] } } }) => {
+      if (filter.$and) { const [{ account }, , { $or: [{ $and: [{ amount }, { date: { $gte } }, { date: { $lte } }] }, byId] }] = filter.$and; return { data: db.entries.filter((e) => e.accountId === account && ((e.amount === amount && String(e.date) >= $gte && String(e.date) <= $lte) || (byId && e.importedId === byId.imported_id))).map((e) => ({ id: e.id })) }; }
       return { data: [{ count: db.entries.filter((e) => !filter.payee || e.payeeId === filter.payee).length }] };
     }, sync: async () => {},
   } as unknown as ActualBenchTransport;
@@ -282,6 +282,22 @@ it("adds no line of a statement that may have arrived in the meantime, also days
   expect((await b.planned("transactions", input)).items).toHaveLength(1);
 });
 
+it("adds no statement entry that the same change adds by hand, or whose bank number is there by now", async () => {
+  const b = budget(), csv = "Date,Description,Amount\n2026-06-10,KIOSK,-3.00\n";
+  const both = await b.planned("transactions", { add: [{ account: "Card", date: "2026-06-10", amount: "-3", payee: "Shop" }], add_missing: { account: "Card", text: csv } });
+  expect((await b.apply(both.items)).items.map((i) => i.ok)).toEqual([true, false]);
+  const ofx = "OFXHEADER:100\n\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20260612<TRNAMT>-8.00<FITID>F-1<NAME>BAKER</STMTTRN></BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>";
+  const plan = await b.planned("transactions", { add_missing: { account: "Card", text: ofx } });
+  b.db.entries.push({ id: "synced", accountId: "card", date: "2026-06-12", amount: -950, payeeId: "shop", importedId: "F-1", categoryId: null, notes: null, cleared: true });
+  expect((await b.apply(plan.items)).items).toMatchObject([{ ok: false }]);
+});
+
+it("lets no app apply more statement rows than it was shown", async () => {
+  const rows = (n: number) => ["Date,Description,Amount", ...Array.from({ length: n }, (_, i) => `2026-06-10,KIOSK ${i},-${700 + i}.00`)].join("\n");
+  const waits = async (n: number) => waitsForPerson(await budget().planned("transactions", { add_missing: { account: "Card", text: rows(n) } }));
+  expect([await waits(40), await waits(41)]).toEqual([false, true]);
+});
+
 it("names the entries of a statement it is not sure about, in warnings short enough to be kept", async () => {
   const b = budget(), day = (i: number) => `2026-06-${String(1 + (i % 28)).padStart(2, "0")}`, name = (i: number) => `UNCLEAR MERCHANT WITH A LONG NAME ${"X".repeat(40)} ${i}`;
   // The same reference with another amount: Bank Reconciliation asks about these.
@@ -292,7 +308,7 @@ it("names the entries of a statement it is not sure about, in warnings short eno
   expect(plan.items).toHaveLength(1);
   const left = plan.warnings.filter((w) => /^(Left|Also left) out/.test(w));
   expect(left).toHaveLength(5);
-  expect(left.join(" ").match(/ -5\d\d\.00 UNCLEAR/g)).toHaveLength(40);
+  expect(left.join(" ").match(/row \d+: \S+ -5\d\d\.00 UNCLEAR/g)).toHaveLength(40);
   expect(Math.max(...plan.warnings.map((w) => w.length))).toBeLessThanOrEqual(1000);
 });
 

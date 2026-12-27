@@ -129,6 +129,8 @@ export function Conversation({ session, blocked, notice, ideas, saved, connectio
   const { messages, status, error } = useChat({ chat: session.chat });
   const { draft, setDraft, file, setFile } = useAssistantStore();
   const [stopped, setStopped] = useState(session.wasStopped);
+  /** Goes up with every file picked, sent or taken away. */
+  const reading = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);
   const fieldRef = useRef<HTMLDivElement>(null);
@@ -158,15 +160,15 @@ export function Conversation({ session, blocked, notice, ideas, saved, connectio
   function change(messageId: string, text: string) { if (busy || blocked) return; setStopped(false); followRef.current = true; void session.edit(messageId, text); }
   function again() { if (busy || blocked) return; setStopped(false); followRef.current = true; void session.retry(); }
   async function attach(picked: File) {
-    const openBudget = () => useAssistantStore.getState().connectionId, budget = openBudget(), read = await takeFile(picked);
-    // Another budget may have been opened while the file was read: it does not belong there.
-    if (read && openBudget() === budget) setFile(read);
+    const openBudget = () => useAssistantStore.getState().connectionId, budget = openBudget(), mine = (reading.current += 1), read = await takeFile(picked);
+    // Another file may have been picked meanwhile, the question sent, or another budget opened: then it does not belong there.
+    if (read && mine === reading.current && openBudget() === budget) setFile(read);
   }
   function ask(text: string) {
     const question = text.trim() || (file ? FILE_QUESTION : "");
     if (!question || busy || blocked) return;
     if (file && !hasRoomFor(messages, file)) { toast.error("This conversation is too long to keep another file. Start a new one and attach it there."); return; }
-    setDraft(""); setFile(null); setStopped(false); followRef.current = true;
+    reading.current += 1; setDraft(""); setFile(null); setStopped(false); followRef.current = true;
     void session.ask(question, file);
     onAsked?.();
   }
@@ -218,7 +220,7 @@ export function Conversation({ session, blocked, notice, ideas, saved, connectio
         <div className="mx-auto max-w-3xl space-y-1.5">
           {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
           <div ref={fieldRef} className={FIELD_BOX}>
-          {file && <div className="px-2 pt-2"><FileChip file={file} onRemove={() => setFile(null)} /></div>}
+          {file && <div className="px-2 pt-2"><FileChip file={file} onRemove={() => { reading.current += 1; setFile(null); }} /></div>}
           <GrowingField aria-label="Your question" placeholder={file ? FILE_QUESTION : empty ? "Ask about your budget" : "Ask another question"} value={draft} disabled={!!blocked} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (sends(e)) { e.preventDefault(); ask(draft); } }} />
           <div className="flex items-center justify-between gap-2 py-2 pr-2 pl-[3px]">
             <div className="flex min-w-0 flex-1 items-center gap-1">{picker}</div>

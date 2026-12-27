@@ -20,6 +20,8 @@ export type StatementFile = {
   unread: number;
   /** The format itself says which way the money went, so its signs are never turned around. */
   signed?: boolean;
+  /** Two columns of amounts without a heading that says which one is money out. */
+  guessed?: boolean;
   /** Its dates can be read as day first or as month first; read as `dates`. */
   eitherWay?: boolean;
 };
@@ -32,15 +34,17 @@ export class StatementError extends Error {}
 export function readStatement(name: string, text: string): StatementFile {
   if (/^\s*%PDF/.test(text)) throw new StatementError("A PDF has to be checked row by row. Open it in Bank Reconciliation instead.");
   const source = { text, fileName: name };
-  let parsed: ReturnType<typeof parseStatement>, eitherWay = false, signed = false;
+  let parsed: ReturnType<typeof parseStatement>, eitherWay = false, signed = false, guessed = false;
   try {
     const config = detectParseConfig(source);
-    parsed = parseStatement(source, config, (i) => String(i)); eitherWay = hasAmbiguousDates(source, config); signed = config.format !== "delimited" || config.signConvention === "debit-credit";
+    parsed = parseStatement(source, config, (i) => String(i)); eitherWay = hasAmbiguousDates(source, config); const { debit = -1, credit = -1 } = config.columns, headed = (at: number, names: RegExp) => names.test(parsed.table?.headers?.[at] ?? "");
+    signed = config.format !== "delimited" || (config.signConvention === "debit-credit" && headed(debit, /debit|withdrawal|money out/i) && headed(credit, /credit|deposit|money in/i));
+    guessed = !signed && config.signConvention === "debit-credit";
   } catch { throw new StatementError("This file could not be read as a bank statement."); }
   if (!parsed.rows.length) throw new StatementError("No entries with a date and an amount were found in this file. Bank Reconciliation lets you choose the columns yourself.");
   if (parsed.rows.length > MAX_STATEMENT_ENTRIES) throw new StatementError(`This file has ${parsed.rows.length} entries, and the assistant takes up to ${MAX_STATEMENT_ENTRIES}. Use a shorter period, or Bank Reconciliation.`);
   return {
-    name: name.replace(/\s+/g, " ").trim().slice(0, 120) || "statement", unread: parsed.errors.length, ...(eitherWay ? { eitherWay } : {}), ...(signed ? { signed } : {}),
+    name: name.replace(/\s+/g, " ").trim().slice(0, 120) || "statement", unread: parsed.errors.length, ...(eitherWay ? { eitherWay } : {}), ...(signed ? { signed } : {}), ...(guessed ? { guessed } : {}),
     entries: parsed.rows.map((r) => ({ n: r.sourceRowNumber, date: r.postedDate, minor: r.amount, text: r.importedPayee.trim().slice(0, 300), ...(r.bankNotes?.trim() ? { notes: r.bankNotes.trim().slice(0, 500) } : {}), ...(r.externalId ? { id: r.externalId.slice(0, 200) } : {}), ...(r.bankReference ? { ref: r.bankReference.slice(0, 200) } : {}), ...(r.originalAmount != null ? { original: { minor: r.originalAmount, ...(r.originalCurrency ? { currency: r.originalCurrency } : {}) } } : {}) })),
   };
 }
@@ -86,7 +90,7 @@ export async function compareStatement(file: StatementFile, load: (from: string,
     const one = (list: StatementEntry[]) => { const rows = rowsOf(list); return { rows, list, graph: match({ statementRows: rows, actualTransactions: actual, config: DEFAULT_MATCH_CONFIG }) }; };
     const plain = one(entries), maybe = !file.signed && diagnoseInvertedSigns({ statementRows: plain.rows, transactions: actual, matched: plain.graph.matched.length });
     const other = maybe ? one(entries.map(turnedAround)) : null, turned = !!other && bornOut(other.graph);
-    return { from, to, actual, turned, signsUnclear: !!other && !turned, ...(turned ? other! : plain) };
+    return { from, to, actual, turned, signsUnclear: !turned && (!!other || (!!file.guessed && !plain.graph.matched.length)), ...(turned ? other! : plain) };
   };
   let best = await attempt(file.entries), swapped = false;
   // Only one of the two readings of 03/04 fits what is in the account.
