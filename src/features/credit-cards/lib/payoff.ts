@@ -16,6 +16,8 @@ export type PayoffDebt = {
   /** Purchase APR in basis points; null counts as 0 and is reported. */
   aprBps: number | null;
   card: Pick<Card, "minimumPercentBps" | "minimumFloorMinor">;
+  /** The same payment every month, as a loan has, in place of the card's minimum. */
+  fixedMinor?: number;
 };
 
 export type PayoffResult =
@@ -43,7 +45,7 @@ function monthlyInterest(balanceMinor: number, aprBps: number | null) {
 }
 
 const minimumOf = (debt: PayoffDebt, balanceMinor: number) =>
-  Math.min(balanceMinor, minimumEstimate(debt.card as Card, balanceMinor) ?? 0);
+  Math.min(balanceMinor, debt.fixedMinor ?? minimumEstimate(debt.card as Card, balanceMinor) ?? 0);
 
 function targetOrder(debts: PayoffDebt[], balances: Map<string, number>, strategy: PayoffStrategy) {
   return debts.filter((debt) => balances.get(debt.id)! > 0).sort((a, b) => {

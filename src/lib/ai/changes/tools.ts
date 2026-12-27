@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { factText } from "../memory";
+import { upTo } from "../text";
 import { ACCOUNT_CLASSES } from "@/lib/account-class";
 import { CHANGE_SUBJECTS, type ChangeSubject } from "./types";
 
@@ -11,8 +12,6 @@ import { CHANGE_SUBJECTS, type ChangeSubject } from "./types";
 const amount = z.string().regex(/^-?\d{1,12}(\.\d{1,2})?$/, "Use a plain amount such as 1250.00");
 const positive = z.string().regex(/^\d{1,12}(\.\d{1,2})?$/, "Use a plain amount without a sign, such as 1250.00");
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
-/** Checked, but not part of the form: how long a text may be tells a model nothing, and would be repeated for every field. */
-const upTo = (most: number, least = 0) => z.string().trim().refine((v) => v.length >= least && v.length <= most, `Use ${least ? "between 1 and" : "up to"} ${most} characters`);
 const name = upTo(200, 1);
 const note = upTo(4000);
 const splitLines = z.array(z.strictObject({ amount: amount.optional().describe("Left out on one line: the rest"), category: name.optional(), notes: note.optional() })).min(2).max(20);
@@ -30,38 +29,39 @@ export const CHANGE_TOOLS = {
       months: z.number().int().min(1).max(24).default(1).describe("Do the same in this many months from there"),
       set: z.array(z.strictObject({ category: name, amount: amount.optional(), add: amount.optional().describe("Instead of amount: more, or less with a minus") })).max(100).optional(),
       move: z.array(z.strictObject({ from: name, to: name, amount: positive })).max(30).optional().describe("Between two categories"),
-      fill: z.strictObject({ from: z.enum(["last-month", "average-3", "average-6", "average-12", "overspent", "zero"]).describe("last-month: budgeted then. average-N: spent on average in N complete months. overspent: cover what is overspent"), group: name.optional(), only_empty: z.boolean().optional() }).optional().describe("Many categories at once"),
+      fill: z.strictObject({ from: z.enum(["last-month", "average-3", "average-6", "average-12", "overspent", "zero", "draft"]).describe("draft: bills due that month and usual spending, cut to what there is. last-month: budgeted then. average-N: spent on average in N complete months. overspent: cover what is overspent"), group: name.optional(), only_empty: z.boolean().optional() }).optional().describe("Many categories at once"),
       rollover: z.array(z.strictObject({ category: name, on: z.boolean() })).max(50).optional().describe("Rollover of overspending, from this month on"),
       hold_for_next_month: positive.optional().describe("The whole amount held; 0 for none. Envelope budgets only"),
     }),
-    guidance: "Give set, move, fill, rollover or hold_for_next_month, or several. Income categories have no budget in an envelope budget. To cover overspending from one category use move; fill with overspent takes it from To Budget.",
+    guidance: "Give set, move, fill, rollover or hold_for_next_month, or several. Income categories have no budget in an envelope budget. To cover overspending from one category use move; fill with overspent takes it from To Budget. For next month's budget use month next-month with fill from draft.",
   },
   transactions: {
     name: "change_transactions",
     title: "Prepare transactions",
-    description: "Prepare new transactions, or work on existing ones: edit, split, delete, run rules, make a transfer, merge, correct a balance. Nothing is written until the user applies it.",
+    description: "Prepare new transactions, changes to existing ones, or a settled statement. Nothing is written until the user applies it.",
     input: z.strictObject({
       where: z.strictObject({
         text: upTo(100).optional().describe("In payee, imported payee or notes"), payee: name.optional(), category: name.optional().describe("Or 'Uncategorized'"), account: name.optional(), period: upTo(80).optional(),
         min_amount: positive.optional(), max_amount: positive.optional(), direction: z.enum(["in", "out", "purchase"]).optional(), transfers: z.enum(["exclude", "include", "only"]).optional(),
-      }).optional().describe("Which existing ones, as in search_transactions"),
+      }).optional().describe("As in search_transactions"),
       set: z.strictObject({ category: name.optional().describe("Or 'none'"), payee: name.optional(), notes: note.optional(), add_note: upTo(500).optional(), cleared: z.boolean().optional(), date: day.optional(), amount: amount.optional() }).optional(),
-      split: splitLines.optional().describe("Split the one that where finds"),
+      split: splitLines.optional(),
       delete: z.boolean().optional(),
-      run_rules: upTo(400, 1).optional().describe("The budget's rules to run over them: 'all', or one rule's words"),
-      transfer_to: name.optional().describe("Own account they are transfers to or from"),
-      merge: z.boolean().optional().describe("Join two that are the same payment"),
+      run_rules: upTo(400, 1).optional().describe("'all', or one rule's words"),
+      transfer_to: name.optional().describe("The other own account"),
+      merge: z.boolean().optional().describe("Two that are one payment"),
       add: z.array(z.strictObject({
-        account: name, date: day, amount: amount.describe("Negative is money out"), payee: name.optional(), transfer_to: name.optional().describe("Another own account, instead of a payee"), category: name.optional(), notes: note.optional(), cleared: z.boolean().optional(), split: splitLines.optional(),
+        account: name, date: day, amount: amount.describe("Negative is money out"), payee: name.optional(), transfer_to: name.optional().describe("Instead of a payee"), category: name.optional(), notes: note.optional(), cleared: z.boolean().optional(), split: splitLines.optional(),
       })).max(100).optional(),
       add_missing: z.strictObject({
-        account: name, file: upTo(200).optional(), text: upTo(200_000).optional().describe("Without a file: the rows given to check_statement"), cleared: z.boolean().optional(),
-        as: z.array(z.strictObject({ text: upTo(200, 1).describe("Part of the bank's text"), payee: name.optional(), category: name.optional(), skip: z.boolean().optional() })).max(200).optional().describe("For entries Bench has not seen before, or to leave out"),
-      }).optional().describe("Add what check_statement found missing"),
-      correct_balance: z.strictObject({ account: name, balance: amount.describe("What it really holds"), category: name.optional(), payee: name.optional(), notes: note.optional(), date: day.optional() }).optional().describe("Book the difference"),
+        account: name, file: upTo(200).optional(), text: upTo(200_000).optional().describe("Or the rows"), cleared: z.boolean().optional(),
+        settle: z.strictObject({ closing_balance: amount.optional(), correct_amounts: z.boolean().optional().describe("Take the bank's amount where only that differs"), book_rest: name.optional().describe("Category for the rest, or 'none'") }).optional().describe("Also mark what matches as cleared"),
+        as: z.array(z.strictObject({ text: upTo(200, 1).describe("Part of the bank's text"), payee: name.optional(), category: name.optional(), skip: z.boolean().optional() })).max(200).optional().describe("For entries new to Bench, or to skip"),
+      }).optional().describe("What check_statement found missing"),
+      correct_balance: z.strictObject({ account: name, balance: amount.describe("Really there"), category: name.optional(), payee: name.optional(), notes: note.optional(), date: day.optional() }).optional(),
       bank_sync: name.optional().describe("Fetch from the bank: an account, or 'all'"),
     }),
-    guidance: "Either where with one of set, split, delete, run_rules, transfer_to or merge, or add, or add_missing, or correct_balance, or bank_sync. For a bank statement: check_statement first, then add_missing; Bench takes dates and amounts from the file and reuses the payee and category the same bank text had before, so give as only for the others, one line a shop. Payments to the user's own other account are transfers: skip them there and put them in add with transfer_to. Search first with the same words, so you know what is meant. Up to 200 transactions at a time. date, amount and split need where to find exactly one. Amounts out are negative, in split lines too. A payee that does not exist yet is made. Before correct_balance look for what is missing or there twice: the difference is booked without a reason.",
+    guidance: "Either where with one of set, split, delete, run_rules, transfer_to or merge, or add, or add_missing, or correct_balance, or bank_sync. For a bank statement: check_statement first, then add_missing; Bench takes dates and amounts from the file and reuses the payee and category the same bank text had before, so give as only for the others, one line a shop. To settle a statement in one go add settle, with the closing balance the user reads from it; book_rest only when the user wants the rest booked. Payments to the user's own other account are transfers: skip them there and put them in add with transfer_to. Search first with the same words, so you know what is meant. Up to 200 transactions at a time. date, amount and split need where to find exactly one. Amounts out are negative, in split lines too. A payee that does not exist yet is made. correct_balance books the difference. Before it look for what is missing or there twice: it is booked without a reason.",
   },
   names: {
     name: "change_names",

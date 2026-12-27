@@ -88,7 +88,7 @@ usual month. **Ask** puts a question about the line to the assistant.
 | Balances and net worth | "Why did my net worth change in July?" · "What do I have in savings accounts?" |
 | The budget | "What is budgeted for Fuel in October, November and December?" · "Budget against actual for this year" · "Will I stay within budget this month?" · "Which categories are overspent, and by how much?" · "What have I budgeted for next month?" |
 | What is coming | "What is due in the next 30 days?" · "What does my plan expect me to spend next March?" |
-| [Loans](../assets-debt/), [Credit Cards](../credit-cards/), [Assets](../asset-registry/) | "How much interest will I pay in the next 12 months?" · "What do I still have to pay on my cards?" |
+| [Loans](../assets-debt/), [Credit Cards](../credit-cards/), [Assets](../asset-registry/) | "How much interest will I pay in the next 12 months?" · "What do I still have to pay on my cards?" · "Which debt should I pay off first if I add 200 a month?" |
 | Repeated payments | "What do my subscriptions cost in a year, and which went up?" · "Which payments may have been made twice?" |
 | A purchase you have in mind | "Can I afford 2,000 in March?" · "What if I pay 150 more every month?" It is tried in your [cashflow plan](../cashflow-planning/), which is not changed |
 | Single entries | "Show my five largest purchases this month" · "What is tagged #holiday?" |
@@ -104,8 +104,18 @@ answer says how many and names up to 15. A change is only
 prepared for one that is certain.
 
 Questions about the future are answered from what you planned: your [cashflow plan](../cashflow-planning/),
-budget and schedules. The AI Assistant does not predict, with one
-exception it says is an estimate: how this month may end, from what you usually spend after this day of the month.
+budget and schedules. The AI Assistant does not predict, with two exceptions it says are estimates: how this month may
+end, from what you usually spend after this day of the month, and when your debts would be paid off.
+
+### Which debt to pay first
+
+Ask how to pay off your debts, with an amount you could add each month or have once. The answer puts your loans and the
+cards that carry a balance side by side: paying as now, the highest rate first, and the smallest debt first. For each way you
+see when every debt ends, what interest is still to come and what you save. When a debt is paid off, its payment goes to the
+next one.
+
+It uses the payment of each loan and the minimum payment of each card. A card without one is counted with 3% of what is owed,
+and the answer says so. A card whose last statement is paid is left out, and so are instalment plans.
 
 Rules and payees are checked the way [Rule Diagnostics](../rule-diagnostics/) and [Payee Cleanup](../payee-cleanup/) do it,
 without what you dismissed there. For automations, backups, syncs and bank reconciliations it sees whether they worked, not
@@ -133,7 +143,7 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 
 | About | For example |
 |---|---|
-| The budget | "Budget the average of the last 3 months for everything in Food" · "Move 50 from Fuel to Groceries" · "Cover what is overspent" |
+| The budget | "Budget the average of the last 3 months for everything in Food" · "Move 50 from Fuel to Groceries" · "Cover what is overspent" · "Draft next month's budget" |
 | Transactions | "Put last month's Amazon orders under Household" · "Split yesterday's supermarket entry: 20 for Gifts, the rest Groceries" · "Add 12.50 cash for lunch today" |
 | Transactions that are there already | "Run my rules over the uncategorized transactions of this year" · "That payment to my savings is a transfer" · "These two are the same payment, merge them" |
 | A balance that is off | "My wallet really holds 85. Book the difference under Cash" |
@@ -158,6 +168,9 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 - Save or discard your own unsaved changes first. Bench does not apply a prepared change on top of them.
 - One change can cover up to 200 transactions. Deleting reconciled entries, or an account that has transactions, is
   refused.
+- A drafted budget gives each category the bills due that month plus what you usually spend besides them, from the last 3
+  complete months. When there is not enough, counting scheduled income, what is not a bill is cut evenly, by half at most.
+  The card shows both parts of every amount.
 - Rules are run in the same order as in Actual, and the card shows what each transaction becomes. Transactions that a rule
   would delete or split, or change with a formula, are left out, and so are splits and transfers.
 - When you turn a payment into a transfer and the other account already has the matching entry within 5 days, the two are
@@ -186,6 +199,19 @@ account they went to.
 If an entry of the same amount arrives around the same day before you press Apply, for example from a bank sync, that line is
 not added. Ask for the comparison again to see what is still missing. When you paste rows instead of attaching a file, they
 reach Bench through the AI, so compare the dates and amounts on the card with your statement.
+
+### Settle the whole statement
+
+Ask to settle the statement and give its closing balance, for example "Settle this statement, it closes at 1,240.50". One card
+then does all of it:
+
+- adds what is missing
+- marks what matches as cleared
+- corrects an amount to the bank's, if you ask for that and it is the same payment with nearly the same amount
+- says whether the account then agrees with the closing balance, and if not, by how much and what may be the reason
+
+You can have a difference that is left booked under a category you name. That is refused as long as an entry is undecided,
+because that entry may be the difference.
 
 For a PDF, for entries it is not sure about, or to mark a statement as reconciled, use
 [Bank Reconciliation](../bank-reconciliation/).

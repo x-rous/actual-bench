@@ -6,6 +6,7 @@ import { ToolError } from "@/lib/ai/tools/source";
 import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import type { TransportBudgetMonthCategory } from "@/lib/actual/transport";
 import { item, plural, readDirectory, signed, type ChangeReader } from "./directory";
+import { draftBudget, type Drafted } from "./planDraft";
 import type { ChangeInput } from "./tools";
 import type { ChangeItem, ChangePlan } from "./types";
 
@@ -31,11 +32,11 @@ export async function planBudget(reader: ChangeReader, input: ChangeInput<"budge
     const planned = new Map<string, number>();
     const cellOf = (c: CategoryInfo): TransportBudgetMonthCategory => { const cell = cells.get(c.id); if (!cell) throw new ToolError(`"${c.name}" is not in the budget of ${label}.`); return cell; };
     const now = (c: CategoryInfo) => planned.get(c.id) ?? cellOf(c).budgeted ?? 0;
-    const give = (c: CategoryInfo, after: number) => {
+    const give = (c: CategoryInfo, after: number, why: string | null = null) => {
       const before = now(c);
       if (after === before) return;
       planned.set(c.id, after);
-      items.push(item(`${c.name}, ${label}`, money(before), money(after), { do: "budget", month, categoryId: c.id, before, after }));
+      items.push(item(`${c.name}, ${label}`, money(before), `${money(after)}${why ? ` (${why})` : ""}`, { do: "budget", month, categoryId: c.id, before, after }));
     };
     const before = [...cells.values()].reduce((s, c) => s + (c.budgeted ?? 0), 0);
 
@@ -48,10 +49,17 @@ export async function planBudget(reader: ChangeReader, input: ChangeInput<"budge
       for (let i = 0; i < count; i += 1) { const m = addMonths(end, -i); if (known.has(m)) earlier.push(new Map((await state.month(m)).categoryGroups.flatMap((g) => g.categories).map((c) => [c.id, c]))); }
       if (count && !earlier.length) throw new ToolError("There is no earlier month in the budget to take the amounts from.");
       if (count > 1 && earlier.length < count) warnings.push(`Only ${plural(earlier.length, "earlier month")} could be averaged.`);
+      let drafted: Map<string, Drafted> | null = null;
+      if (from === "draft") {
+        const lastMonth = addMonths(month, -1), last = known.has(lastMonth) ? new Map((await state.month(lastMonth)).categoryGroups.flatMap((g) => g.categories).map((c) => [c.id, c.budgeted ?? 0])) : new Map<string, number>();
+        const made = await draftBudget(source, month, wanted.map((c) => ({ id: c.id, name: c.name, isIncome: c.isIncome, budgeted: now(c) })), last, envelope ? data.toBudget + wanted.reduce((s, c) => s + now(c), 0) : null);
+        drafted = made.by; warnings.push(...made.notes);
+      }
       for (const c of wanted) {
         const cell = cells.get(c.id)!;
         if (from === "zero") give(c, 0);
         else if (from === "overspent") { if ((cell.balance ?? 0) < 0) give(c, now(c) - (cell.balance ?? 0)); }
+        else if (from === "draft") { const d = drafted!.get(c.id)!; give(c, d.amount, d.bills ? `bills ${money(d.bills)}${d.usual ? `, usual ${money(d.usual)}` : ""}` : d.usual ? `usual ${money(d.usual)}` : null); }
         else if (from === "last-month") give(c, earlier[0].get(c.id)?.budgeted ?? 0);
         else give(c, Math.max(0, Math.round(earlier.reduce((s, m) => s + (m.get(c.id)?.spent ?? 0), 0) / earlier.length) * (c.isIncome ? 1 : -1)) + 0);
       }

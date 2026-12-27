@@ -82,7 +82,7 @@ export type LoanFact = {
 
 /** One card of the Credit Cards page. Hundredths; positive when owed. */
 export type CardFact = {
-  name: string; accountId: string; owedMinor: number | null; /** Of what is owed, the part in instalment plans. */ inPlansMinor: number; limitMinor: number | null; aprPercent: number | null;
+  name: string; accountId: string; owedMinor: number | null; /** Of what is owed, the part in instalment plans. */ inPlansMinor: number; limitMinor: number | null; aprPercent: number | null; /** The least to pay on what is owed now, by the card's own rule. */ minimumMinor?: number | null;
   /** The last statement entered from the bank. */
   bill: { closingDate: string; dueDate: string; balanceMinor: number; leftToPayMinor: number | null; minimumLeftMinor: number | null; status: string } | null;
   statements: { closingDate: string; dueDate: string; balanceMinor: number; paidMinor: number | null; leftToPayMinor: number | null; status: string; estimate: boolean }[];

@@ -3,6 +3,7 @@ import { readLoansOverview } from "@/features/assets-debt/lib/loanOverview";
 import { DEBT_TYPE_OPTIONS, labelOf } from "@/features/assets-debt/lib/vocabulary";
 import { listPlans } from "@/features/cashflow-planning/api";
 import { readBudget, readLedger, readLoanForecasts, readShifts, scheduleSnapshots, snapAccounts } from "@/features/cashflow-planning/lib/reads";
+import { minimumEstimate } from "@/features/credit-cards/lib/cycles";
 import { planStatus } from "@/features/credit-cards/lib/plans";
 import { readCards } from "@/features/credit-cards/lib/readCards";
 import type { CardFact, LoanFact, ToolSource } from "@/lib/ai/tools/source";
@@ -41,7 +42,7 @@ export async function cardFacts(connection: ConnectionInstance): Promise<{ cards
   const cards = entries.map(({ card, name, owed, limitMinor, view, snapshot, today }) => {
     const bill = view.rows.find((r) => r.statement.id === view.bank?.id);
     return {
-      name, accountId: card.accountId, owedMinor: owed?.known ? owed.owedMinor : null, inPlansMinor: owed?.known ? owed.inPlanAccountsMinor : 0, limitMinor, aprPercent: card.purchaseAprBps === null ? null : card.purchaseAprBps / 100,
+      name, accountId: card.accountId, owedMinor: owed?.known ? owed.owedMinor : null, inPlansMinor: owed?.known ? owed.inPlanAccountsMinor : 0, limitMinor, aprPercent: card.purchaseAprBps === null ? null : card.purchaseAprBps / 100, minimumMinor: owed?.known ? minimumEstimate(card, owed.owedMinor - owed.inPlanAccountsMinor) : null,
       bill: bill ? {
         closingDate: bill.statement.closingDate, dueDate: bill.statement.dueDate, balanceMinor: bill.statement.balanceMinor, leftToPayMinor: bill.payment?.known ? bill.payment.leftToPayMinor : null,
         minimumLeftMinor: bill.payment?.known ? bill.payment.minimumLeftMinor : null, status: bill.status.label,

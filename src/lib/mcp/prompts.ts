@@ -22,7 +22,7 @@ export const MCP_PROMPTS = [
   },
   {
     name: "debt_check", title: "Check my debts", description: "Loans and cards: what is owed, what is due, and when it ends.",
-    text: "Check my debts. Look up my loans and credit cards. For each, give what is owed, the next payment and its date, and when it will be paid off if that is known. Then say how much of a typical month's income the repayments take.",
+    text: "Check my debts. Look up my loans and credit cards. For each, give what is owed, the next payment and its date, and when it will be paid off if that is known. With more than one debt, compare paying the highest rate first with the smallest first, and say what an extra amount each month would save. Then say how much of a typical month's income the repayments take.",
   },
   {
     name: "can_i_afford", title: "Can I afford it?", description: "Checks a purchase against cash, bills and the budget.",

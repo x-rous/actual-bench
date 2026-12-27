@@ -142,3 +142,22 @@ describe("one account or name", () => {
     expect(q).toContain('{"category":{"$oneof":["fuel","bus"]}}'); expect(q).toContain('{"cleared":false}'); expect(q).toContain("#trip"); expect(q).toContain('"offset":20');
   });
 });
+
+describe("paying off debts", () => {
+  const loan = (name: string, owedMinor: number, ratePercent: number, repaymentMinor: number | null) => ({ name, state: "active", lent: false, owedMinor, ratePercent, schedule: { repaymentMinor, overdue: null } });
+  const card = (over: object) => ({ name: "Visa", accountId: "card", owedMinor: 100_000, inPlansMinor: 0, aprPercent: 24, minimumMinor: 5_000, bill: null, ...over });
+  const over = (loans: object[], cards: object[] = []) => ({ loans: async () => loans as never, cards: async () => ({ cards: cards as never, unreadable: 0 }) });
+  it("compares both ways with paying as now", async () => {
+    // Without interest the sums are plain: 1,000.00 and 300.00, each with 100.00 a month.
+    const plain = await run("plan_debts", { extra: "100" }, over([loan("Car", 100_000, 0, 10_000), loan("Sofa", 30_000, 0, 10_000)]));
+    expect(plain.totals).toMatchObject({ owed: "1,300.00", paid_each_month_now: "200.00", as_now_free_of_debt: "2027-04", smallest_first_free_of_debt: "2026-11", highest_rate_first_saves: "0.00" });
+    expect(plain.rows).toEqual([["Sofa", "300.00", "0%", "100.00", "2026-09", "2026-08", "2026-08"], ["Car", "1,000.00", "0%", "100.00", "2027-04", "2026-11", "2026-11"]]);
+    const real = await run("plan_debts", { extra: "100" }, over([loan("Car", 100_000, 5, 5_000)], [card({ owedMinor: 200_000 })]));
+    expect(real.rows?.map((r) => r[0])).toEqual(["Visa", "Car"]); expect(real.notes?.join(" ")).toMatch(/Highest rate first costs [\d.]+ less interest/);
+  });
+  it("counts a card only when it carries a debt, and says what it does not know", async () => {
+    const r = await run("plan_debts", {}, over([loan("Car", 100_000, 5, 5_000), loan("Old", 5_000, 5, null)], [card({ bill: { leftToPayMinor: 0 } })]));
+    expect(r.rows?.map((x) => x[0])).toEqual(["Car"]); expect(r.notes?.join(" ")).toContain("the last statement is paid: Visa"); expect(r.notes?.join(" ")).toContain("not known: Old");
+    const never = await run("plan_debts", {}, over([loan("Trap", 1_000_000, 24, 10_000)])); expect(never.totals?.as_now_free_of_debt).toBe("not within 50 years");
+  });
+});

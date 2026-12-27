@@ -99,6 +99,20 @@ it("fills from the average of complete months and refuses a month the budget doe
   expect(await b.prepare("budget", { set: [{ category: "Salary", amount: "1" }] })).toMatchObject({ ok: false, error: expect.stringContaining("income category") });
 });
 
+it("drafts a month from its bills and what is usually spent, and cuts to what there is", async () => {
+  const b = budget(), ask = async (query: ToolSource["query"], over: object = {}) => {
+    Object.assign(b.source, { query, schedules: async () => [{ id: "gym", name: "Gym", completed: false, nextDate: "2026-07-05", date: "2026-07-05", amount: -3_000, accountId: "bank" }, { id: "tv", name: "TV", completed: false, nextDate: "2026-07-09", date: "2026-07-09", amount: -900, accountId: "bank" }], ...over });
+    const plan = await b.planned("budget", { month: "next-month", fill: { from: "draft" } }); return { lines: plan.items.map((i) => [i.what, i.next]), said: plan.warnings.join(" ") };
+  };
+  // 100.50 of food in May and nothing in the two months before, which were not kept; the gym's last payment was under Fun.
+  const spent = (food: number) => (async (q: { select: unknown[]; filter: object }) => { const text = JSON.stringify(q); return q.select[0] === "schedule" ? [{ schedule: "gym", category: "fun" }] : text.includes("2026-05-01") ? [{ category: "food", total: -food }] : []; }) as never;
+  const small = await ask(spent(10_050));
+  expect(small.lines).toEqual([["Food, Jul 2026", "101.00 (usual 100.50)"], ["Fun, Jul 2026", "30.00 (bills 30.00)"]]); expect(small.said).toContain("No payment is linked to these schedules yet, so they count only as far as they are part of the usual spending: TV 9.00");
+  // 300.00 is to budget: 30.00 for the gym leaves 270.00 of the usual 400.00.
+  const cut = await ask(spent(40_000)); expect(cut.lines[0]).toEqual(["Food, Jul 2026", "270.00 (usual 400.00)"]); expect(cut.said).toContain("cut to 67% of the usual");
+  expect((await ask(spent(400_000))).said).toContain("nothing was cut");
+});
+
 it("leaves a value alone that was changed after the change was prepared", async () => {
   const b = budget(), plan = await b.planned("budget", { set: [{ category: "Food", amount: "10" }, { category: "Fun", amount: "20" }] });
   b.db.budgeted["2026-06"].food = 77700;
@@ -443,4 +457,19 @@ describe("entries that are there already", () => {
     expect(waitsForPerson(plan)).toBe(true); const done = await b.apply(plan.items); expect(b.db.accounts[1].offBudget).toBe(true);
     await b.apply(done.undo); expect(b.db.accounts[1].offBudget).toBe(false);
   });
+});
+
+it("settles a statement: clears, adds, corrects when asked, and says or books what is still apart", async () => {
+  const b = budget(), usual = b.source.query; b.db.entries[0].cleared = false; b.db.entries[0].payeeName = "Shop"; b.db.entries[1].payeeName = "Kiosk Central";
+  Object.assign(b.source, { query: async (q: { select: unknown[]; filter: object }) => (JSON.stringify(q.select).includes("$sum") ? [{ total: b.db.entries.filter((e) => e.accountId === "card" && e.cleared).reduce((n, e) => n + Number(e.amount), 0) }] : JSON.stringify(q.filter).includes('"cleared":true') ? [] : usual(q as never)) });
+  const text = "Date,Description,Amount\n2026-06-03,Shop,-25.00\n2026-06-04,Kiosk Central,-42.00\n2026-06-05,Bakery,-6.00", ask = (settle: object) => ({ add_missing: { account: "Card", text, settle } });
+  const said = await b.planned("transactions", ask({ closing_balance: "-73.00" }));
+  expect(said.items.map((i) => [i.now, i.next])).toEqual([["not cleared", "cleared"], [null, expect.stringContaining("-6.00")]]);
+  expect(said.warnings.join(" ")).toContain("will be -71.00 and the statement says -73.00: 2.00 apart. 1 entry is not decided yet.");
+  expect(await b.prepare("transactions", ask({ closing_balance: "-73.00", book_rest: "Fun" }))).toMatchObject({ ok: false, error: expect.stringContaining("not decided yet") });
+  const all = await b.planned("transactions", ask({ closing_balance: "-75.00", correct_amounts: true, book_rest: "Fun" }));
+  expect(all.items.map((i) => i.next)).toEqual(["-42.00, as the bank has it", "cleared", expect.stringContaining("-6.00"), "-2.00, Fun"]); expect(all.title).toContain("Settle");
+  const done = await b.apply(all.items); expect(done.items.every((i) => i.ok)).toBe(true);
+  expect(b.db.entries.reduce((n, e) => n + Number(e.amount), 0)).toBe(-7_500); expect(b.db.entries.every((e) => e.cleared)).toBe(true);
+  expect(await b.prepare("transactions", ask({ closing_balance: "-75.00" }))).toMatchObject({ ok: false, error: expect.stringContaining("then agrees with the statement: -75.00") });
 });
