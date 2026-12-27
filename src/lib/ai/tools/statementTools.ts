@@ -8,23 +8,26 @@ import { ToolError, type ToolSource } from "./source";
 
 export type StatementAsked = { file?: string; text?: string; account: string };
 
-/** The file that is meant: the one named, else the newest attached one, else the text that was given. */
-export function statementOf(source: ToolSource, { file, text }: Pick<StatementAsked, "file" | "text">): StatementFile {
-  if (text?.trim()) { try { return readStatement(file ?? "Statement", text); } catch (error) { throw error instanceof StatementError ? new ToolError(error.message) : error; } }
-  const attached = source.statements?.() ?? [];
+/** The file that is meant: an attached one that is named, whatever text came with it; else the text that was given, else the newest attached one. */
+export function statementOf(source: ToolSource, { file, text }: Pick<StatementAsked, "file" | "text">): { file: StatementFile; typed: boolean } {
+  const attached = source.statements?.() ?? [], named = file && attached.findLast((f) => fold(f.name) === fold(file));
+  if (named) return { file: named, typed: false };
+  if (text?.trim()) { try { return { file: readStatement(file ?? "Statement", text), typed: true }; } catch (error) { throw error instanceof StatementError ? new ToolError(error.message) : error; } }
   if (!attached.length) throw new ToolError("No file is attached. Give the statement's rows in text, or ask the user to attach a CSV, OFX or QIF file with the paper clip beside the question.");
-  return file ? attached.findLast((f) => fold(f.name) === fold(file)) ?? pick(attached, file, (f) => f.name, "attached file") : attached[attached.length - 1];
+  return { file: file ? pick(attached, file, (f) => f.name, "attached file") : attached[attached.length - 1], typed: false };
 }
 
-export async function comparedStatement(source: ToolSource, asked: StatementAsked): Promise<{ file: StatementFile; account: { id: string; name: string; offBudget: boolean }; found: Comparison }> {
-  const file = statementOf(source, asked), account = pick((await source.accounts()).filter((a) => !a.closed), asked.account, (a) => a.name, "open account");
-  return { file, account, found: await compareStatement(file, (from, to) => source.accountEntries(account.id, from, to)) };
+export async function comparedStatement(source: ToolSource, asked: StatementAsked): Promise<{ file: StatementFile; /** The rows came as text, through the model or the app. */ typed: boolean; account: { id: string; name: string; offBudget: boolean }; found: Comparison }> {
+  const { file, typed } = statementOf(source, asked), account = pick(await source.accounts(), asked.account, (a) => a.name, "account");
+  if (account.closed) throw new ToolError(`The account "${account.name}" is closed.`);
+  return { file, typed, account, found: await compareStatement(file, (from, to) => source.accountEntries(account.id, from, to)) };
 }
 
 /** How the file was read, where that was a choice. */
 export function readingNotes(file: StatementFile, found: Comparison): string[] {
   return [
     ...(found.turned ? ["The file writes money out as positive, so the signs were turned around to match the account."] : []),
+    ...(found.signsUnclear ? ["Its amounts would fit this account with the signs the other way round, but the texts do not, so nothing was turned around. Make sure it is the right account, or open the file in Bank Reconciliation."] : []),
     ...(found.swapped ? ["Its dates could be read with the day or the month first. The reading that fits the account was taken."] : file.eitherWay ? [`Its dates could be read with the day or the month first. Read as ${found.from} to ${found.to}.`] : []),
     ...(file.unread ? [`${file.unread} ${file.unread === 1 ? "row" : "rows"} of the file could not be read, such as headings or totals.`] : []),
   ];
@@ -43,6 +46,6 @@ export const checkStatement: Runner<"check_statement"> = async (source, input): 
     totals: { entries_in_file: file.entries.length, already_in_actual: found.inActual, missing_in_actual: found.missing.length, missing_total: money(sum(found.missing.map((e) => e.minor))), not_sure: found.unsure.length, in_actual_not_in_file: found.notInFile.length },
     columns: ["what", "date", "amount", "bank's text", "entry in Actual"], ...shown,
     notes: ["Matched like in Bank Reconciliation: the same amount, a date within 7 days, and the text.", ...readingNotes(file, found), ...(found.missing.length + found.unsure.length + found.notInFile.length ? [] : ["Everything matches."])],
-    ...(found.missing.length ? { hints: ["To add what is missing, use change_transactions with add_missing: Bench takes the entries from the file itself, so never type them out in add. Leave what is not sure to the user, in Bank Reconciliation."] } : {}),
+    ...(found.missing.length && !found.signsUnclear ? { hints: ["To add what is missing, use change_transactions with add_missing: Bench takes the entries from the file itself, so never type them out in add. Leave what is not sure to the user, in Bank Reconciliation."] } : {}),
   };
 };

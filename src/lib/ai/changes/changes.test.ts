@@ -49,7 +49,10 @@ function budget() {
     createTransactionsForSync: async ([v]: Row[]) => { wrote("create entry"); const id = `entry-${(n += 1)}`; let payeeId = v.payeeId; if (!payeeId && v.payeeName) payeeId = (await payees.create({ name: v.payeeName })).id; db.entries.push({ id, accountId: v.accountId, date: v.date, amount: v.amount, payeeId, categoryId: v.categoryId, notes: v.notes, cleared: v.cleared }); return { created: [{ transactionId: id, applied: { categoryId: v.categoryId } }] }; },
     updateTransactionForSync: async ({ transactionId, payeeName, ...v }: Row) => { wrote("update entry"); delete v.accountId; delete v.returnApplied; if (payeeName) v.payeeId = (await payees.create({ name: payeeName })).id; Object.assign(db.entries.find((e) => e.id === transactionId)!, v); return null; },
     deleteTransactionForSync: async ({ transactionId }: { transactionId: string }) => { wrote("delete entry"); db.entries.splice(db.entries.findIndex((e) => e.id === transactionId), 1); },
-    runQuery: async ({ ActualQLquery: { filter } }: { ActualQLquery: { filter: Row } }) => ({ data: [{ count: db.entries.filter((e) => (filter.date ? e.accountId === filter.account && e.date === filter.date && e.amount === filter.amount : !filter.payee || e.payeeId === filter.payee)).length }] }), sync: async () => {},
+    runQuery: async ({ ActualQLquery: { filter } }: { ActualQLquery: { filter: Row & { $and?: [{ account: string }, { amount: number }, { date: { $gte: string } }, { date: { $lte: string } }] } } }) => {
+      if (filter.$and) { const [{ account }, { amount }, { date: { $gte } }, { date: { $lte } }] = filter.$and; return { data: db.entries.filter((e) => e.accountId === account && e.amount === amount && String(e.date) >= $gte && String(e.date) <= $lte).map((e) => ({ id: e.id })) }; }
+      return { data: [{ count: db.entries.filter((e) => !filter.payee || e.payeeId === filter.payee).length }] };
+    }, sync: async () => {},
   } as unknown as ActualBenchTransport;
   const source = {
     today: "2026-06-15", budgetType: async () => "envelope", accounts: async () => copy(db.accounts),
@@ -262,6 +265,21 @@ it("adds what a statement has and the account does not, once, with the payee and
   await b.apply(done.undo);
   expect(b.db.entries).toEqual(before);
   expect(b.db.payees.map((x) => x.name)).not.toContain("Cafe");
+});
+
+it("adds no line of a statement that may have arrived in the meantime, also days away or between two lines", async () => {
+  const b = budget(), arrive = (id: string, date: string) => b.db.entries.push({ id, accountId: "card", date, amount: -1200, payeeId: "shop", categoryId: null, notes: null, cleared: true });
+  arrive("old", "2026-06-08");
+  const input = { add_missing: { account: "Card", text: "Date,Description,Amount\n2026-06-08,SHOP 0042,-12.00\n2026-06-10,SHOP 0042,-12.00\n2026-06-10,CAFE 7,-12.00\n2026-06-11,KIOSK,-3.00\n" } };
+  const plan = await b.planned("transactions", input);
+  expect(plan.items).toHaveLength(3);
+  expect(plan.warnings.join(" ")).toContain("passed on as text");
+  arrive("synced", "2026-06-12");
+  expect((await b.apply(plan.items)).items).toMatchObject([{ ok: false, reason: expect.stringContaining("Compare the statement again") }, { ok: false }, { ok: true }]);
+  expect(b.db.entries.filter((e) => e.amount === -1200)).toHaveLength(2);
+  expect(b.db.payees.map((x) => x.name)).not.toContain("CAFE 7");
+  // Compared again, one is still missing.
+  expect((await b.planned("transactions", input)).items).toHaveLength(1);
 });
 
 it("begins no other line once it may not write any more", async () => {

@@ -19,6 +19,8 @@ function accountsOf(result: ToolResult): string | null {
   return !label ? null : / accounts$/.test(label) ? `my ${label}` : label;
 }
 
+const ADD_MISSING = "Add what is missing";
+
 type Input = Record<string, unknown>;
 const NEXT: Record<string, (input: Input, result: ToolResult, period: string) => string[]> = {
   get_spending: (input, result, period) => {
@@ -48,7 +50,7 @@ const NEXT: Record<string, (input: Input, result: ToolResult, period: string) =>
   get_briefing: () => ["What do my repeated payments cost in a year, and which went up?", "Compare last month with the month before"],
   check_payments: (input) => (input.look_for === "repeated" ? ["Which payments of the last 90 days were unusually large?"] : ["What do my repeated payments cost in a year, and which went up?"]),
   check_upkeep: ({ of }) => ["Which rules need attention?", "Which payees are the same shop, and which are not used?", "How are my automations and backups doing?"].filter((_q, i) => ["rules", "payees", "automations"][i] !== of),
-  check_statement: (_i, result) => (Number(result.totals?.missing_in_actual) > 0 ? ["Add what is missing"] : []),
+  check_statement: (_i, result) => (Number(result.totals?.missing_in_actual) > 0 ? [ADD_MISSING] : []),
 };
 
 export function followUps(messages: readonly AssistantMessage[], max = 3): string[] {
@@ -59,5 +61,8 @@ export function followUps(messages: readonly AssistantMessage[], max = 3): strin
     const result = p.output as ToolResult, next = NEXT[lookupName(p)];
     return next ? next((p.input ?? {}) as Input, result, periodOf(result)) : [];
   });
+  // Every statement has missing entries of its own, so only the question just asked counts for that one.
+  const now = messages.findLast((m) => m.role === "user");
+  if (now && textOf(now).trim().toLowerCase() !== ADD_MISSING.toLowerCase()) asked.delete(ADD_MISSING.toLowerCase());
   return [...new Set(found)].filter((q) => !asked.has(q.toLowerCase())).slice(0, max);
 }

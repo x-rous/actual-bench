@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CONVERSATION_MAX_BYTES } from "@/lib/ai/chatTypes";
 import { AppDbValidationError } from "./errors";
 import type { SqliteDatabase } from "./types";
 
@@ -10,7 +11,6 @@ export type AiConversation = AiConversationSummary & { messages: unknown[] };
 type Row = { budget_sync_id: string; id: string; title: string; provider_id: string | null; model: string; messages: string; pinned: number; created_at: string; updated_at: string };
 
 const MAX_PER_BUDGET = 200;
-export const CONVERSATION_MAX_BYTES = 4_000_000;
 
 const input = z.object({
   title: z.string().trim().min(1).max(200),

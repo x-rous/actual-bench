@@ -3,6 +3,9 @@
 /** The most model steps one question can take. The last one has to answer. */
 export const MAX_STEPS = 12;
 
+/** What one saved conversation can take, with its lookups and attached files. */
+export const CONVERSATION_MAX_BYTES = 4_000_000;
+
 /** What comes first when somebody asks what they spent. The other figure is always given too. */
 export const SPENDING_LEADS = ["spent", "money-out"] as const;
 export type SpendingLead = (typeof SPENDING_LEADS)[number];

@@ -1,7 +1,9 @@
 import { money } from "@/features/financial-insights/format";
 import { transactionFilters } from "@/lib/ai/tools/detailTools";
 import { fold, isUncategorized, shorten } from "@/lib/ai/tools/shared";
+import { DAYS_APART } from "@/lib/ai/statement";
 import { ToolError } from "@/lib/ai/tools/source";
+import { shiftDate } from "@/lib/reconciliation/match/matcher";
 import { comparedStatement, readingNotes } from "@/lib/ai/tools/statementTools";
 import { item, payeeOrNew, plural, readDirectory, signed, type ChangeReader, type Directory } from "./directory";
 import { entryOf, linesToKeep, rowStateOf, type EntryNow } from "./state";
@@ -74,31 +76,35 @@ export async function planTransactions(reader: ChangeReader, input: ChangeInput<
   return { title: titles.join(", "), items, warnings };
 }
 
+/** Entries left out that a warning names one by one. */
+const UNSURE_NAMED = 25;
+
 /** What the statement has and the account does not. Dates and amounts come from the file, never from the model. */
-async function planMissing({ source, state }: ChangeReader, dir: Directory, asked: NonNullable<ChangeInput<"transactions">["add_missing"]>, warnings: string[]): Promise<ChangeItem[]> {
-  const account = dir.openAccount(asked.account), { file, found } = await comparedStatement(source, { ...asked, account: account.name }), used = new Set<number>();
+async function planMissing({ source }: ChangeReader, dir: Directory, asked: NonNullable<ChangeInput<"transactions">["add_missing"]>, warnings: string[]): Promise<ChangeItem[]> {
+  const account = dir.openAccount(asked.account), { file, typed, found } = await comparedStatement(source, { ...asked, account: account.name }), used = new Set<number>();
+  if (found.signsUnclear) throw new ToolError("It is not clear which amounts of this file are money out: they fit the account only with the signs the other way round, and the texts do not agree. Use Bank Reconciliation for this file.");
   const said = (text: string) => { const i = (asked.as ?? []).findIndex((a) => fold(text).includes(fold(a.text))); if (i >= 0) used.add(i); return i < 0 ? null : asked.as![i]; };
   const wanted = found.missing.map((e) => ({ e, words: e.text || e.notes || "", as: said([e.text, e.notes].filter(Boolean).join(" ")) })), rows = wanted.filter((w) => !w.as?.skip);
   const unused = (asked.as ?? []).filter((_a, i) => !used.has(i));
   if (unused.length) throw new ToolError(`No missing entry has the text ${unused.slice(0, 5).map((a) => `"${a.text}"`).join(", ")}. Use a part of the bank's text as check_statement shows it.`);
   if (!rows.length) throw new ToolError(found.missing.length ? "All missing entries are to be skipped, so there is nothing to add." : "Nothing is missing: every entry of the file is in the account, or needs a look in Bank Reconciliation.");
   if (rows.length > MAX_ITEMS) throw new ToolError(`${rows.length} entries are missing, and one change takes up to ${MAX_ITEMS}. Use Bank Reconciliation for this file.`);
-  const before = await knownTexts(source, [...new Set(rows.map((r) => r.e.text).filter(Boolean))]), alike = new Map<string, number>(), items: ChangeItem[] = [];
+  const before = await knownTexts(source, [...new Set(rows.map((r) => r.e.text).filter(Boolean))]), items: ChangeItem[] = [];
   let bare = 0;
   for (const { e, words, as } of rows) {
     const known = before.get(fold(e.text)), knownPayee = known && dir.payees.find((p) => p.id === known.payeeId && !p.transferAccountId);
     const name = as?.payee ?? knownPayee?.name ?? words, payee = as?.payee || !knownPayee ? (name ? payeeOrNew(dir, name) : null) : { id: knownPayee.id, steps: [] };
     const categoryId = account.offBudget ? null : as?.category ? (isUncategorized(as.category) ? null : dir.category(as.category).id) : known?.categoryId && dir.categories.some((c) => c.id === known.categoryId) ? known.categoryId : null;
     if (!categoryId && !account.offBudget) bare += 1;
-    const key = `${e.date} ${e.minor}`, there = alike.get(key) ?? (await state.alike(account.id, e.date, e.minor));
-    alike.set(key, there + 1);
+    const from = shiftDate(e.date, -DAYS_APART), to = shiftDate(e.date, DAYS_APART);
     items.push(item(`${name || "No payee"}, ${e.date}, in ${account.name}`, null, [money(e.minor), account.offBudget ? null : dir.categoryName(categoryId), payee?.steps.length ? "new payee" : null, name !== words ? `bank: ${shorten(words, 60)}` : null].filter(Boolean).join(", "), ...(payee?.steps ?? []), {
-      do: "addEntry", ref: dir.newRef(), accountId: account.id, bank: { text: e.text, alike: there },
+      do: "addEntry", ref: dir.newRef(), accountId: account.id, bank: { text: e.text, from, to, seen: found.there.filter((t) => t.amount === e.minor && t.date >= from && t.date <= to).map((t) => t.id) },
       values: { date: e.date, amount: e.minor, payeeId: payee?.id ?? null, categoryId, notes: e.notes || null, cleared: asked.cleared ?? true },
     }));
   }
   if (bare) warnings.push(`${plural(bare, "entry has", "entries have")} no category.`);
-  if (found.unsure.length) warnings.push(`${plural(found.unsure.length, "entry", "entries")} of the file may be in the account already, with another date or amount, and ${found.unsure.length === 1 ? "is" : "are"} left out. Bank Reconciliation lets you decide.`);
+  if (found.unsure.length) warnings.push(`${plural(found.unsure.length, "entry", "entries")} of the file may be in the account already, with another date or amount, and ${found.unsure.length === 1 ? "is" : "are"} left out: ${found.unsure.slice(0, UNSURE_NAMED).map(({ entry: u }) => `${u.date} ${money(u.minor)} ${shorten(u.text || u.notes, 60) ?? ""}`.trim()).join("; ")}${found.unsure.length > UNSURE_NAMED ? `; and ${found.unsure.length - UNSURE_NAMED} more` : ""}. Bank Reconciliation lets you decide.`);
+  if (typed) warnings.push("These rows were passed on as text, not read from an attached file. Compare the dates and amounts with your statement.");
   warnings.push(...readingNotes(file, found));
   return items;
 }
