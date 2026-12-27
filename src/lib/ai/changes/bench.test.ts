@@ -162,7 +162,7 @@ it("goes on from its own earlier lines, and from none that changed nothing", asy
   await applied("loans", { items: [HOME] });
   await applied("loans", { items: [{ do: "rate", loan: "Home", rate_percent: "5.10", date: "2027-01-01" }, { do: "extra", loan: "Home", amount: "500", date: "2027-02-01" }] });
   await applied("assets", { items: [{ do: "add", asset: "House", account: "house", type: "real-estate" }] });
-  await applied("assets", { items: [{ do: "change", asset: "House", description: "Brick" }, { do: "archive", asset: "House" }] });
+  await applied("assets", { items: [{ do: "change", asset: "House", owned_percent: 100 }, { do: "change", asset: "House", description: "Brick" }, { do: "archive", asset: "House" }] });
   expect((await bench.registry()).assets[0]).toMatchObject({ description: "Brick", status: "archived" });
 });
 
