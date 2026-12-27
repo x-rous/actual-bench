@@ -38,8 +38,12 @@ it("does not take the order of two columns without a heading for a direction", a
   const plain = readStatement("a.csv", text("Sum 1", "Sum 2"));
   expect([plain.signed, plain.guessed]).toEqual([undefined, true]);
   expect(at(await compareStatement(plain, async () => []))).toEqual([true, 0]);
-  // An entry that is there with the same sign bears it out.
-  expect(at(await compareStatement(plain, async () => [there("1", "2026-06-03", -1000, "Bakery")]))).toEqual([false, 1]);
+  // One of the same amount and day can be there by chance, either way round.
+  expect(at(await compareStatement(plain, async () => [there("1", "2026-06-03", -1000, "Garage")]))[0]).toBe(true);
+  expect(at(await compareStatement(plain, async () => [there("1", "2026-06-03", 1000, "Garage")]))[0]).toBe(true);
+  // Two with the same texts say which it is.
+  const two = (sign: number) => compareStatement(plain, async () => [there("1", "2026-06-03", -1000 * sign, "Bakery"), there("2", "2026-06-05", -300 * sign, "Kiosk")]);
+  expect([await two(1), await two(-1)].map((f) => [f.signsUnclear, f.turned, f.inActual])).toEqual([[false, false, 2], [false, true, 2]]);
 });
 
 it("keeps a reference apart from the bank's own number, and what was paid in another currency", async () => {

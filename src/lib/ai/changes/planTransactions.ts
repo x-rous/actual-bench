@@ -1,7 +1,7 @@
 import { money } from "@/features/financial-insights/format";
 import { transactionFilters } from "@/lib/ai/tools/detailTools";
 import { fold, isUncategorized, shorten } from "@/lib/ai/tools/shared";
-import { DAYS_APART } from "@/lib/ai/statement";
+import { DAYS_APART, tooManyUnsure } from "@/lib/ai/statement";
 import { ToolError } from "@/lib/ai/tools/source";
 import { shiftDate } from "@/lib/reconciliation/match/matcher";
 import { comparedStatement, readingNotes } from "@/lib/ai/tools/statementTools";
@@ -76,14 +76,15 @@ export async function planTransactions(reader: ChangeReader, input: ChangeInput<
   return { title: titles.join(", "), items, warnings };
 }
 
-/** Every entry left out is named on the card, so there is an end to how many there can be. Several go in one warning, which stays short enough to keep. */
-const MAX_UNSURE = 40, IN_ONE = 8;
+/** Several entries left out go in one warning, which stays short enough to keep. */
+const IN_ONE = 8;
 
 /** What the statement has and the account does not. Dates and amounts come from the file, never from the model. */
 async function planMissing({ source }: ChangeReader, dir: Directory, asked: NonNullable<ChangeInput<"transactions">["add_missing"]>, warnings: string[]): Promise<{ items: ChangeItem[]; /** What they were read from, for the title. */ from: string }> {
   const account = dir.openAccount(asked.account), { file, typed, found } = await comparedStatement(source, { ...asked, account: account.name }), used = new Set<number>();
   if (found.signsUnclear) throw new ToolError("It is not clear which amounts of this file are money out, because nothing in the account bears it out. Make sure it is the right account, or use Bank Reconciliation for this file.");
-  if (found.unsure.length > MAX_UNSURE) throw new ToolError(`${found.unsure.length} entries of this file may be in the account already, with another date or amount. That is too many to leave out: use Bank Reconciliation, or a shorter period.`);
+  const tooMany = tooManyUnsure(found);
+  if (tooMany) throw new ToolError(tooMany);
   const said = (text: string) => { const i = (asked.as ?? []).findIndex((a) => fold(text).includes(fold(a.text))); if (i >= 0) used.add(i); return i < 0 ? null : asked.as![i]; };
   const wanted = found.missing.map((e) => ({ e, words: e.text || e.notes || "", as: said([e.text, e.notes].filter(Boolean).join(" ")) })), rows = wanted.filter((w) => !w.as?.skip);
   const unused = (asked.as ?? []).filter((_a, i) => !used.has(i));

@@ -1,5 +1,5 @@
 import { money } from "@/features/financial-insights/format";
-import { compareStatement, readStatement, StatementError, type Comparison, type StatementFile } from "../statement";
+import { compareStatement, readStatement, StatementError, tooManyUnsure, type Comparison, type StatementFile } from "../statement";
 import type { ToolResult } from "./definitions";
 import { cut, fold, pick, shorten, sum, type Runner } from "./shared";
 import { ToolError, type ToolSource } from "./source";
@@ -42,12 +42,12 @@ export const checkStatement: Runner<"check_statement"> = async (source, input): 
     ...found.unsure.map(({ entry: e, maybe }) => ["not sure", e.date, money(e.minor), shorten(e.text || e.notes, 140), maybe.slice(0, 3).map((t) => `${t.date} ${money(t.amount)} ${t.payeeName ?? "no payee"}`).join(" / ")]),
     ...found.notInFile.map((t) => ["not in the file", t.date, money(t.amount), null, shorten(`${t.payeeName ?? "no payee"}${t.notes ? `, ${t.notes}` : ""}`, 140)]),
   ];
-  const shown = cut(rows, 80);
+  const shown = cut(rows, 80), tooMany = found.missing.length ? tooManyUnsure(found) : null;
   return {
     title: `${file.name} beside ${account.name}`, period: { from: found.from, to: found.to },
     totals: { entries_in_file: file.entries.length, already_in_actual: found.inActual, missing_in_actual: found.missing.length, missing_total: money(sum(found.missing.map((e) => e.minor))), not_sure: found.unsure.length, in_actual_not_in_file: found.notInFile.length },
     columns: ["what", "date", "amount", "bank's text", "entry in Actual"], ...shown,
-    notes: ["Matched like in Bank Reconciliation: the same amount, a date within 7 days, and the text.", ...readingNotes(file, found), ...(found.missing.length + found.unsure.length + found.notInFile.length ? [] : ["Everything matches."])],
-    ...(found.missing.length && !found.signsUnclear ? { hints: ["To add what is missing, use change_transactions with add_missing: Bench takes the entries from the file itself, so never type them out in add. Leave what is not sure to the user, in Bank Reconciliation."] } : {}),
+    notes: ["Matched like in Bank Reconciliation: the same amount, a date within 7 days, and the text.", ...readingNotes(file, found), ...(tooMany ? [`Nothing can be added from here: ${tooMany}`] : []), ...(found.missing.length + found.unsure.length + found.notInFile.length ? [] : ["Everything matches."])],
+    ...(found.missing.length && !found.signsUnclear && !tooMany ? { hints: ["To add what is missing, use change_transactions with add_missing: Bench takes the entries from the file itself, so never type them out in add. Leave what is not sure to the user, in Bank Reconciliation."] } : {}),
   };
 };
