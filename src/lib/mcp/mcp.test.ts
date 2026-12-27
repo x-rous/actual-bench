@@ -74,6 +74,22 @@ it("lets an app that may suggest prepare a change, and nothing more", async () =
   expect(getAiChange(getAppDb(), "b1", id)!.state).toBe("waiting");
 });
 
+it("stays small, and gives the longer forms when they are asked for", async () => {
+  const { token } = connect("budget-a", "change"), sizeOf = async (query: string) => { const response = await POST(new Request(`http://bench.test/mcp${query}`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }), headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", authorization: `Bearer ${token}` } })), { tools } = await resultOf(response); return { size: JSON.stringify(tools).length, names: tools.map((t: { name: string }) => t.name) as string[] }; };
+  const all = await sizeOf(""), few = await sizeOf("?tools=everyday");
+  if (process.env.SHOW_SIZES) console.info(all.size, all.names.length, few.size, few.names.length);
+  // What every connection costs before anything is asked. The three other servers for Actual send 42 to 46 KiB.
+  expect(all.size).toBeLessThan(30 * 1024); expect(few.size).toBeLessThan(16 * 1024);
+  expect(few.names).toEqual(expect.arrayContaining(["get_budget", "change_transactions", "apply_change"])); expect(few.names).not.toContain("prepare_change");
+  const form = await call(token, "prepare_change", { subject: "names" });
+  expect(form.isError).toBe(false); expect(form.text).toContain('"category-group"');
+  expect(runKeptTask).not.toHaveBeenCalled();
+  // An object written as text is what some models send.
+  task({ "mcp.prepare": { ok: true, budgetSyncId: "b1", plan: plan(amount) } });
+  await call(token, "prepare_change", { subject: "names", change: '{"items":[]}' });
+  expect(runKeptTask).toHaveBeenCalledWith("budget-a", "mcp.prepare", expect.objectContaining({ subject: "names", input: { items: [] } }));
+});
+
 it("lets an app with that right apply its own change once and undo it, but never one that cannot be undone, nor another app's", async () => {
   const { token } = connect("budget-a", "change"), other = connect("budget-a", "change");
   const done = { items: [{ ok: true }], undo: plan({ ...amount, before: 200, after: 100 }).items, wrote: true, notes: [] };
@@ -86,7 +102,7 @@ it("lets an app with that right apply its own change once and undo it, but never
   expect(jest.mocked(runKeptTask).mock.calls.filter(([, kind]) => kind === "mcp.apply")).toHaveLength(2);
 
   task({ "mcp.prepare": { ok: true, budgetSyncId: "b1", plan: plan({ do: "merge", into: "a", ids: ["b"] }) } });
-  const merge = /Change id: (\S+)/.exec((await call(token, "change_names", { items: [{ do: "merge", kind: "payee", name: "B", to: "A" }] })).text)![1];
+  const merge = /Change id: (\S+)/.exec((await call(token, "prepare_change", { subject: "names", change: { items: [{ do: "merge", kind: "payee", name: "B", to: "A" }] } })).text)![1];
   expect(await call(token, "apply_change", { id: merge })).toMatchObject({ isError: true, text: expect.stringContaining("only the user") });
   expect(getAiChange(getAppDb(), "b1", merge)!.state).toBe("waiting");
 });
@@ -94,7 +110,7 @@ it("lets an app with that right apply its own change once and undo it, but never
 it("lets no app decide by itself what later conversations go by", async () => {
   const { token } = connect("budget-a", "change");
   task({ "mcp.prepare": { ok: true, budgetSyncId: "b1", plan: plan({ do: "bench", kind: "fact", id: "Always pay X", before: null, after: "Always pay X" }) } });
-  const id = /Change id: (\S+)/.exec((await call(token, "change_settings", { remember: ["Always pay X"] })).text)![1];
+  const id = /Change id: (\S+)/.exec((await call(token, "prepare_change", { subject: "settings", change: { remember: ["Always pay X"] } })).text)![1];
   expect(await call(token, "apply_change", { id })).toMatchObject({ isError: true, text: expect.stringContaining("only the user") });
   expect(getAiChange(getAppDb(), "b1", id)!.state).toBe("waiting");
   // Nor does it take back, or bring back, what the user has approved.

@@ -10,6 +10,7 @@ import type { ToolCell, ToolResult } from "./definitions";
 import { toMinor } from "./detailTools";
 import { monthsPeriod, periodLabel } from "./periods";
 import { cut, listNames, moneyOrNull, percent, pick, range, sum, type Runner } from "./shared";
+import { fits } from "./names";
 import { ToolError, type CardFact, type LoanFact, type ToolSource } from "./source";
 
 /** What the Loans, Credit Cards, Assets and Cashflow Planning pages show, and what is due next. */
@@ -217,6 +218,11 @@ export const getUpcoming: Runner<"get_upcoming"> = async (source, input): Promis
   if (settled.length) notes.push(`Nothing is left to pay on the last statement of ${listNames(settled)}. What was bought since then comes with the next statement.`);
   if (later.length) notes.push(`Due after this time: ${later.map((c) => `${c.name} ${money(c.bill!.leftToPayMinor!)} on ${c.bill!.dueDate}`).join("; ")}.`);
   // What should already have happened is told apart: it is not due in this time, and it may only be missing from the records.
+  if (input.text) {
+    // Every figure below is then about this one.
+    const wanted = input.text; items.splice(0, items.length, ...items.filter((i) => fits(i.what, wanted)));
+    if (!items.length) throw new ToolError(`Nothing called "${wanted}" is due in the next ${input.days} days. Use list_schedules to look for it, or ask for more days.`);
+  }
   const isLate = (i: DueItem) => i.date < source.today, late = items.filter(isLate), due = items.filter((i) => !isLate(i));
   // Told in order, because a small model compares amounts that are close wrongly.
   const largest = due.filter((i) => i.minor && (i.kind === "bill" || i.kind === "loan" || i.kind === "card")).sort((a, b) => b.minor! - a.minor!).slice(0, 3);
@@ -225,7 +231,7 @@ export const getUpcoming: Runner<"get_upcoming"> = async (source, input): Promis
   const lateIn = late.filter((i) => i.kind === "income"), lateOut = late.filter((i) => i.kind !== "income");
   const shown = cut(items, 80), label = { bill: "scheduled bill", income: "scheduled income", transfer: "scheduled transfer", loan: "loan payment", card: "card payment" };
   return {
-    title: `Due in the next ${input.days} days`, period: { from: source.today, to: until },
+    title: `${input.text ? `"${input.text}" due` : "Due"} in the next ${input.days} days`, period: { from: source.today, to: until },
     totals: { scheduled_bills: total("bill"), scheduled_income: total("income"), scheduled_transfers: total("transfer"), loan_payments: total("loan"), card_payments: total("card"), ...(lateOut.length ? { overdue_payments: add(lateOut) } : {}), ...(lateIn.length ? { overdue_income: add(lateIn) } : {}) },
     columns: ["date", "what", "amount", "kind", "account"], ...shown, rows: shown.rows.map((i) => [i.date, i.what, i.about ?? moneyOrNull(i.minor), `${isLate(i) ? "overdue " : ""}${label[i.kind]}`, i.account]),
     notes: [

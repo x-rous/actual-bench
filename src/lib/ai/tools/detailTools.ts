@@ -3,6 +3,7 @@ import { recurSummary } from "@/features/schedules/lib/recurSummary";
 import { money } from "@/features/financial-insights/format";
 import { accountClassLabel } from "@/lib/account-class";
 import { notStarting } from "@/lib/financial-insights/reads";
+import { shiftDate } from "@/lib/reconciliation/match/matcher";
 import { toAccountNoteId } from "@/lib/api/noteIds";
 import type { BaseEntity, Schedule } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
@@ -32,7 +33,13 @@ export const find: Runner<"find"> = async (source, input) => {
   if (asked("category")) {
     rows.push(...infos.filter((c) => hit(c.name)).map((c) => [c.isIncome ? "income category" : "category", c.name, `in ${c.groupName}${c.hidden ? ", hidden" : ""}`]));
   }
-  if (asked("payee")) rows.push(...(await source.payees()).filter((p) => !p.transferAccountId && hit(p.name)).map((p) => ["payee", p.name, null]));
+  if (asked("payee")) {
+    const named = (await source.payees()).filter((p) => !p.transferAccountId && hit(p.name));
+    // The list of all of them starts with the ones that matter now.
+    const uses = wanted ? null : new Map((await source.query<{ payee: string | null; count: number }>({ table: "transactions", options: { splits: "inline" }, filter: { $and: [{ date: { $gte: shiftDate(source.today, -90) } }, { date: { $lte: source.today } }] }, select: ["payee", { count: { $count: "$id" } }], groupBy: ["payee"] })).map((r) => [r.payee, r.count]));
+    if (uses) named.sort((a, b) => (uses.get(b.id) ?? 0) - (uses.get(a.id) ?? 0));
+    rows.push(...named.map((p) => ["payee", p.name, uses ? `${uses.get(p.id) ?? 0} in the last 90 days` : null]));
+  }
   if (asked("tag")) rows.push(...(await source.tags()).filter((t) => hit(t.name) || (wanted && fold(t.description ?? "").includes(wanted))).map((t) => ["tag", `#${t.name}`, t.description ?? null]));
   if (input.kind === "note") {
     const { groups, categories: all } = await source.categories(), named = new Map([...(await source.accounts()).map((a) => [toAccountNoteId(a.id), `account ${a.name}`] as const), ...all.map((c) => [c.id, `category ${c.name}`] as const), ...groups.map((g) => [g.id, `group ${g.name}`] as const)]);

@@ -22,12 +22,29 @@ It is off until you connect an app.
 |---|---|
 | Claude Code | A command to run in a terminal |
 | Claude Desktop | Settings, Developer, Edit Config. It needs Node.js on that computer |
+| Claude on the web | A custom connector in Claude's settings. See [Claude on the web](#claude-on-the-web) |
 | VS Code | The command **MCP: Open User Configuration** |
 | Cursor | The file `~/.cursor/mcp.json` |
 | Other apps | Any app that supports MCP over Streamable HTTP and lets you set a header |
 
-The address is your Bench address followed by `/mcp`. The app must be able to reach it. Claude on the web, on a phone
-and ChatGPT connect from the internet and need a sign-in method Bench does not have yet, so they cannot be used.
+The address is your Bench address followed by `/mcp`. The app must be able to reach it.
+
+**Everyday tools** gives the app only what daily questions need: accounts, spending, the budget and transactions. Small and
+local models answer better with fewer tools. It adds `?tools=everyday` to the address, so you can switch later by changing
+the address in the app.
+
+### Claude on the web
+
+Claude's servers connect to Bench, not your own device, so Bench has to be reachable from the internet at an `https`
+address on the usual port (443). Then:
+
+1. In Claude's settings, add a custom connector with your Bench address followed by `/mcp`.
+2. Choose the API key way to sign in, sent as `Authorization: Bearer`, and paste the token.
+
+If a login page of a reverse proxy stands in front of Bench, it has to let `/mcp` through. The token protects that
+address: nothing is answered without it. Since anybody can reach the address, connect with **Read** or **Read and suggest**.
+
+This way is new and has not been tried with every plan of Claude. ChatGPT may need a sign-in method Bench does not have yet.
 
 ## What an app can do
 
@@ -37,7 +54,7 @@ An app can read what the AI Assistant can: accounts, spending, income, net worth
 cashflow plans, schedules, rules, payees, tags, notes and transactions, and it can run read-only [ActualQL](../actualql/) queries.
 
 That includes what is budgeted, spent and left for any category or group over several months, past or future, what an account
-held on a day, and why your bank shows another balance. Names do not have to be exact.
+held on a day, why your bank shows another balance, and whether the month will stay within budget. Names do not have to be exact.
 
 An app cannot change Actual's dashboards and custom reports, apply budget templates, merge two transactions, change Actual's
 preferences, or import, switch or delete budget files.

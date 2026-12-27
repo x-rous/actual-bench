@@ -93,12 +93,30 @@ async function said<T>(work: () => Promise<T>) {
   try { return await work(); } catch (error) { if (error instanceof AppDbValidationError) return words(error.message, true); throw error; }
 }
 
-export function registerChangeTools(server: McpServer, client: McpClient): void {
-  for (const subject of CHANGE_SUBJECTS) {
+/** These go along in full. The forms of the others are long and seldom needed, so an app asks for one when it wants it. */
+const IN_FULL: readonly ChangeSubject[] = ["budget", "transactions"];
+const ON_REQUEST = CHANGE_SUBJECTS.filter((s) => !IN_FULL.includes(s));
+
+/** How one kind of change is written, as the model would have been told with a tool of its own. */
+function formOf(subject: ChangeSubject): string {
+  const form = { ...(z.toJSONSchema(CHANGE_TOOLS[subject].input, { io: "input" }) as Record<string, unknown>), $schema: undefined };
+  return `${CHANGE_TOOLS[subject].guidance}\nCall prepare_change again with subject "${subject}" and change in this form (JSON Schema):\n${JSON.stringify(form).replaceAll('"additionalProperties":false,', "").replaceAll(',"additionalProperties":false', "")}`;
+}
+/** Some models write an object inside an object as text. */
+function asObject(change: unknown): unknown { if (typeof change !== "string") return change; try { return JSON.parse(change); } catch { return change; } }
+
+export function registerChangeTools(server: McpServer, client: McpClient, everyday = false): void {
+  for (const subject of IN_FULL) {
     const { name, title, description, guidance, input } = CHANGE_TOOLS[subject];
     server.registerTool(name, { title, description: `${description} ${guidance}`, inputSchema: input as z.ZodObject, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } }, (value: unknown) => said(() => prepare(client, subject, value)));
   }
-  const id = z.strictObject({ id: z.string().min(1).max(100).describe("The change id a change_ tool returned") });
+  if (!everyday) server.registerTool("prepare_change", {
+    title: "Prepare another change",
+    description: "Prepare any other change. Call it with the subject alone first: it answers with the form. Then call it with change filled in. Nothing is written until it is applied. names: accounts, categories, groups, payees, tags, notes. schedules. rules. settings: account types, cash buffer, saved queries, facts to remember, automations. cards. plans: cashflow plans. assets. loans.",
+    inputSchema: z.strictObject({ subject: z.enum(ON_REQUEST as [ChangeSubject, ...ChangeSubject[]]), change: z.union([z.record(z.string(), z.unknown()), z.string().max(300_000)]).optional() }),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, (value) => said(async () => (value.change === undefined ? words(formOf(value.subject)) : prepare(client, value.subject, asObject(value.change)))));
+  const id = z.strictObject({ id: z.string().min(1).max(100).describe("The change id you were given") });
   server.registerTool("get_change", { title: "See what became of a change", description: "Whether a prepared change was applied, declined or still waits, and what was not done.", inputSchema: id, annotations: { readOnlyHint: true, openWorldHint: false } }, (value) => said(async () => words(recordText(ownChange(client, value.id)))));
   if (client.access !== "change") return;
   server.registerTool("apply_change", { title: "Apply a change", description: "Write a prepared change to the budget, after the user agreed to it. Values that were changed meanwhile are left alone and reported.", inputSchema: id, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } }, (value) => said(() => carryOut(client, value.id, "apply")));

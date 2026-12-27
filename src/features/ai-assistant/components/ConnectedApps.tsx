@@ -30,12 +30,14 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
 /** The token, for the only time, and how to give it to an app. */
 function Setup({ token }: { token: string }) {
   const [app, setApp] = useState<SetupApp>("claude-code");
-  const { about, text } = appSetup(app, `${window.location.origin}/mcp`, token);
+  const [tools, setTools] = useState<"all" | "everyday">("all");
+  const { about, text } = appSetup(app, `${window.location.origin}/mcp${tools === "everyday" ? "?tools=everyday" : ""}`, token);
   return (
     <div className="min-w-0 space-y-3 text-xs">
       <p role="status">Copy this now. The token is shown only once; if you lose it, disconnect the app and connect it again.</p>
       <CopyBlock label="Access token" text={token} />
       <div role="group" aria-label="App" className="flex"><PillGroup value={app} onChange={setApp} options={SETUP_APPS} /></div>
+      <div className="flex flex-wrap items-center gap-2"><div role="group" aria-label="Tools" className="flex"><PillGroup value={tools} onChange={setTools} options={[{ value: "all", label: "All tools" }, { value: "everyday", label: "Everyday tools" }]} /></div><span className="text-muted-foreground">{tools === "all" ? "Everything Bench can do." : "Accounts, spending, budget and transactions. Better for small and local models."}</span></div>
       <p className="text-muted-foreground">{about}</p>
       <CopyBlock label="Setup" text={text} />
       <p className="text-muted-foreground">Anyone with this token can use the budget as this app can. Keep it out of files you share. Use an https address when Bench is not on this computer.</p>

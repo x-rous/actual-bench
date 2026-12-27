@@ -42,6 +42,7 @@ const NEXT: Record<string, (input: Input, result: ToolResult, period: string) =>
   get_cash_buffer: () => ["What is due in the next 30 days?", "What is the lowest my cash will get in the next 12 months?"],
   get_budget: (input, _r, period) => (input.category || input.group ? [`What did I spend on ${(input.category ?? input.group) as string} by month for the last 12 months, against the budget?`, `List the largest transactions in ${(input.category ?? input.group) as string} ${period}`]
     : [...(input.only === "overspent" ? [] : [`Which categories are overspent ${period}?`]), `Why does the budget show another total than Financial Insights ${period}?`]),
+  get_month_forecast: () => ["What have I spent the most on this month?", "Which categories still have money left?"],
   get_account_balance: (input) => (input.period ? [] : [`Show the balance of ${input.account as string} by month for the last 12 months`, `Which transactions of ${input.account as string} are not cleared?`]),
   get_upcoming: (_i, result) => [...(result.totals?.overdue_payments ? ["What is overdue, and since when?"] : []), "Do I have enough cash for what is due?", "What do my subscriptions cost in a year?"],
   list_schedules: () => ["What is due in the next 30 days?", "What do my subscriptions cost in a year?"],

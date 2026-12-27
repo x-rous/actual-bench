@@ -13,7 +13,7 @@ const MIN_ROWS = 3, MAX_BARS = 60;
 /** The columns worth drawing where a result has many; for other lookups, the amounts in the order they come. */
 const COLUMNS: Partial<Record<AiToolName, readonly string[]>> = {
   get_income_and_spending: ["received", "spent"], get_net_worth: ["assets", "debts", "net worth"], get_cashflow_plan: ["cash at end", "savings at end"],
-  get_loans: ["owed"], get_credit_cards: ["owed", "left to pay"], get_assets: ["value", "linked debt"], get_budget: ["budgeted", "spent", "received", "spent (income: received)", "overspent by"], get_account_balance: ["balance at end", "balance"],
+  get_loans: ["owed"], get_credit_cards: ["owed", "left to pay"], get_assets: ["value", "linked debt"], get_budget: ["budgeted", "spent", "received", "spent (income: received)", "overspent by"], get_account_balance: ["balance at end", "balance"], get_month_forecast: ["budgeted", "likely spent"],
 };
 const LINES = new Set<AiToolName>(["get_net_worth", "get_cashflow_plan", "get_account_balance"]);
 /** Entries one by one say little as bars. */

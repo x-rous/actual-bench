@@ -10,6 +10,9 @@ import { rulePreview, type EntityMaps } from "@/features/rules/utils/rulePreview
 import type { BaseEntity } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
 import type { ToolResult } from "./definitions";
+import { money } from "@/features/financial-insights/format";
+import { monthLabel, monthOf } from "@/lib/financial-insights/period";
+import { shiftDate } from "@/lib/reconciliation/match/matcher";
 import { cut, listNames, shorten, type Runner } from "./shared";
 import type { ToolSource } from "./source";
 
@@ -70,4 +73,19 @@ async function automations(source: ToolSource): Promise<ToolResult> {
   };
 }
 
-export const checkUpkeep: Runner<"check_upkeep"> = (source, { of }) => (of === "rules" ? rules(source) : of === "payees" ? payees(source) : automations(source));
+/** The budget itself: what is left undone in it. */
+async function budget(source: ToolSource): Promise<ToolResult> {
+  const count = async (filters: object[]) => (await source.query<{ count: number }>({ table: "transactions", options: { splits: "inline" }, filter: { $and: [{ "account.closed": false }, ...filters] }, select: [{ count: { $count: "$id" } }] }))[0]?.count ?? 0;
+  const old = shiftDate(source.today, -30), month = monthOf(source.today), months = await source.budgetMonths(), now = months.includes(month) ? await source.budgetMonth(month) : null;
+  const uncategorized = await count([{ category: null }, { "account.offbudget": false }, { $or: [{ "payee.transfer_acct": null }, { "payee.transfer_acct.offbudget": true }] }]), waiting = await count([{ cleared: false }, { date: { $lt: old } }]), noPayee = await count([{ payee: null }, { "account.offbudget": false }]), ahead = await count([{ date: { $gt: source.today } }]);
+  const over = now ? now.categoryGroups.flatMap((g) => (g.is_income ? [] : g.categories)).filter((c) => (c.balance ?? 0) < 0) : [], envelope = (await source.budgetType()) === "envelope";
+  const links = (await source.query<{ name: string; last_sync: string | null; account_sync_source: string | null }>({ table: "accounts", filter: { closed: false }, select: ["name", "last_sync", "account_sync_source"] })).filter((a) => a.account_sync_source), stale = links.filter((a) => !a.last_sync || Number(a.last_sync) < Date.parse(`${shiftDate(source.today, -7)}T00:00:00Z`));
+  const { notes } = await source.insights(), rows: [string, string | number, string][] = [
+    ["entries with no category", uncategorized, "search_transactions with category Uncategorized lists them"], ["entries not cleared for over 30 days", waiting, "the bank may never have had them"], ["entries with no payee", noPayee, "they cannot be found by name"], ["entries dated ahead", ahead, "balances of today leave them out"],
+    [`overspent categories in ${monthLabel(month)}`, over.length, over.length ? listNames(over.map((c) => c.name), 6) : "none"], ...(now && envelope ? [["to budget", money(now.toBudget), now.toBudget < 0 ? "more is budgeted than there is" : "not given to a category yet"] as [string, string, string]] : []),
+    ["accounts linked to a bank", links.length, stale.length ? `not synced for over a week: ${listNames(stale.map((a) => a.name), 6)}` : links.length ? "all synced in the last week" : "none is linked"],
+  ];
+  return { title: "The state of the budget", totals: { budget_type: envelope ? "envelope" : "tracking", first_month: months.at(0) ?? null, last_month: months.at(-1) ?? null }, columns: ["what", "how many", "about it"], rows, notes: ["Closed accounts are left out.", ...notes] };
+}
+
+export const checkUpkeep: Runner<"check_upkeep"> = (source, { of }) => (of === "budget" ? budget(source) : of === "rules" ? rules(source) : of === "payees" ? payees(source) : automations(source));

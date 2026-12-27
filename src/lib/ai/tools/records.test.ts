@@ -70,6 +70,17 @@ describe("the budget", () => {
     expect(all.rows?.find((r) => r[0] === "T:Public transport")).toEqual(["T:Public transport", "50.00", "75.00", "-25.00", 1, "0.00", "[L3] Transportation"]);
     expect((await run("get_budget", {})).totals).toMatchObject({ to_budget: "42.00", held_for_next_month: "10.00", overspent_last_month: "65.00" });
   });
+  it("says how the month may end from what usually comes after this day", async () => {
+    const query = (async (q: { filter: { $and: object[] } }) => {
+      const text = JSON.stringify(q.filter); if (text.includes('"$gte":"2026-05-01"')) return [{ category: "fuel", total: -90_000 }];
+      return text.includes('"$gt":"2026-05-15"') ? [{ category: "food", total: -55_000 }, { category: "fuel", total: 1_000 }] : [];
+    }) as never;
+    const r = await run("get_month_forecast", {}, { query });
+    // Groceries: 100.00 spent and 550.00 usually to come, with 500.00 left. A refund is not counted on.
+    expect(r.rows?.[0]).toEqual(["🛒 Groceries", "600.00", "100.00", "550.00", "650.00", "-50.00", "[L1] Living"]);
+    expect(r.totals).toMatchObject({ spent_so_far: "300.00", likely_still_to_come: "550.00", categories_likely_short: 1, likely_short_by: "50.00" });
+    expect(await failure("get_month_forecast", {})).toContain("no complete month");
+  });
   it("lists what was spent without a budget, and income as received", async () => {
     expect((await run("get_budget", { period: "2026-05", only: "not-budgeted" })).rows?.map((r) => r[0])).toEqual(["Healthcare"]);
     expect((await run("get_budget", { period: "2026-05", category: "Salary" })).totals).toMatchObject({ received: "5,000.00" });
@@ -85,6 +96,12 @@ describe("one account or name", () => {
     expect(waiting.notes?.[0]).toContain("agrees with the cleared entries");
     const twice = await run("get_account_balance", { account: "main", bank_says: "100.00" }, bank(7_500, 0, [entry("a", "2026-06-14", -2_500), entry("b", "2026-06-13", -2_500)]));
     expect(twice.rows?.map((r) => r[0])).toEqual(["possibly entered twice", "possibly entered twice"]);
+  });
+  it("adds up weeks from Monday, and tells own transfers apart", async () => {
+    const query = (async (q: { filter: object; groupBy?: unknown }) => { const text = JSON.stringify(q.filter); return text.includes("transfer_acct") ? [{ total: text.includes("$lt") ? -500 : 0, count: 1 }] : q.groupBy ? (text.includes('"amount":{"$lt"') ? [{ at: "2026-06-07", total: -100 }, { at: "2026-06-08", total: -200 }, { at: "2026-06-14", total: -500 }] : []) : [{ total: 10_000, count: 3 }]; }) as never;
+    const r = await run("get_account_balance", { account: "main", period: "2026-06-01 to 2026-06-14", by: "week" }, { query });
+    expect(r.rows).toEqual([["2026-06-01", "99.00", "0.00", "1.00"], ["2026-06-08", "92.00", "0.00", "7.00"]]);
+    expect(r.totals).toMatchObject({ balance_before: "100.00", of_that_to_own_accounts: "5.00", change: "-8.00", balance_at_end: "92.00" });
   });
   it("gives the note and the settings, and finds notes by their text", async () => {
     const r = await run("get_details", { kind: "group", name: "fuel" });
