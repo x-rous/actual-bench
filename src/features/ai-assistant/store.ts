@@ -1,10 +1,11 @@
 import { create } from "zustand";
 import { SPENDING_LEADS, type SpendingLead } from "@/lib/ai/chatTypes";
+import type { StatementFile } from "@/lib/ai/statement";
 import type { AssistantSession } from "./lib/session";
 
 export const ASSISTANT_HREF = "/assistant", SETTINGS_HREF = "/assistant/settings", CHANGES_HREF = "/assistant/changes";
 /** Each conversation has an address of its own; the page without one is a new conversation. */
-export const conversationHref = (session: AssistantSession | null) => (session?.chat.messages.length ? `${ASSISTANT_HREF}?c=${encodeURIComponent(session.chat.id)}` : ASSISTANT_HREF);
+export const conversationHref = (session: AssistantSession | null) => (session?.chat.messages.length ? `${ASSISTANT_HREF}?c=${encodeURIComponent(session.savedId())}` : ASSISTANT_HREF);
 export const isAssistantPage = (pathname: string) => pathname === ASSISTANT_HREF || pathname.startsWith(`${ASSISTANT_HREF}/`);
 
 type AssistantState = {
@@ -17,12 +18,15 @@ type AssistantState = {
   connectionId: string | null;
   /** A question not asked yet, so it survives going from the panel to the page. */
   draft: string;
+  /** A statement attached to the question that is not asked yet. */
+  file: StatementFile | null;
   /** Of the panel beside the page, in pixels. Kept in this browser. */
   width: number;
   setWidth: (width: number) => void;
   setOpen: (isOpen: boolean) => void;
   choose: (providerId: string, model: string) => void;
   setDraft: (draft: string) => void;
+  setFile: (file: StatementFile | null) => void;
   /** Shows a conversation, ending an answer still being worked on in the one before it. */
   show: (connectionId: string, session: AssistantSession) => void;
   /** Ends the conversation when its budget is left. */
@@ -37,7 +41,7 @@ function savedWidth(): number {
 }
 
 export const useAssistantStore = create<AssistantState>((set, get) => ({
-  isOpen: false, providerId: "", model: "", session: null, connectionId: null, draft: "", width: PANEL_NORMAL,
+  isOpen: false, providerId: "", model: "", session: null, connectionId: null, draft: "", file: null, width: PANEL_NORMAL,
   // The saved width is read when the panel opens, not while the page is first drawn, when there is no storage to read.
   setOpen: (isOpen) => set(isOpen ? { isOpen, width: savedWidth() } : { isOpen }),
   setWidth: (width) => {
@@ -46,6 +50,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
   },
   choose: (providerId, model) => set({ providerId, model }),
   setDraft: (draft) => set({ draft }),
+  setFile: (file) => set({ file }),
   show: (connectionId, session) => {
     const before = get().session;
     if (before !== session) before?.stop();
@@ -54,7 +59,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
   leave: (connectionId) => {
     if (get().connectionId !== connectionId) return;
     get().session?.stop();
-    set({ session: null, connectionId: null, draft: "" });
+    set({ session: null, connectionId: null, draft: "", file: null });
   },
 }));
 
@@ -80,7 +85,7 @@ export function setMayPrepareChanges(on: boolean): void {
 }
 
 /** Change the number when more kinds of data can be sent: everyone is then asked again. */
-const AGREED = "actual-bench:ai-agreed-2";
+const AGREED = "actual-bench:ai-agreed-3";
 /** A provider is agreed to at its address: the same name pointing somewhere else is asked about again. */
 const agreementOf = (provider: { id: string; baseUrl: string }) => `${provider.id} ${provider.baseUrl}`;
 

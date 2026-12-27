@@ -65,7 +65,7 @@ export function monthsPeriod(text: string | undefined, today: string, firstMonth
   const asked: Asked = text?.trim() ? read(text, today) : { kind: "preset", id: fallback };
   if (asked.kind === "preset") return resolvePeriod(asked, today, firstMonth);
   const { from, to } = asked;
-  if (from > today) throw new ToolError(`That period is in the future; today is ${today}. For what is planned use get_upcoming, get_budget_month or get_cashflow_plan.`);
+  if (from > today) throw new ToolError(`That period is in the future; today is ${today}. For what is planned use get_upcoming, get_budget or get_cashflow_plan.`);
   if (!from.endsWith("-01") || (to < today && to !== lastDayOf(monthOf(to)))) throw new ToolError("These figures are kept by whole month. Use whole months, or search transactions for exact days.");
   return resolvePeriod({ kind: "custom", startMonth: monthOf(from), endMonth: monthOf(to) }, today, firstMonth);
 }

@@ -16,7 +16,7 @@ import type { ToolSource } from "./tools/source";
  */
 
 export type BriefingLine = {
-  id: "stale" | "overdue" | "cash" | "overspent" | "uncategorized" | "double" | "unusual" | "went-up" | "grew" | "due";
+  id: "stale" | "overdue" | "cash" | "overspent" | "uncategorized" | "double" | "unusual" | "went-up" | "grew" | "due" | "automations";
   /** Needs a look, or is good to know. */
   look: boolean;
   text: string;
@@ -80,8 +80,10 @@ export async function monthBriefing(source: ToolSource): Promise<Briefing> {
 
   await part("the budget", async () => {
     if (!(await source.budgetMonths()).includes(month)) return;
-    const over = (await source.budgetMonth(month)).categoryGroups.filter((g) => !g.is_income).flatMap((g) => g.categories).filter((c) => (c.balance ?? 0) < 0).sort((a, b) => (a.balance ?? 0) - (b.balance ?? 0));
-    if (over.length) add({ id: "overspent", look: true, text: `${s(over.length, "category is", "categories are")} overspent, ${money(-sum(over.map((c) => c.balance ?? 0)))} in all. Most: ${listNames(over.slice(0, 3).map((c) => `${c.name} ${money(-(c.balance ?? 0))}`), 3)}.`, ask: "Which categories are overspent this month, and where could I move money from?", page: { label: "Budget Cockpit", href: "/budget-management" } });
+    // A tracking budget is a plan: its hidden categories do not count, and there is no money in one to move to another.
+    const plan = (await source.budgetType()) === "tracking";
+    const over = (await source.budgetMonth(month)).categoryGroups.filter((g) => !g.is_income && !(plan && g.hidden)).flatMap((g) => g.categories.filter((c) => !(plan && c.hidden))).filter((c) => (c.balance ?? 0) < 0).sort((a, b) => (a.balance ?? 0) - (b.balance ?? 0));
+    if (over.length) add({ id: "overspent", look: true, text: `${s(over.length, "category is", "categories are")} ${plan ? "over plan" : "overspent"}, ${money(-sum(over.map((c) => c.balance ?? 0)))} in all. Most: ${listNames(over.slice(0, 3).map((c) => `${c.name} ${money(-(c.balance ?? 0))}`), 3)}.`, ask: plan ? "Which categories are over plan this month, and what was bought there?" : "Which categories are overspent this month, and where could I move money from?", page: { label: "Budget Cockpit", href: "/budget-management" } });
   });
 
   const recent = new Set([addMonths(month, -1), month]);
@@ -100,6 +102,14 @@ export async function monthBriefing(source: ToolSource): Promise<Briefing> {
     if (up.length) add({ id: "went-up", look: false, text: `${up[0].payee} went up from ${money(up[0].changed!.fromMinor)} to ${money(up[0].lastMinor)} every ${up[0].every}${up.length > 1 ? `, and ${s(up.length - 1, "other")} went up too` : ""}.`, ask: "What do my repeated payments cost in a year, and which went up?" });
   });
 
+  await part("automations and backups", async () => {
+    const { automations, waiting } = await source.status(), bad = automations.filter((a) => a.status === "failing" || a.status === "paused" || (a.status === "warning" && a.on));
+    if (bad.length || waiting) {
+      const text = [...(bad.length ? [`${s(bad.length, "automation needs", "automations need")} a look: ${listNames(bad.map((a) => `${a.name} (${a.type})`), 3)}.`] : []), ...(waiting ? [`${s(waiting, "synced entry waits", "synced entries wait")} for you.`] : [])].join(" ");
+      add({ id: "automations", look: true, text, ask: "What went wrong with my automations and backups, and what should I do?", page: { label: "Automations", href: "/automations" } });
+    }
+  });
+
   if (count >= 2) {
     const rows = (p: typeof now, m: typeof past) => new Map(spendingBreakdown(ledger, p, snapshot.categories, m).rows.map((r) => [r.id, { name: r.name, minor: r.totalMinor }]));
     const was = rows(before, past), grew = [...rows(now, [current])].flatMap(([id, r]) => { const mean = Math.round((was.get(id)?.minor ?? 0) / count); return id !== null && mean > 0 && r.minor > mean * 1.2 ? [{ ...r, mean, more: r.minor - mean }] : []; }).sort((a, b) => b.more - a.more);
@@ -107,7 +117,7 @@ export async function monthBriefing(source: ToolSource): Promise<Briefing> {
     if (grew.length) add({ id: "grew", look: false, text: `Already above a usual month: ${listNames(grew.slice(0, 3).map((g) => `${g.name} ${money(g.minor)} (usually ${money(g.mean)})`), 3)}.`, ask: "Which categories are above a usual month so far, and what was bought there?", page: { label: "Financial Insights", href: "/financial-insights" } });
   }
 
-  const order: BriefingLine["id"][] = ["stale", "overdue", "cash", "overspent", "double", "unusual", "uncategorized", "due", "went-up", "grew"];
+  const order: BriefingLine["id"][] = ["stale", "overdue", "cash", "automations", "overspent", "double", "unusual", "uncategorized", "due", "went-up", "grew"];
   return {
     month, day: Number(today.slice(8)), days: Number(lastDayOf(month).slice(8)), usualMonths: count,
     spent: { nowMinor: current.spent, usualMinor: usual(spentBefore) }, received: { nowMinor: current.received, usualMinor: usual(sum(known.map((m) => m.received))) },

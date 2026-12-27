@@ -78,6 +78,27 @@ it("sends only text and lookups on, and drops old lookups", () => {
   expect(sent.map((m) => m.parts.map((p) => p.type))).toEqual([["text"], ["text"], ["text"], ["text"], ["text"], ["step-start", "tool-get_net_worth"]]);
 });
 
+it("asks again, with a word to the model, when the provider fails inside an answer before its first word, and not after it", async () => {
+  const stream = (parts: object[]) => ({ stream: new ReadableStream({ start(c) { for (const p of parts) c.enqueue(p as never); c.close(); } }) }) as never;
+  const start = { type: "stream-start", warnings: [] }, down = { type: "error", error: { code: 502, message: "Provider returned error" } }, end = { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage };
+  const words = (delta: string) => [{ type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta }, { type: "text-end", id: "t" }];
+  const model = (...answers: object[][]) => { let n = 0; return new MockLanguageModelV4({ doStream: async () => stream(answers[Math.min(n++, answers.length - 1)]) }); };
+  const once = model([start, down], [start, ...words("Here it is"), end]);
+  const body = await send(once, [user("Q")]);
+  expect(once.doStreamCalls).toHaveLength(2); expect(body).toContain("Here it is"); expect(body).not.toContain('"type":"error"');
+  // The second time the model is told, and the reason the library leaves out reaches the log.
+  expect(JSON.stringify(once.doStreamCalls.map((c) => c.prompt.at(-1)))).toMatch(/"Q".*could be read/);
+  (console.warn as jest.Mock).mockClear();
+  const raw = { type: "raw", rawValue: { error: { code: 502, message: "Payee Bob", metadata: { error_type: "provider_unavailable" } }, choices: [{ native_finish_reason: "MALFORMED_FUNCTION_CALL" }] } };
+  // Three times in all: the library asks again by itself, so nothing here may do so too.
+  const never = model([start, raw, down]);
+  expect(await send(never, [user("Q")])).toContain("could not be read"); expect(never.doStreamCalls).toHaveLength(3);
+  expect((console.warn as jest.Mock).mock.calls.flat().join()).toMatch(/BAD_CALL 502 provider_unavailable MALFORMED_FUNCTION_CALL$/);
+  const late = model([start, ...words("Half"), down]);
+  expect(await send(late, [user("Q")])).toContain("not available right now"); expect(late.doStreamCalls).toHaveLength(1);
+  expect(describeAiError({ code: 502, message: "Provider returned error", metadata: { raw: "MALFORMED_FUNCTION_CALL" } }, provider).code).toBe("BAD_CALL");
+});
+
 it("describes a provider's error without repeating what it said", async () => {
   const error = (statusCode: number) => new APICallError({ message: "Incorrect API key provided: sk-secret", url: "https://x", requestBodyValues: { messages: "Payee Bob" }, statusCode, isRetryable: false });
   const failing = new MockLanguageModelV4({ doStream: async () => { throw error(401); } });
@@ -129,14 +150,14 @@ it("keeps the fixed part of every request small, and the guide complete", async 
   const tools = await Promise.all(Object.entries(AI_TOOLS).map(async ([name, t]) => JSON.stringify({ name, description: t.description, parameters: await (lookups[name].inputSchema as { jsonSchema: unknown }).jsonSchema }).length));
   const size = tools.reduce((a, b) => a + b, 0), prompt = systemPrompt({ today: "2026-06-15", budgetName: "B", hasUnsavedChanges: false }).fixed.length;
   if (process.env.SHOW_SIZES) console.info(size, prompt, Object.fromEntries(Object.keys(AI_TOOLS).map((n, i) => [n, tools[i]])), Object.fromEntries(Object.entries(GUIDE_PAGES).map(([k, v]) => [k, v.length])));
-  expect(size).toBeLessThan(11_000);
+  expect(size).toBeLessThan(14_000);
   // Changes add one small tool to every question, and one of these to the few that are about a change.
   const small = JSON.stringify(PREPARE.description).length + 200, each = Object.values(CHANGE_TOOLS).map((t) => JSON.stringify([t.description, z.toJSONSchema(t.input, { io: "input" })]).length);
   if (process.env.SHOW_SIZES) console.info(small, each, systemPrompt({ today: "2026-06-15", budgetName: "B", hasUnsavedChanges: false, changes: true }).fixed.length);
   expect(small).toBeLessThan(600);
   expect(Math.max(...each)).toBeLessThan(4_000);
-  expect(systemPrompt({ today: "2026-06-15", budgetName: "B", hasUnsavedChanges: false, changes: true }).fixed.length).toBeLessThan(5_600);
-  expect(prompt).toBeLessThan(4_500);
+  expect(systemPrompt({ today: "2026-06-15", budgetName: "B", hasUnsavedChanges: false, changes: true }).fixed.length).toBeLessThan(5_350);
+  expect(prompt).toBeLessThan(4_550);
   expect(Object.keys(GUIDE_PAGES)).toEqual([...GUIDE_TOPICS]);
   for (const page of Object.values(GUIDE_PAGES)) {
     expect(page.length).toBeLessThan(4_000);
@@ -150,4 +171,14 @@ it("gives the model what the user wants known about the budget, apart from the p
   expect(known.fixed).toBe(plainPrompt.fixed);
   expect(known.now).toContain("- The school fee is paid three times a year");
   expect(plainPrompt.now).not.toContain("wants you to know");
+});
+
+it("does not ask for a change again that is prepared already, when the answer names a tool", async () => {
+  const sent = async (tool: string) => {
+    const model = says("Done"), part = { type: `tool-${tool}`, toolCallId: "t", state: "output-available", input: {}, output: { title: "Budget" } };
+    await (await chatResponse({ ...ask([user("Q"), { id: "a", role: "assistant", parts: [{ type: "step-start" }, part, { type: "step-start" }, { type: "text", text: "I used change_budget" }] }]), named: ["change_budget"] }, provider, model, new AbortController().signal)).text();
+    return JSON.stringify(model.doStreamCalls[0].prompt);
+  };
+  expect(await sent("change_budget")).toContain("do not prepare it again"); expect(await sent("change_budget")).not.toContain("use it now");
+  expect(await sent("get_net_worth")).toContain("use it now");
 });

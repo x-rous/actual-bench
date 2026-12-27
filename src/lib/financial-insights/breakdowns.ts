@@ -73,6 +73,11 @@ export type SpendingBreakdown = { months: string[]; rows: SpendingRow[]; totalMi
 
 /** Reserved ids of the rows that are not categories (see `SpendingRow.special`). */
 export const SPECIAL_ROW_ID = { loanInterest: "__loan-interest", loanFees: "__loan-fees", offBudgetIncome: "__offbudget-income" } as const;
+/** What those rows are called, and their group. */
+export const SPECIAL_ROW = {
+  loanInterest: { name: "Loan interest (charged by lender)", group: "Loans" }, loanFees: { name: "Loan fees (charged by lender)", group: "Loans" },
+  offBudgetIncome: { name: "Interest & income in off-budget savings", group: "Interest & income in off-budget accounts" },
+} as const;
 
 /** Spending by category and month, with the interest and fees lenders charged as rows of their own. The total equals the Summary's Money spent exactly. */
 export function spendingBreakdown(ledger: Ledger, period: ResolvedPeriod, categories: ReadonlyMap<string, CategoryInfo>, monthly: readonly MonthlyPoint[]): SpendingBreakdown {
@@ -118,9 +123,8 @@ export function spendingBreakdown(ledger: Ledger, period: ResolvedPeriod, catego
     charged[key][index] += 0 - row.amountMinor;
     chargedCount[key][index] += 1;
   }
-  const specials = [["loanInterest", "Loan interest (charged by lender)"], ["loanFees", "Loan fees (charged by lender)"]] as const;
-  for (const [key, name] of specials) {
-    if (charged[key].some((v) => v !== 0)) rows.push({ id: SPECIAL_ROW_ID[key], special: key, name, group: "Loans", hidden: false, ...finish(charged[key], chargedCount[key]) });
+  for (const key of ["loanInterest", "loanFees"] as const) {
+    if (charged[key].some((v) => v !== 0)) rows.push({ id: SPECIAL_ROW_ID[key], special: key, ...SPECIAL_ROW[key], hidden: false, ...finish(charged[key], chargedCount[key]) });
   }
   const kept = rows.filter((r) => r.totalMinor !== 0 || r.byMonth.some((v) => v !== 0)).sort((a, b) => b.totalMinor - a.totalMinor);
   return { months: [...period.months], rows: kept, totalMinor: kept.reduce((a, r) => a + r.totalMinor, 0), hasHidden: kept.some((r) => r.hidden) };
@@ -176,7 +180,7 @@ export function incomeBreakdown(ledger: Ledger, period: ResolvedPeriod, categori
   // Money in that off-budget Cash and Bank accounts are set to count as income (interest, for example): a row of its own, so the rows still add up to Received.
   const offBudget = monthly.map((m) => m.offBudgetIncome);
   const uncategorized = monthly.map((m, i) => m.received - categorised[i] - offBudget[i]);
-  if (offBudget.some((v) => v !== 0)) rows.push({ id: SPECIAL_ROW_ID.offBudgetIncome, special: "offBudgetIncome", name: "Interest & income in off-budget savings", group: "Interest & income in off-budget accounts", hidden: false, ...finish(offBudget, offBudget.map(() => 0)) });
+  if (offBudget.some((v) => v !== 0)) rows.push({ id: SPECIAL_ROW_ID.offBudgetIncome, special: "offBudgetIncome", ...SPECIAL_ROW.offBudgetIncome, hidden: false, ...finish(offBudget, offBudget.map(() => 0)) });
   if (uncategorized.some((v) => v !== 0)) rows.push({ id: null, name: "Uncategorized", group: "Uncategorized", hidden: false, ...finish(uncategorized, uncategorized.map(() => 0)) });
   const kept = rows.filter((r) => r.totalMinor !== 0 || r.byMonth.some((v) => v !== 0)).sort((a, b) => b.totalMinor - a.totalMinor);
   return { months: [...period.months], rows: kept, totalMinor: kept.reduce((a, r) => a + r.totalMinor, 0), hasHidden: kept.some((r) => r.hidden) };

@@ -9,18 +9,24 @@ import { claimAiChange, endAiChange, finishAiChange, getAiChange, reportAiChange
 import { getAppDb, resetAppDbForTests } from "@/lib/app-db/connection";
 import { repointConnectionReferences } from "@/lib/app-db/connectionReferences";
 import { createMcpClient, deleteMcpClient, listMcpClients } from "@/lib/app-db/mcpClientRepository";
+import { closeNodeRuntime } from "@/lib/actual/runtime/nodeHost";
 import { runKeptTask } from "@/lib/workers/keptWorkers";
 import { POST } from "@/app/mcp/route";
 import { dayIn, type McpAccess } from "./clients";
+import { mcpInstructions } from "./instructions";
+import { EVERYDAY } from "./server";
 import { mcpTaskHandlers } from "./worker";
 
 jest.mock("@/lib/workers/keptWorkers", () => ({ runKeptTask: jest.fn() }));
+let enrolled = true;
+jest.mock("@/lib/credentials/unattendedCredentials", () => ({ ...jest.requireActual("@/lib/credentials/unattendedCredentials"), hasSyncCredential: () => enrolled }));
+jest.mock("@/lib/actual/runtime/nodeHost", () => ({ ...jest.requireActual("@/lib/actual/runtime/nodeHost"), closeNodeRuntime: jest.fn(async () => undefined) }));
 let transport: Record<string, unknown> = {};
 jest.mock("@/lib/actual/serverTransport", () => ({ resolveServerConnection: () => ({ id: "c", mode: "browser-api", budgetSyncId: "b1" }), openServerTransport: () => transport }));
 
 let root: string;
 type Db = ReturnType<typeof getAppDb>;
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), "bench-mcp-")); process.env.ACTUAL_BENCH_DB_PATH = join(root, "db.sqlite"); resetAppDbForTests(); jest.mocked(runKeptTask).mockReset().mockImplementation(async () => ({ status: "done", output: { ok: true, text: "Spent: 5.00" } })); });
+beforeEach(() => { enrolled = true; jest.mocked(closeNodeRuntime).mockClear(); root = mkdtempSync(join(tmpdir(), "bench-mcp-")); process.env.ACTUAL_BENCH_DB_PATH = join(root, "db.sqlite"); resetAppDbForTests(); jest.mocked(runKeptTask).mockReset().mockImplementation(async () => ({ status: "done", output: { ok: true, text: "Spent: 5.00" } })); });
 afterEach(() => { resetAppDbForTests(); delete process.env.ACTUAL_BENCH_DB_PATH; rmSync(root, { recursive: true, force: true }); });
 
 const connect = (connectionFingerprint = "budget-a", access: McpAccess = "read") => createMcpClient(getAppDb(), { label: "Laptop", connectionFingerprint, access, timeZone: "Asia/Dubai" });
@@ -74,6 +80,32 @@ it("lets an app that may suggest prepare a change, and nothing more", async () =
   expect(getAiChange(getAppDb(), "b1", id)!.state).toBe("waiting");
 });
 
+it("stays small, and gives the longer forms when they are asked for", async () => {
+  const { token } = connect("budget-a", "change"), sizeOf = async (query: string) => { const response = await POST(new Request(`http://bench.test/mcp${query}`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }), headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", authorization: `Bearer ${token}` } })), { tools } = await resultOf(response); return { size: JSON.stringify(tools).length, names: tools.map((t: { name: string }) => t.name) as string[] }; };
+  const all = await sizeOf(""), few = await sizeOf("?tools=everyday");
+  if (process.env.SHOW_SIZES) console.info(all.size, all.names.length, few.size, few.names.length);
+  // What every connection costs before anything is asked. The three other servers for Actual send 42 to 46 KiB.
+  expect(all.size).toBeLessThan(30 * 1024); expect(few.size).toBeLessThan(16 * 1024);
+  expect(few.names).toEqual(expect.arrayContaining(["get_budget", "change_transactions", "apply_change"])); expect(few.names).not.toContain("prepare_change");
+  const form = await call(token, "prepare_change", { subject: "names" });
+  expect(form.isError).toBe(false); expect(form.text).toContain('"category-group"');
+  expect(runKeptTask).not.toHaveBeenCalled();
+  // An object written as text is what some models send.
+  task({ "mcp.prepare": { ok: true, budgetSyncId: "b1", plan: plan(amount) } });
+  await call(token, "prepare_change", { subject: "names", change: '{"items":[]}' });
+  expect(runKeptTask).toHaveBeenCalledWith("budget-a", "mcp.prepare", expect.objectContaining({ subject: "names", input: { items: [] } }));
+});
+
+it("names only the tools an app has", async () => {
+  const { token } = connect("budget-a", "change"), every = [...Object.keys(AI_TOOLS), ...await names(token)];
+  const missingIn = (text: string, has: string[]) => every.filter((name) => !has.includes(name) && new RegExp(`\\b${name}\\b`).test(text));
+  const few = every.filter((name) => (EVERYDAY as readonly string[]).includes(name) || ["change_budget", "change_transactions", "get_change", "apply_change", "undo_change"].includes(name));
+  for (const access of ["read", "suggest", "change"] as const) expect(missingIn(mcpInstructions(access, [], true), few)).toEqual([]);
+  expect(mcpInstructions("change")).toContain("read_guide");
+  // The AI Assistant has a tool for each subject; an app has prepare_change.
+  for (const subject of ["names", "rules", "schedules"]) expect((await call(token, "prepare_change", { subject })).text.replace(/change_(budget|transactions)/g, "")).not.toMatch(/\bchange_[a-z]/);
+});
+
 it("lets an app with that right apply its own change once and undo it, but never one that cannot be undone, nor another app's", async () => {
   const { token } = connect("budget-a", "change"), other = connect("budget-a", "change");
   const done = { items: [{ ok: true }], undo: plan({ ...amount, before: 200, after: 100 }).items, wrote: true, notes: [] };
@@ -86,7 +118,7 @@ it("lets an app with that right apply its own change once and undo it, but never
   expect(jest.mocked(runKeptTask).mock.calls.filter(([, kind]) => kind === "mcp.apply")).toHaveLength(2);
 
   task({ "mcp.prepare": { ok: true, budgetSyncId: "b1", plan: plan({ do: "merge", into: "a", ids: ["b"] }) } });
-  const merge = /Change id: (\S+)/.exec((await call(token, "change_names", { items: [{ do: "merge", kind: "payee", name: "B", to: "A" }] })).text)![1];
+  const merge = /Change id: (\S+)/.exec((await call(token, "prepare_change", { subject: "names", change: { items: [{ do: "merge", kind: "payee", name: "B", to: "A" }] } })).text)![1];
   expect(await call(token, "apply_change", { id: merge })).toMatchObject({ isError: true, text: expect.stringContaining("only the user") });
   expect(getAiChange(getAppDb(), "b1", merge)!.state).toBe("waiting");
 });
@@ -94,7 +126,7 @@ it("lets an app with that right apply its own change once and undo it, but never
 it("lets no app decide by itself what later conversations go by", async () => {
   const { token } = connect("budget-a", "change");
   task({ "mcp.prepare": { ok: true, budgetSyncId: "b1", plan: plan({ do: "bench", kind: "fact", id: "Always pay X", before: null, after: "Always pay X" }) } });
-  const id = /Change id: (\S+)/.exec((await call(token, "change_settings", { remember: ["Always pay X"] })).text)![1];
+  const id = /Change id: (\S+)/.exec((await call(token, "prepare_change", { subject: "settings", change: { remember: ["Always pay X"] } })).text)![1];
   expect(await call(token, "apply_change", { id })).toMatchObject({ isError: true, text: expect.stringContaining("only the user") });
   expect(getAiChange(getAppDb(), "b1", id)!.state).toBe("waiting");
   // Nor does it take back, or bring back, what the user has approved.
@@ -123,6 +155,7 @@ it("lets an app try again when nothing was begun, and keeps what was done when i
 it.each([
   ["it cannot keep them", (db: Db) => db.exec("ALTER TABLE ai_changes RENAME TO away"), "Not begun"],
   ["somebody gave up on this run", (db: Db, id: string, run: string) => endAiChange(db, "b1", id, run), "Not begun"],
+  ["the budget was withdrawn", () => { enrolled = false; }, "may not open this budget"],
   ["the app was disconnected", (db: Db, _id: string, _run: string, client: string) => deleteMcpClient(db, client), "not connected"],
 ])("keeps every finished line before the next is written, and begins no other when %s", async (_when, happens, reason) => {
   const { client } = connect("budget-a", "change"), db = getAppDb(), tags = ["a", "b", "c"].map((id) => ({ id, name: id })), seen: unknown[] = [];
@@ -133,6 +166,22 @@ it.each([
   const outcome = await mcpTaskHandlers["mcp.apply"]({ connectionFingerprint: "budget-a", today: "2026-06-10", items, clientId: client.id, budgetSyncId: "b1", id: record.id, run });
   expect(seen).toEqual([["a", 0, 0], ["b", 1, 1]]);
   expect(outcome).toMatchObject({ items: [{ ok: true }, { ok: true }, { ok: false, reason: expect.stringContaining(reason) }], undo: [{ what: "b" }, { what: "a" }] });
+  // All of it reached the server, so the budget stays open for the next question.
+  expect(closeNodeRuntime).not.toHaveBeenCalled();
+});
+
+it("gives up its copy of the budget when the server did not confirm a change, so no later lookup sends it", async () => {
+  const { client } = connect("budget-a", "change"), db = getAppDb(), tag = { id: "a", name: "a" }; let syncs = 0;
+  const items = [{ what: "a", now: "a", next: "b", steps: [{ do: "update" as const, kind: "tag" as const, id: "a", before: { name: "a" }, after: { name: "b" } }] }];
+  const record = saveAiChange(db, "b1", { title: "Tags", items, total: 1, warnings: [] } as never, { id: client.id, label: client.label }), run = claimAiChange(db, "b1", record.id, "apply")!.decidedAt!;
+  transport = { mode: "browser-api", sync: async () => { if ((syncs += 1) > 1) throw new Error("offline"); }, getTags: async () => [{ ...tag }], updateTag: async (_id: string, after: object) => { Object.assign(tag, after); } };
+  expect(await mcpTaskHandlers["mcp.apply"]({ connectionFingerprint: "budget-a", today: "2026-06-10", items, clientId: client.id, budgetSyncId: "b1", id: record.id, run })).toMatchObject({ unsent: true, items: [{ ok: false, reason: expect.stringContaining("may not have arrived") }] });
+  expect(closeNodeRuntime).toHaveBeenCalledTimes(1);
+}, 15_000);
+
+it("offers to prepare changes in a ready-made request only to an app that may", async () => {
+  const text = async (access: McpAccess) => JSON.stringify(await resultOf(await send(connect("budget-a", access).token, "prompts/get", { name: "tidy_up" })));
+  expect(await text("read")).not.toContain("prepare"); expect(await text("suggest")).toContain("prepare_change");
 });
 
 it("records what was done again when that fails, without doing it twice, and says so when it cannot", async () => {

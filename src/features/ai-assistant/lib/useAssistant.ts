@@ -26,10 +26,12 @@ export function useAssistant(connection: ConnectionInstance, active: boolean) {
   const opening = useRef(0);
   useEffect(() => () => { opening.current += 1; }, [connection.id]);
 
-  const start = useCallback((id = generateId(), messages: AssistantMessage[] = []) => {
+  const start = useCallback((id = generateId(), messages: AssistantMessage[] = [], savedAt?: string) => {
     let saving: Promise<unknown> = Promise.resolve();
     // Only the first save may make the conversation: once it was deleted, in another tab too, a later save must not bring it back.
     let isNew = messages.length === 0;
+    // Where it is kept, and since when. Another tab can go on with the same conversation; then this one goes on in a copy.
+    let kept = id, basedOn = savedAt, copyOf: string | undefined;
     opening.current += 1;
     // A session outlives many renders, so it looks up the current choice for each question instead of keeping one.
     const using = () => {
@@ -37,14 +39,31 @@ export function useAssistant(connection: ConnectionInstance, active: boolean) {
       const choice = choiceOf(queryClient.getQueryData<ProvidersAnswer>(PROVIDERS_KEY)?.providers ?? [], state.providerId, state.model);
       return { providerId: choice.provider?.id ?? "", model: choice.model, baseUrl: choice.provider?.baseUrl ?? "" };
     };
+    const save = (all: AssistantMessage[], asked: { providerId: string; model: string }) => {
+      const body = { title: titleOf(all), providerId: asked.providerId || null, model: asked.model, messages: toSave(all) };
+      const put = async () => { basedOn = (await aiApi.saveConversation(budget, kept, { ...body, isNew, basedOn, copyOf })).conversation.updatedAt; isNew = false; };
+      saving = saving.then(async () => {
+        if (session.isDiscarded()) return;
+        try { await put(); } catch (error) {
+          if ((error as { status?: number }).status !== 409) throw error;
+          // Deleted while this was on its way: a copy would bring it back.
+          if (session.isDiscarded()) return;
+          copyOf = kept; kept = generateId(); isNew = true; basedOn = undefined;
+          await put();
+          // Or while the copy was: nobody has seen it yet, so it goes too.
+          if (session.isDiscarded()) { await aiApi.removeConversation(budget, kept); return; }
+          // The address and the list name what is on screen now.
+          const address = conversationHref(session); session.keptAs(kept);
+          if (window.location.pathname + window.location.search === address) window.history.replaceState(null, "", conversationHref(session));
+          toast.info("This conversation was continued in another tab, so what you ask here is kept as a conversation of its own.");
+        }
+      }).then(() => queryClient.invalidateQueries({ queryKey: conversationsKey(budget) }), (error: Error) => { toast.error(`This conversation could not be saved. ${error.message}`); });
+    };
     const session = createSession({
       id, messages, today: () => localToday(), source: (today) => createBudgetSource(connection, today, queryClient),
       settings: () => ({ ...using(), budgetName: connection.label, budgetSyncId: budget, hasUnsavedChanges: hasUnsavedChanges(), lead: spendingLead(), changes: mayPrepareChanges(), page: getFeatureForPath(window.location.pathname)?.label }),
       prepare: (tool, input, source, today) => prepareChange(connection, queryClient, { tool, input, source, today }), stateOf: (ids) => knownStates(queryClient, budget, ids),
-      onSettled: (all, asked) => {
-        const body = { title: titleOf(all), providerId: asked.providerId || null, model: asked.model, messages: toSave(all) };
-        saving = saving.then(async () => { if (session.isDiscarded()) return; await aiApi.saveConversation(budget, id, { ...body, isNew }); isNew = false; }).then(() => queryClient.invalidateQueries({ queryKey: conversationsKey(budget) }), (error: Error) => { toast.error(`This conversation could not be saved. ${error.message}`); });
-      },
+      onAsked: save, onSettled: save,
     });
     show(connection.id, session);
   }, [budget, connection, queryClient, show]);
@@ -52,18 +71,18 @@ export function useAssistant(connection: ConnectionInstance, active: boolean) {
   // Made when it is first shown, not on every page load.
   useEffect(() => { if (active && !session) start(); }, [active, session, start]);
 
-  const read = useCallback(async (id: string) => (await aiApi.conversation(budget, id)).conversation.messages as AssistantMessage[], [budget]);
+  const read = useCallback(async (id: string) => { const { messages, updatedAt } = (await aiApi.conversation(budget, id)).conversation; return [messages as AssistantMessage[], updatedAt] as const; }, [budget]);
 
   return {
     session, start, read,
     startNew: () => start(),
     open: async (id: string) => {
       const mine = (opening.current += 1);
-      if (id === session?.chat.id) return;
-      try { const messages = await read(id); if (mine === opening.current) start(id, messages); } catch (error) { if (mine === opening.current) toast.error((error as Error).message); }
+      if (id === session?.savedId()) return;
+      try { const saved = await read(id); if (mine === opening.current) start(id, ...saved); } catch (error) { if (mine === opening.current) toast.error((error as Error).message); }
     },
     /** One conversation was deleted; null when all were. */
-    deleted: (id: string | null) => { if (id === null || id === session?.chat.id) { session?.discard(); start(); } },
+    deleted: (id: string | null) => { if (id === null || id === session?.savedId()) { session?.discard(); start(); } },
   };
 }
 
@@ -81,19 +100,19 @@ export function useAddressedAssistant(connection: ConnectionInstance) {
 
   useLayoutEffect(() => {
     latest.current = wanted; leaving.current = false;
-    const { session: shown, connectionId, setDraft } = useAssistantStore.getState();
+    const { session: shown, connectionId, setDraft, setFile } = useAssistantStore.getState();
     const own = connectionId === connection.id ? shown : null;
     if (!wanted) {
       if (own?.isWorking()) window.history.replaceState(null, "", conversationHref(own));
       else if (!own || own.chat.messages.length) start();
       return;
     }
-    if (own?.chat.id === wanted) return;
+    if (own?.savedId() === wanted) return;
     const startOver = () => { window.history.replaceState(null, "", ASSISTANT_HREF); start(); };
     // Another budget was opened on this page: the address still names a conversation of the one before.
-    if (shown && !own && shown.chat.id === wanted) { setDraft(""); startOver(); return; }
+    if (shown && !own && shown.savedId() === wanted) { setDraft(""); setFile(null); startOver(); return; }
     let current = true;
-    read(wanted).then((messages) => { if (current && !leaving.current && latest.current === wanted) start(wanted, messages); }, () => {
+    read(wanted).then((saved) => { if (current && !leaving.current && latest.current === wanted) start(wanted, ...saved); }, () => {
       if (!current || leaving.current || latest.current !== wanted) return;
       toast.error("This conversation is not saved for this budget. It may have been deleted.");
       startOver();
@@ -103,11 +122,11 @@ export function useAddressedAssistant(connection: ConnectionInstance) {
 
   return {
     /** Null while a saved one is being read. */
-    session: wanted && session?.chat.id !== wanted ? null : session,
+    session: wanted && session?.savedId() !== wanted ? null : session,
     startNew: () => { leaving.current = !!wanted; start(); if (wanted) router.push(ASSISTANT_HREF); },
     open: (id: string) => { if (id === wanted) return; leaving.current = true; router.push(`${ASSISTANT_HREF}?c=${encodeURIComponent(id)}`); },
     /** The first question gives a new conversation its address. */
-    asked: () => { if (!wanted && session) window.history.replaceState(null, "", `${ASSISTANT_HREF}?c=${encodeURIComponent(session.chat.id)}`); },
+    asked: () => { if (!wanted && session) window.history.replaceState(null, "", `${ASSISTANT_HREF}?c=${encodeURIComponent(session.savedId())}`); },
     deleted: (id: string | null) => { if (id === null || id === wanted) { window.history.replaceState(null, "", ASSISTANT_HREF); deleted(id); } },
   };
 }
