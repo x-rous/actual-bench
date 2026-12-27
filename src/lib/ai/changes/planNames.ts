@@ -4,6 +4,7 @@ import { oneMonth } from "@/lib/ai/tools/periods";
 import { fold, pick, shorten } from "@/lib/ai/tools/shared";
 import { ToolError } from "@/lib/ai/tools/source";
 import { isNew, item, plural, titleOf, readAccountGroups, readDirectory, readTags, signed, type ChangeReader } from "./directory";
+import { usesOf } from "./planUses";
 import type { ChangeInput } from "./tools";
 import type { ChangeItem, ChangePlan, EntityKind, Step } from "./types";
 
@@ -11,7 +12,7 @@ type Line = ChangeInput<"names">["items"][number];
 const KIND: Record<Exclude<Line["kind"], "month">, EntityKind> = { account: "account", "account-group": "accountGroup", category: "category", "category-group": "categoryGroup", payee: "payee", tag: "tag" };
 const CALLED: Record<Line["kind"], string> = { account: "account", "account-group": "account group", category: "category", "category-group": "category group", payee: "payee", tag: "tag", month: "month" };
 const MAY: Record<Line["kind"], Line["do"][]> = {
-  account: ["create", "rename", "move", "close", "reopen", "delete", "note"], "account-group": ["create", "rename", "delete"], category: ["create", "rename", "move", "hide", "show", "delete", "note"],
+  account: ["create", "rename", "move", "close", "reopen", "on-budget", "off-budget", "delete", "note"], "account-group": ["create", "rename", "delete"], category: ["create", "rename", "move", "hide", "show", "delete", "note"],
   "category-group": ["create", "rename", "hide", "show", "delete", "note"], payee: ["create", "rename", "delete", "merge"], tag: ["create", "rename", "delete", "describe"], month: ["note"],
 };
 
@@ -20,7 +21,7 @@ export async function planNames(reader: ChangeReader, input: ChangeInput<"names"
   const uses = (kind: Line["kind"]) => input.items.some((l) => l.kind === kind);
   const tags = uses("tag") ? [...(await readTags(reader))] : [];
   const accountGroups = uses("account-group") || input.items.some((l) => l.kind === "account" && (l.do === "move" || l.group)) ? [...(await readAccountGroups(reader))] : [];
-  const items: ChangeItem[] = [], warnings = new Set<string>();
+  const items: ChangeItem[] = [], warnings = new Set<string>(), going: Parameters<typeof usesOf>[1][number][] = [];
   const merged = new Map<string, Set<string>>();
   const need = (value: string | undefined, line: Line, what: string): string => { if (!value) throw new ToolError(`${line.do} ${CALLED[line.kind]} "${line.name}" needs ${what}.`); return value; };
   const settled = (id: string, name: string) => { if (isNew(id)) throw new ToolError(`"${name}" is made in this same change. Put it right in its own line instead.`); return id; };
@@ -113,6 +114,10 @@ export async function planNames(reader: ChangeReader, input: ChangeInput<"names"
       const crosses = !!to && to.offBudget !== a.offBudget, category = crosses ? dir.category(need(line.category, line, "category: this moves money between on and off budget")) : null;
       items.push(item(title, `open, ${money(balance)}`, to ? `closed, ${money(balance)} moved to ${to.name}${category ? ` as ${category.name}` : ""}` : "closed", { do: "close", id, balance, moveTo: to?.id ?? null, categoryId: category?.id ?? null })); a.closed = true;
       if (to) warnings.add("Closing an account that holds money makes a transfer, and is not undone from here. The account can be opened again.");
+    } else if (line.do === "on-budget" || line.do === "off-budget") {
+      const a = entity as (typeof dir.accounts)[number], off = line.do === "off-budget"; if (a.offBudget === off) continue;
+      items.push(item(title, a.offBudget ? "off budget" : "on budget", off ? "off budget" : "on budget", update(kind, id, { offBudget: a.offBudget }, { offBudget: off }))); a.offBudget = off;
+      warnings.add(off ? "Its money and all its transactions leave the budget, in past months too, so To Budget and what was spent change." : "Its money and all its transactions come into the budget, in past months too. Those without a category will need one, and To Budget changes.");
     } else if (line.do === "reopen") {
       const a = entity as (typeof dir.accounts)[number]; if (!a.closed) continue;
       items.push(item(title, "closed", "open", update(kind, id, { closed: true }, { closed: false }))); a.closed = false;
@@ -122,6 +127,7 @@ export async function planNames(reader: ChangeReader, input: ChangeInput<"names"
       const known = merged.get(stays.id) ?? merged.set(stays.id, new Set()).get(stays.id)!; if (known.has(id)) continue; known.add(id);
       items.push(item(title, plural(await state.uses("payee", id), "transaction"), `merged into ${stays.name}`, { do: "merge", into: stays.id, ids: [id] }));
       dir.payees.splice(dir.payees.findIndex((p) => p.id === id), 1);
+      going.push({ id, name, movedOn: true });
       warnings.add("Merging payees cannot be undone.");
     } else {
       items.push(await planDelete(line, id, name, title));
@@ -129,6 +135,7 @@ export async function planNames(reader: ChangeReader, input: ChangeInput<"names"
       if (list && gone) gone.splice(gone.findIndex((e) => e.id === id), 1);
     }
   }
+  for (const line of await usesOf(reader, going)) warnings.add(line);
   return { title: input.items.length === 1 && items.length === 1 ? titleOf(items[0]) : new Set(input.items.map((l) => l.kind)).size === 1 ? plural(items.length, `${CALLED[input.items[0].kind]} change`) : `${plural(items.length, "change")} to names, groups and notes`, items, warnings: [...warnings] };
 
   async function planDelete(line: Line, id: string, name: string, title: string): Promise<ChangeItem> {
@@ -138,6 +145,7 @@ export async function planNames(reader: ChangeReader, input: ChangeInput<"names"
       return item(title, inside ? plural(inside, "account") : null, "deleted", { do: "delete", kind, id, before: t ? { name: t.name, color: t.color ?? null, description: t.description ?? null } : { name } });
     }
     const count = await state.uses(kind, id);
+    going.push({ id, name, movedOn: !!line.to });
     if (kind === "account") {
       if (count > 0) throw new ToolError(`"${name}" has ${plural(count, "transaction")}. Deleting it would delete them too, so Bench closes accounts instead: use close.`);
       warnings.add("Deleting an account cannot be undone.");
@@ -150,6 +158,7 @@ export async function planNames(reader: ChangeReader, input: ChangeInput<"names"
     }
     const inside = kind === "categoryGroup" ? dir.categories.filter((c) => c.groupId === id) : [];
     if (kind === "categoryGroup" && dir.groups.find((g) => g.id === id)?.isIncome) throw new ToolError("The income group cannot be deleted.");
+    for (const c of inside) if (!isNew(c.id)) going.push({ id: c.id, name: c.name, movedOn: !!line.to });
     let used = count;
     for (const c of inside) used += isNew(c.id) ? 0 : await state.uses("category", c.id);
     const to = line.to ? dir.category(line.to) : null;

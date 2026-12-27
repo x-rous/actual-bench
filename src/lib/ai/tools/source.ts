@@ -1,3 +1,4 @@
+import type { TrackedLoanRead } from "@/features/assets-debt/lib/trackedLoan";
 import type { AccountClassRecordLike } from "@/lib/account-class";
 import { classMapsFromRecords, isAccountClassAllowed, resolveAccountClass } from "@/lib/account-class";
 import { accessOf } from "@/lib/account-class/access";
@@ -42,6 +43,8 @@ export type ToolSource = {
   query<T>(actualQL: Record<string, unknown>): Promise<T[]>;
   /** What the Loans, Credit Cards, Assets, Financial Insights and Cashflow Planning pages work out, by their own calculators. */
   loans(): Promise<LoanFact[]>;
+  /** One loan with its payments in Actual, as its Repayments tab plans them. */
+  trackedLoan?(debtId: string): Promise<TrackedLoanRead>;
   cards(): Promise<{ cards: CardFact[]; /** Saved card records this version cannot read. */ unreadable: number }>;
   assets(period: ResolvedPeriod): Promise<{ rows: AssetValueRow[]; equity: HomeEquity }>;
   cashBuffer(): Promise<{ buffer: Status<CashBuffer>; settings: BufferSettings }>;
@@ -74,7 +77,7 @@ export type LoanFact = {
   trackingUnread?: boolean;
   owedMinor: number | null; originalMinor: number | null; ratePercent: number | null;
   schedule: {
-    next: { date: string; amountMinor: number } | null; repaymentMinor: number | null; paymentsMade: number; totalPayments: number; interestPaidMinor: number; interestNext12Minor: number; interestLeftMinor: number;
+    next: { date: string; amountMinor: number } | null; repaymentMinor: number | null; /** How many repayments a year; 12 where it is not said, null where they follow no rule. */ perYear?: number | null; paymentsMade: number; totalPayments: number; interestPaidMinor: number; interestNext12Minor: number; interestLeftMinor: number;
     payoffDate: string | null; overdue: { count: number; amountMinor: number } | null;
   } | null;
   problem: string | null;
@@ -82,7 +85,7 @@ export type LoanFact = {
 
 /** One card of the Credit Cards page. Hundredths; positive when owed. */
 export type CardFact = {
-  name: string; accountId: string; owedMinor: number | null; /** Of what is owed, the part in instalment plans. */ inPlansMinor: number; limitMinor: number | null; aprPercent: number | null;
+  name: string; accountId: string; owedMinor: number | null; /** Of what is owed, the part in instalment plans. */ inPlansMinor: number; /** And in plans that stay in the balance of the card itself. */ inBalancePlansMinor?: number; limitMinor: number | null; aprPercent: number | null; /** The least to pay on what is owed now, by the card's own rule. */ minimumMinor?: number | null;
   /** The last statement entered from the bank. */
   bill: { closingDate: string; dueDate: string; balanceMinor: number; leftToPayMinor: number | null; minimumLeftMinor: number | null; status: string } | null;
   statements: { closingDate: string; dueDate: string; balanceMinor: number; paidMinor: number | null; leftToPayMinor: number | null; status: string; estimate: boolean }[];

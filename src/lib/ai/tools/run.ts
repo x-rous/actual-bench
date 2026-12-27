@@ -7,6 +7,7 @@ import { comparePeriods, getCashBuffer, getIncomeAndSpending, getNetWorth, getSp
 import { checkPayments } from "./patternTools";
 import { presented } from "./present";
 import { getAccountBalance, getDetails } from "./recordTools";
+import { planDebts } from "./debtTools";
 import { getMonthForecast } from "./forecastTools";
 import type { Runner } from "./shared";
 import { ToolError, type ToolSource } from "./source";
@@ -17,7 +18,7 @@ import { checkUpkeep } from "./upkeepTools";
 
 const RUNNERS: { [N in AiToolName]: Runner<N> } = {
   list_accounts: listAccounts, find, get_spending: getSpending, get_income_and_spending: getIncomeAndSpending, compare_periods: comparePeriods, get_net_worth: getNetWorth, get_cash_buffer: getCashBuffer,
-  get_budget: getBudget, get_account_balance: getAccountBalance, get_details: getDetails, get_month_forecast: getMonthForecast, get_upcoming: getUpcoming, list_schedules: listSchedules, get_loans: getLoans, get_credit_cards: getCreditCards, get_assets: getAssets, get_cashflow_plan: getCashflowPlan,
+  get_budget: getBudget, get_account_balance: getAccountBalance, get_details: getDetails, get_month_forecast: getMonthForecast, plan_debts: planDebts, get_upcoming: getUpcoming, list_schedules: listSchedules, get_loans: getLoans, get_credit_cards: getCreditCards, get_assets: getAssets, get_cashflow_plan: getCashflowPlan,
   get_briefing: getBriefing, check_payments: checkPayments, check_upkeep: checkUpkeep, check_statement: checkStatement, search_transactions: searchTransactions, list_rules: listRules, run_query: runQuery, calculate: calculateTool, read_guide: readGuide,
 };
 
