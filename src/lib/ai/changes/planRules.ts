@@ -43,7 +43,7 @@ function condition(dir: Directory, when: When, steps: Step[]): ConditionOrAction
     const [a, b] = when.value.map((v) => number(v, of)); return made({ num1: Math.min(a, b), num2: Math.max(a, b) }, "number");
   }
   if (field === "cleared") return made(yes(when.value, of), "boolean");
-  if (field === "date") { const day = text(when.value, of); if (!/^\d{4}(-\d{2}){0,2}$/.test(day)) throw new ToolError("A date is YYYY-MM-DD, YYYY-MM or YYYY."); return made(day, "date"); }
+  if (field === "date") { const day = text(when.value, of); if (!/^\d{4}(-\d{2}){0,2}$/.test(day)) throw new ToolError("A date is YYYY-MM-DD, YYYY-MM or YYYY."); if (when.op !== "is" && day.length < 10) throw new ToolError(`${of} needs a whole day, YYYY-MM-DD.`); return made(day, "date"); }
   const type = isEntity ? "id" : "string";
   const one = (value: unknown) => (isEntity ? idOf(dir, field, text(value, of), steps) : text(value, of));
   if (when.op === "oneOf" || when.op === "notOneOf") return made((Array.isArray(when.value) ? when.value : [when.value]).map(one), type);
