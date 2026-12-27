@@ -66,7 +66,8 @@ async function payees(source: ToolSource): Promise<ToolResult> {
   };
 }
 
-const when = (iso: string | null) => (iso ? `${iso.slice(0, 16).replace("T", " ")} UTC` : null);
+/** A backup made elsewhere can carry another time zone. */
+const when = (iso: string | null) => { const at = iso ? Date.parse(iso) : NaN; return Number.isNaN(at) ? iso : `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`; };
 const STATE = { ok: "fine", warning: "look at it", failing: "failing", paused: "paused after failures", idle: "idle" } as const;
 
 async function automations(source: ToolSource): Promise<ToolResult> {

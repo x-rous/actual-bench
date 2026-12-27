@@ -23,13 +23,16 @@ export async function tryRules({ source, today }: ChangeReader, dir: Directory, 
     for (const x of entries) { const yes = fitsRule(rule, x.e, context); if (yes === null) return `${name} has a condition only Actual can check, so what it would have done is not known.`; if (yes) fits.push(x); }
     const before = was ? ` The rule as it is now fits ${entries.filter((x) => fitsRule(was, x.e, context)).length}.` : "";
     if (!fits.length) return `${name} fits no transaction of the last 12 months, so check what it looks for.${before}`;
+    let stuckAt = 0, why = "";
     const differs = fits.flatMap(({ r, e }) => {
       const { after, stuck } = runRules([rule], e, context);
-      if (stuck) return [];
+      if (stuck) { stuckAt += 1; why = stuck.replace("a rule ", ""); return []; }
       const parts = [after.categoryId !== e.categoryId && !context.offBudget.has(e.accountId) ? `${dir.categoryName(e.categoryId)} to ${dir.categoryName(after.categoryId)}` : null, after.payeeId !== e.payeeId ? `payee ${dir.payeeName(e.payeeId)} to ${after.payeeId?.startsWith("new:") ? "the new one" : dir.payeeName(after.payeeId)}` : null].filter(Boolean);
       return parts.length ? [`${r.date} ${dir.payeeName(e.payeeId)} ${money(e.amount)}: ${parts.join(", ")}`] : [];
     });
-    return `${name} fits ${plural(fits.length, "transaction")} of the last 12 months${differs.length ? `. ${differs.length} would have got another category or payee than now, such as ${differs.slice(0, 3).join("; ")}` : ", and gives none of them another category or payee than now"}.${before}`;
+    const open = stuckAt ? ` What it would have done to ${stuckAt === fits.length ? "them" : `${stuckAt} of them`} is not known, because it ${why}.` : "";
+    if (stuckAt === fits.length) return `${name} fits ${plural(fits.length, "transaction")} of the last 12 months.${open}${before}`;
+    return `${name} fits ${plural(fits.length, "transaction")} of the last 12 months${differs.length ? `. ${differs.length} would have got another category or payee than now, such as ${differs.slice(0, 3).join("; ")}` : `, and gives none of ${stuckAt ? "the others" : "them"} another category or payee than now`}.${open}${before}`;
   });
   return [...said, ...(rules.length > AT_ONCE ? [`Only the first ${AT_ONCE} were tried on past transactions.`] : []), ...(rows.length === MOST ? [`Tried on the latest ${MOST.toLocaleString("en-US")} transactions.`] : [])];
 }

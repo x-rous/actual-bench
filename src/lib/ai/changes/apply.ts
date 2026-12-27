@@ -1,4 +1,4 @@
-import type { AccountCloseTransfer, Account, Category, CategoryGroup, Payee, Tag } from "@/types/entities";
+import type { Account, AccountCloseTransfer, Category, CategoryGroup, Payee, Rule, Tag } from "@/types/entities";
 import { syncTransportAfterChanges, type ActualBenchTransport } from "@/lib/actual/transport";
 import { generateId } from "@/lib/uuid";
 import type { Bench, Directory } from "./bench";
@@ -59,6 +59,7 @@ async function check(state: BudgetState, bench: Bench | null, step: Step, /** Wh
       if (!now) throw new Refused(GONE);
       if (!holdsValues(now, step.before)) throw new Refused(CHANGED);
       if (step.uses !== undefined && (await state.uses(step.kind, step.id)) > step.uses) throw new Refused("It has transactions by now.");
+      if (step.noRule && ((await state.entities("rule")) as Rule[]).some((r) => JSON.stringify([r.conditions, r.actions]).includes(`"${step.id}"`))) throw new Refused("A rule uses it by now.");
       if (step.inside) {
         const inside = ((await state.entities("category")) as Category[]).filter((c) => c.groupId === step.id).map((c) => c.id);
         if (!same(inside.sort(), [...step.inside].sort())) throw new Refused("Other categories are in it than when this was prepared.");
@@ -375,6 +376,8 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
     const keep = (step: Step | null) => { if (step) undo.unshift({ what: item.what, now: item.next, next: item.now, steps: [step] }); };
     let outcome: ItemOutcome = { ok: true };
     const undoBefore = undo.length;
+    // Entries changed earlier are on the payee that stays by now, and their way back has to find them there.
+    const follow = ({ ids: gone, into }: Extract<Step, { do: "merge" }>) => undo.forEach((u, i) => { undo[i] = { ...u, steps: u.steps.map((s) => ("kind" in s && s.kind === "payee" ? s : (JSON.parse(gone.reduce((text, p) => text.replaceAll(JSON.stringify(p), JSON.stringify(into)), JSON.stringify(s))) as Step))) }; });
     for (const step of item.steps) {
       let started: Exclude<Step, BenchStep> | null = null, id: string | null = null;
       try {
@@ -402,10 +405,12 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
         if (!result.ok) throw new Error(result.reason ?? "It was sent, but the budget does not show it. Check it in Actual.");
         // What was put together cannot be taken apart, so what led to it is not undone either.
         if (step.do === "mergeEntries") undo.splice(0, undo.length - undoBefore);
+        if (ready.do === "merge") follow(ready);
         keep(result.undo);
       } catch (error) {
         // A merge can have gone through although its answer did not arrive.
         if (started?.do === "mergeEntries") { state.forget(started); if (await patiently(() => landed(state, started!, id)).then((r) => r.ok, () => false)) undo.splice(0, undo.length - undoBefore); }
+        else if (started?.do === "merge") { state.forget(started); if (await patiently(() => landed(state, started!, id)).then((r) => r.ok, () => false)) follow(started); }
         else if (started) keep(await leftBehind(state, started, id));
         outcome = { ok: false, reason: reasonOf(error) };
         break;

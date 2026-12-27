@@ -3,6 +3,8 @@ import type { ToolSource } from "@/lib/ai/tools/source";
 import { checkStatement } from "@/lib/ai/tools/statementTools";
 import { applyItems, NotBegun } from "./apply";
 import { planChange } from "./plan";
+import { readDirectory } from "./directory";
+import { tryRules } from "./planTry";
 import { createState } from "./state";
 import { MAX_ITEMS, waitsForPerson, type ChangeSubject } from "./types";
 
@@ -528,6 +530,46 @@ it("says what a new rule would have done to past transactions", async () => {
   expect((await b.planned("rules", rule("shpo"))).warnings.join(" ")).toContain("fits no transaction of the last 12 months, so check what it looks for");
 });
 
+it("does not call a transaction unchanged when it cannot tell what a rule would do to it", async () => {
+  const b = budget(); b.db.rules.push({ id: "split", stage: "default", conditionsOp: "and", conditions: [{ field: "imported_payee", op: "contains", value: "shop", type: "string" }], actions: [{ op: "set-split-amount", value: 100, options: { splitIndex: 1, method: "fixed-amount" } }] });
+  Object.assign(b.source, { query: async () => [{ id: "e1", date: "2026-06-03", amount: -2_500, account: "card", payee: "shop", category: null, notes: null, imported_payee: "SHOP 0042", cleared: true, reconciled: false, is_parent: false, transfer_id: null }] });
+  const dir = await readDirectory({ today: "2026-06-15", source: b.source, state: createState(b.transport) });
+  expect(await tryRules({ today: "2026-06-15", source: b.source, state: createState(b.transport) }, dir, [{ rule: b.db.rules[0] as never, words: "shops" }])).toEqual(["It fits 1 transaction of the last 12 months. What it would have done to them is not known, because it splits it."]);
+});
+
+const tidied = (b: ReturnType<typeof budget>) => Object.assign(b.source, {
+  query: async (q: { groupBy?: unknown }) => (q.groupBy ? [{ payee: "kiosk", category: "food", count: 9 }] : b.db.entries.filter((e) => !e.categoryId).map((e) => ({ id: e.id, payee: e.payeeId }))), rules: async () => structuredClone(b.db.rules), payees: async () => b.db.payees, schedules: async () => [],
+  upkeep: async () => ({ categories: b.db.categories, groups: b.db.groups, dismissals: [], suppressions: [], payeeMetadata: new Map(), uses: new Map(b.db.payees.map((p) => [p.id, b.db.entries.filter((e) => e.payeeId === p.id).length])) }),
+});
+
+it("leaves rules for a person when deleting one could change what happens", async () => {
+  const b = budget(), rule = (id: string, category: string, conditions: object[]) => ({ id, stage: "default", conditionsOp: "and", conditions, actions: [{ op: "set", field: "category", value: category, type: "id" }] }), shop = [{ field: "imported_payee", op: "is", value: "shop", type: "string" }];
+  tidied(b);
+  // The copy has the last word over the rule in between. A year and a month of it do not contradict each other.
+  b.db.rules = [rule("a", "food", shop), rule("b", "fun", shop), rule("c", "food", shop), rule("d", "fun", [{ field: "date", op: "is", value: "2026", type: "date" }, { field: "date", op: "is", value: "2026-06", type: "date" }])];
+  expect(await b.prepare("tidy", { rules: true })).toMatchObject({ ok: false, error: expect.stringMatching(/nothing here that is certain enough.*decision/) });
+  // Adding a note twice is not the same as adding it once.
+  const note = { stage: "default", conditionsOp: "and", conditions: shop, actions: [{ op: "append-notes", value: "x" }] }; b.db.rules = [{ id: "a", ...note }, { id: "b", ...note }];
+  expect(await b.prepare("tidy", { rules: true })).toMatchObject({ ok: false });
+});
+
+it("keeps a payee that a loan uses or a new rule names, and does not guess when Bench's pages cannot be read", async () => {
+  const b = budget(); tidied(b); b.db.schedules = []; b.db.payees = [{ id: "shop", name: "Shop" }, { id: "lender", name: "Lender" }, { id: "nobody", name: "Nobody" }];
+  const bench = (paymentRules: () => Promise<unknown[]>) => ({ cards: async () => ({ cards: [] }), allPlans: async () => ({ plans: [], unreadable: [] }), registry: async () => ({ assets: [] }), debts: async () => [{ id: "d", name: "Car" }], loan: async () => null, paymentRules }) as never;
+  const ask = (paymentRules: () => Promise<unknown[]>) => planChange({ today: "2026-06-15", source: b.source, state: createState(b.transport), bench: bench(paymentRules) }, "tidy", { unused_payees: true });
+  const answer = await ask(async () => [{ conditions: [{ field: "payee", operator: "equals", value: "lender" }] }]); if (!answer.ok) throw new Error(answer.error);
+  expect(answer.plan.items.map((i) => i.what)).toEqual(["Payee Nobody"]); expect(answer.plan.warnings.join(" ")).toContain("Lender (the loan Car)");
+  b.db.rules = [{ id: "new", stage: "default", conditionsOp: "and", conditions: [{ field: "payee", op: "is", value: "nobody", type: "id" }], actions: [] }];
+  expect((await b.apply(answer.plan.items)).items).toEqual([{ ok: false, reason: "A rule uses it by now." }]);
+  b.db.rules = []; expect(await ask(async () => { throw new Error("no"); })).toMatchObject({ ok: false, error: expect.stringContaining("the loan Car could not be read") });
+});
+
+it("still takes back a category after the same change merged the payee", async () => {
+  const b = budget(), before = { date: "2026-06-03", amount: -2_500, payeeId: "shop", categoryId: null, notes: null, cleared: true }, set = { what: "Shop", now: null, next: "Food", steps: [{ do: "editEntry" as const, id: "e1", accountId: "card", before, after: { categoryId: "food" } }] }, merge = { what: "Payee", now: null, next: "merged", steps: [{ do: "merge" as const, into: "shop2", ids: ["shop"] }] };
+  const done = await b.apply([set, merge]); expect(done.items.every((i) => i.ok)).toBe(true);
+  expect((await b.apply(done.undo)).items).toEqual([{ ok: true }]); expect(b.db.entries.find((e) => e.id === "e1")).toMatchObject({ categoryId: null, payeeId: "shop2" });
+});
+
 it("says what still uses something before it is deleted", async () => {
   const b = budget(); b.db.payees.push({ id: "old-payee", name: "Old payee" }); b.db.entries.length = 0;
   b.db.rules.push({ id: "r-old", stage: "default", conditionsOp: "and", conditions: [{ field: "payee", op: "is", value: "old-payee", type: "id" }], actions: [{ op: "set", field: "category", value: "food", type: "id" }] });
@@ -547,7 +589,7 @@ it("tidies up only what is certain, and names the rest", async () => {
   });
   // The second rule of "or" can still fit through the shop, so it is left for a person; it also gives the shop's entry its category.
   const plan = await b.planned("tidy", { categories: true, rules: true });
-  expect(plan.items.map((i) => [i.now, i.next])).toEqual([["no category", "Fun (by your rules)"], ["it looks for something that was deleted", "deleted"], ["the same as another rule", "deleted"]]);
+  expect(plan.items.map((i) => [i.now, i.next])).toEqual([["no category", "Fun (by your rules)"], ["it looks for something that was deleted", "deleted"], ["the same as the rule before it", "deleted"]]);
   expect(plan.warnings.join(" ")).toMatch(/1 transaction without a category has no payee with a usual one.* need/);
   b.db.rules = []; expect((await b.planned("tidy", { categories: true })).items[0].next).toBe("Food (9 of 10 times before)");
   const done = await b.apply(plan.items.slice(0, 1)); expect(done.items).toEqual([{ ok: true }]); expect(b.db.entries.find((e) => e.id === "e1")!.categoryId).toBe("fun");

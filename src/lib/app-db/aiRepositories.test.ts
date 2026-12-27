@@ -182,6 +182,12 @@ describe("prepared changes", () => {
     expect(() => finishAiChange(db, "b1", id, all, at)).toThrow("not being worked on");
   });
 
+  it("does not call a change undone while a line that cannot be undone is still there", () => {
+    const merge = { ...item("m"), steps: [{ do: "merge", into: "p1", ids: ["p2"] }] }, { id } = saveAiChange(db, "b1", { ...plan, items: [item("a"), merge] }, null);
+    finishAiChange(db, "b1", id, { items: [ok, ok], undo: [item("a")], wrote: true, notes: [] }, claimAiChange(db, "b1", id, "apply")!.decidedAt!);
+    expect(finishAiChange(db, "b1", id, { items: [ok], undo: [], wrote: true, notes: [] }, claimAiChange(db, "b1", id, "undo")!.decidedAt!)).toMatchObject({ state: "partly", outcome: { undo: [], notes: [expect.stringContaining("One line cannot be")] } });
+  });
+
   it("goes back to waiting when its work never began", () => {
     const { id } = saveAiChange(db, "b1", plan, null);
     expect(endAiChange(db, "b1", id, claimAiChange(db, "b1", id, "apply")!.decidedAt!)).toMatchObject({ state: "waiting", decidedAt: null });
