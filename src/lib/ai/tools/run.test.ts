@@ -385,6 +385,7 @@ describe("transactions", () => {
     expect(readyFilter({ date: { $gte: "2026-01-01", $lte: "2026-03-31" } }, today)).toEqual({ date: [{ $gte: "2026-01-01" }, { $lte: "2026-03-31" }] });
     expect(readyFilter({ date: "this-year" }, today)).toEqual({ date: [{ $gte: "2026-01-01" }, { $lte: expect.stringMatching(/^2026-/) }] });
     expect(readyFilter({ date: { $transform: "$month", $eq: "2026-03" } }, today)).toEqual({ date: { $transform: "$month", $eq: "2026-03" } });
+    expect(readyFilter({ date: { $transform: "$year", $oneof: [2025, "2026"] } }, today)).toEqual({ $and: [{ $or: [{ date: { $transform: "$year", $eq: "2025" } }, { date: { $transform: "$year", $eq: "2026" } }] }] });
     expect(readyFilter({ date: "all" }, today)).toEqual({});
   });
   it.each([

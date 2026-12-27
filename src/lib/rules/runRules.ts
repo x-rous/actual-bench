@@ -49,6 +49,8 @@ export function holds(c: ConditionOrAction, e: RuleEntry, context: RuleContext):
   }
   // A date that repeats belongs to a schedule.
   if (c.field === "date" && typeof c.value !== "string") return null;
+  // Actual takes a month or a year for "is" only, and does not run a rule that has one elsewhere.
+  if (c.field === "date" && c.op !== "is" && String(c.value).length < 10) return null;
   const wanted = isAmount ? minor(c.value) : text(c.value);
   switch (c.op) {
     case "is": return c.field === "date" ? String(now).startsWith(String(wanted)) : now === (wanted ?? null);
