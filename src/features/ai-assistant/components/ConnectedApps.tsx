@@ -64,7 +64,7 @@ function ConnectDialog({ connection, onClose }: { connection: ConnectionInstance
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: MCP_CLIENTS_KEY }),
   });
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog open onOpenChange={(open) => { /* Its token is shown only once, so the answer is waited for. */ if (!open && !create.isPending) onClose(); }}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{create.data ? `Set up ${create.data.client.label}` : "Connect an AI app"}</DialogTitle>
@@ -79,7 +79,7 @@ function ConnectDialog({ connection, onClose }: { connection: ConnectionInstance
           </form>
         )}
         <DialogFooter>
-          <Button variant={create.data ? "default" : "outline"} onClick={onClose}>{create.data ? "Done" : "Cancel"}</Button>
+          <Button variant={create.data ? "default" : "outline"} disabled={create.isPending} onClick={onClose}>{create.data ? "Done" : "Cancel"}</Button>
           {!create.data && <Button type="submit" form="connect-app" disabled={!label.trim() || !ready || create.isPending}>{create.isPending ? <Loader2 className="animate-spin" /> : <Plug />}Connect</Button>}
         </DialogFooter>
       </DialogContent>

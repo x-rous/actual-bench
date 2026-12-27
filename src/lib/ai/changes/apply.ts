@@ -360,7 +360,7 @@ function recreated(step: Extract<Step, { do: "delete" | "deleteEntry" }>): Step 
 }
 
 const TRIES = 3, BETWEEN_TRIES_MS = 2_000;
-const UNSENT = "It is written in Bench's copy of the budget, but the Actual server did not confirm it. Check it in Actual.";
+const UNSENT = "It is written in Bench's copy of the budget, but the Actual server did not confirm it, so it may not have arrived. Check it in Actual.";
 /** Sends what was written to the server. In a tab the copy stays, and a later sync sends it. */
 async function sent(transport: ActualBenchTransport, tries: number): Promise<boolean> {
   for (let left = tries; left > 0; left--) {
@@ -464,11 +464,12 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
     outcomes.push(outcome);
     await progress();
   }
-  if (wroteActual && !(await sent(transport, mustArrive ? TRIES : 1))) {
+  const unsent = wroteActual && !(await sent(transport, mustArrive ? TRIES : 1));
+  if (unsent) {
     if (mustArrive) outcomes = outcomes.map((o, i) => (o.ok && items[i].steps.some((s) => s.do !== "bench") ? { ok: false, reason: items[i].steps.some((s) => s.do === "bench") ? `${UNSENT} What Bench itself keeps about it is saved, and Undo covers both.` : UNSENT } : o));
     else notes.push("The change is in this copy of the budget, but could not be sent to the server yet. It goes with the next sync.");
   }
-  return { items: outcomes, undo, wrote, notes: [...new Set(notes)].slice(0, 20).map((n) => n.slice(0, 1000)) };
+  return { ...(unsent ? { unsent } : {}), items: outcomes, undo, wrote, notes: [...new Set(notes)].slice(0, 20).map((n) => n.slice(0, 1000)) };
 }
 
 const entryIds = (step: Step): string[] => (step.do === "loanRepayment" ? step.proposal.targetIds : step.do === "editEntry" || step.do === "deleteEntry" || step.do === "split" || step.do === "unsplit" || step.do === "toTransfer" ? [step.id] : step.do === "fromTransfer" ? [step.id, step.other.id] : step.do === "mergeEntries" ? step.before.flatMap((was) => (was ? [was.id] : [])) : []);

@@ -26,6 +26,24 @@ it("makes room for a third budget by closing the one used longest ago", async ()
   expect(Thread.all.map((t) => t.ended)).toEqual([true, false, false]);
 });
 
+it("never has more than two threads, also while one takes its time to close", async () => {
+  for (const key of ["a", "b"]) await runKeptTask(key, "t", null);
+  const slow = Thread.all.map((t) => { let done = () => {}; const end = t.terminate.bind(t); t.terminate = async () => { await new Promise<void>((r) => { done = r; }); return end(); }; return () => done(); });
+  const later = [runKeptTask("c", "t", null), runKeptTask("d", "t", null)];
+  await new Promise((r) => setTimeout(r, 20));
+  expect(Thread.all).toHaveLength(2);
+  slow[0](); expect(await later[0]).toMatchObject({ status: "done" });
+  await new Promise((r) => setTimeout(r, 20));
+  expect(Thread.all).toHaveLength(3); slow[1]();
+  expect(await later[1]).toMatchObject({ status: "done" });
+});
+
+it("gives up on a thread that never comes up, for everybody who waits for it", async () => {
+  __configureKeptWorkersForTests({ startMs: 20, spawn: () => { const t = new Thread(); t.emit = () => false; return t as never; } });
+  expect(await Promise.all([runKeptTask("a", "t", 1), runKeptTask("a", "t", 2)])).toEqual(Array(2).fill({ status: "failed", message: expect.stringContaining("could not start") }));
+  expect(Thread.all.map((t) => t.ended)).toEqual([true]);
+});
+
 it("answers what was waiting when a thread dies, and starts a new one next time", async () => {
   const first = runKeptTask("a", "t", null);
   Thread.all[0].silent = true;

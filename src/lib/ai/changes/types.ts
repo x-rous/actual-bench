@@ -93,6 +93,8 @@ export type ChangeOutcome = {
   undo: ChangeItem[];
   /** Something was written, or may have been. */
   wrote: boolean;
+  /** The server did not confirm what was written. */
+  unsent?: boolean;
   notes: string[];
 };
 
