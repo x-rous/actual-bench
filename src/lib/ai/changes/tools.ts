@@ -206,7 +206,7 @@ export const CHANGE_TOOLS = {
  */
 export const PREPARE_TOOL = "prepare_change";
 export const PREPARE = {
-  description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes. settings: account types, cash buffer, saved queries, what to remember, automations. cards, plans (cashflow), assets and loans: those pages. tidy: clean up categories, payees and rules in one go.",
+  description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes. settings: account types, cash buffer, saved queries, what to remember, automations. cards, plans (cashflow), assets and loans: those pages. tidy: clean up categories, payees and rules.",
   input: z.strictObject({ subject: z.enum(CHANGE_SUBJECTS) }),
 };
 export const prepareText = (subject: ChangeSubject): string => `${CHANGE_TOOLS[subject].guidance} Look up the exact names or transactions first if you do not have them, then call ${CHANGE_TOOLS[subject].name} in this answer. If the user asked to pay somebody, say first that Bench cannot pay anyone.`;
