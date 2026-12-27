@@ -1,4 +1,5 @@
 import { money } from "@/features/financial-insights/format";
+import { MAX_ITEMS } from "@/lib/ai/changes/types";
 import { compareStatement, readStatement, StatementError, tooManyUnsure, type Comparison, type StatementFile } from "../statement";
 import type { ToolResult } from "./definitions";
 import { cut, fold, pick, shorten, sum, type Runner } from "./shared";
@@ -47,7 +48,7 @@ export const checkStatement: Runner<"check_statement"> = async (source, input): 
     title: `${file.name} beside ${account.name}`, period: { from: found.from, to: found.to },
     totals: { entries_in_file: file.entries.length, already_in_actual: found.inActual, missing_in_actual: found.missing.length, missing_total: money(sum(found.missing.map((e) => e.minor))), not_sure: found.unsure.length, in_actual_not_in_file: found.notInFile.length },
     columns: ["what", "date", "amount", "bank's text", "entry in Actual"], ...shown,
-    notes: ["Matched like in Bank Reconciliation: the same amount, a date within 7 days, and the text.", ...readingNotes(file, found), ...(tooMany ? [`Nothing can be added from here: ${tooMany}`] : []), ...(found.missing.length + found.unsure.length + found.notInFile.length ? [] : ["Everything matches."])],
-    ...(found.missing.length && !found.signsUnclear && !tooMany ? { hints: ["To add what is missing, use change_transactions with add_missing: Bench takes the entries from the file itself, so never type them out in add. Leave what is not sure to the user, in Bank Reconciliation."] } : {}),
+    notes: ["Matched like in Bank Reconciliation: the same amount, a date within 7 days, and the text.", ...readingNotes(file, found), ...(found.missing.length > MAX_ITEMS ? [`Nothing can be added from here: one change takes up to ${MAX_ITEMS} entries. Use Bank Reconciliation, or a shorter period.`] : []), ...(tooMany ? [`Nothing can be added from here: ${tooMany}`] : []), ...(found.missing.length + found.unsure.length + found.notInFile.length ? [] : ["Everything matches."])],
+    ...(found.missing.length && found.missing.length <= MAX_ITEMS && !found.signsUnclear && !tooMany ? { hints: ["To add what is missing, use change_transactions with add_missing: Bench takes the entries from the file itself, so never type them out in add. Leave what is not sure to the user, in Bank Reconciliation."] } : {}),
   };
 };

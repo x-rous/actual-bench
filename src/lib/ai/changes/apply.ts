@@ -2,7 +2,7 @@ import type { AccountCloseTransfer, Account, Category, CategoryGroup, Payee, Tag
 import { syncTransportAfterChanges, type ActualBenchTransport } from "@/lib/actual/transport";
 import { generateId } from "@/lib/uuid";
 import type { Bench, Directory } from "./bench";
-import { createState, entryOf, holdsValues, linesToKeep, rowStateOf, same, splitStateOf, type BudgetState } from "./state";
+import { bankMarker, createState, entryOf, holdsValues, linesToKeep, rowStateOf, same, splitStateOf, type BudgetState } from "./state";
 import type { BenchStep, ChangeItem, ChangeOutcome, ChangeProgress, EntryValues, ItemOutcome, RuleValues, ScheduleValues, Step, Values } from "./types";
 
 /**
@@ -30,8 +30,10 @@ function assertRefs(ids: Ids, step: Step): void {
 /** Refuses an entry of a statement when another one of its amount turned up around its day since the two were compared. */
 async function notArrived(state: BudgetState, step: Step, made: ReadonlySet<string>): Promise<void> {
   if (step.do !== "addEntry" || !step.bank) return;
-  const known = new Set([...step.bank.seen, ...made]);
-  if ((await state.alike(step.accountId, step.values.amount, step.bank)).some((id) => !known.has(id))) throw new Refused("Another entry of this amount was added around this day since this was prepared, and may be this one. Compare the statement again.");
+  const known = new Set([...step.bank.seen, ...made]), alike = await state.alike(step.accountId, step.values.amount, step.bank);
+  // The bank gives each payment its own number, so also the file itself cannot bring one twice.
+  if (alike.some((t) => t.sameNumber)) throw new Refused("An entry with the bank's own number of this one is in the account already. If they are two payments, add this one in Bank Reconciliation.");
+  if (alike.some((t) => !known.has(t.id))) throw new Refused("Another entry of this amount was added around this day since this was prepared, and may be this one. Compare the statement again.");
 }
 
 /** Refuses a step whose starting point is not there any more. */
@@ -146,7 +148,7 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Exclude<
     case "addEntry": {
       const v = step.values;
       const { created } = await t.createTransactionsForSync([{
-        accountId: step.accountId, date: v.date, amount: v.amount, payeeId: v.payeeId, payeeName: null, categoryId: v.categoryId, notes: v.notes, cleared: v.cleared, importedId: `actual-bench:${generateId()}`, ...(step.bank?.text ? { importedPayee: step.bank.text } : {}),
+        accountId: step.accountId, date: v.date, amount: v.amount, payeeId: v.payeeId, payeeName: null, categoryId: v.categoryId, notes: v.notes, cleared: v.cleared, importedId: step.bank?.id ? bankMarker(step.bank.id) : `actual-bench:${generateId()}`, ...(step.bank?.text ? { importedPayee: step.bank.text } : {}),
         ...(step.split ? { subtransactions: step.split.map((s) => ({ ...s, payeeId: s.payeeId === undefined ? v.payeeId : s.payeeId, payeeName: null })) } : {}),
       }]);
       const made = created[0];
