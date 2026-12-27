@@ -58,10 +58,25 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const KEEP_MS = 10_000;
 /** Tells the server how far a change is, and now and then that it still goes on. The next line waits until this one is kept, and is not begun without. */
 function reporter(budget: string, id: string, run: string) {
-  const keep = async (progress: ChangeProgress) => { const answer = await Promise.race([aiApi.reportChange(budget, id, run, progress).catch(() => null), wait(KEEP_MS).then(() => null)]); return answer?.kept; };
+  // When the server last said that this run is still the one that counts.
+  let heard = Date.now();
+  const keep = async (progress: ChangeProgress) => { const answer = await Promise.race([aiApi.reportChange(budget, id, run, progress).catch(() => null), wait(KEEP_MS).then(() => null)]); if (answer?.kept) heard = Date.now(); return answer?.kept; };
   const report = async (progress: ChangeProgress) => { if (!((await keep(progress)) ?? (await keep(progress)))) throw new Error("This line could not be kept."); };
-  const alive = setInterval(() => void aiApi.reportChange(budget, id, run).catch(() => undefined), 60_000);
-  return { report, end: () => clearInterval(alive) };
+  // A tab that was asleep may have been given up on meanwhile, and what it did taken back from another one. So it asks before it goes on.
+  const mayWrite = async () => {
+    if (Date.now() - heard < 2 * 60_000) return;
+    if (!(await aiApi.reportChange(budget, id, run).catch(() => null))?.kept) throw new Error("Bench had given up on this tab, or could not be reached.");
+    heard = Date.now();
+  };
+  const alive = setInterval(() => void aiApi.reportChange(budget, id, run).then(({ kept }) => { if (kept) heard = Date.now(); }, () => undefined), 60_000);
+  return { report, mayWrite, end: () => clearInterval(alive) };
+}
+
+/** Nothing was begun, so the change waits again. When Bench cannot be reached either, that is told to it later, as long as the tab is open. */
+async function release(budget: string, id: string, run: string, queryClient: QueryClient) {
+  const once = async () => { try { queryClient.setQueryData(changeKey(budget, id), await aiApi.releaseChange(budget, id, run)); void queryClient.invalidateQueries({ queryKey: changesKey(budget) }); return true; } catch { return false; } };
+  if (await once()) return;
+  void (async () => { for (let left = 360; left > 0; left--) { await wait(5_000); if (await once()) return; } })();
 }
 
 const riskOf = (items: readonly ChangeItem[]) => {
@@ -96,7 +111,7 @@ export async function carryOut(connection: ConnectionInstance, queryClient: Quer
   }
   const { change: taken } = await aiApi.decideChange(budget, record.id, action);
   const items = action === "apply" ? taken.plan.items : taken.outcome?.undo ?? [];
-  const run = taken.decidedAt!, { report, end } = reporter(budget, record.id, run);
+  const run = taken.decidedAt!, { report, mayWrite, end } = reporter(budget, record.id, run);
   const recorded = async (outcome: ChangeOutcome) => {
     const { change } = await aiApi.finishChange(budget, record.id, run, outcome);
     queryClient.setQueryData(changeKey(budget, record.id), { change });
@@ -106,8 +121,8 @@ export async function carryOut(connection: ConnectionInstance, queryClient: Quer
   const leaving = (event: BeforeUnloadEvent) => event.preventDefault();
   window.addEventListener("beforeunload", leaving);
   try {
-    const outcome = await applyItems(getTransport(connection), items, { bench: createBench(budget), onProgress: (progress) => { onProgress?.(progress.items.length, items.length); return report(progress); } }).catch(async (error: unknown): Promise<ChangeOutcome> => {
-      if (error instanceof NotBegun) { await aiApi.releaseChange(budget, record.id, run).then((now) => queryClient.setQueryData(changeKey(budget, record.id), now), () => undefined); throw error; }
+    const outcome = await applyItems(getTransport(connection), items, { bench: createBench(budget), mayWrite, onProgress: (progress) => { onProgress?.(progress.items.length, items.length); return report(progress); } }).catch(async (error: unknown): Promise<ChangeOutcome> => {
+      if (error instanceof NotBegun) { await release(budget, record.id, run, queryClient); throw error; }
       return { items: items.map(() => ({ ok: false, reason: error instanceof Error ? error.message.slice(0, 300) : "The budget could not be reached." })), undo: [], wrote: false, notes: [] };
     });
     end();

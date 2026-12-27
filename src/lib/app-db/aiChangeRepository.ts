@@ -43,10 +43,10 @@ const toRecord = (row: Row): ChangeRecord => ({
 const requireBudget = (value: string): string => { const id = value.trim(); if (!id || id.length > 200) throw new AppDbValidationError("budgetSyncId is required"); return id; };
 
 export const CHANGES_AT_ONCE = 100;
-/** The newest first, and what still waits before everything else. */
+/** The newest first, and what still waits before everything else. As many as are kept can be asked for, whoever prepared them. */
 export function listAiChanges(db: SqliteDatabase, budgetSyncId: string, limit = CHANGES_AT_ONCE): ChangeRecord[] {
   settleLost(db);
-  return db.prepare("SELECT * FROM ai_changes WHERE budget_sync_id = ? ORDER BY state = 'waiting' DESC, created_at DESC, id LIMIT ?").all<Row>(requireBudget(budgetSyncId), Math.min(Math.max(Math.trunc(limit) || CHANGES_AT_ONCE, 1), MAX_PER_BUDGET)).map(toRecord);
+  return db.prepare("SELECT * FROM ai_changes WHERE budget_sync_id = ? ORDER BY state = 'waiting' DESC, created_at DESC, id LIMIT ?").all<Row>(requireBudget(budgetSyncId), Math.max(Math.trunc(limit) || CHANGES_AT_ONCE, 1)).map(toRecord);
 }
 
 const rowOf = (db: SqliteDatabase, budgetSyncId: string, id: string) => db.prepare("SELECT * FROM ai_changes WHERE budget_sync_id = ? AND id = ?").get<Row>(requireBudget(budgetSyncId), id);
@@ -124,14 +124,14 @@ function settled(action: Action, before: ChangeOutcome | null, outcome: ChangeOu
  * Records what came of it. `run` is the time it was taken up: with it, the same report can be sent again when its answer got lost, and
  * one that was given up on can still report.
  */
-export function finishAiChange(db: SqliteDatabase, budgetSyncId: string, id: string, outcome: unknown, run?: string): ChangeRecord | null {
+export function finishAiChange(db: SqliteDatabase, budgetSyncId: string, id: string, outcome: unknown, run: string): ChangeRecord | null {
   const parsed = outcomeInput.safeParse(outcome);
   if (!parsed.success) throw new AppDbValidationError("The outcome is not valid");
   return swapping(() => {
     const row = rowOf(db, budgetSyncId, id);
     if (!row) return null;
-    const kept = keptOf(row), mine = run === undefined || run === row.decided_at, running = actionOf(row.state), action = running ?? kept?.lost?.action ?? null;
-    if (!mine || (!action && run === undefined)) throw new AppDbValidationError("This change is not being worked on.");
+    const kept = keptOf(row), running = actionOf(row.state), action = running ?? kept?.lost?.action ?? null;
+    if (run !== row.decided_at) throw new AppDbValidationError("This change is not being worked on.");
     // It was recorded already: this is the same report again.
     if (!action) return toRecord(row);
     const before = running ? plainOutcome(kept) : kept!.lost!.before;
@@ -166,11 +166,11 @@ export function endAiChange(db: SqliteDatabase, budgetSyncId: string, id: string
   return getAiChange(db, budgetSyncId, id);
 }
 const UNSURE = "It was written, but the Actual server had not confirmed it when Bench was interrupted. Check it in Actual.";
-/** False when the row was written to meanwhile. `begun`: with no word at all, whether it has to be taken as begun. */
-function end(db: SqliteDatabase, row: Row, begun = false): boolean {
+/** False when the row was written to meanwhile. No line is written before the first progress is kept, so without any nothing was begun. */
+function end(db: SqliteDatabase, row: Row): boolean {
   const kept = keptOf(row), action = actionOf(row.state)!, before = plainOutcome(kept);
-  if (!kept?.running && !begun) return action === "undo" ? store(db, row, beforeUndo(before), before) : store(db, row, "waiting", null, null);
-  const { items: known, undo, unsent } = kept?.running ?? { items: [], undo: [] }, items = unsent ? known.map((i) => (i.ok ? { ok: false as const, reason: UNSURE } : i)) : known, all = (action === "apply" ? toRecord(row).plan.items : before?.undo ?? []).length;
+  if (!kept?.running) return action === "undo" ? store(db, row, beforeUndo(before), before) : store(db, row, "waiting", null, null);
+  const { items: known, undo, unsent } = kept.running, items = unsent ? known.map((i) => (i.ok ? { ok: false as const, reason: UNSURE } : i)) : known, all = (action === "apply" ? toRecord(row).plan.items : before?.undo ?? []).length;
   const outcome: ChangeOutcome = { items: [...items, ...Array.from({ length: Math.max(0, all - items.length) }, () => ({ ok: false as const, reason: LOST }))], undo, wrote: true, notes: action === "apply" ? [LOST] : [] };
   const [state, next] = settled(action, before, outcome);
   // Never "not applied": the line it stopped at may have been written.
@@ -179,13 +179,13 @@ function end(db: SqliteDatabase, row: Row, begun = false): boolean {
 
 /** Whoever carries a change out says so at least every minute; after this long without word they are gone. */
 const LOST_AFTER_MS = 10 * 60_000;
-/** One whose page or server ended without a last report: a page that never got as far as the first may still have begun. */
+/** One whose page or server ended without a last report. One that never kept any progress waits again. */
 function settleLost(db: SqliteDatabase): void {
   const since = new Date(Date.now() - LOST_AFTER_MS).toISOString();
   for (const row of db.prepare("SELECT * FROM ai_changes WHERE state IN ('applying', 'undoing') AND decided_at < ?").all<Row>(since)) {
     const kept = keptOf(row), heard = [kept?.alive, kept?.running?.at].filter((t) => t !== undefined).sort().at(-1) ?? "";
     // One that reports at this very moment is not lost: then nothing is stored here.
-    if (heard < since) end(db, row, true);
+    if (heard < since) end(db, row);
   }
 }
 
