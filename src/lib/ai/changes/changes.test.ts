@@ -271,3 +271,23 @@ it("begins no other line once it may not write any more", async () => {
   expect(b.db.writes).toHaveLength(1);
   expect(outcome).toMatchObject({ items: [{ ok: true }, { ok: false, reason: "Not begun: this app is not connected any more." }], undo: [{}] });
 });
+
+it("keeps the way back of a line that was written but could not be read again", async () => {
+  const b = budget(), plan = await b.planned("budget", { set: [{ category: "Food", amount: "10" }] }), before = structuredClone(b.db);
+  const blind = { ...b.transport, getBudgetMonth: async (m: string) => { if (b.db.writes.length) throw new Error("offline"); return b.transport.getBudgetMonth(m); } } as ActualBenchTransport;
+  jest.useFakeTimers();
+  try {
+    const running = applyItems(blind, plan.items); await jest.advanceTimersByTimeAsync(10_000);
+    const outcome = await running;
+    expect(outcome).toMatchObject({ items: [{ ok: false, reason: expect.stringContaining("could not be read back") }], undo: [{}] });
+    expect((await b.apply(outcome.undo)).items).toEqual([{ ok: true }]);
+    expect({ ...b.db, writes: [] }).toEqual({ ...before, writes: [] });
+  } finally { jest.useRealTimers(); }
+});
+
+it("compares again when it had to wait for the go-ahead", async () => {
+  const b = budget(), plan = await b.planned("budget", { set: [{ category: "Food", amount: "10" }, { category: "Fun", amount: "20" }] });
+  let first = true;
+  const outcome = await applyItems(b.transport, plan.items, { mayWrite: async () => { if (!first) return false; first = false; await b.transport.setBudgetAmount("2026-06", "food", 77); return true; } });
+  expect(outcome.items).toMatchObject([{ ok: false, reason: expect.stringContaining("changed") }, { ok: true }]);
+});
