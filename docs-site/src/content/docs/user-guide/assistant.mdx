@@ -135,7 +135,9 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 |---|---|
 | The budget | "Budget the average of the last 3 months for everything in Food" · "Move 50 from Fuel to Groceries" · "Cover what is overspent" |
 | Transactions | "Put last month's Amazon orders under Household" · "Split yesterday's supermarket entry: 20 for Gifts, the rest Groceries" · "Add 12.50 cash for lunch today" |
-| Categories, payees, accounts, tags and notes | "Merge these two payees" · "Hide the categories I have not used this year" |
+| Transactions that are there already | "Run my rules over the uncategorized transactions of this year" · "That payment to my savings is a transfer" · "These two are the same payment, merge them" |
+| A balance that is off | "My wallet really holds 85. Book the difference under Cash" |
+| Categories, payees, accounts, tags and notes | "Merge these two payees" · "Hide the categories I have not used this year" · "Move my wallet off budget" |
 | [Schedules](../schedules/) | "Add my gym, 30 on the last Friday of every month" |
 | [Rules](../rules/) | "Always put this shop under Groceries" |
 | Automations | "Run the backup now" · "Turn off the bank sync until I say so" · "Fetch from my banks every weekday at 6:30" |
@@ -145,7 +147,7 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 | Assets | "The car is worth 24,000 now" |
 | Loans | "The mortgage rate is 4.5% from March" · "Plan an extra 5,000 in June" |
 
-- **Undo** on the same card takes the change back. A few things cannot be undone: merging payees, deleting an account,
+- **Undo** on the same card takes the change back. A few things cannot be undone: merging payees or transactions, deleting an account,
   category, group or payee, closing an account that still holds money, a bank sync, and running an automation. The card says so before you apply.
 - Bench takes a recovery point first when a change deletes or merges something, or has 25 steps or more, and
   [recovery points](../backups/#recovery-points) are turned on in Backups and a backup rule covers this budget. They are off until you do. When there is a recent one, Bench uses that again, and it does not hold what changed since. A single bank sync or closing an account does not take one.
@@ -156,6 +158,10 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 - Save or discard your own unsaved changes first. Bench does not apply a prepared change on top of them.
 - One change can cover up to 200 transactions. Deleting reconciled entries, or an account that has transactions, is
   refused.
+- Rules are run in the same order as in Actual, and the card shows what each transaction becomes. Transactions that a rule
+  would delete or split, or change with a formula, are left out, and so are splits and transfers.
+- When you turn a payment into a transfer and the other account already has the matching entry within 5 days, the two are
+  joined. Otherwise Actual makes the entry there.
 - **Changes**, below the list of conversations, lists everything prepared for this budget and what became of it,
   including what [connected apps](../mcp-server/) suggested.
 - To keep the assistant to questions only, switch off **Let the assistant prepare changes** in **Settings**.

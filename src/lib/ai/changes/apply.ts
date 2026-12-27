@@ -78,6 +78,15 @@ async function check(state: BudgetState, bench: Bench | null, step: Step, /** Wh
     case "addEntry": { const account = await state.entity("account", step.accountId); if (!account) throw new Refused("The account is not in the budget any more."); if (account.closed) throw new Refused("The account is closed."); if (step.balance !== undefined && (await state.balance(step.accountId)) !== step.balance) throw new Refused("The account's balance changed since this was prepared."); await notArrived(state, step, made); return; }
     case "split": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (now.row.reconciled || !same(rowStateOf(now.row), step.before)) throw new Refused(CHANGED); return; }
     case "unsplit": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (!same(splitStateOf(now.row), step.before)) throw new Refused(CHANGED); return; }
+    case "toTransfer": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (now.row.reconciled || !same(rowStateOf(now.row), step.before)) throw new Refused(CHANGED); return; }
+    case "fromTransfer": for (const was of [step.before, step.other]) { const now = await state.entry(was.id); if (!now) throw new Refused(GONE); if (!same(rowStateOf(now.row), was)) throw new Refused(CHANGED); } return;
+    case "mergeEntries": {
+      const now = await Promise.all(step.ids.map((id) => state.entry(id)));
+      if (now.some((e) => !e)) throw new Refused(GONE);
+      if (step.before?.some((was, i) => !same(rowStateOf(now[i]!.row), was))) throw new Refused(CHANGED);
+      if (now[0]!.row.accountId !== now[1]!.row.accountId || now[0]!.row.amount !== now[1]!.row.amount) throw new Refused(CHANGED);
+      return;
+    }
     case "bankSync": return;
     case "bench": if (!bench) throw new Refused("Bench's own data cannot be changed here."); if (!same(await bench.current(step), step.before)) throw new Refused(CHANGED); return;
   }
@@ -178,6 +187,20 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Exclude<
       if (differences.length || leftovers.length) throw new Error("The transaction is not split any more, but it is not quite as it was. Check it in Actual.");
       return null;
     }
+    case "toTransfer": {
+      if (!t.convertToTransfer) throw new Refused("This connection cannot turn a transaction into a transfer.");
+      return (await t.convertToTransfer({ expected: step.before, transferPayeeId: step.payeeId, counterpartAccountId: step.to })).transferId;
+    }
+    case "fromTransfer": {
+      if (!t.revertTransferConversion) throw new Refused("This connection cannot take a transfer apart.");
+      const { differences, counterpartRemains } = await t.revertTransferConversion({ converted: step.before, counterpart: step.other, restoreTo: step.restoreTo });
+      if (differences.length || counterpartRemains) throw new Error("It is not a transfer any more, but not quite as it was. Check both accounts in Actual.");
+      return null;
+    }
+    case "mergeEntries": {
+      if (!t.mergeTransactions) throw new Refused("This connection cannot merge transactions.");
+      await t.mergeTransactions(step.ids); return null;
+    }
     case "bankSync": {
       if (!t.runBankSync) throw new Refused("This connection cannot run a bank sync.");
       const outcome = await t.runBankSync(step.accountId ? { accountId: step.accountId } : undefined);
@@ -247,6 +270,12 @@ async function landed(state: BudgetState, step: Exclude<Step, BenchStep>, id: st
       return yes(lines.length === step.lines.length && step.lines.every((l) => lines.some((n) => n.amount === l.amount && same(n.categoryId, l.categoryId))), lines.length ? { do: "unsplit", id: step.id, accountId: step.accountId, before: splitStateOf(now!.row), restoreTo: step.before } : null);
     }
     case "unsplit": return yes((await state.entry(step.id))?.row.isParent === false, null);
+    case "toTransfer": {
+      const now = await state.entry(step.id), other = now?.row.transferId ? await state.entry(now.row.transferId) : null;
+      return yes(!!other && other.row.accountId === step.to, other && { do: "fromTransfer", id: step.id, accountId: step.accountId, before: rowStateOf(now!.row), other: rowStateOf(other.row), restoreTo: step.before });
+    }
+    case "fromTransfer": { const now = await state.entry(step.id); return yes(!!now && !now.row.transferId && !(await state.entry(step.other.id)), null); }
+    case "mergeEntries": { const left = await Promise.all(step.ids.map((e) => state.entry(e))); return yes(left.filter(Boolean).length === 1, null); }
     case "bankSync": return yes(true, null);
   }
 }
@@ -339,13 +368,14 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
     if (unkept || stopped) { outcomes.push({ ok: false, reason: stopped ?? "Not begun: Bench could not keep a record of the lines before it." }); continue; }
     const keep = (step: Step | null) => { if (step) undo.unshift({ what: item.what, now: item.next, next: item.now, steps: [step] }); };
     let outcome: ItemOutcome = { ok: true };
+    const undoBefore = undo.length;
     for (const step of item.steps) {
       let started: Exclude<Step, BenchStep> | null = null, id: string | null = null;
       try {
         // Before its payee is made, so that a line that is refused leaves nothing behind.
         if (step === item.steps[0]) for (const later of item.steps.slice(1)) await notArrived(state, later, fromStatement);
         assertRefs(ids, step);
-        const ready = resolved(ids, step.do === "create" || step.do === "addEntry" ? { ...step, ref: "" } : step) as Step;
+        const ready = resolved(ids, "ref" in step ? { ...step, ref: "" } : step) as Step;
         await check(state, bench, ready, fromStatement);
         // A line that was begun is finished.
         if (step === item.steps[0]) try {
@@ -357,13 +387,15 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
         if (ready.do === "bench") { keep(await bench!.write(ready, () => directoryOf(state, bench!.budgetSyncId))); continue; }
         started = ready; wroteActual = true;
         try { id = await write(transport, state, ready, notes); } finally { state.forget(ready); }
-        if (id && (step.do === "create" || step.do === "addEntry")) ids.set(step.ref, id);
+        if (id && "ref" in step) ids.set(step.ref, id);
         // Only these are known to be other rows of the file: one added by hand in the same change may be the same payment.
         if (id && step.do === "addEntry" && step.bank) fromStatement.add(id);
         // Read back from Actual, not from what was sent, and before a later step goes on from it.
         const result = await patiently(() => landed(state, ready, id)).catch(() => null);
         if (!result) { started = null; keep(unread(ready, true)); throw new Error("It was written, but could not be read back. Check it in Actual."); }
         if (!result.ok) throw new Error(result.reason ?? "It was sent, but the budget does not show it. Check it in Actual.");
+        // What was put together cannot be taken apart, so what led to it is not undone either.
+        if (step.do === "mergeEntries") undo.splice(0, undo.length - undoBefore);
         keep(result.undo);
       } catch (error) {
         if (started) keep(await leftBehind(state, started, id));
@@ -381,4 +413,4 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
   return { items: outcomes, undo, wrote, notes: [...new Set(notes)].slice(0, 20).map((n) => n.slice(0, 1000)) };
 }
 
-const entryIds = (step: Step): string[] => (step.do === "editEntry" || step.do === "deleteEntry" || step.do === "split" || step.do === "unsplit" ? [step.id] : []);
+const entryIds = (step: Step): string[] => (step.do === "editEntry" || step.do === "deleteEntry" || step.do === "split" || step.do === "unsplit" || step.do === "toTransfer" ? [step.id] : step.do === "fromTransfer" ? [step.id, step.other.id] : step.do === "mergeEntries" && step.before ? step.ids : []);

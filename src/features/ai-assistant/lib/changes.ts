@@ -83,7 +83,7 @@ async function release(budget: string, id: string, run: string, queryClient: Que
 
 const riskOf = (items: readonly ChangeItem[]) => {
   const steps = items.flatMap((i) => i.steps);
-  return { itemCount: steps.length, deleteCount: steps.filter((s) => s.do === "delete" || s.do === "deleteEntry").length, mergeCount: steps.filter((s) => s.do === "merge").length };
+  return { itemCount: steps.length, deleteCount: steps.filter((s) => s.do === "delete" || s.do === "deleteEntry").length, mergeCount: steps.filter((s) => s.do === "merge" || s.do === "mergeEntries").length };
 };
 
 /** Credit Cards and Cashflow Planning keep what they read in stores of their own, which have to hear of a change made here. */

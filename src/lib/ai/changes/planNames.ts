@@ -11,7 +11,7 @@ type Line = ChangeInput<"names">["items"][number];
 const KIND: Record<Exclude<Line["kind"], "month">, EntityKind> = { account: "account", "account-group": "accountGroup", category: "category", "category-group": "categoryGroup", payee: "payee", tag: "tag" };
 const CALLED: Record<Line["kind"], string> = { account: "account", "account-group": "account group", category: "category", "category-group": "category group", payee: "payee", tag: "tag", month: "month" };
 const MAY: Record<Line["kind"], Line["do"][]> = {
-  account: ["create", "rename", "move", "close", "reopen", "delete", "note"], "account-group": ["create", "rename", "delete"], category: ["create", "rename", "move", "hide", "show", "delete", "note"],
+  account: ["create", "rename", "move", "close", "reopen", "on-budget", "off-budget", "delete", "note"], "account-group": ["create", "rename", "delete"], category: ["create", "rename", "move", "hide", "show", "delete", "note"],
   "category-group": ["create", "rename", "hide", "show", "delete", "note"], payee: ["create", "rename", "delete", "merge"], tag: ["create", "rename", "delete", "describe"], month: ["note"],
 };
 
@@ -113,6 +113,10 @@ export async function planNames(reader: ChangeReader, input: ChangeInput<"names"
       const crosses = !!to && to.offBudget !== a.offBudget, category = crosses ? dir.category(need(line.category, line, "category: this moves money between on and off budget")) : null;
       items.push(item(title, `open, ${money(balance)}`, to ? `closed, ${money(balance)} moved to ${to.name}${category ? ` as ${category.name}` : ""}` : "closed", { do: "close", id, balance, moveTo: to?.id ?? null, categoryId: category?.id ?? null })); a.closed = true;
       if (to) warnings.add("Closing an account that holds money makes a transfer, and is not undone from here. The account can be opened again.");
+    } else if (line.do === "on-budget" || line.do === "off-budget") {
+      const a = entity as (typeof dir.accounts)[number], off = line.do === "off-budget"; if (a.offBudget === off) continue;
+      items.push(item(title, a.offBudget ? "off budget" : "on budget", off ? "off budget" : "on budget", update(kind, id, { offBudget: a.offBudget }, { offBudget: off }))); a.offBudget = off;
+      warnings.add(off ? "Its money and all its transactions leave the budget, in past months too, so To Budget and what was spent change." : "Its money and all its transactions come into the budget, in past months too. Those without a category will need one, and To Budget changes.");
     } else if (line.do === "reopen") {
       const a = entity as (typeof dir.accounts)[number]; if (!a.closed) continue;
       items.push(item(title, "closed", "open", update(kind, id, { closed: true }, { closed: false }))); a.closed = false;

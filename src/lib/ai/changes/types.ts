@@ -51,6 +51,12 @@ export type Step =
   | { do: "split"; id: string; accountId: string; before: RowState; lines: SplitLine[] }
   /** Only ever the way back from a split. */
   | { do: "unsplit"; id: string; accountId: string; before: SplitState; restoreTo: RowState }
+  /** `to`: the other account, `payeeId` its transfer payee. `ref` stands for the entry Actual makes there. */
+  | { do: "toTransfer"; ref: string; id: string; accountId: string; to: string; payeeId: string; before: RowState }
+  /** Only ever the way back from that. `other` is the entry in the other account. */
+  | { do: "fromTransfer"; id: string; accountId: string; before: RowState; other: RowState; restoreTo: RowState }
+  /** Two entries of one account that are the same payment. `before` null: one of them is made in this same change. */
+  | { do: "mergeEntries"; accountId: string; ids: [string, string]; before: [RowState, RowState] | null }
   | { do: "bankSync"; accountId: string | null }
   | BenchStep;
 
@@ -112,14 +118,16 @@ export type ChangeRecord = {
 
 /** Whether every step of it can be taken back. What cannot is only ever applied by a person, in Bench. */
 export const isReversible = (plan: ChangePlan): boolean => plan.items.every((i) => i.steps.every((s) =>
-  s.do === "delete" ? s.kind === "tag" || s.kind === "rule" || s.kind === "schedule" : s.do === "merge" || s.do === "bankSync" || s.do === "unsplit" ? false : s.do === "close" ? !s.moveTo : s.do === "deleteEntry" ? s.again : s.do !== "bench" || s.kind !== "automationRun"));
+  s.do === "delete" ? s.kind === "tag" || s.kind === "rule" || s.kind === "schedule" : s.do === "merge" || s.do === "mergeEntries" || s.do === "bankSync" || s.do === "unsplit" ? false : s.do === "close" ? !s.moveTo : s.do === "deleteEntry" ? s.again : s.do !== "bench" || s.kind !== "automationRun"));
 
 const PERSONAL: readonly BenchKind[] = ["fact", "automation", "automationTiming", "bankSyncRule"];
 /** Lines of a change that an app is shown. */
 export const SHOWN_TO_APPS = 40;
 /** A statement's rows went through the app, so somebody has to be able to compare all of them. */
 const hasUnseenRows = ({ items }: ChangePlan) => items.length > SHOWN_TO_APPS && items.some((i) => i.steps.some((s) => s.do === "addEntry" && s.bank));
+/** An account on or off budget changes what every month of the budget says. */
+const movesBudget = (s: Step) => s.do === "update" && s.kind === "account" && "offBudget" in s.after;
 /** Some things are only ever approved by a person: an app must not write what later conversations go by, or decide what runs by itself. */
-export const waitsForPerson = (plan: ChangePlan): boolean => !isReversible(plan) || hasUnseenRows(plan) || plan.items.some((i) => i.steps.some((s) => s.do === "bench" && PERSONAL.includes(s.kind)));
+export const waitsForPerson = (plan: ChangePlan): boolean => !isReversible(plan) || hasUnseenRows(plan) || plan.items.some((i) => i.steps.some((s) => (s.do === "bench" && PERSONAL.includes(s.kind)) || movesBudget(s)));
 
 export const canUndo = (r: Pick<ChangeRecord, "state" | "outcome">) => (r.state === "applied" || r.state === "partly") && !!r.outcome?.undo.length;

@@ -70,7 +70,7 @@ Payees: rename, merge and delete. To merge: 1. Payees, tick two or more; the fir
 Tags: a name, colour and description for the #tags used in transaction notes. Needs Actual 26.3.0 or later.
 Info on a row shows how many rules and transactions use it. All of these wait for Save, and import and export CSV.`,
 
-  rules: `Rules run in Actual when a transaction arrives, not over old ones. Each has conditions (joined by AND or OR) and actions such as set category, set payee, or split.
+  rules: `Rules run in Actual when a transaction arrives. The assistant can prepare running them over old ones. Each has conditions (joined by AND or OR) and actions such as set category, set payee, or split.
 Stages run in order: pre, default, post. Usual pattern: clean up text in pre, categorise in default, catch the rest in post.
 Fields: imported payee, payee, account, category, category group, date, notes, amount, amount (inflow), amount (outflow), cleared. Text can be matched with is, contains, is one of, matches (regular expression), has any tag, has all tags.
 To add one: Rules, Add Rule, set conditions and actions, Add Rule, then Save.

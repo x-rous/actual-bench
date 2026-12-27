@@ -64,17 +64,22 @@ function action(dir: Directory, then: Then, steps: Step[]): ConditionOrAction {
 
 const valuesOf = ({ stage, conditionsOp, conditions, actions }: Rule): RuleValues => ({ stage, conditionsOp, conditions, actions });
 
+/** The one rule somebody means by its words. `anyTwin`: of rules that say exactly the same, any will do. */
+export function findRule(dir: Directory, rules: readonly Rule[], asked: string, anyTwin = false): Rule {
+  const words = (rule: Rule) => rulePreview(rule, mapsOf(dir)), wanted = fold(asked).replace(/…$/, ""), all = rules.map((r) => ({ r, words: fold(words(r)) })), exact = all.filter((x) => x.words === wanted), found = exact.length ? exact : all.filter((x) => x.words.includes(wanted));
+  if (!found.length) throw new ToolError(`No rule has the words "${asked}". Use list_rules to see them.`);
+  if (found.length > 1 && !(exact.length > 1 && anyTwin)) throw new ToolError(`${found.length} rules have those words: ${found.slice(0, 5).map((x) => words(x.r)).join(" | ")}. Give more of the one you mean.`);
+  // Actual itself runs a schedule's rule; changing one here would break the schedule.
+  if (found[0].r.actions.some((a) => a.op === "link-schedule")) throw new ToolError("This rule belongs to a schedule. Change the schedule instead.");
+  return found[0].r;
+}
+
 export async function planRules(reader: ChangeReader, input: ChangeInput<"rules">): Promise<ChangePlan> {
   const dir = await readDirectory(reader), rules = [...((await reader.state.entities("rule")) as Rule[])], items: ChangeItem[] = [], warnings = new Set<string>();
   const words = (rule: Rule) => rulePreview(rule, mapsOf(dir)), kindOf = (rule: Rule) => (rule.stage && rule.stage !== "default" ? ` (${rule.stage})` : "");
   const find = (line: Line): Rule => {
     if (!line.rule) throw new ToolError(`${line.do} needs rule: the words of the rule as list_rules gives them.`);
-    const wanted = fold(line.rule).replace(/…$/, ""), all = rules.map((r) => ({ r, words: fold(words(r)) })), exact = all.filter((x) => x.words === wanted), found = exact.length ? exact : all.filter((x) => x.words.includes(wanted));
-    if (!found.length) throw new ToolError(`No rule has the words "${line.rule}". Use list_rules to see them.`);
-    if (found.length > 1 && !(exact.length > 1 && line.do === "delete")) throw new ToolError(`${found.length} rules have those words: ${found.slice(0, 5).map((x) => words(x.r)).join(" | ")}. Give more of the one you mean.`);
-    // Actual itself runs a schedule's rule; changing one here would break the schedule.
-    if (found[0].r.actions.some((a) => a.op === "link-schedule")) throw new ToolError("This rule belongs to a schedule. Change the schedule instead.");
-    return found[0].r;
+    return findRule(dir, rules, line.rule, line.do === "delete");
   };
   for (const line of input.items) {
     const old = line.do === "create" ? null : find(line);
@@ -96,6 +101,6 @@ export async function planRules(reader: ChangeReader, input: ChangeInput<"rules"
       items.push(item("New rule", null, `${next}${kindOf(rule)}`, ...steps, { do: "create", kind: "rule", ref: rule.id, values: after as unknown as Values })); rules.push(rule);
     }
   }
-  if (items.some((i) => i.what === "New rule")) warnings.add("A rule works on new transactions. The ones already there stay as they are.");
+  if (items.some((i) => i.what === "New rule")) warnings.add("A rule works on new transactions. The ones already there stay as they are until it is run over them, with run_rules in change_transactions.");
   return { title: items.length === 1 ? titleOf(items[0]) : plural(items.length, "rule change"), items, warnings: [...warnings] };
 }

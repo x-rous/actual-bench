@@ -312,12 +312,17 @@ function dateConditions(value: unknown, today: string): unknown[] {
 }
 
 export function readyFilter(filter: Record<string, unknown>, today: string): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(filter).flatMap(([key, value]): [string, unknown][] => {
+  // Actual compares the values of $oneof as text, so a list of numbers would silently match nothing.
+  const lists: Record<string, unknown>[] = [];
+  const rest = Object.fromEntries(Object.entries(filter).flatMap(([key, value]): [string, unknown][] => {
+    const list = value && typeof value === "object" ? (value as { $oneof?: unknown }).$oneof : null;
+    if (Array.isArray(list) && list.some((v) => typeof v === "number")) { lists.push({ $or: list.map((v) => ({ [key]: v })) }); return []; }
     if ((key === "$and" || key === "$or") && Array.isArray(value)) return [[key, value.map((v) => (v && typeof v === "object" && !Array.isArray(v) ? readyFilter(v as Record<string, unknown>, today) : v))]];
     if (!DATE_FIELDS.has(key) || value === null) return [[key, value]];
     const conditions = dateConditions(value, today);
     return conditions.length ? [[key, conditions.length === 1 ? conditions[0] : conditions]] : [];
   }));
+  return lists.length ? { $and: [...(Object.keys(rest).length ? [rest] : []), ...lists] } : rest;
 }
 
 export const runQuery: Runner<"run_query"> = async (source, input) => {

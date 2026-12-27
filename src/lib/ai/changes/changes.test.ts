@@ -49,6 +49,17 @@ function budget() {
     queryTransactionsForSync: async ({ ids }: { ids: string[] }) => db.entries.filter((e) => ids.includes(e.id)).map(entry),
     createTransactionsForSync: async ([v]: Row[]) => { wrote("create entry"); const id = `entry-${(n += 1)}`; let payeeId = v.payeeId; if (!payeeId && v.payeeName) payeeId = (await payees.create({ name: v.payeeName })).id; db.entries.push({ id, accountId: v.accountId, date: v.date, amount: v.amount, payeeId, categoryId: v.categoryId, notes: v.notes, cleared: v.cleared, importedId: v.importedId }); return { created: [{ transactionId: id, applied: { categoryId: v.categoryId } }] }; },
     updateTransactionForSync: async ({ transactionId, payeeName, ...v }: Row) => { wrote("update entry"); delete v.accountId; delete v.returnApplied; if (payeeName) v.payeeId = (await payees.create({ name: payeeName })).id; Object.assign(db.entries.find((e) => e.id === transactionId)!, v); return null; },
+    convertToTransfer: async ({ expected, transferPayeeId, counterpartAccountId }: { expected: Row; transferPayeeId: string; counterpartAccountId: string }) => {
+      wrote("transfer"); const id = `entry-${(n += 1)}`, row = db.entries.find((e) => e.id === expected.id)!;
+      Object.assign(row, { payeeId: transferPayeeId, transferId: id, categoryId: null });
+      db.entries.push({ id, accountId: counterpartAccountId, date: row.date, amount: 0 - Number(row.amount), payeeId: `t-${String(row.accountId)}`, categoryId: null, notes: row.notes, cleared: false, transferId: row.id });
+      return { transactionId: row.id, transferId: id, counterpart: null };
+    },
+    revertTransferConversion: async ({ counterpart, restoreTo }: { counterpart: Row; restoreTo: Row }) => {
+      wrote("no transfer"); db.entries = db.entries.filter((e) => e.id !== counterpart.id); const { payeeId, categoryId, notes } = restoreTo, row = db.entries.find((e) => e.id === restoreTo.id)!;
+      Object.assign(row, { payeeId, categoryId, notes }); delete row.transferId; return { differences: [], counterpartRemains: false };
+    },
+    mergeTransactions: async ([keep, drop]: string[]) => { wrote("merge entries"); db.entries = db.entries.filter((e) => e.id !== drop); return keep; },
     deleteTransactionForSync: async ({ transactionId }: { transactionId: string }) => { wrote("delete entry"); db.entries.splice(db.entries.findIndex((e) => e.id === transactionId), 1); },
     runQuery: async ({ ActualQLquery: { filter } }: { ActualQLquery: { filter: Row & { $and?: [{ account: string }, unknown, { $or: [{ $and: [{ amount: number }, { date: { $gte: string } }, { date: { $lte: string } }] }, { imported_id: { $oneof: string[] } }?] }] } } }) => {
       if (filter.$and) { const [{ account }, , { $or: [{ $and: [{ amount }, { date: { $gte } }, { date: { $lte } }] }, byId] }] = filter.$and; return { data: db.entries.filter((e) => e.accountId === account && ((e.amount === amount && String(e.date) >= $gte && String(e.date) <= $lte) || (byId && byId.imported_id.$oneof.includes(String(e.importedId))))).map((e) => ({ id: e.id, imported_id: e.importedId })) }; }
@@ -58,7 +69,7 @@ function budget() {
   const source = {
     today: "2026-06-15", budgetType: async () => "envelope", accounts: async () => copy(db.accounts),
     insights: async () => ({ facts: { accounts: [], reclassified: [] }, categories: new Map(db.categories.map((c) => [c.id, { ...c, groupName: String(db.groups.find((g) => g.id === c.groupId)?.name) }])), excluded: [], notes: [] }),
-    query: async (q: { select: string[] }) => (q.select.includes("imported_payee") ? [{ imported_payee: "SHOP 0042", payee: "shop", category: "food" }] : db.entries.map((e) => ({ id: e.id }))),
+    query: async (q: { select: string[]; filter?: { $and: [{ account: string }] } }) => (q.select.includes("reconciled") ? db.entries.filter((e) => e.accountId === q.filter!.$and[0].account) : q.select.includes("imported_payee") ? [{ imported_payee: "SHOP 0042", payee: "shop", category: "food" }] : db.entries.map((e) => ({ id: e.id }))),
     accountEntries: async (accountId: string) => db.entries.filter((e) => e.accountId === accountId).map((e) => ({ payeeName: null, importedPayee: null, importedId: null, transferId: null, isChild: false, splitLines: [], ...e })),
   } as unknown as ToolSource;
   const prepare = (subject: ChangeSubject, input: unknown) => planChange({ today: "2026-06-15", source, state: createState(transport) }, subject, input);
@@ -361,4 +372,75 @@ it("compares again when it had to wait for the go-ahead", async () => {
   let first = true;
   const outcome = await applyItems(b.transport, plan.items, { mayWrite: async () => { if (!first) return false; first = false; await b.transport.setBudgetAmount("2026-06", "food", 77); return true; } });
   expect(outcome.items).toMatchObject([{ ok: false, reason: expect.stringContaining("changed") }, { ok: true }]);
+});
+
+describe("entries that are there already", () => {
+  const shopRule = { id: "r1", stage: "default", conditionsOp: "and", conditions: [{ field: "payee", op: "is", value: "shop" }], actions: [{ op: "set", field: "category", value: "food" }] };
+
+  it("runs the budget's rules over them, and takes that back", async () => {
+    const b = budget(), before = structuredClone(b.db.entries); b.db.rules.push(shopRule);
+    const plan = await b.planned("transactions", { where: { payee: "Shop" }, run_rules: "all" });
+    expect(plan.items.map((i) => [i.now, i.next])).toEqual([["no category", "Food"], ["Fun", "Food"]]); expect(plan.warnings[0]).toContain("1 transaction had a category already");
+    const done = await b.apply(plan.items);
+    expect(b.db.entries.map((e) => e.categoryId)).toEqual(["food", "food"]);
+    expect(await b.prepare("transactions", { where: { payee: "Shop" }, run_rules: "all" })).toMatchObject({ ok: false, error: expect.stringContaining("already are as the rules") });
+    await b.apply(done.undo);
+    expect(b.db.entries).toEqual(before);
+  });
+
+  it("leaves out what only Actual can work out, and says so", async () => {
+    const b = budget(); b.db.rules.push({ ...shopRule, actions: [{ op: "delete-transaction", value: "" }] });
+    expect(await b.prepare("transactions", { where: { payee: "Shop" }, run_rules: "all" })).toMatchObject({ ok: false, error: expect.stringContaining("2 transactions left out: a rule deletes it") });
+    expect(b.db.writes).toEqual([]);
+  });
+
+  it("makes a payment a transfer and back", async () => {
+    const b = budget(), before = structuredClone(b.db.entries); b.db.entries.splice(1);
+    const plan = await b.planned("transactions", { where: { text: "x" }, transfer_to: "Bank" });
+    expect(plan.items[0].next).toBe("transfer to Bank, no category; a new entry in Bank"); expect(waitsForPerson(plan)).toBe(false);
+    const done = await b.apply(plan.items);
+    expect(done.items).toEqual([{ ok: true }]); expect(b.db.entries).toHaveLength(2);
+    expect((await b.apply(done.undo)).items).toEqual([{ ok: true }]);
+    expect(b.db.entries).toEqual(before.slice(0, 1));
+  });
+
+  it("joins the other side when the bank brought it already, which waits for a person", async () => {
+    const b = budget(); b.db.entries.splice(1);
+    const query = b.source.query; b.db.entries.push({ id: "in", accountId: "bank", date: "2026-06-05", amount: 2500, payeeId: "shop2", categoryId: null, notes: null, cleared: true });
+    Object.assign(b.source, { query: async (q: { select: string[] }) => (q.select.includes("reconciled") ? query(q as never) : [{ id: "e1" }]) });
+    const plan = await b.planned("transactions", { where: { text: "x" }, transfer_to: "Bank" });
+    expect(plan.items[0].next).toContain("the entry of 2026-06-05 there becomes its other side"); expect(waitsForPerson(plan)).toBe(true);
+    const done = await b.apply(plan.items);
+    expect(done).toMatchObject({ items: [{ ok: true }], undo: [] }); expect(b.db.entries).toHaveLength(2);
+  });
+
+  it("merges two entries of one amount only", async () => {
+    const b = budget();
+    expect(await b.prepare("transactions", { where: { payee: "Shop" }, merge: true })).toMatchObject({ ok: false, error: expect.stringContaining("the same amount") });
+    b.db.entries[1].amount = -2500; Object.assign(b.db.entries[1], { importedPayee: "SHOP 0042" });
+    const plan = await b.planned("transactions", { where: { payee: "Shop" }, merge: true });
+    expect(plan.items[0].next).toBe('one: Shop, 2026-06-04, Fun, note "old"'); expect(waitsForPerson(plan)).toBe(true);
+    b.db.entries[0].notes = "changed"; expect((await b.apply(plan.items)).items[0]).toMatchObject({ ok: false }); expect(b.db.entries).toHaveLength(2);
+    b.db.entries[0].notes = null; expect((await b.apply(plan.items)).items).toEqual([{ ok: true }]); expect(b.db.entries).toHaveLength(1);
+  });
+
+  it("books what an account is off by, unless it changed meanwhile", async () => {
+    const b = budget(), plan = await b.planned("transactions", { correct_balance: { account: "Bank", balance: "92.50", category: "Fun" } });
+    expect(plan.items[0]).toMatchObject({ now: "100.00", next: "92.50, with an entry of -7.50 on 2026-06-15, Fun" });
+    Object.assign(b.transport, { getAccountBalances: async () => new Map([["bank", 90]]) });
+    expect((await b.apply(plan.items)).items[0]).toMatchObject({ ok: false }); expect(b.db.writes).toEqual([]);
+    expect(await b.prepare("transactions", { correct_balance: { account: "Bank", balance: "90" } })).toMatchObject({ ok: false, error: expect.stringContaining("nothing to correct") });
+  });
+
+  it("shows the category a rule gives to what is added", async () => {
+    const b = budget(); b.db.rules.push(shopRule);
+    const plan = await b.planned("transactions", { add: [{ account: "Bank", date: "2026-06-10", amount: "-5", payee: "Shop" }] });
+    expect(plan.items[0].next).toBe("-5.00, Food"); expect(plan.warnings).toEqual(["A rule of the budget sets the category of 1 of these."]);
+  });
+
+  it("moves an account off budget only with a person's yes", async () => {
+    const b = budget(), plan = await b.planned("names", { items: [{ do: "off-budget", kind: "account", name: "Card" }] });
+    expect(waitsForPerson(plan)).toBe(true); const done = await b.apply(plan.items); expect(b.db.accounts[1].offBudget).toBe(true);
+    await b.apply(done.undo); expect(b.db.accounts[1].offBudget).toBe(false);
+  });
 });

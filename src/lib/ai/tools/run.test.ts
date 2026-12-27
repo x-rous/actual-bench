@@ -350,6 +350,8 @@ describe("transactions", () => {
     const today = "2026-06-15", year = [{ $gte: "2026-01-01" }, { $lte: "2026-12-31" }];
     expect(readyFilter({ date: "2026", cleared: true }, today)).toEqual({ date: year, cleared: true });
     expect(readyFilter({ date: { $like: "2026-%" } }, today)).toEqual({ date: year });
+    // Actual compares what is in $oneof as text, so numbers would match nothing.
+    expect(readyFilter({ amount: { $oneof: [100, -5] }, cleared: true }, today)).toEqual({ $and: [{ cleared: true }, { $or: [{ amount: 100 }, { amount: -5 }] }] });
     expect(readyFilter({ $and: [{ date: { $gte: "2026-03" } }, { date: { $lt: "2026-05" } }] }, today)).toEqual({ $and: [{ date: { $gte: "2026-03-01" } }, { date: { $lt: "2026-05-01" } }] });
     expect(readyFilter({ date: { $gte: "2026-01-01", $lte: "2026-03-31" } }, today)).toEqual({ date: [{ $gte: "2026-01-01" }, { $lte: "2026-03-31" }] });
     expect(readyFilter({ date: "this-year" }, today)).toEqual({ date: [{ $gte: "2026-01-01" }, { $lte: expect.stringMatching(/^2026-/) }] });
