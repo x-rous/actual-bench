@@ -12,6 +12,8 @@ import { createMcpClient, deleteMcpClient, listMcpClients } from "@/lib/app-db/m
 import { runKeptTask } from "@/lib/workers/keptWorkers";
 import { POST } from "@/app/mcp/route";
 import { dayIn, type McpAccess } from "./clients";
+import { mcpInstructions } from "./instructions";
+import { EVERYDAY } from "./server";
 import { mcpTaskHandlers } from "./worker";
 
 jest.mock("@/lib/workers/keptWorkers", () => ({ runKeptTask: jest.fn() }));
@@ -88,6 +90,16 @@ it("stays small, and gives the longer forms when they are asked for", async () =
   task({ "mcp.prepare": { ok: true, budgetSyncId: "b1", plan: plan(amount) } });
   await call(token, "prepare_change", { subject: "names", change: '{"items":[]}' });
   expect(runKeptTask).toHaveBeenCalledWith("budget-a", "mcp.prepare", expect.objectContaining({ subject: "names", input: { items: [] } }));
+});
+
+it("names only the tools an app has", async () => {
+  const { token } = connect("budget-a", "change"), every = [...Object.keys(AI_TOOLS), ...await names(token)];
+  const missingIn = (text: string, has: string[]) => every.filter((name) => !has.includes(name) && new RegExp(`\\b${name}\\b`).test(text));
+  const few = every.filter((name) => (EVERYDAY as readonly string[]).includes(name) || ["change_budget", "change_transactions", "get_change", "apply_change", "undo_change"].includes(name));
+  for (const access of ["read", "suggest", "change"] as const) expect(missingIn(mcpInstructions(access, [], true), few)).toEqual([]);
+  expect(mcpInstructions("change")).toContain("read_guide");
+  // The AI Assistant has a tool for each subject; an app has prepare_change.
+  for (const subject of ["names", "rules", "schedules"]) expect((await call(token, "prepare_change", { subject })).text.replace(/change_(budget|transactions)/g, "")).not.toMatch(/\bchange_[a-z]/);
 });
 
 it("lets an app with that right apply its own change once and undo it, but never one that cannot be undone, nor another app's", async () => {

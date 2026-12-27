@@ -8,7 +8,7 @@ import type { ToolCell, ToolResult } from "./definitions";
 import { tagPattern } from "./detailTools";
 import { matching, notFound, pick, pickCategory } from "./names";
 import { daysPeriod, oneMonth } from "./periods";
-import { cut, listNames, pickAccounts, shorten, sum, type Runner } from "./shared";
+import { cut, isLinked, listNames, pickAccounts, shorten, sum, type Runner } from "./shared";
 import { ToolError, type ToolSource } from "./source";
 
 /** What Actual keeps about one thing, and what an account holds on a day. Read from the entries themselves, not from a report. */
@@ -136,9 +136,9 @@ export const getDetails: Runner<"get_details"> = async (source, { kind, name }):
   if (kind === "account") {
     const account = pick(await source.accounts(), name, (a) => a.name, "account"), { facts } = await source.insights(), fact = facts.accounts.find((a) => a.id === account.id);
     const balance = await getAccountBalance(source, { account: account.name }), used = await usage(source, { account: account.id }, true);
-    const [row] = await source.query<{ last_reconciled: string | null; last_sync?: string | null; account_sync_source?: string | null }>({ table: "accounts", filter: { id: account.id }, select: ["last_reconciled", "last_sync", "account_sync_source"] });
+    const [row] = await source.query<{ last_reconciled: string | null; last_sync?: string | null; account_sync_source?: string | null; account_id?: string | null }>({ table: "accounts", filter: { id: account.id }, select: ["last_reconciled", "last_sync", "account_sync_source", "account_id"] });
     const dayOf = (at: string | null | undefined) => { const date = at ? new Date(Number(at)) : null; return date && !Number.isNaN(date.getTime()) ? date.toISOString().slice(0, 10) : "never"; };
-    return about(account.name, { ...balance.totals, transactions: used.count, last_date: used.totals.last_date ?? null }, [["type", fact ? accountClassLabel(fact.accountClass) : "not set"], ["placement", account.offBudget ? "off budget" : "on budget"], ["account group", fact?.groupName ?? "none"], ["open", account.closed ? "closed" : "open"], ["last reconciled in Actual", dayOf(row?.last_reconciled)], ["bank link", row?.account_sync_source ? `linked, last synced ${dayOf(row.last_sync)}` : "none"], ...(await users(source, account.id, "accountId"))], noteOf((await source.notes()).get(toAccountNoteId(account.id))));
+    return about(account.name, { ...balance.totals, transactions: used.count, last_date: used.totals.last_date ?? null }, [["type", fact ? accountClassLabel(fact.accountClass) : "not set"], ["placement", account.offBudget ? "off budget" : "on budget"], ["account group", fact?.groupName ?? "none"], ["open", account.closed ? "closed" : "open"], ["last reconciled in Actual", dayOf(row?.last_reconciled)], ["bank link", row && isLinked(row) ? `linked, last synced ${dayOf(row.last_sync)}` : "none"], ...(await users(source, account.id, "accountId"))], noteOf((await source.notes()).get(toAccountNoteId(account.id))));
   }
   if (kind === "payee") {
     const payees = (await source.payees()).filter((p) => !p.transferAccountId), payee = pick(payees, name, (p) => p.name, "payee"), used = await usage(source, { payee: payee.id });

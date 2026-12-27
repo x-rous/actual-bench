@@ -33,7 +33,7 @@ async function prepare(client: McpClient, subject: ChangeSubject, input: unknown
   const outcome = await inTime(runKeptTask(client.connectionFingerprint, MCP_PREPARE_TASK, { connectionFingerprint: client.connectionFingerprint, today: dayIn(client.timeZone), timeZone: client.timeZone, subject, input }));
   if (!outcome.ok) return words(outcome.text, true);
   const prepared = outcome.output as McpPrepared;
-  if (!prepared.ok) return words(prepared.text, true);
+  if (!prepared.ok) return words(forApps(prepared.text), true);
   if (!listMcpClients(getAppDb()).some((c) => c.id === client.id)) return words("This app is not connected any more.", true);
   const record = saveAiChange(getAppDb(), prepared.budgetSyncId, prepared.plan, { id: client.id, label: client.label });
   const next = client.access === "change" && !waitsForPerson(record.plan) ? "Nothing is written yet. Show this to the user, and call apply_change with this id once they agree." : `Nothing is written yet.${client.access === "change" ? " An app may not apply this one: it cannot be undone, or it changes every month of the budget, what the assistant knows, or an automation." : ""} The user applies or declines it in Actual Bench, under AI Assistant, Changes.`;
@@ -97,10 +97,13 @@ async function said<T>(work: () => Promise<T>) {
 const IN_FULL: readonly ChangeSubject[] = ["budget", "transactions"];
 const ON_REQUEST = CHANGE_SUBJECTS.filter((s) => !IN_FULL.includes(s));
 
+/** The AI Assistant has a tool for each subject. Here most of them are one tool, so what names another has to say that. */
+const forApps = (text: string) => text.replace(/\bchange_([a-z]+)\b/g, (tool, subject: ChangeSubject) => (ON_REQUEST.includes(subject) ? `prepare_change (subject ${subject})` : tool));
+
 /** How one kind of change is written, as the model would have been told with a tool of its own. */
 function formOf(subject: ChangeSubject): string {
   const form = { ...(z.toJSONSchema(CHANGE_TOOLS[subject].input, { io: "input" }) as Record<string, unknown>), $schema: undefined };
-  return `${CHANGE_TOOLS[subject].guidance}\nCall prepare_change again with subject "${subject}" and change in this form (JSON Schema):\n${JSON.stringify(form).replaceAll('"additionalProperties":false,', "").replaceAll(',"additionalProperties":false', "")}`;
+  return `${forApps(CHANGE_TOOLS[subject].guidance)}\nCall prepare_change again with subject "${subject}" and change in this form (JSON Schema):\n${JSON.stringify(form).replaceAll('"additionalProperties":false,', "").replaceAll(',"additionalProperties":false', "")}`;
 }
 /** Some models write an object inside an object as text. */
 function asObject(change: unknown): unknown { if (typeof change !== "string") return change; try { return JSON.parse(change); } catch { return change; } }
