@@ -2,8 +2,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAiProviderKey } from "@/lib/credentials/aiProviderSecrets";
-import { deleteAiConversation, deleteAllAiConversations, getAiConversation, listAiConversations, saveAiConversation, searchAiConversations, updateAiConversation } from "./aiConversationRepository";
-import { claimAiChange, clearAiChanges, countWaitingChanges, endAiChange, finishAiChange as finishRun, getAiChange, getAppChange, isAiChangeRunning, listAiChanges, reportAiChange, saveAiChange } from "./aiChangeRepository";
+import { conversationOfChange, deleteAiConversation, deleteAllAiConversations, getAiConversation, listAiConversations, saveAiConversation, searchAiConversations, updateAiConversation } from "./aiConversationRepository";
+import { claimAiChange, clearAiChanges, countPendingChanges, countWaitingChanges, endAiChange, finishAiChange as finishRun, getAiChange, getAppChange, isAiChangeRunning, listAiChanges, reportAiChange, saveAiChange } from "./aiChangeRepository";
 import { createAiProvider, deleteAiProvider, listAiProviders, updateAiProvider } from "./aiProviderRepository";
 import { getAppDb, resetAppDbForTests } from "./connection";
 import type { SqliteDatabase } from "./types";
@@ -113,6 +113,15 @@ it("does not let one tab write over what another added to the same conversation"
   expect(saveAiConversation(db, "b", "c1", body("more", second))).toMatchObject({ title: "Mine" });
 });
 
+it("finds the conversation a change was prepared in", async () => {
+  const body = (change: string) => ({ title: `Made ${change}`, providerId: null, model: "m", isNew: true, messages: [{ id: "1", role: "assistant", parts: [{ type: "tool-change_budget", state: "output-available", output: { title: "T", change } }] }] });
+  saveAiConversation(db, "b", "c1", body("x1")); saveAiConversation(db, "b", "c2", body("x2"));
+  // A newer one that only has the same words somewhere is not where it was prepared.
+  saveAiConversation(db, "b", "c3", { ...body("x3"), messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "x", change: "x1" }] }] });
+  expect(await conversationOfChange(db, "b", "x1")).toEqual({ id: "c1", title: "Made x1" });
+  expect(await conversationOfChange(db, "b", "x")).toBeNull(); expect(await conversationOfChange(db, "other", "x1")).toBeNull();
+});
+
 describe("prepared changes", () => {
   /** For the run that is going on, unless another is named. */
   const finishAiChange = (d: typeof db, budget: string, id: string, outcome: unknown, run = (() => { const now = getAiChange(d, budget, id); return now && ["applying", "undoing"].includes(now.state) ? now.decidedAt! : "none"; })()) => finishRun(d, budget, id, outcome, run);
@@ -148,7 +157,7 @@ describe("prepared changes", () => {
     expect(getAppChange(db, "app1", own.id)).toMatchObject({ app: "Desk app" });
     expect(getAppChange(db, "app1", other.id)).toBeNull();
     for (let i = 1; i < 25; i++) saveAiChange(db, "b1", plan, app);
-    expect(countWaitingChanges(db, "b1")).toBe(25);
+    expect(countWaitingChanges(db, "b1")).toBe(25); expect(countPendingChanges(db, "b1")).toBe(26);
     expect(() => saveAiChange(db, "b1", plan, app)).toThrow("25 changes");
   });
 
@@ -157,6 +166,8 @@ describe("prepared changes", () => {
     claimAiChange(db, "b1", declined, "decline"); claimAiChange(db, "b1", running, "apply"); claimAiChange(db, "b1", unbegun, "apply");
     reportAiChange(db, "b1", lost, claimAiChange(db, "b1", lost, "apply")!.decidedAt!, { items: [ok], undo: [item("a")] });
     longAgo(lost); longAgo(unbegun);
+    // Counted as waiting again, without anybody reading it first.
+    expect(countPendingChanges(db, "b1")).toBe(2);
     // Nothing is written before the first progress is kept, so one without any can be applied again.
     expect(getAiChange(db, "b1", unbegun)).toMatchObject({ state: "waiting", decidedAt: null });
     expect(clearAiChanges(db, "b1")).toBe(2);

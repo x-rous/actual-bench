@@ -7,7 +7,7 @@ import { creditCardStore } from "@/features/credit-cards/lib/store/store";
 import { getTransport } from "@/lib/actual";
 import { applyItems, NotBegun } from "@/lib/ai/changes/apply";
 import { createBench } from "@/lib/ai/changes/bench";
-import { planChange, planResult } from "@/lib/ai/changes/plan";
+import { planChange, planResult, NOT_DONE } from "@/lib/ai/changes/plan";
 import { createState } from "@/lib/ai/changes/state";
 import { prepareText, PREPARE, PREPARE_TOOL, subjectOfTool } from "@/lib/ai/changes/tools";
 import { CHANGE_SUBJECTS, type ChangeItem, type ChangeOutcome, type ChangeProgress, type ChangeRecord } from "@/lib/ai/changes/types";
@@ -38,7 +38,8 @@ export async function prepareChange(connection: ConnectionInstance, queryClient:
     const { change } = await aiApi.saveChange(connection.budgetSyncId, answer.plan);
     queryClient.setQueryData(changeKey(connection.budgetSyncId, change.id), { change });
     void queryClient.invalidateQueries({ queryKey: changesKey(connection.budgetSyncId) });
-    return { ok: true, result: { ...planResult(answer.plan, "prepared, not applied: the user decides"), change: change.id } };
+    void queryClient.invalidateQueries({ queryKey: waitingKey(connection.budgetSyncId) });
+    return { ok: true, result: { ...planResult(answer.plan, "prepared, not applied: the user decides"), hints: [NOT_DONE], change: change.id } };
   } catch (error) {
     return { ok: false, error: `The change could not be kept, so it cannot be applied. ${(error as Error).message}` };
   }

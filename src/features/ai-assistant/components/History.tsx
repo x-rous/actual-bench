@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog, type ConfirmState } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
+import { OverlayScrollArea } from "@/features/budget-management/components/OverlayScrollArea";
 import { localToday } from "@/features/assets-debt/lib/calendarDate";
 import type { AiConversationSummary } from "@/lib/app-db/aiConversationRepository";
 import { formatDay } from "@/lib/financial-insights/period";
@@ -71,8 +72,8 @@ export function History({ budgetSyncId, currentId, onOpen, onDeleted }: { budget
   const groups = grouped(found, today), failed = remove.error ?? change.error;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 p-3"><SearchInput size="default" className="w-full" aria-label="Search conversations" placeholder="Search conversations" value={search} onValueChange={setSearch} /></div>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pb-3">
+      <div className="shrink-0 px-3 py-2"><SearchInput size="default" className="w-full" aria-label="Search conversations" placeholder="Search conversations" value={search} onValueChange={setSearch} /></div>
+      <OverlayScrollArea className="flex-1"><div className="space-y-3 px-3 pb-3">
         {query.isLoading ? <p className="px-2 text-xs text-muted-foreground">Loading…</p> : query.error ? <p role="alert" className="px-2 text-xs text-destructive">{query.error.message}</p>
           : !groups.length ? <p className="px-2 text-xs text-muted-foreground">{text ? settled !== text || inside.isFetching ? "Searching…" : inside.isError ? "What was said could not be searched. No title has this." : "No conversation says this." : "No saved conversations for this budget."}</p>
           : groups.map((group) => (
@@ -100,7 +101,7 @@ export function History({ budgetSyncId, currentId, onOpen, onDeleted }: { budget
           ))}
         {!!text && !!groups.length && inside.isError && <p role="status" className="px-2 text-xs text-muted-foreground">What was said could not be searched. These are found by their title.</p>}
         {failed && <p role="alert" className="px-2 text-xs text-destructive">{failed.message}</p>}
-      </div>
+      </div></OverlayScrollArea>
       <ConfirmDialog open={!!confirm} onOpenChange={(open) => { if (!open) setConfirm(null); }} state={confirm} />
     </div>
   );

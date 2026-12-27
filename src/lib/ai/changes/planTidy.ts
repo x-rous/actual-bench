@@ -92,7 +92,7 @@ const sameTwice = ({ actions }: Rule) => new Set(actions.map((a) => a.field)).si
  * conditions that seem to contradict each other: a year and a month of it do not.
  */
 async function deadRules({ source, state }: ChangeReader, dir: Directory, warnings: string[]): Promise<ChangeItem[]> {
-  const { visible, words } = await diagnoseRules(source), all = new Map(((await state.entities("rule")) as Rule[]).map((r) => [r.id, r])), gone = new Map<string, string>(), handled = new Set<object>(), order = inOrder([...all.values()].filter((r) => !isScheduleRule(r))).map((r) => r.id);
+  const { visible, words } = await diagnoseRules(source), all = new Map(((await state.entities("rule")) as Rule[]).map((r) => [r.id, r])), gone = new Map<string, string>(), handled = new Set<object>(), /* With the rules of schedules, which can set something in between too. They are never deleted here. */ order = inOrder([...all.values()]).map((r) => r.id);
   /** All conditions have to hold, and one of them is about something that is not there any more. */
   const neverFits = (r: Rule) => r.conditionsOp === "and" && r.conditions.some((c) => { const list = LISTS[c.field as keyof typeof LISTS]; return !!list && c.op === "is" && typeof c.value === "string" && !dir[list].some((x) => x.id === c.value); });
   let copied = false;

@@ -273,15 +273,21 @@ describe("Bench's own pages", () => {
     expect(notes).toContain("1 saved credit card record could not be read");
     expect(notes).toMatch(/not added to the Credit Cards page.*Visa/);
   });
-  it("lists what is due by date, with a total for each kind and never one for all", async () => {
+  it("lists what is due by date, with a total for each kind, and one for all only when no payment can be in it twice", async () => {
     const schedule = (id: string, payeeId: string, amount: number, nextDate: string) => ({ id, name: id, payeeId, accountId: "bank", amount, nextDate, date: nextDate, completed: false });
     const result = await run("get_upcoming", { days: 30 }, {
       loans: async () => [loan], payees: async () => [{ id: "shop", name: "Shop" }, { id: "to-loan", name: "Home", transferAccountId: "l1" }] as never,
       schedules: async () => [schedule("Gym", "shop", -5_000, "2026-06-20"), schedule("Pay", "shop", 300_000, "2026-06-25"), schedule("Mortgage", "to-loan", -80_000, "2026-07-01"), schedule("Later", "shop", -100, "2026-09-01"), schedule("Missed", "shop", -7_000, "2026-05-02")] as never,
     });
-    expect(result.totals).toEqual({ scheduled_bills: "50.00", scheduled_income: "3,000.00", scheduled_transfers: "800.00", loan_payments: "800.00", card_payments: null, overdue_payments: "70.00" });
+    expect(result.totals).toEqual({ scheduled_bills: "50.00", scheduled_income: "3,000.00", scheduled_transfers: "800.00", loan_payments: "800.00", card_payments: null, bills_loans_and_cards_together: "850.00", overdue_payments: "70.00" });
     expect(result.rows?.map((r) => [r[1], r[3]])).toEqual([["Missed", "overdue scheduled bill"], ["Gym", "scheduled bill"], ["Pay", "scheduled income"], ["Mortgage", "scheduled transfer"], ["Home", "loan payment"]]);
     expect(result.notes?.join(" ")).toContain("listed twice: Home");
+    const billed = await run("get_upcoming", { days: 30 }, { loans: async () => [loan], payees: async () => [{ id: "shop", name: "Shop" }] as never, schedules: async () => [schedule("Mortgage", "shop", -80_000, "2026-07-01")] as never });
+    expect(billed.totals).not.toHaveProperty("bills_loans_and_cards_together");
+    const ranged = async (amount: object) => (await run("get_upcoming", { days: 30 }, { loans: async () => [loan], payees: async () => [{ id: "shop", name: "Shop" }] as never, schedules: async () => [{ ...schedule("Mortgage", "shop", 0, "2026-07-01"), ...amount }] as never })).totals;
+    expect(await ranged({ amount: { num1: -70_000, num2: -100_000 } })).not.toHaveProperty("bills_loans_and_cards_together");
+    expect(await ranged({ amount: -82_000, amountOp: "isapprox" })).not.toHaveProperty("bills_loans_and_cards_together");
+    expect(await ranged({ amount: { num1: -1_000, num2: -2_000 } })).toMatchObject({ bills_loans_and_cards_together: "815.00" });
   });
   it("asked for one payment, warns only about that one, and never takes what could not be read for nothing due", async () => {
     const schedule = (id: string, payeeId: string, date: string) => ({ id, name: id, payeeId, accountId: "bank", amount: -5_000, nextDate: date, date, completed: false });
@@ -343,6 +349,23 @@ describe("transactions", () => {
     expect(text).toContain('{"amount":{"$lte":-1000}}');
     expect(text).toContain('{"payee.transfer_acct":null}');
     expect(text).not.toContain("50%?");
+  });
+  it("compares one category with the year before, month by month, and warns when nothing was picked out", async () => {
+    const one = await run("compare_periods", { period: "2026-04 to 2026-05", compare_to: "2026-04 to 2026-05", category: "groceries" });
+    expect(one.title).toContain("Spending on Groceries"); expect(Object.values(one.totals!)[0]).toBe("450.75"); expect(one.totals).not.toHaveProperty("change_of_money_out");
+    // Bench's own row of lender charges is not there in a month without any: that is nothing, not a wrong name.
+    expect(Object.values((await run("compare_periods", { period: "2026-05", compare_to: "2026-04", category: "Loan interest (charged by lender)" })).totals!).slice(0, 2)).toEqual(["0.00", "0.00"]);
+    await expect(run("compare_periods", { period: "2026-05", category: "Lone interest charged" })).rejects.toThrow();
+    const year = await run("compare_periods", { period: "2026-04 to 2026-06", compare_to: "2025-04 to 2025-06", category: "groceries" });
+    expect(year.columns?.[0]).toBe("month"); expect(year.rows?.slice(0, 2).map((r) => r.slice(0, 3))).toEqual([["2026-04", "200.50", "0.00"], ["2026-05", "250.25", "0.00"]]);
+    expect((await run("compare_periods", { period: "2026-05" })).hints?.join(" ")).toContain("call again with category");
+  });
+  it("gives what is kept in an average month, and the net worth of today", async () => {
+    const kept = await run("get_income_and_spending", { period: "2026-04 to 2026-06" });
+    // April 3,000.00 less 1,200.50 and May 3,000.00 less 1,260.25; June is not over.
+    expect(kept.totals).toMatchObject({ months_in_average: 2, average_kept_per_month: "1,769.63" }); expect(kept.chart?.columns).toEqual(["received", "spent", "kept"]);
+    const worth = await run("get_net_worth", { period: "2026-05" });
+    expect(Object.keys(worth.totals!)[0]).toBe("net_worth_today"); expect(worth.notes?.join(" ")).toContain("Accounts that changed most: Main Bank");
   });
   it("says which money out is only a change in value", async () => {
     const query = (async (q: { limit?: number }) => (q.limit ? [] : JSON.stringify(q).includes('"account.offbudget":true') ? [{ total: -650_000, count: 2 }] : [{ total: -700_000, count: 5 }])) as ToolSource["query"];
