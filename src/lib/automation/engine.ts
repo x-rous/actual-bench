@@ -553,7 +553,7 @@ function scheduleNext(db: SqliteDatabase, automationId: string, nowMs: number): 
   // will actually be honoured — backoff included. The previous floor is not
   // carried in: this run has just happened, so the schedule from here is the
   // truth and an older floor would pin the automation in the past.
-  const next = effectiveNextRunAt({ definition, lastRunAtMs, nowMs });
+  const next = effectiveNextRunAt({ definition, lastRunAtMs, nowMs, setUpAtMs: parseIso(definition.updatedAt) });
 
   updateAutomation(db, automationId, { nextRunAt: next === null ? null : new Date(next).toISOString() });
 }
@@ -577,6 +577,7 @@ export function selectDueAutomations(
       definition,
       lastRunAtMs: lastRunStartMs(db, definition.id),
       nowMs,
+      setUpAtMs: parseIso(definition.updatedAt),
       notBeforeMs: parseIso(definition.nextRunAt),
     });
   });
