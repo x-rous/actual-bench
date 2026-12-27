@@ -59,7 +59,7 @@ export const checkPayments: Runner<"check_payments"> = async (source, input): Pr
       ],
     };
   }
-  const days = daysPeriod(input.period?.trim() || "last-90-days", source.today), from = days?.from ?? daysBefore(source.today, REPEAT_DAYS), to = days && days.to < source.today ? days.to : source.today;
+  const days = daysPeriod(input.period?.trim() || "last-90-days", source.today), first = days ? null : buildLedger((await source.insights()).facts).firstMonth, from = days?.from ?? (first ? `${first}-01` : daysBefore(source.today, REPEAT_DAYS)), to = days && days.to < source.today ? days.to : source.today;
   // Read from earlier on, so there is something to compare the first ones with.
   const { payments, cutOff } = await readPayments(source, daysBefore(from, 365)), until = payments.filter((p) => p.date <= to), notes = [...(cutOff ? ["There are too many payments to read them all; the newest were looked at."] : []), LEFT_OUT], period = { from, to };
   if (input.look_for === "double") {

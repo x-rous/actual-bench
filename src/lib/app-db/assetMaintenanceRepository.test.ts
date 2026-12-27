@@ -52,6 +52,7 @@ it("deletes only an archived asset and everything Bench stored for it", () => {
   const { db, save } = fixture();
   expect(() => deleteArchivedAsset(db, { budgetSyncId: "budget", assetId: "byd" })).toThrow(/Archive/);
   save("archived", 1);
+  expect(() => deleteArchivedAsset(db, { budgetSyncId: "budget", assetId: "byd", revision: 1 })).toThrow(/changed since/);
   const registry = deleteArchivedAsset(db, { budgetSyncId: "budget", assetId: "byd" });
   expect(registry.assets).toEqual([]); expect(registry.metadata).toEqual([]); expect(registry.cashflows).toBeUndefined();
   expect(readRegistry(db, "budget").assets).toEqual([]);

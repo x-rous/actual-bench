@@ -435,10 +435,25 @@ describe("briefing and patterns", () => {
     expect(result.notes?.join(" ")).toContain("Could not be read, so not checked: the budget, payments.");
     expect(result.rows?.length).toBeGreaterThan(2);
   });
+  it("does not claim more than is known: amounts, a bill that looks like a loan payment, and what was left out", async () => {
+    const bill = (id: string, name: string, amount: number | null, date: string) => ({ id, name, amount, nextDate: date, date, accountId: "bank" });
+    const with_ = async (schedules: unknown[], more: Partial<ToolSource> = {}) => { const r = await run("get_briefing", {}, { ...over, query: async () => [], budgetMonth: async () => ({ categoryGroups: [] }) as never, schedules: async () => schedules as never, ...more }); return { lines: r.rows!.map((x) => x[1] as string).join("\n"), notes: r.notes!.join("\n") }; };
+    const salary = { id: "in", name: "Salary", amount: 300_000, nextDate: "2026-06-28", date: "2026-06-28", accountId: "bank" }, water = bill("w", "Water", null, "2026-06-20");
+    const open = await with_([water, salary]);
+    expect(open.lines).toContain("1 payment in the next 14 days, of which no amount is known.");
+    expect(open.notes).toContain("is not known: Water has no amount.");
+    const loan = { name: "Car", state: "active", lent: false, accountId: null, schedule: { next: { date: "2026-06-21", amountMinor: 300_000 } } }, rent = bill("r", "Rent", -300_000, "2026-06-20");
+    expect((await with_([rent, salary], { loans: async () => [loan] as never })).lines).toContain("Up to 6,000.00 is due before the next income on 28 Jun 2026, and there is 4,289.50 in bank and cash accounts. Rent may be a loan or card payment that is counted twice; without it, 3,000.00 is due.");
+    const warned = await with_([salary], { insights: async () => ({ facts: insights, categories, excluded: [], notes: ["Assets were not read."] }), cards: async () => ({ cards: [{ name: "Visa", accountId: "card", owedMinor: 5, bill: null }], unreadable: 0 }) as never });
+    expect(warned.notes).toContain("Assets were not read."); expect(warned.notes).toContain("No payment can be shown for Visa");
+  });
   it("lists possible double payments of a period", async () => {
     const result = await run("check_payments", { look_for: "double", period: "2026-06" }, over);
     expect(result.rows).toEqual([["Shop", "42.00", "2026-06-12", "2026-06-13", "Visa", "Visa"]]);
     expect((await run("check_payments", { look_for: "double", period: "2026-05" }, over)).totals?.possible_double_payments).toBe(0);
+    const from: unknown[] = [];
+    await run("check_payments", { look_for: "double", period: "all" }, { ...over, query: (async (q: { filter: { $and: { date?: { $gte?: string } }[] } }) => { from.push(q.filter.$and[0].date?.$gte); return []; }) as unknown as ToolSource["query"] });
+    expect(from).toEqual(["2025-04-01"]);
   });
   it("tries a purchase in the cashflow plan without changing it", async () => {
     const zero = [0, 0, 0], computed = { months: ["2026-06", "2026-07", "2026-08"], kinds: ["current", "forecast", "forecast"], currentIndex: 0, net: zero, closing: [500_00, 300_00, 900_00], savings: null, goals: [], sectionTotals: { income: zero, expenses: zero, savings: zero, debt: zero }, kpis: { cashNow: 0, lowest12: null, endOfYear: null, endOfPlan: { month: "2026-08", amount: 900_00 }, firstBelow: null } };
@@ -448,6 +463,8 @@ describe("briefing and patterns", () => {
     expect(once.notes![0]).toContain("cash is below the minimum of 100.00 at the end of Jul 2026, and without it never in this plan");
     const monthly = await run("get_cashflow_plan", { what_if: { amount: "-10", every_month: true } }, plan);
     expect(monthly.rows!.map((r) => r[at])).toEqual(["510.00", "320.00", "930.00"]);
+    // A month before the payment counts too: it is the lowest, whatever is paid later.
+    expect((await run("get_cashflow_plan", { what_if: { amount: "10", month: "2026-08" } }, plan)).totals).toMatchObject({ with_this_lowest: "300.00 in Jul 2026" });
     expect(await failure("get_cashflow_plan", { what_if: { amount: "1", month: "2025-01" } }, plan)).toContain("runs from Jun 2026 to Aug 2026");
   });
 });

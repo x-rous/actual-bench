@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { BotMessageSquare, Search } from "lucide-react";
 import { useShallow } from "zustand/shallow";
 import { useStagedStore } from "@/store/staged";
@@ -12,7 +12,7 @@ import { searchEntities } from "../lib/searchEntities";
 import { SearchResultGroup } from "./SearchResultGroup";
 import type { SearchResult } from "../types";
 import { useAiProviders } from "@/features/ai-assistant/api";
-import { useAssistantStore } from "@/features/ai-assistant/store";
+import { ASSISTANT_HREF, conversationHref, isAssistantPage, useAssistantStore } from "@/features/ai-assistant/store";
 import { selectActiveInstance, useConnectionStore } from "@/store/connection";
 import { cn } from "@/lib/utils";
 
@@ -36,7 +36,7 @@ export function GlobalSearchModal() {
 
 function GlobalSearchModalContent() {
   const close = useGlobalSearchStore((s) => s.close);
-  const router = useRouter();
+  const router = useRouter(), pathname = usePathname();
 
   const [query, setQuery] = useState("");
   const [focusedIndex, setFocusedIndex] = useState(0);
@@ -68,9 +68,12 @@ function GlobalSearchModalContent() {
   const canAsk = !!ai?.available && budgetIsOpen && query.trim().length > 0;
   const choices = flatResults.length + (canAsk ? 1 : 0);
   const ask = useCallback(() => {
-    const { setDraft, setOpen } = useAssistantStore.getState();
-    setDraft(query.trim()); setOpen(true); close();
-  }, [close, query]);
+    const { setDraft, setOpen, session } = useAssistantStore.getState();
+    setDraft(query.trim()); close();
+    // Its own page has no panel. The settings and the changes there have no question box either, so the conversation is opened.
+    if (!isAssistantPage(pathname)) setOpen(true);
+    else if (pathname !== ASSISTANT_HREF) router.push(conversationHref(session));
+  }, [close, query, pathname, router]);
   const activeIndex = clampFocusedIndex(focusedIndex, choices);
 
   useEffect(() => {
