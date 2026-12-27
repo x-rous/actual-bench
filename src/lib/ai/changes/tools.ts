@@ -111,7 +111,7 @@ export const CHANGE_TOOLS = {
       remember: z.array(factText).max(10).optional().describe("Facts to know in later conversations, one short sentence each"), forget: z.array(z.string().max(300)).max(40).optional().describe("Kept facts that no longer hold, word for word"),
       automations: z.array(z.strictObject({ automation: name, do: z.enum(["run", "turn-on", "turn-off"]) })).max(20).optional().describe("Backups, bank syncs and budget syncs, by the name check_upkeep gives"),
     }),
-    guidance: "Give one or more parts. An account's own type wins over its group's. Run a query first, then save it as it worked.",
+    guidance: "Give one or more parts. A group's type wins over its accounts' own, unless the own one is a narrower kind, such as savings in a bank group. Run a query first, then save it as it worked.",
   },
   cards: {
     name: "change_cards",

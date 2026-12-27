@@ -85,6 +85,7 @@ function classifyHttpFailure(error: unknown): ActualErrorCode | null {
   if (fromText) return fromText;
   if (status === 401 || status === 403) return "AUTH_FAILED";
   if (status === 404) return "BUDGET_NOT_FOUND";
+  if (status === 429) return "TOO_MANY_REQUESTS";
   if (status === 0 || status === 502 || status === 504) return "SERVER_UNREACHABLE";
   return null;
 }

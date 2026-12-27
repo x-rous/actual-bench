@@ -55,12 +55,15 @@ export async function planLoans(reader: ChangeReader, input: ChangeInput<"loans"
     if (line.do === "rename") {
       if (!line.rename) throw new ToolError(`Give the new name of "${debt.name}" in rename.`);
       if (made.has(fold(line.rename)) && fold(line.rename) !== fold(debt.name)) throw new ToolError(`There is already a loan called "${line.rename}".`);
+      if (line.rename === tracking.name) continue;
       shown = [`Loan ${tracking.name}`, tracking.name, line.rename]; tracking = { ...tracking, name: line.rename };
     } else if (line.do === "rate") {
       const { rate_percent, date } = line;
       if (rate_percent === undefined || !date) throw new ToolError(`A new rate for "${debt.name}" needs rate_percent and date.`);
       if (date <= simulation.startDate) throw new ToolError(`The rate the loan started with is changed on its own page. Give a date after ${simulation.startDate}.`);
       const earlier = [...simulation.rates].filter((r, i) => i === 0 || r.accrualEffectiveFrom <= date).sort((a, b) => a.accrualEffectiveFrom.localeCompare(b.accrualEffectiveFrom)).at(-1);
+      // It is that rate already on this day: nothing to add, and nothing for the next line to go on from.
+      if (Number(fraction(rate_percent)) === Number(earlier?.annualRateDecimal ?? NaN)) continue;
       shown = [`Rate of ${debt.name} from ${date}`, `${fractionToPercent(earlier?.annualRateDecimal ?? null)}%`, `${rate_percent}%`];
       simulation = settled({ ...simulation, rates: [...simulation.rates.filter((r, i) => i === 0 || r.accrualEffectiveFrom !== date), { ...openingRate(date), annualRateDecimal: fraction(rate_percent) }].sort((a, b) => a.accrualEffectiveFrom.localeCompare(b.accrualEffectiveFrom)) }, debt.name);
     } else {
@@ -73,7 +76,7 @@ export async function planLoans(reader: ChangeReader, input: ChangeInput<"loans"
     }
     const value = built({ simulation, tracking }, debt.name);
     open.set(debt.id, { simulation, tracking, value });
-    if (shown[1] !== shown[2]) items.push(item(...shown, { do: "bench", kind: "loan", id: debt.id, before: now.value, after: value }));
+    items.push(item(...shown, { do: "bench", kind: "loan", id: debt.id, before: now.value, after: value }));
   }
   return { title: items.length === 1 ? titleOf(items[0]) : plural(items.length, "loan change"), items, warnings: [...warnings] };
 }

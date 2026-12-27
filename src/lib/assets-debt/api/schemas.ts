@@ -103,6 +103,9 @@ export const debtSaveSchema = z.strictObject({
 
 export const debtSaveRequestSchema = z.strictObject({ debt: debtSaveSchema, accountDirectory: accountDirectorySchema });
 
+/** `savedAt`: when the caller's copy was saved; a loan that was saved again since is left alone. */
+export const debtUpdateRequestSchema = debtSaveRequestSchema.extend({ savedAt: z.string().max(40).optional() });
+
 export const assumptionsRequestSchema = z.strictObject({ assumptions: z.array(assumptionSchema).max(1_000), changeSummary: z.string().max(500) });
 
 export const observationRequestSchema = z.strictObject({

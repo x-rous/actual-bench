@@ -23,9 +23,10 @@ export const BENCH_KINDS = ["accountType", "accountFlag", "buffer", "query", "ca
 export type BenchKind = (typeof BENCH_KINDS)[number];
 /**
  * One record of Bench's own, as a whole, before and after; null is a record that is not there. Its shape is the owner's (see
- * `bench.ts`), and it is written through the page's own route, which checks it like anything else. `of`: the plan it is a part of.
+ * `bench.ts`), and it is written through the page's own route, which checks it like anything else. `of`: the plan it is a part of; `at`: the place it had
+ * in its list, for one that is put back.
  */
-export type BenchStep = { do: "bench"; kind: BenchKind; id: string; of?: string; before: unknown; after: unknown };
+export type BenchStep = { do: "bench"; kind: BenchKind; id: string; of?: string; at?: number; before: unknown; after: unknown };
 
 export type Step =
   | { do: "budget"; month: string; categoryId: string; before: number; after: number }
