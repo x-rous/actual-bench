@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { aiUnavailableResponse } from "@/lib/ai/server/open";
-import { CONVERSATION_MAX_BYTES, deleteAiConversation, getAiConversation, saveAiConversation, updateAiConversation } from "@/lib/app-db/aiConversationRepository";
+import { CONVERSATION_MAX_BYTES } from "@/lib/ai/chatTypes";
+import { deleteAiConversation, getAiConversation, saveAiConversation, updateAiConversation } from "@/lib/app-db/aiConversationRepository";
 import { getAppDb } from "@/lib/app-db/connection";
 import { AppDbValidationError } from "@/lib/app-db/errors";
 import { appDbErrorResponse, readJsonBody } from "@/lib/app-db/routeResponses";

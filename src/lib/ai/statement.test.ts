@@ -22,6 +22,22 @@ it("turns a card's signs around, and picks the reading of the dates that fits", 
   }
 });
 
+it("never turns signs around on amounts alone, nor in a format that states them", async () => {
+  const others = [there("1", "2026-06-03", -1000, "Bakery"), there("2", "2026-06-04", -2000, "Pharmacy")];
+  const csv = await compareStatement(readStatement("in.csv", "Date,Description,Amount\n2026-06-03,REFUND ALPHA,10.00\n2026-06-04,GIFT BETA,20.00\n2026-06-05,BONUS GAMMA,30.00\n"), async () => others);
+  expect([csv.turned, csv.signsUnclear, csv.missing.map((m) => m.minor)]).toEqual([false, true, [1000, 2000, 3000]]);
+  const line = (id: number, day: string, amount: string, name: string) => `<STMTTRN><TRNTYPE>CREDIT<DTPOSTED>${day}<TRNAMT>${amount}<FITID>${id}<NAME>${name}</STMTTRN>`;
+  const ofx = readStatement("in.ofx", `OFXHEADER:100\n\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><BANKTRANLIST>${line(1, "20260603", "10.00", "Bakery")}${line(2, "20260604", "20.00", "Pharmacy")}</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`);
+  expect(await compareStatement(ofx, async () => others)).toMatchObject({ turned: false, signsUnclear: false, missing: [{ minor: 1000, id: "1" }, { minor: 2000 }] });
+});
+
+it("keeps a reference apart from the bank's own number, and what was paid in another currency", async () => {
+  const file = readStatement("ref.csv", "Date,Description,Reference,Amount\n2026-06-03,CHEQUE,1234,-10.00\n2026-06-10,CORNER HOTEL USD100.00,88,-367.00\n");
+  expect(file.entries).toMatchObject([{ ref: "1234" }, { original: { minor: -10000, currency: "USD" } }]);
+  const found = await compareStatement(file, async () => [{ ...there("1", "2026-06-20", 5000, "Salary"), importedId: "1234" }, there("2", "2026-06-13", -10000, "CORNER HOTEL USD100.00")]);
+  expect(found.missing.map((m) => m.minor)).toEqual([-1000]);
+});
+
 it("refuses what is no statement, in words for the user", () => {
   expect(() => readStatement("a.pdf", "%PDF-1.7")).toThrow("Bank Reconciliation");
   expect(() => readStatement("a.csv", "hello")).toThrow("No entries");

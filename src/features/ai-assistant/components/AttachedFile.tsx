@@ -21,12 +21,12 @@ export async function takeFile(file: File): Promise<StatementFile | null> {
   }
 }
 
-export function AttachButton({ disabled, onFile }: { disabled: boolean; onFile: (file: StatementFile) => void }) {
+export function AttachButton({ disabled, onPick }: { disabled: boolean; onPick: (file: File) => void }) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
       <Button type="button" variant="ghost" size="icon" className="shrink-0 rounded-full text-muted-foreground" aria-label="Attach a bank statement" title="Attach a bank statement: CSV, OFX, QFX or QIF" disabled={disabled} onClick={() => input.current?.click()}><Paperclip className="h-4 w-4" aria-hidden /></Button>
-      <input ref={input} type="file" hidden aria-hidden tabIndex={-1} accept=".csv,.tsv,.txt,.ofx,.qfx,.qif,.pdf" onChange={async (e) => { const picked = e.target.files?.[0]; e.target.value = ""; const file = picked && (await takeFile(picked)); if (file) onFile(file); }} />
+      <input ref={input} type="file" hidden aria-hidden tabIndex={-1} accept=".csv,.tsv,.txt,.ofx,.qfx,.qif,.pdf" onChange={(e) => { const picked = e.target.files?.[0]; e.target.value = ""; if (picked) onPick(picked); }} />
     </>
   );
 }

@@ -27,8 +27,15 @@ function assertRefs(ids: Ids, step: Step): void {
   if (/"new:[^"]*"/.test(JSON.stringify(resolved(ids, "ref" in step ? { ...step, ref: "" } : step)))) throw new Refused("What it belongs to could not be made.");
 }
 
+/** Refuses an entry of a statement when another one of its amount turned up around its day since the two were compared. */
+async function notArrived(state: BudgetState, step: Step, made: Ids): Promise<void> {
+  if (step.do !== "addEntry" || !step.bank) return;
+  const known = new Set([...step.bank.seen, ...made.values()]);
+  if ((await state.ofAmount(step.accountId, step.values.amount, step.bank.from, step.bank.to)).some((id) => !known.has(id))) throw new Refused("Another entry of this amount was added around this day since this was prepared, and may be this one. Compare the statement again.");
+}
+
 /** Refuses a step whose starting point is not there any more. */
-async function check(state: BudgetState, bench: Bench | null, step: Step): Promise<void> {
+async function check(state: BudgetState, bench: Bench | null, step: Step, /** What this change made so far. */ made: Ids = new Map()): Promise<void> {
   const cellOf = async (month: string, id: string) => { const cell = await state.cell(month, id); if (!cell) throw new Refused("The category is not in that month of the budget."); return cell; };
   switch (step.do) {
     case "budget": if (((await cellOf(step.month, step.categoryId)).budgeted ?? 0) !== step.before) throw new Refused(CHANGED); return;
@@ -66,7 +73,7 @@ async function check(state: BudgetState, bench: Bench | null, step: Step): Promi
     }
     case "note": if (!same(await state.note(step.on, step.id), step.before)) throw new Refused(CHANGED); return;
     case "editEntry": case "deleteEntry": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (!same(entryOf(now), step.before) || (step.do === "deleteEntry" && !same(linesToKeep(now.row), step.lines))) throw new Refused(CHANGED); return; }
-    case "addEntry": { const account = await state.entity("account", step.accountId); if (!account) throw new Refused("The account is not in the budget any more."); if (account.closed) throw new Refused("The account is closed."); if (step.balance !== undefined && (await state.balance(step.accountId)) !== step.balance) throw new Refused("The account's balance changed since this was prepared."); if (step.bank && (await state.alike(step.accountId, step.values.date, step.values.amount)) > step.bank.alike) throw new Refused("An entry of this day and amount was added since this was prepared."); return; }
+    case "addEntry": { const account = await state.entity("account", step.accountId); if (!account) throw new Refused("The account is not in the budget any more."); if (account.closed) throw new Refused("The account is closed."); if (step.balance !== undefined && (await state.balance(step.accountId)) !== step.balance) throw new Refused("The account's balance changed since this was prepared."); await notArrived(state, step, made); return; }
     case "split": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (now.row.reconciled || !same(rowStateOf(now.row), step.before)) throw new Refused(CHANGED); return; }
     case "unsplit": { const now = await state.entry(step.id); if (!now) throw new Refused(GONE); if (!same(splitStateOf(now.row), step.before)) throw new Refused(CHANGED); return; }
     case "bankSync": return;
@@ -333,13 +340,15 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
     for (const step of item.steps) {
       let started: Exclude<Step, BenchStep> | null = null, id: string | null = null;
       try {
+        // Before its payee is made, so that a line that is refused leaves nothing behind.
+        if (step === item.steps[0]) for (const later of item.steps.slice(1)) await notArrived(state, later, ids);
         assertRefs(ids, step);
         const ready = resolved(ids, step.do === "create" || step.do === "addEntry" ? { ...step, ref: "" } : step) as Step;
-        await check(state, bench, ready);
+        await check(state, bench, ready, ids);
         // A line that was begun is finished.
         if (step === item.steps[0]) try {
           // The budget may have changed while it waited for the answer, so it is fetched and compared again.
-          if (await mayWrite?.()) { if (ready.do !== "bench") await latest(transport); state = createState(transport); await check(state, bench, ready); }
+          if (await mayWrite?.()) { if (ready.do !== "bench") await latest(transport); state = createState(transport); await check(state, bench, ready, ids); }
         } catch (error) { if (error instanceof Refused) throw error; stopped = `Not begun: ${reasonOf(error)}`; throw new Error(stopped); }
         wrote = true;
         // Its route answers with what it saved, so the way back is known already.

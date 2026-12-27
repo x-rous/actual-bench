@@ -97,10 +97,10 @@ export function createState(transport: ActualBenchTransport) {
       const { data } = await transport.runQuery<{ data: { count: number }[] }>({ ActualQLquery: { table: "transactions", options: { splits: "inline" }, filter: { [field]: id }, select: [{ count: { $count: "$id" } }] } });
       return data[0]?.count ?? 0;
     },
-    /** How many entries of an account have this day and amount, right now. */
-    alike: async (accountId: string, date: string, amount: number): Promise<number> => {
-      const { data } = await transport.runQuery<{ data: { count: number }[] }>({ ActualQLquery: { table: "transactions", options: { splits: "all" }, filter: { account: accountId, date, amount, is_child: false }, select: [{ count: { $count: "$id" } }] } });
-      return data[0]?.count ?? 0;
+    /** The entries of an account with this amount between two days, right now. */
+    ofAmount: async (accountId: string, amount: number, from: string, to: string): Promise<string[]> => {
+      const { data } = await transport.runQuery<{ data: { id: string }[] }>({ ActualQLquery: { table: "transactions", options: { splits: "all" }, filter: { $and: [{ account: accountId }, { amount }, { date: { $gte: from } }, { date: { $lte: to } }, { is_child: false }] }, select: ["id"] } });
+      return data.map((r) => r.id);
     },
     /** A write changed this much. */
     forget(step: Step) {
