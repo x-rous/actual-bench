@@ -13,9 +13,11 @@ import { aiApi, changeKey, changesKey, waitingKey } from "../api";
 import { carryOut, NoRecoveryPoint, NotRecorded } from "../lib/changes";
 
 export const STATE_LABELS: Record<ChangeState, string> = { waiting: "Not applied yet", applying: "Being applied", applied: "Applied", partly: "Partly applied", failed: "Not applied", declined: "Declined", undoing: "Being undone", undone: "Undone" };
-const TONES: Partial<Record<ChangeState, "status-active" | "status-warning">> = { applied: "status-active", partly: "status-warning", failed: "status-warning", applying: "status-warning", undoing: "status-warning" };
+const TONES: Partial<Record<ChangeState, "status-active" | "status-warning" | "status-error">> = { waiting: "status-warning", applied: "status-active", partly: "status-warning", failed: "status-error", applying: "status-warning", undoing: "status-warning" };
 export const StateBadge = ({ state }: { state: ChangeState }) => <Badge variant={TONES[state] ?? "outline"} className="h-5 shrink-0 px-1.5 text-[10px]">{STATE_LABELS[state]}</Badge>;
 export const changeTime = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+/** For a list: the year only where it is another one. */
+export const shortTime = (iso: string) => { const at = new Date(iso), old = at.getFullYear() !== new Date().getFullYear(); return at.toLocaleString(undefined, { month: "short", day: "numeric", ...(old ? { year: "numeric" } : { hour: "numeric", minute: "2-digit" }) }); };
 
 const Note = ({ children }: { children: React.ReactNode }) => <p className="flex items-start gap-1.5"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden /><span className="min-w-0">{children}</span></p>;
 
@@ -44,7 +46,7 @@ export function ChangeDetails({ record, connection, tall }: { record: ChangeReco
   return (
     <section aria-label={`Prepared change: ${plan.title}`} className="overflow-hidden rounded-lg border border-border text-xs">
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <h3 className="min-w-0 flex-1 text-[13px] font-medium break-words">{plan.title}</h3>
+        <h3 className="min-w-0 flex-1 text-[13px] font-medium break-words">{readableDates(plan.title)}</h3>
         <StateBadge state={state} />
       </div>
       <div className={cn("overflow-auto", !tall && "max-h-80")} tabIndex={0} role="group" aria-label="What it changes">
@@ -59,8 +61,8 @@ export function ChangeDetails({ record, connection, tall }: { record: ChangeReco
                     {readableDates(item.what)}
                     {result && !result.ok && <span className="mt-0.5 block text-destructive">Not done: {result.reason}</span>}
                   </td>
-                  <td className="px-3 py-1.5 break-words text-muted-foreground">{item.now === null ? "–" : readableDates(item.now)}</td>
-                  <td className="px-3 py-1.5 break-words"><span className="flex items-start gap-1.5">{result?.ok ? <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="Done" /> : <ArrowRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />}<span className="min-w-0">{item.next === null ? "–" : readableDates(item.next)}</span></span></td>
+                  <td className="px-3 py-1.5 break-words text-muted-foreground">{item.now === null ? "-" : readableDates(item.now)}</td>
+                  <td className="px-3 py-1.5 break-words"><span className="flex items-start gap-1.5">{result?.ok ? <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="Done" /> : <ArrowRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />}<span className="min-w-0">{item.next === null ? "-" : readableDates(item.next)}</span></span></td>
                 </tr>
               );
             })}

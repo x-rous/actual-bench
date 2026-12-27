@@ -35,6 +35,8 @@ export const chatRequest = z.object({
   changes: z.boolean().default(false),
   /** Figures of the answer just given that are in no result: it has to be written again. */
   unfounded: z.array(z.string().max(60)).min(1).max(20).optional(),
+  /** Tools that answer names, which mean nothing to the user. */
+  named: z.array(z.string().max(60)).min(1).max(20).optional(),
   prepared: z.array(z.object({ title: z.string().max(500), state: z.enum(CHANGE_STATES) })).max(20).default([]),
 });
 export type ChatRequest = z.infer<typeof chatRequest>;
@@ -85,7 +87,11 @@ function usageSoFar(messages: ChatRequest["messages"]): AssistantMetadata {
 }
 
 /** Said to the model once, as a message of its own, because an answer cannot be the last thing in a conversation with every provider. */
-const rewrite = (figures: readonly string[]) => `[From Actual Bench, not from the user] Your last answer has ${figures.map((f) => f.replace(/[\r\n\t"`]+/g, " ")).join(", ")}, which ${figures.length === 1 ? "is" : "are"} in no result. Write the whole answer again, with only figures that a result gives. Look again at the totals of the results first: what was asked is often there. If a figure has to be worked out, use calculate. Leave out what you cannot base on a result. Do not mention this message or a correction.`;
+function rewrite({ unfounded, named }: Pick<ChatRequest, "unfounded" | "named">): string {
+  return `[From Actual Bench, not from the user] ${[...(unfounded ? [wrongFigures(unfounded)] : []), ...(named ? [`Your last answer names ${list(named)}, which the user cannot see or use. If the user asked for something that needs it, use it now, with the likeliest choices, instead of describing it. Otherwise write the whole answer again in plain words, without names of tools or their options.`] : [])].join(" ")} Do not mention this message or a correction.`;
+}
+const list = (items: readonly string[]) => items.map((f) => f.replace(/[\r\n\t"`]+/g, " ")).join(", ");
+const wrongFigures = (figures: readonly string[]) => `Your last answer has ${list(figures)}, which ${figures.length === 1 ? "is" : "are"} in no result. Write the whole answer again, with only figures that a result gives. Look again at the totals of the results first: what was asked is often there. If a figure has to be worked out, use calculate. Leave out what you cannot base on a result.`;
 
 /** A lookup the model asked for wrongly, in words it can correct itself by; null for any other error. */
 function toolMistake(error: unknown): string | null {
@@ -107,7 +113,7 @@ export async function chatResponse(input: ChatRequest & { /** What the user want
   // Anthropic remembers up to a mark: one after what never changes, and one after the conversation so far, for the next step.
   const remember = { anthropic: { cacheControl: { type: "ephemeral" } } };
   const conversation = await convertToModelMessages(messages, { tools: { ...lookups, [PREPARE_TOOL]: prepare as ToolSet[string], ...changeTools }, ignoreIncompleteToolCalls: true });
-  if (input.unfounded) conversation.push({ role: "user", content: rewrite(input.unfounded) });
+  if (input.unfounded || input.named) conversation.push({ role: "user", content: rewrite(input) });
   if (provider.kind === "anthropic" && conversation.length) conversation[conversation.length - 1] = { ...conversation[conversation.length - 1], providerOptions: remember };
   const result = streamText({
     model, abortSignal: signal, maxRetries: 2, maxOutputTokens: 16_000, timeout,
@@ -127,7 +133,7 @@ export async function chatResponse(input: ChatRequest & { /** What the user want
       onError: (error) => toolMistake(error) ?? describeAiError(error, provider).message,
       messageMetadata: ({ part }): AssistantMetadata | undefined => {
         // From the first moment on, so the page can put the new answer in the place of the one before.
-        if (part.type === "start" && input.unfounded) return { ...before, model: input.model, rewritten: stepsTaken(input.messages) };
+        if (part.type === "start" && (input.unfounded || input.named)) return { ...before, model: input.model, rewritten: stepsTaken(input.messages) };
         if (part.type !== "finish") return undefined;
         const cost = part.totalUsage.raw?.cost;
         return {

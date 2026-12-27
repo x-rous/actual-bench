@@ -31,7 +31,7 @@ function Result({ result, page, full }: { result: ToolResult; page?: { label: st
     <div className={cn("space-y-2 text-xs", !full && "px-2 py-2")}>
       {result.period && <p className="text-muted-foreground">{readableDates(result.period.from)} to {readableDates(result.period.to)}{result.period.partial ? ", not over yet" : ""}</p>}
       {result.totals && Object.keys(result.totals).length > 0 && (
-        <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5">
+        <dl className={cn("grid grid-cols-[1fr_auto] gap-y-0.5", full ? "w-fit gap-x-8" : "gap-x-4")}>
           {Object.entries(result.totals).map(([key, value]) => <div key={key} className="contents"><dt className="text-muted-foreground">{readableLabel(key)}</dt><dd className="text-right tabular-nums">{readableCell(value)}</dd></div>)}
         </dl>
       )}
@@ -54,7 +54,7 @@ export function Source({ part, active, corrected, view }: { /** Set where source
     return (
       <div className={cn("max-w-full", open && !view && "w-full")}>
         <button type="button" onClick={() => (view ? view.onOpen(part.toolCallId) : setOpenHere(!open))} aria-expanded={open} data-source={part.toolCallId} className={cn("flex max-w-full items-start gap-1.5 rounded-md border border-border px-2 py-1 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring", open && "bg-accent text-foreground")}>
-          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+          {active && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />}
           <span className="min-w-0 flex-1 break-words">{readableDates(result.title)}</span>
           <ChevronRight className={cn("mt-0.5 h-3.5 w-3.5 shrink-0 transition-transform", open && !view && "rotate-90")} aria-hidden />
         </button>
@@ -80,7 +80,7 @@ export function SourceDetails({ part, onClose }: { part: LookupPart; onClose: ()
   const result = part.output as ToolResult;
   return (
     <section aria-label="Source" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border pr-2 pl-4">
         <h2 className="min-w-0 truncate text-[13px] font-medium" title={readableDates(result.title)}>{readableDates(result.title)}</h2>
         <div className="flex shrink-0 items-center gap-1"><SaveCsv result={result} /><Button variant="ghost" size="icon-sm" aria-label="Close source" title="Close" onClick={onClose}><X /></Button></div>
       </div>

@@ -2,9 +2,9 @@ import { Chat } from "@ai-sdk/react";
 import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls, type UIMessage } from "ai";
 import { MAX_STEPS, type AssistantMetadata, type SpendingLead } from "@/lib/ai/chatTypes";
 import { FigureCheck } from "@/lib/ai/figures";
-import { isChangeTool } from "@/lib/ai/changes/tools";
+import { CHANGE_TOOLS, isChangeTool, PREPARE_TOOL } from "@/lib/ai/changes/tools";
 import type { ChangeState } from "@/lib/ai/changes/types";
-import type { ToolResult } from "@/lib/ai/tools/definitions";
+import { AI_TOOLS, type ToolResult } from "@/lib/ai/tools/definitions";
 import { runAiTool } from "@/lib/ai/tools/run";
 import type { ToolSource } from "@/lib/ai/tools/source";
 import { STATEMENT_PART, type StatementFile } from "@/lib/ai/statement";
@@ -30,6 +30,10 @@ export type SessionOptions = {
   fetch?: typeof fetch;
 };
 
+/** What the lookups and changes are called between Bench and the model. */
+const TOOL_NAMES = new RegExp(`\\b(?:${[...Object.keys(AI_TOOLS).filter((n) => n.includes("_")), ...Object.values(CHANGE_TOOLS).map((t) => t.name), PREPARE_TOOL].join("|")})\\b`, "g");
+export const toolsNamedIn = (text: string): string[] => [...new Set(text.match(TOOL_NAMES) ?? [])];
+
 const stepsOf = (message: AssistantMessage | undefined) => message?.parts.filter((p) => p.type === "step-start").length ?? 0;
 
 /**
@@ -48,7 +52,7 @@ export function createSession(options: SessionOptions) {
   let discarded = false, savedId = options.id;
   // The question was not sent yet.
   let fresh = false;
-  // Its answer was sent back once because of a figure that no result has. Once is enough: after that the page points the figure out.
+  // Its answer was sent back once because of a figure that no result has, or because it names a tool. Once is enough: after that the page points the figure out.
   let sentBack = false;
   // Chosen when a question is asked: the rest of its answer never goes to a provider picked meanwhile, or to another address of the same one.
   let asked = { providerId: "", model: "", baseUrl: "" };
@@ -62,17 +66,19 @@ export function createSession(options: SessionOptions) {
     today = options.today(); source = options.source(today);
   };
 
-  /** What a finished answer says that no result has, while there is still a try left to write it again. */
-  const unfounded = (messages: AssistantMessage[]): string[] => {
+  /** What is wrong with a finished answer, while there is still a try left to write it again: figures that no result has, and names only the model knows. */
+  const faults = (messages: AssistantMessage[]): { unfounded?: string[]; named?: string[] } | null => {
     const last = messages[messages.length - 1];
-    if (stopped || sentBack || !working || last?.role !== "assistant" || stepFollows(last) || stepsOf(last) >= MAX_STEPS || last.metadata?.cutShort || !textOf(last).trim() || !lookupsOf(last).some((p) => p.state === "output-available")) return [];
-    return checkFigures(messages).get(last.id)?.slice(0, 20).map((f) => f.slice(0, 60)) ?? [];
+    if (stopped || sentBack || !working || last?.role !== "assistant" || stepFollows(last) || stepsOf(last) >= MAX_STEPS || last.metadata?.cutShort || !textOf(last).trim()) return null;
+    const figures = lookupsOf(last).some((p) => p.state === "output-available") ? checkFigures(messages).get(last.id)?.slice(0, 20).map((f) => f.slice(0, 60)) : undefined;
+    const question = messages.findLast((m) => m.role === "user"), named = toolsNamedIn(textOf(last)).filter((name) => !question || !textOf(question).includes(name)).slice(0, 20);
+    return figures?.length || named.length ? { ...(figures?.length ? { unfounded: figures } : {}), ...(named.length ? { named } : {}) } : null;
   };
-  const goesOn = (messages: AssistantMessage[]) => !stopped && stepsOf(messages[messages.length - 1]) < MAX_STEPS && (lastAssistantMessageIsCompleteWithToolCalls({ messages }) || unfounded(messages).length > 0);
+  const goesOn = (messages: AssistantMessage[]) => !stopped && stepsOf(messages[messages.length - 1]) < MAX_STEPS && (lastAssistantMessageIsCompleteWithToolCalls({ messages }) || !!faults(messages));
 
   const chat = new Chat<AssistantMessage>({
     id: options.id, messages: options.messages ?? [],
-    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => { if (fresh) { fresh = false; options.onAsked?.(messages, asked); } const again = unfounded(messages); if (again.length) sentBack = true; return { body: { ...body, ...(again.length ? { unfounded: again } : {}), prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages) } }; }, ...(options.fetch ? { fetch: options.fetch } : {}) }),
+    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => { if (fresh) { fresh = false; options.onAsked?.(messages, asked); } const again = faults(messages); if (again) sentBack = true; return { body: { ...body, ...again, prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages) } }; }, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     sendAutomaticallyWhen: ({ messages }) => goesOn(messages),
     onToolCall: ({ toolCall }) => {
       if (toolCall.dynamic) return;
@@ -89,7 +95,7 @@ export function createSession(options: SessionOptions) {
     },
     onFinish: ({ messages, isAbort, isError }) => {
       const last = messages[messages.length - 1];
-      const waiting = !stopped && last?.role === "assistant" && (stepFollows(last) || (!isAbort && !isError && unfounded(messages).length > 0));
+      const waiting = !stopped && last?.role === "assistant" && (stepFollows(last) || (!isAbort && !isError && !!faults(messages)));
       if (isAbort || isError || !waiting) settle(messages);
     },
   });

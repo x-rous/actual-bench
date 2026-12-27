@@ -140,7 +140,7 @@ function Favourite({ provider, model, onRemove, disabled }: { provider: AiProvid
       <span className="min-w-0 flex-1 truncate" title={model}>{name}</span>
       <span className="shrink-0 text-muted-foreground">{provider.label}{provider.enabled ? "" : " (off)"}</span>
       {provider.enabled && <ModelCheck test={test} label={name} onCheck={() => test.mutate(modelKey(provider.id, model))} />}
-      <Button variant="ghost" size="icon-sm" disabled={disabled} aria-label={`Remove ${name} from favourites`} title="Remove from favourites" onClick={onRemove}><X /></Button>
+      <Button variant="ghost" size="icon-sm" className="text-muted-foreground" disabled={disabled} aria-label={`Remove ${name} from favourites`} title="Remove from favourites" onClick={onRemove}><X /></Button>
     </li>
   );
 }
@@ -191,7 +191,7 @@ function Lines({ label, items, max, placeholder, pending, onChange }: { label: s
   const add = () => { const text = draft.trim(); if (text) onChange("add", text, () => setDraft((now) => (now.trim() === text ? "" : now))); };
   return (
     <div className="space-y-2">
-      {items.length > 0 && <ul className="divide-y divide-border rounded-md border border-border">{items.map((text) => <li key={text} className="flex min-h-9 items-center gap-2 py-1 pr-1 pl-3 text-[13px]"><span className="min-w-0 flex-1 break-words">{text}</span><Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" aria-label={`Remove: ${text}`} title="Remove" disabled={pending} onClick={() => onChange("remove", text)}><Trash2 /></Button></li>)}</ul>}
+      {items.length > 0 && <ul className="divide-y divide-border rounded-md border border-border">{items.map((text) => <li key={text} className="flex min-h-9 items-center gap-2 py-1 pr-1 pl-3 text-[13px]"><span className="min-w-0 flex-1 break-words">{text}</span><Button variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-muted-foreground" aria-label={`Remove: ${text}`} title="Remove" disabled={pending} onClick={() => onChange("remove", text)}><Trash2 /></Button></li>)}</ul>}
       {items.length < max && <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); add(); }}><Input aria-label={label} className="min-w-0 flex-1" value={draft} placeholder={placeholder} maxLength={label === "Add a fact" ? 200 : 300} onChange={(e) => setDraft(e.target.value)} /><Button type="submit" variant="outline" disabled={!draft.trim() || pending}>Add</Button></form>}
     </div>
   );
@@ -206,7 +206,7 @@ function Memory({ connection }: { connection: ConnectionInstance }) {
         <p className="text-xs text-muted-foreground">You can also say &quot;remember that…&quot; in a conversation. It is kept once you press Apply.</p>
         {errorLine(error ?? save.error)}
       </Section>
-      <Section title="Saved questions" about="Shown first when you start a conversation. Save under a question you asked does the same.">
+      <Section title="Saved questions" about="Shown first when you start a conversation. You can also press Save under a question you asked.">
         {data && <Lines label="Add a question" items={data.questions} max={MAX_QUESTIONS} placeholder="Such as: What did I spend on groceries last month?" pending={save.isPending} onChange={(action, text, done) => save.mutate({ do: action, list: "questions", text }, { onSuccess: done })} />}
       </Section>
     </>

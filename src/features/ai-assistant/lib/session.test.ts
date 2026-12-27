@@ -53,6 +53,18 @@ it("sends an answer with a figure from nowhere back once, and shows only the new
   expect(second.bodies).toHaveLength(3); expect([...checkFigures(second.settled[0]).values()]).toEqual([["999.50"]]);
 });
 
+it("sends an answer that names a tool back once, but not when the user named it", async () => {
+  const { session, bodies, settled } = start([step(...text("I can use change_budget to fill it.")), [{ type: "start", messageMetadata: { rewritten: 1 } }, { type: "start-step" }, ...text("Here is a draft."), { type: "finish-step" }, { type: "finish" }]]);
+  void session.ask("Draft next month's budget");
+  await until(() => settled.length === 1);
+  expect(bodies.map((b) => (b as { named?: string[] }).named)).toEqual([undefined, ["change_budget"]]);
+  expect(textOf(settled[0][1])).toBe("Here is a draft.");
+  const second = start([step(...text("get_budget reads the budget."))]);
+  void second.session.ask("What does get_budget do?");
+  await until(() => second.settled.length === 1);
+  expect(second.bodies).toHaveLength(1);
+});
+
 it("finishes an answer whose step says something after its lookup, with the provider it was asked with", async () => {
   const { session, bodies, settled, using } = start([step(lookup("a", "1 + 1"), ...text("Let me see.")), step(...text("It is 2.00"))]);
   void session.ask("Q");

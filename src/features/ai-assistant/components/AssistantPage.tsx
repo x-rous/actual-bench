@@ -45,7 +45,7 @@ function TitleBar({ connection, session, onList, onNew }: { connection: Connecti
       <Experimental />
       {title && <><span className="hidden text-muted-foreground/60 sm:inline" aria-hidden>/</span><h2 className="hidden min-w-0 truncate text-[13px] text-muted-foreground sm:block" title={title}>{title}</h2></>}
       <div className="ml-auto flex shrink-0 items-center gap-1">
-        {answered && <Button variant="ghost" size="sm" disabled={status === "streaming" || status === "submitted"} title="Save this conversation as a Markdown file" onClick={save}><Download />Export</Button>}
+        {answered && <Button variant="ghost" size="sm" aria-label="Export conversation" disabled={status === "streaming" || status === "submitted"} title="Save this conversation as a Markdown file" onClick={save}><Download /><span className="hidden sm:inline">Export conversation</span></Button>}
         <Button variant="ghost" size="icon-sm" className="lg:hidden" aria-label="New conversation" title="New conversation" onClick={onNew}><Plus /></Button>
       </div>
     </div>
@@ -76,18 +76,19 @@ function Chat({ connection, providers }: { connection: ConnectionInstance; provi
   const [listOpen, setListOpen] = useState(false);
   const begin = () => { startNew(); setListOpen(false); };
   const waiting = useWaitingChanges(connection.budgetSyncId);
-  const footLink = cn(buttonVariants({ variant: "ghost", size: "default" }), "w-full justify-start px-2 text-[13px]");
+  // The same rows as at the foot of the sidebar beside it, so the two feet line up.
+  const footLink = "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring";
   return (
     <div className="flex min-h-0 flex-1">
       <div className={cn("min-h-0 w-full shrink-0 flex-col border-border lg:flex lg:w-64 lg:border-r xl:w-72 2xl:w-80", listOpen ? "flex" : "hidden")}>
-        <div className="flex shrink-0 gap-1 px-3 pt-3">
+        <div className="flex h-12 shrink-0 items-center gap-1 px-3">
           <Button variant="ghost" size="icon" className="-ml-1 lg:hidden" aria-label="Back to conversation" title="Back to conversation" onClick={() => setListOpen(false)}><ArrowLeft /></Button>
           <Button variant="outline" className="min-w-0 flex-1 text-[13px]" onClick={begin}><Plus /><span className="truncate">New conversation</span></Button>
         </div>
         <History budgetSyncId={connection.budgetSyncId} currentId={session?.savedId()} onOpen={(id) => { setListOpen(false); open(id); }} onDeleted={deleted} />
-        <div className="shrink-0 border-t border-border px-3 py-2">
-          <Link href={CHANGES_HREF} className={footLink} title="What the assistant and connected apps prepared for this budget"><ListChecks aria-hidden />Changes{waiting > 0 && <Badge variant="status-warning" className="ml-auto h-5 px-1.5 text-[10px]">{waiting} waiting</Badge>}</Link>
-          <Link href={SETTINGS_HREF} className={footLink}><Settings aria-hidden />Settings</Link>
+        <div className="flex shrink-0 flex-col gap-0.5 border-t border-border p-2">
+          <Link href={CHANGES_HREF} className={footLink} title="What the assistant and connected apps prepared for this budget"><ListChecks className="h-4 w-4 shrink-0" aria-hidden />Changes{waiting > 0 && <Badge variant="status-warning" className="ml-auto h-4 px-1.5 text-[10px]">{waiting} waiting</Badge>}</Link>
+          <Link href={SETTINGS_HREF} className={footLink}><Settings className="h-4 w-4 shrink-0" aria-hidden />Settings</Link>
         </div>
       </div>
       <div className={cn("min-h-0 min-w-0 flex-1 flex-col lg:flex", listOpen ? "hidden" : "flex")}>

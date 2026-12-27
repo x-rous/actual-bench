@@ -40,7 +40,7 @@ function Rows({ columns, rows }: { columns: string[]; rows: ToolCell[][] }) {
 export function SaveCsv({ result }: { result: ToolResult }) {
   if (!result.columns || !result.rows?.length) return null;
   const title = readableDates(result.title);
-  return <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={`Download "${title}" as CSV`} title="Download as CSV" onClick={() => downloadCsv(fileName(title, localToday(), "csv"), resultCsv(result), { includeBom: true })}><Download /></Button>;
+  return <Button variant="ghost" size="sm" className="text-muted-foreground" aria-label={`Download "${title}" as CSV`} title="Download as CSV" onClick={() => downloadCsv(fileName(title, localToday(), "csv"), resultCsv(result), { includeBom: true })}><Download />CSV</Button>;
 }
 
 export function ResultTable({ result, full }: { result: ToolResult; full?: boolean }) {
@@ -133,8 +133,8 @@ export function Visual({ result, withTotals }: { result: ToolResult; /** False w
   if (result.display === "figures" && !sum) return null;
   return (
     <figure className="space-y-2.5 rounded-lg border border-border p-3 text-xs">
-      <div className="flex min-h-6 items-center justify-between gap-3">
-        <figcaption className="min-w-0 font-medium">{title}</figcaption>
+      <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+        <figcaption className="min-w-0 flex-[1_1_16rem] font-medium">{title}</figcaption>
         <div className="flex shrink-0 items-center gap-1">
           {result.chart && result.display !== "figures" && <PillGroup value={view as "chart" | "table"} onChange={setView} options={[{ value: "chart", label: "Chart" }, { value: "table", label: "Table" }]} />}
           {result.display !== "figures" && <SaveCsv result={result} />}
