@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Loader2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { SampleOutcome } from "../lib/modelTest";
 import type { AiProvider } from "@/lib/ai/providers";
@@ -35,35 +35,34 @@ export function ModelTest({ providers, standard }: { providers: AiProvider[]; /*
       setState((s) => s && { ...s, of: SAMPLES.length });
       await testModel(using, control.signal, (outcome) => { done.push(outcome); setState((s) => s && { ...s, outcomes: [...done] }); });
       if (done.length === SAMPLES.length) {
-        const summary = { key: modelKey, model: using.model, right: done.filter((o) => !o.problem).length, of: done.length, tokens: done.reduce((a, o) => a + o.tokens, 0), cost: costOf(done), seconds: done.reduce((a, o) => a + o.seconds, 0) };
+        const summary = { key: modelKey, model: using.model, right: done.filter((o) => !o.problem).length, of: done.filter((o) => !o.unanswered).length, tokens: done.reduce((a, o) => a + o.tokens, 0), cost: costOf(done), seconds: done.reduce((a, o) => a + o.seconds, 0) };
         setPast((all) => [...all.filter((x) => x.key !== modelKey), summary]);
       }
     } catch (e) {
-      const text = (e as Error).message;
-      try { error = (JSON.parse(text) as { error?: string }).error ?? text; } catch { error = text; }
+      error = `The test stopped: two questions in a row could not be asked. ${(e as Error).message}`;
     }
     if (running.current === control) setState((s) => s && { ...s, running: false, error });
   }
 
-  const outcomes = state?.outcomes ?? [], right = outcomes.filter((o) => !o.problem).length;
+  const outcomes = state?.outcomes ?? [], right = outcomes.filter((o) => !o.problem).length, answered = outcomes.filter((o) => !o.unanswered).length;
   const tokens = outcomes.reduce((a, o) => a + o.tokens, 0), cost = costOf(outcomes);
   return (
     <div className="space-y-2">
       <div className="space-y-1.5"><h3 className="text-xs font-medium">Compare models</h3>
-        <p className="text-xs text-muted-foreground">Asks nine questions about a made-up budget and checks the answers. Nothing of yours is sent. It uses tokens like seven normal questions.</p></div>
+        <p className="text-xs text-muted-foreground">Asks nine questions about a made-up budget and checks the answers. Nothing of yours is sent. It uses tokens like nine normal questions.</p></div>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <div className="flex w-80 max-w-full"><ModelSelect ariaLabel="Model to test" providers={providers} value={modelKey} disabled={state?.running} onChange={(key) => { setPicked(key); setState(null); }} /></div>
         {state?.running
           ? <Button variant="outline" size="sm" onClick={() => running.current?.abort()}><Loader2 className="animate-spin" />Stop the test</Button>
           : <Button variant="outline" size="sm" disabled={!modelKey} onClick={() => void start()}>Test with sample questions</Button>}
-        <span className="text-muted-foreground" role="status">{state && `${right} of ${state.running ? outcomes.length : state.of} right${state.running ? ", still asking…" : `, ${tokens.toLocaleString("en-US")} tokens${dollars(cost)}`}`}</span>
+        <span className="text-muted-foreground" role="status">{state && `${right} of ${answered} right${!state.running && state.of > answered ? `, ${state.of - answered} not answered` : ""}${state.running ? ", still asking…" : `, ${tokens.toLocaleString("en-US")} tokens${dollars(cost)}`}`}</span>
       </div>
       {state?.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}
       {outcomes.length > 0 && (
         <ul className="divide-y divide-border rounded-md border border-border text-xs">
           {outcomes.map((o) => (
             <li key={o.about} className="flex items-start gap-2 px-3 py-1.5">
-              {o.problem ? <XCircle className="mt-px h-3.5 w-3.5 shrink-0 text-destructive" aria-label="Wrong" /> : <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="Right" />}
+              {o.unanswered ? <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-label="Not answered" /> : o.problem ? <XCircle className="mt-px h-3.5 w-3.5 shrink-0 text-destructive" aria-label="Wrong" /> : <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="Right" />}
               <span className="min-w-0 flex-1">{o.about}{o.problem && <span className="block text-muted-foreground">{o.problem}</span>}</span>
               <span className="shrink-0 text-muted-foreground tabular-nums">{o.seconds} s</span>
             </li>

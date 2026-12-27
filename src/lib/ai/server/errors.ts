@@ -27,7 +27,11 @@ const byStatus = (status: number, provider: AiProvider): AiFailure => {
   }
 };
 
-function statusOf(error: unknown): number | null {
+/** Some models write a lookup so badly that the company running them ends the answer. That is not an outage. */
+const BAD_CALL = /malformed[ _]?(?:function|tool)[ _]?call/i;
+const wroteBadCall = (error: unknown): boolean => { try { return BAD_CALL.test(APICallError.isInstance(error) ? error.responseBody ?? "" : JSON.stringify(error) ?? ""); } catch { return false; } };
+
+export function statusOf(error: unknown): number | null {
   if (APICallError.isInstance(error)) return error.statusCode ?? null;
   // An error inside a stream that began well arrives as plain data, with the status in `code`.
   const code = (error as { code?: unknown } | null)?.code ?? (error as { error?: { code?: unknown } } | null)?.error?.code;
@@ -37,6 +41,7 @@ function statusOf(error: unknown): number | null {
 
 export function describeAiError(error: unknown, provider: AiProvider): AiFailure {
   if (RetryError.isInstance(error)) return describeAiError(error.lastError, provider);
+  if (wroteBadCall(error)) return { code: "BAD_CALL", message: "The model wrote a lookup that could not be read. Ask again, or choose another model." };
   const status = statusOf(error);
   if (status !== null) return byStatus(status, provider);
   const chain: unknown[] = [];

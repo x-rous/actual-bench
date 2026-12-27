@@ -78,6 +78,19 @@ it("sends only text and lookups on, and drops old lookups", () => {
   expect(sent.map((m) => m.parts.map((p) => p.type))).toEqual([["text"], ["text"], ["text"], ["text"], ["text"], ["step-start", "tool-get_net_worth"]]);
 });
 
+it("asks once more when the provider fails inside an answer before its first word, and not after it", async () => {
+  const stream = (parts: object[]) => ({ stream: new ReadableStream({ start(c) { for (const p of parts) c.enqueue(p as never); c.close(); } }) }) as never;
+  const start = { type: "stream-start", warnings: [] }, down = { type: "error", error: { code: 502, message: "Provider returned error" } }, end = { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage };
+  const words = (delta: string) => [{ type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta }, { type: "text-end", id: "t" }];
+  const model = (...answers: object[][]) => { let n = 0; return new MockLanguageModelV4({ doStream: async () => stream(answers[Math.min(n++, answers.length - 1)]) }); };
+  const once = model([start, down], [start, ...words("Here it is"), end]);
+  const body = await send(once, [user("Q")]);
+  expect(once.doStreamCalls).toHaveLength(2); expect(body).toContain("Here it is"); expect(body).not.toContain('"type":"error"');
+  const late = model([start, ...words("Half"), down]);
+  expect(await send(late, [user("Q")])).toContain("not available right now"); expect(late.doStreamCalls).toHaveLength(1);
+  expect(describeAiError({ code: 502, message: "Provider returned error", metadata: { raw: "MALFORMED_FUNCTION_CALL" } }, provider).code).toBe("BAD_CALL");
+});
+
 it("describes a provider's error without repeating what it said", async () => {
   const error = (statusCode: number) => new APICallError({ message: "Incorrect API key provided: sk-secret", url: "https://x", requestBodyValues: { messages: "Payee Bob" }, statusCode, isRetryable: false });
   const failing = new MockLanguageModelV4({ doStream: async () => { throw error(401); } });

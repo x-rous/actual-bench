@@ -8,7 +8,7 @@ import { MAX_STEPS, SPENDING_LEADS, type AssistantMetadata } from "../chatTypes"
 import type { AiProvider } from "../providers";
 import { messagesToSend } from "../window";
 import { describeAiError } from "./errors";
-import { supportsToolChoice } from "./model";
+import { askingAgain, supportsToolChoice } from "./model";
 import { systemPrompt } from "./prompt";
 
 /**
@@ -116,7 +116,7 @@ export async function chatResponse(input: ChatRequest & { /** What the user want
   if (input.unfounded || input.named) conversation.push({ role: "user", content: rewrite(input) });
   if (provider.kind === "anthropic" && conversation.length) conversation[conversation.length - 1] = { ...conversation[conversation.length - 1], providerOptions: remember };
   const result = streamText({
-    model, abortSignal: signal, maxRetries: 2, maxOutputTokens: 16_000, timeout,
+    model: askingAgain(model), abortSignal: signal, maxRetries: 2, maxOutputTokens: 16_000, timeout,
     // Two parts only for Anthropic: some local models accept a single instruction message.
     instructions: provider.kind === "anthropic" ? [{ role: "system", content: prompt.fixed, providerOptions: remember }, { role: "system", content: now }] : `${prompt.fixed}\n\n${now}`,
     messages: conversation,

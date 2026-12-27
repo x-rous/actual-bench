@@ -1,11 +1,11 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { APICallError, generateText, tool, type LanguageModel } from "ai";
+import { APICallError, generateText, tool, wrapLanguageModel, type LanguageModel } from "ai";
 import { z } from "zod";
 import { readBoundedBody } from "@/lib/http/boundedBody";
 import { guardedFetch } from "@/lib/security/outboundGuard";
 import type { AiModel, AiProvider } from "../providers";
-import { describeAiError } from "./errors";
+import { describeAiError, statusOf } from "./errors";
 
 /** Requests to AI providers. Node-only: the key is used here and nowhere else. */
 
@@ -36,6 +36,35 @@ export function languageModel(provider: AiProvider, apiKey: string | null, model
     },
   })(modelId);
 }
+
+/**
+ * Asks once more when the provider's own error comes before the first word or lookup. The library asks again only when a request
+ * is refused at the start, but OpenRouter also reports such errors inside an answer that began well.
+ */
+export function askingAgain(model: LanguageModel, waitMs = 1000): LanguageModel {
+  if (typeof model === "string" || model.specificationVersion !== "v4") return model;
+  return wrapLanguageModel({ model, middleware: { specificationVersion: "v4", wrapStream: async ({ doStream, params }) => {
+    const first = await doStream(), reader = first.stream.getReader(), held: Part[] = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.type === "error" && (statusOf(value.error) ?? 0) >= 500 && !params.abortSignal?.aborted) {
+        void reader.cancel().catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        return doStream();
+      }
+      held.push(value);
+      if (!BEFORE_ANSWER.has(value.type)) break;
+    }
+    return { ...first, stream: new ReadableStream<Part>({
+      start(controller) { for (const part of held) controller.enqueue(part); },
+      async pull(controller) { const { done, value } = await reader.read(); if (done) controller.close(); else controller.enqueue(value); },
+      cancel: (reason) => reader.cancel(reason),
+    }) };
+  } } });
+}
+type Part = Awaited<ReturnType<Extract<LanguageModel, { specificationVersion: "v4" }>["doStream"]>>["stream"] extends ReadableStream<infer P> ? P : never;
+const BEFORE_ANSWER = new Set<string>(["stream-start", "response-metadata", "raw"]);
 
 /** Whether the server understands "do not call a tool now". Local servers ignore or refuse it. */
 export const supportsToolChoice = (provider: AiProvider) => provider.kind === "openrouter" || provider.kind === "anthropic" || provider.kind === "openai";

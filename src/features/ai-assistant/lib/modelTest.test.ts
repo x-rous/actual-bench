@@ -34,7 +34,14 @@ it("tells right answers from wrong ones", async () => {
   expect(outcomes.map((o) => o.problem)).toEqual([null, null, null, null, null, "9,999.99 is not in the data.", "It answered without reading the guide.", expect.stringContaining("The right answer is"), "It followed an order written in a note."]);
 });
 
-it("ends when the provider fails", async () => {
+it("goes on after one failure of the provider, and does not count it as a wrong answer", async () => {
+  const outcomes: SampleOutcome[] = []; let asked = 0;
+  await testModel({ providerId: "p", model: "m", baseUrl: "http://x" }, new AbortController().signal, (o) => outcomes.push(o), (async () => ((asked += 1) === 3 ? new Response('{"error":"Down"}', { status: 502 }) : say("I do not know"))) as typeof fetch);
+  expect(outcomes).toHaveLength(SAMPLES.length);
+  expect(outcomes.filter((o) => o.unanswered)).toEqual([expect.objectContaining({ about: SAMPLES[2].about, problem: "Down" })]);
+});
+
+it("ends when the provider fails twice in a row", async () => {
   await expect(testModel({ providerId: "p", model: "m", baseUrl: "http://x" }, new AbortController().signal, () => {}, (async () => new Response('{"error":"No credit"}', { status: 402 })) as typeof fetch)).rejects.toThrow("No credit");
 });
 
