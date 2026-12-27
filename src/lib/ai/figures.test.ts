@@ -28,6 +28,13 @@ it("trusts a calculation only when its inputs are known", () => {
   expect(check("That is 630.13 a month.", [spending, calc("1260.25 / 2", "630.13")])).toEqual([]);
   expect(check("That is 700.00 a month.", [spending, calc("1400.00 / 2", "700.00")])).toEqual(["700.00"]);
 });
+it("trusts a calculation with a percentage written as a part of one", () => {
+  const check = (expression: string) => { const c = new FigureCheck(); c.question("What is 17.5% of my groceries?"); c.lookup({ name: "get_spending", result: { title: "Groceries", totals: { total: "464.98" } } }); c.lookup(calc(expression, "81.37")); return c.unmatched("It is 81.37."); };
+  expect(check("464.98 * 0.175")).toEqual([]);
+  expect(check("464.98 * 1.175")).toEqual([]);
+  expect(check("464.98 * 0.1849")).toEqual(["81.37"]);
+});
+
 it("reports a day no lookup returned, however it is written", () => {
   const bought: Lookup = { name: "search_transactions", result: { title: "Purchases", period: { from: "2026-01-01", to: "2026-06-15" }, rows: [["2026-02-02", "Shop", "-50.00"], ["2026-06-06", "Shop", "-60.00"]] } };
   expect(check("50.00 on February 2, June 1 and 6 June 2026, up to June 15, 2026. In May 2026 nothing.", [bought])).toEqual(["June 1"]);
