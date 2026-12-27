@@ -49,7 +49,7 @@ export function visualsOf(message: AssistantMessage): { id: string; result: Tool
     const line = JSON.stringify([result.period, "kept", keptLine(result)]), withKept = !seen.has(line);
     seen.add(sum); seen.add(line);
     return { id, result, withTotals, withKept };
-  }).filter((v) => v.result.display !== "figures" || v.withTotals);
+  }).filter((v) => v.result.display !== "figures" || v.withTotals || (v.withKept && !!keptLine(v.result)));
 }
 
 const cellsIn = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());

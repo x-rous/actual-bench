@@ -64,8 +64,15 @@ export function getAppChange(db: SqliteDatabase, clientId: string, id: string): 
   return row ? toRecord(row) : null;
 }
 
+/** How many changes wait for an answer, whoever prepared them. */
+export function countPendingChanges(db: SqliteDatabase, budgetSyncId: string): number {
+  settleLost(db);
+  return db.prepare("SELECT COUNT(*) AS n FROM ai_changes WHERE budget_sync_id = ? AND state = 'waiting'").get<{ n: number }>(requireBudget(budgetSyncId))?.n ?? 0;
+}
+
 /** How many of an app's suggestions wait for an answer. */
 export function countWaitingChanges(db: SqliteDatabase, budgetSyncId: string): number {
+  settleLost(db);
   return db.prepare("SELECT COUNT(*) AS n FROM ai_changes WHERE budget_sync_id = ? AND state = 'waiting' AND client_id IS NOT NULL").get<{ n: number }>(requireBudget(budgetSyncId))?.n ?? 0;
 }
 

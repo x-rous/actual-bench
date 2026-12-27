@@ -12,7 +12,7 @@ import { modelKey, modelOptions } from "../lib/choice";
  * servers, the name typed in the search box can be used as it is.
  */
 export function ModelSelect({ providers, value, onChange, ariaLabel, placeholder = "Choose a model", without, disabled, quiet }: {
-  providers: AiProvider[]; /** See `modelKey`. */ value: string; onChange: (key: string) => void; ariaLabel: string; placeholder?: string; /** Keys to leave out. */ without?: string[]; disabled?: boolean; /** Without a border of its own, inside the question box. */ quiet?: boolean;
+  providers: AiProvider[]; /** See `modelKey`. */ value: string; onChange: (key: string) => void; ariaLabel: string; placeholder?: string; /** Keys to leave out. */ without?: string[]; disabled?: boolean; /** Smaller, inside the question box. */ quiet?: boolean;
 }) {
   const on = useMemo(() => providers.filter((p) => p.enabled), [providers]);
   const queries = useAllAiModels(on.map((p) => p.id));
@@ -22,7 +22,7 @@ export function ModelSelect({ providers, value, onChange, ariaLabel, placeholder
   const [typed, setTyped] = useState(0);
   const unlisted = on.filter((_, i) => queries[i].isError || (queries[i].isSuccess && !lists[i]?.length));
   return (
-    <SearchableCombobox key={typed} ariaLabel={ariaLabel} triggerClassName={quiet ? "h-7 border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground" : undefined} popupClassName={quiet ? "w-80 max-w-[90vw]" : undefined} options={options} value={value} allowNone={false} placeholder={on.length && queries.some((q) => q.isLoading) && !options.length ? "Loading models…" : placeholder} disabled={disabled || !on.length} onChange={(key) => { if (key) onChange(key); }}
+    <SearchableCombobox key={typed} ariaLabel={ariaLabel} triggerClassName={quiet ? "h-7 bg-transparent hover:bg-accent" : undefined} popupClassName={quiet ? "w-80 max-w-[90vw]" : undefined} options={options} value={value} allowNone={false} placeholder={on.length && queries.some((q) => q.isLoading) && !options.length ? "Loading models…" : placeholder} disabled={disabled || !on.length} onChange={(key) => { if (key) onChange(key); }}
       footer={unlisted.length ? (search) => (
         <div className="space-y-1 p-2 text-xs text-muted-foreground">
           {unlisted.map((p) => search.trim()

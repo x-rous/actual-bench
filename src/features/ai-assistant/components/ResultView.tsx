@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Download } from "lucide-react";
+import { Download, Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { localToday } from "@/features/assets-debt/lib/calendarDate";
 import { downloadCsv } from "@/lib/csv";
 import { fileName, resultCsv } from "../lib/exports";
@@ -43,7 +44,8 @@ export function SaveCsv({ result }: { result: ToolResult }) {
   return <Button variant="ghost" size="sm" className="text-muted-foreground" aria-label={`Download "${title}" as CSV`} title="Download as CSV" onClick={() => downloadCsv(fileName(title, localToday(), "csv"), resultCsv(result), { includeBom: true })}><Download />CSV</Button>;
 }
 
-export function ResultTable({ result, full }: { result: ToolResult; full?: boolean }) {
+/** `framed`: inside a frame that has a border of its own. */
+export function ResultTable({ result, full, framed }: { result: ToolResult; full?: boolean; framed?: boolean }) {
   const all = result.columns;
   if (!all || !result.rows?.length) return null;
   // Under an answer the group is the first to go when there is no room, unless it tells two rows of one name apart: the source has it.
@@ -53,12 +55,16 @@ export function ResultTable({ result, full }: { result: ToolResult; full?: boole
   // Months against accounts or categories only read as a grid, so that one scrolls instead.
   const grid = columns[0] === "month";
   const figures = columns.map((_, c) => rows.some((row) => isFigure(row[c])));
+  // Too many columns for a narrow place, and room enough on the page: which of the two is drawn follows the width it has.
+  const listed = columns.length > MAX_COLUMNS && !full && !grid;
+  const pinned = (c: number) => grid && c === 0 && "sticky left-0";
   return (
-    <div className={cn("overflow-auto rounded-md border border-border", !full && "max-h-80")} tabIndex={0} role="region" aria-label={readableDates(result.title)}>
-      {columns.length > MAX_COLUMNS && !full && !grid ? <Rows columns={columns} rows={rows} /> : <table className="w-full">
-        <thead className="sticky top-0 bg-muted"><tr>{columns.map((c, i) => <th key={i} scope="col" className={cn("px-2 py-1 align-bottom font-medium", figures[i] ? "text-right" : "text-left")}>{readableLabel(c)}</th>)}</tr></thead>
-        <tbody>{rows.map((row, i) => <tr key={i} className="border-t border-border/50 align-top">{row.map((cell, c) => <td key={c} title={columns[c] === "notes" && !full ? readableCell(cell) : undefined} className={cn("px-2 py-1", isShort(cell) ? "whitespace-nowrap" : columns[c] === "notes" && !full ? "max-w-48 truncate" : "min-w-20 [overflow-wrap:anywhere]", figures[c] && "text-right", isFigure(cell) && "tabular-nums")}>{readableCell(cell)}</td>)}</tr>)}</tbody>
-      </table>}
+    <div className={cn("@container min-h-0 overflow-auto", !framed && "rounded-md border border-border", !full && (framed ? "max-h-96" : "max-h-80"))} tabIndex={0} role="region" aria-label={readableDates(result.title)}>
+      {listed && <div className="@3xl:hidden"><Rows columns={columns} rows={rows} /></div>}
+      <table className={cn("w-full", listed && "hidden @3xl:table")}>
+        <thead className="sticky top-0 z-10 bg-muted"><tr>{columns.map((c, i) => <th key={i} scope="col" className={cn("px-3 py-1.5 align-bottom font-medium text-muted-foreground", pinned(i) && "sticky left-0 bg-muted", figures[i] ? "text-right" : "text-left")}>{readableLabel(c)}</th>)}</tr></thead>
+        <tbody>{rows.map((row, i) => <tr key={i} className="border-t border-border/50 align-top">{row.map((cell, c) => <td key={c} title={columns[c] === "notes" && !full ? readableCell(cell) : undefined} className={cn("px-3 py-1.5", pinned(c) && "sticky left-0 bg-background", isShort(cell) ? "whitespace-nowrap" : columns[c] === "notes" && !full ? "max-w-48 truncate" : "min-w-20 [overflow-wrap:anywhere]", figures[c] && "text-right", isFigure(cell) && "tabular-nums")}>{readableCell(cell)}</td>)}</tr>)}</tbody>
+      </table>
     </div>
   );
 }
@@ -92,7 +98,7 @@ function RankedBars({ rows, series }: { rows: { name: string; cells: string[] }[
   );
 }
 
-function ResultChartView({ result }: { result: ToolResult }) {
+function ResultChartView({ result, height = 220 }: { result: ToolResult; height?: number }) {
   const { chart, columns = [], rows = [] } = result;
   if (!chart) return null;
   const at = chart.columns.map((c) => columns.indexOf(c));
@@ -112,8 +118,8 @@ function ResultChartView({ result }: { result: ToolResult }) {
       {series.length > 1 && <ul className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">{series.map((s) => <li key={s.key} className="flex items-center gap-1.5"><span className="size-2 rounded-sm" style={{ background: s.colour }} aria-hidden />{s.label}</li>)}</ul>}
       {chart.type === "ranked" ? <RankedBars rows={rows.map((r, i) => ({ name: labels[i], cells: at.map((c) => readableCell(r[c])) }))} series={series} />
         : <TipProvider>{chart.type === "line"
-          ? <LineChart labels={labels} partialIndex={partial} series={series.map((s, n) => ({ ...s, primary: n === series.length - 1 }))} height={220} tip={tip} ariaLabel={title} />
-          : <BarChart labels={labels} partialIndex={partial} series={series} stacked={chart.type === "stacked"} totals={chart.type === "stacked"} valueLabels={series.length === 1} height={220} tip={tip} ariaLabel={title} />}</TipProvider>}
+          ? <LineChart labels={labels} partialIndex={partial} series={series.map((s, n) => ({ ...s, primary: n === series.length - 1 }))} height={height} tip={tip} ariaLabel={title} />
+          : <BarChart labels={labels} partialIndex={partial} series={series} stacked={chart.type === "stacked"} totals={chart.type === "stacked"} valueLabels={series.length === 1} height={height} tip={tip} ariaLabel={title} />}</TipProvider>}
       {partial !== null && chart.type !== "ranked" && <p className="text-[11px] text-muted-foreground">* Not over yet</p>}
     </div>
   );
@@ -129,23 +135,39 @@ function SumLine({ sum }: { sum: SumPart[] }) {
 
 /** What Bench shows under an answer: the household's two totals where there are two, and the chart or the table. */
 export function Visual({ result, withTotals, withKept }: { result: ToolResult; /** False when an earlier one already gave the same totals. */ withTotals: boolean; /** The same for what was kept. */ withKept: boolean }) {
-  const [view, setView] = useState(result.display);
+  const [view, setView] = useState(result.display), [large, setLarge] = useState(false);
   const sum = withTotals ? moneyOutLine(result) : null, title = readableDates(result.title), apart = putAside(result), kept = withKept ? keptLine(result) : null;
-  if (result.display === "figures" && !sum) return null;
-  return (
-    <figure className="space-y-2.5 rounded-lg border border-border p-3 text-xs">
-      <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-        <figcaption className="min-w-0 flex-[1_1_16rem] font-medium">{title}</figcaption>
-        <div className="flex shrink-0 items-center gap-1">
-          {result.chart && result.display !== "figures" && <PillGroup value={view as "chart" | "table"} onChange={setView} options={[{ value: "chart", label: "Chart" }, { value: "table", label: "Table" }]} />}
-          {result.display !== "figures" && <SaveCsv result={result} />}
-        </div>
-      </div>
+  if (result.display === "figures" && !sum && !kept) return null;
+  const drawn = result.display !== "figures";
+  const buttons = drawn && <>
+    {result.chart && <PillGroup value={view as "chart" | "table"} onChange={setView} options={[{ value: "chart", label: "Chart" }, { value: "table", label: "Table" }]} />}
+    <SaveCsv result={result} />
+  </>;
+  const heading = (text: React.ReactNode, end: React.ReactNode, className?: string) => <div className={cn("flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border py-1 pr-1.5 pl-3", className)}>{text}<div className="flex shrink-0 items-center gap-1">{end}</div></div>;
+  const totals = (kept || sum) && (
+    <div className="shrink-0 space-y-2 p-3">
       {kept && <div className="space-y-1"><SumLine sum={kept.sum} />{kept.average && <p className="text-muted-foreground">{kept.average}.</p>}</div>}
       {sum && <SumLine sum={sum} />}
       {sum && apart.length > 0 && <p className="text-muted-foreground">Apart from these: {apart.join(", ")}.</p>}
-      {view === "chart" ? <ResultChartView result={result} /> : view === "table" ? <ResultTable result={result} /> : null}
-      {result.listed && view !== "figures" && <p className="text-muted-foreground">{result.listed.shown} of {result.listed.of} listed.</p>}
+    </div>
+  );
+  const listed = result.listed && drawn && <p className="shrink-0 border-t border-border px-3 py-2 text-muted-foreground">{result.listed.shown} of {result.listed.of} listed.</p>;
+  return (
+    <figure className="overflow-hidden rounded-lg border border-border text-xs">
+      {heading(<figcaption className="min-w-0 flex-[1_1_12rem] font-medium">{title}</figcaption>, <>{buttons}{drawn && <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={`Expand "${title}"`} title="Expand" onClick={() => setLarge(true)}><Maximize2 /></Button>}</>)}
+      {totals}
+      {view === "chart" ? <div className={cn("p-3", totals && "pt-1")}><ResultChartView result={result} /></div> : view === "table" ? <div className={cn(totals && "border-t border-border")}><ResultTable result={result} framed /></div> : null}
+      {listed}
+      {drawn && (
+        <Dialog open={large} onOpenChange={setLarge}>
+          <DialogContent className="flex max-h-[90dvh] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 text-xs sm:max-w-[min(100vw-4rem,1400px)]">
+            {heading(<DialogTitle className="min-w-0 flex-[1_1_12rem] text-sm font-semibold">{title}</DialogTitle>, buttons, "pr-11")}
+            {totals}
+            <div className="flex min-h-0 flex-col overflow-auto">{view === "chart" ? <div className="p-4"><ResultChartView result={result} height={420} /></div> : <ResultTable result={result} full framed />}</div>
+            {listed}
+          </DialogContent>
+        </Dialog>
+      )}
     </figure>
   );
 }

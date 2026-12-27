@@ -205,6 +205,12 @@ it("lets the first statement correct billing days of which one was a guess", asy
   expect((await bench.cards()).cards[0].billingDaysSource).toBe("default");
 });
 
+it("works out a loan's schedule for a lookup, which may write nothing", async () => {
+  await applied("loans", { items: [HOME] }); const id = (await bench.debts())[0].id, ask = (path: string) => fetch(path, { method: "POST", body: JSON.stringify({ today: "2026-06-15" }) });
+  expect((await (await ask(`/api/assets-debt/debts/${id}/summary`)).json()).summary).toBeDefined();
+  await expect(ask("/api/assets-debt/debts")).rejects.toThrow("cannot be used here");
+});
+
 it("finishes deleting a loan that was only archived", async () => {
   const before = await everything(), { undo } = await applied("loans", { items: [HOME] }), id = (await bench.debts())[0].id;
   await whileWriting(() => fetch(`/api/assets-debt/debts/${id}`, { method: "DELETE" }));

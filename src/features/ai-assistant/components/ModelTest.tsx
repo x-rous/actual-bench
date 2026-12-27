@@ -8,6 +8,7 @@ import type { SampleOutcome } from "../lib/modelTest";
 import type { AiProvider } from "@/lib/ai/providers";
 import { readModelKey } from "../lib/choice";
 import { ModelSelect } from "./ModelSelect";
+import { SettingsRow } from "./SettingsParts";
 
 type Summary = { key: string; model: string; right: number; of: number; /** Not answered, because the provider failed: tokens, price and time are then not those of a full test. */ missed: number; tokens: number; cost: number | null; seconds: number };
 const dollars = (cost: number | null) => (cost === null ? "" : `, $${cost.toFixed(4)}`);
@@ -61,16 +62,16 @@ export function ModelTest({ providers, standard }: { providers: AiProvider[]; /*
   const tokens = outcomes.reduce((a, o) => a + o.tokens, 0), cost = costOf(outcomes);
   return (
     <div className="space-y-2">
-      <div className="space-y-1.5"><h3 className="text-xs font-medium">Compare models</h3>
-        <p className="text-xs text-muted-foreground">Asks 17 questions about a made-up budget and checks the answers. Nothing of yours is sent. It uses about 200,000 tokens.</p></div>
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <div className="flex w-80 max-w-full"><ModelSelect ariaLabel="Model to test" providers={providers} value={modelKey} disabled={state?.running} onChange={(key) => { setPicked(key); setState(null); }} /></div>
+      <SettingsRow label="Compare models" about="Asks 17 questions about a made-up budget and checks the answers. Nothing of yours is sent. It uses about 200,000 tokens.">
+        <div className="flex w-72 max-w-full"><ModelSelect ariaLabel="Model to test" providers={providers} value={modelKey} disabled={state?.running} onChange={(key) => { setPicked(key); setState(null); }} /></div>
         {state?.running
           ? <Button variant="outline" size="sm" onClick={() => running.current?.abort()}><Loader2 className="animate-spin" />Stop the test</Button>
           : <Button variant="outline" size="sm" disabled={!modelKey} onClick={() => void start()}>Test with sample questions</Button>}
-        {state && !state.running && answered > 0 && state.of > answered && <Button variant="outline" size="sm" title="Only the questions without an answer are asked. The others stay as they are." onClick={() => void start(true)}>Ask the other {state.of - answered}</Button>}
-        <span className="text-muted-foreground" role="status">{state && `${right} of ${answered} right${!state.running && state.of > answered ? `, ${state.of - answered} not answered` : ""}${state.running ? ", still asking…" : `, ${tokens.toLocaleString("en-US")} tokens${dollars(cost)}`}`}</span>
-      </div>
+        </SettingsRow>
+      {state && <div className="flex flex-wrap items-center gap-2 text-xs">
+        {!state.running && answered > 0 && state.of > answered && <Button variant="outline" size="sm" title="Only the questions without an answer are asked. The others stay as they are." onClick={() => void start(true)}>Ask the other {state.of - answered}</Button>}
+        <span className="text-muted-foreground" role="status">{`${right} of ${answered} right${!state.running && state.of > answered ? `, ${state.of - answered} not answered` : ""}${state.running ? ", still asking…" : `, ${tokens.toLocaleString("en-US")} tokens${dollars(cost)}`}`}</span>
+      </div>}
       {state?.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}
       {outcomes.length > 0 && (
         <ul className="divide-y divide-border rounded-md border border-border text-xs">

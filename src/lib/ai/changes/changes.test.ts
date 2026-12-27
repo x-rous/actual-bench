@@ -1,5 +1,6 @@
 import type { ActualBenchTransport, SyncSourceTransaction } from "@/lib/actual/transport";
 import type { ToolSource } from "@/lib/ai/tools/source";
+import { draftBudget } from "./planDraft";
 import { checkStatement } from "@/lib/ai/tools/statementTools";
 import { applyItems, NotBegun } from "./apply";
 import { planChange } from "./plan";
@@ -129,6 +130,11 @@ it("drafts later months with what the earlier ones leave, keeps the money of pai
   expect(paid.items.map((i) => i.next)).toContain("101.00 (bills 101.00)");
   const moved = await draft({ month: "2026-07" }, { query: usual(50_000), payees: async () => [{ id: "to-card", name: "Card", transferAccountId: "card" }], schedules: async () => [{ id: "s", name: "Top up", payeeId: "to-card", completed: false, nextDate: "2026-07-05", date: "2026-07-05", amount: 50_000, accountId: "bank" }] });
   expect(moved.warnings.join(" ")).not.toContain("is scheduled"); expect(moved.items[0].next).toBe("300.00 (usual 500.00)");
+  // From an account off budget, written from its side: money comes in.
+  const brought = await draft({ month: "2026-07" }, { query: usual(50_000), accounts: async () => b.db.accounts.map((a) => ({ ...a, offBudget: a.id !== "card" })), payees: async () => [{ id: "to-card", name: "Card", transferAccountId: "card" }], schedules: async () => [{ id: "s", name: "Top up", payeeId: "to-card", completed: false, nextDate: "2026-07-05", date: "2026-07-05", amount: -50_000, accountId: "bank" }] });
+  expect(brought.warnings.join(" ")).toContain("Income of 500.00 is scheduled");
+  // Half of the usual stays half, however small.
+  expect((await draftBudget(Object.assign(b.source, { query: (async (q: { select: unknown[] }) => (q.select[0] === "schedule" ? [] : JSON.stringify(q).includes("2026-05-01") ? [{ category: "food", total: -1 }, { category: "fun", total: -1 }] : [])) as never, schedules: async () => [] }), "2026-07", ["food", "fun"].map((id) => ({ id, name: id, isIncome: false, budgeted: 0 })), new Map(), 199)).by.get("food")?.amount).toBe(1);
 });
 
 it("leaves a value alone that was changed after the change was prepared", async () => {
@@ -492,6 +498,12 @@ describe("entries that are there already", () => {
   });
 });
 
+it("writes nothing when somebody gave up on the run while the budget was fetched again", async () => {
+  const b = budget(), plan = await b.planned("budget", { set: [{ category: "Food", amount: "10" }] }), before = structuredClone(b.db.budgeted); let asked = 0;
+  const done = await applyItems(b.transport, plan.items, { mayWrite: async () => { if ((asked += 1) > 1) throw new Error("somebody gave up on it."); return true; } });
+  expect(done).toMatchObject({ wrote: false, items: [{ ok: false, reason: "Not begun: somebody gave up on it." }] }); expect(b.db.budgeted).toEqual(before);
+});
+
 it("books the rest of a statement only on the balance it was worked out from", async () => {
   const text = "Date,Description,Amount\n2026-06-03,Shop,-25.00\n2026-06-04,Kiosk,-40.00", settle = (over: object) => ({ add_missing: { account: "Card", text, settle: { closing_balance: "-66.00", book_rest: "Fun", ...over } } });
   const start = () => { const b = budget(); b.db.entries[0].payeeName = "Shop"; b.db.entries[1].payeeName = "Kiosk"; b.db.entries.forEach((e) => { e.cleared = true; }); return b; };
@@ -499,6 +511,12 @@ it("books the rest of a statement only on the balance it was worked out from", a
   expect(plan.items.map((i) => i.next)).toEqual(["-1.00, Fun"]); expect(plan.warnings.join(" ")).toContain("give its closing date too");
   late.db.entries.push({ id: "own", accountId: "card", date: "2026-06-04", amount: -100, payeeId: "shop", categoryId: null, notes: null, cleared: true });
   expect((await late.apply(plan.items)).items).toEqual([{ ok: false, reason: expect.stringContaining("cleared balance is not the one") }]); expect(late.db.entries).toHaveLength(3);
+  // Two lines that were not done and cancel each other out leave the balance as expected, and still nothing is booked.
+  const pair = start(); for (const [id, amount, name] of [["up", 1_000, "Refund"], ["down", -1_000, "Cinema"]] as const) pair.db.entries.push({ id, accountId: "card", date: "2026-06-04", amount, payeeId: null, payeeName: name, categoryId: null, notes: null, cleared: false });
+  const four = await pair.planned("transactions", { add_missing: { account: "Card", text: `${text}\n2026-06-04,Refund,10.00\n2026-06-04,Cinema,-10.00`, settle: { closing_balance: "-66.00", book_rest: "Fun" } } });
+  expect(four.items.map((i) => i.next)).toEqual(["cleared", "cleared", "-1.00, Fun"]);
+  for (const e of pair.db.entries.slice(-2)) e.notes = "changed meanwhile";
+  expect((await pair.apply(four.items)).items.map((i) => (i.ok ? "ok" : i.reason))).toEqual([expect.stringContaining("changed since"), expect.stringContaining("changed since"), expect.stringContaining("line of the statement before")]);
   // An entry given in the same change counts, and so does one between the last row and the closing date.
   const both = start(), fee = { account: "Card", date: "2026-06-04", amount: "-1", cleared: true };
   expect((await both.planned("transactions", { add: [fee], ...settle({}) })).warnings.join(" ")).toContain("then agrees with the statement: -66.00");
@@ -548,6 +566,9 @@ it("leaves rules for a person when deleting one could change what happens", asyn
   // The copy has the last word over the rule in between. A year and a month of it do not contradict each other.
   b.db.rules = [rule("a", "food", shop), rule("b", "fun", shop), rule("c", "food", shop), rule("d", "fun", [{ field: "date", op: "is", value: "2026", type: "date" }, { field: "date", op: "is", value: "2026-06", type: "date" }])];
   expect(await b.prepare("tidy", { rules: true })).toMatchObject({ ok: false, error: expect.stringMatching(/nothing here that is certain enough.*decision/) });
+  // A schedule's rule in between can set the category too.
+  b.db.rules = [rule("a", "food", shop), { ...rule("b", "fun", shop), actions: [{ op: "link-schedule", value: "s", type: "id" }, { op: "set", field: "category", value: "fun", type: "id" }] }, rule("c", "food", shop)];
+  expect(await b.prepare("tidy", { rules: true })).toMatchObject({ ok: false });
   // Adding a note twice is not the same as adding it once.
   const note = { stage: "default", conditionsOp: "and", conditions: shop, actions: [{ op: "append-notes", value: "x" }] }; b.db.rules = [{ id: "a", ...note }, { id: "b", ...note }];
   expect(await b.prepare("tidy", { rules: true })).toMatchObject({ ok: false });

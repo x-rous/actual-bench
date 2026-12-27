@@ -20,40 +20,49 @@ const IDLE_MS = 5 * 60_000;
 /** Opening a large Direct budget for the first time can take minutes; anything beyond this is stuck. */
 const TASK_LIMIT_MS = 10 * 60_000;
 const CLOSE_LIMIT_MS = 60_000;
+/** For the thread itself to come up, before it opens anything. */
+const START_LIMIT_MS = 2 * 60_000;
 
 export type KeptOutcome = { status: "done"; output: unknown } | { status: "failed"; message: string } | { status: "busy" };
 
 type Waiting = { resolve: (outcome: KeptOutcome) => void; timer: ReturnType<typeof setTimeout> };
-type Kept = { worker: SupervisedWorker; threadId: number | undefined; ready: Promise<boolean>; tasks: Map<string, Waiting>; queue: Promise<unknown>; working: number; lastUsed: number; idle: ReturnType<typeof setTimeout> | null; ended: boolean };
-type State = { kept: Map<string, Kept>; heapMb: number; idleMs: number; spawn?: (options: { heapMb: number }) => SupervisedWorker };
+type Kept = { key: string; worker: SupervisedWorker; threadId: number | undefined; ready: Promise<boolean>; tasks: Map<string, Waiting>; queue: Promise<unknown>; working: number; lastUsed: number; idle: ReturnType<typeof setTimeout> | null; ended: boolean; gone: Promise<void>; left: () => void };
+type State = { kept: Map<string, Kept>; /** Closing, and still using memory. */ leaving: Set<Kept>; heapMb: number; idleMs: number; startMs: number; spawn?: (options: { heapMb: number }) => SupervisedWorker };
 
 const STATE_KEY = Symbol.for("actual-bench.keptWorkers");
 
 function state(): State {
   const holder = globalThis as { [STATE_KEY]?: State };
   const heap = Number.parseInt(process.env.ACTUAL_BENCH_WORKER_HEAP_MB ?? "", 10);
-  holder[STATE_KEY] ??= { kept: new Map(), heapMb: heap > 0 ? heap : 512, idleMs: IDLE_MS };
+  holder[STATE_KEY] ??= { kept: new Map(), leaving: new Set(), heapMb: heap > 0 ? heap : 512, idleMs: IDLE_MS, startMs: START_LIMIT_MS };
   return holder[STATE_KEY];
 }
 
 function end(key: string, one: Kept, message: string): void {
   if (one.ended) return;
   one.ended = true;
-  const { kept } = state();
+  const { kept, leaving } = state();
   if (kept.get(key) === one) kept.delete(key);
+  leaving.add(one);
   if (one.idle) clearTimeout(one.idle);
   for (const { resolve, timer } of one.tasks.values()) { clearTimeout(timer); resolve({ status: "failed", message }); }
   one.tasks.clear();
   void one.worker.terminate().catch(() => undefined).finally(() => {
     try { if (one.threadId !== undefined) removeThreadWorkspaces(one.threadId); } catch (error) { logger.warn(`[workers] could not remove a kept worker's budget copies: ${error instanceof Error ? error.message : String(error)}`); }
+    leaving.delete(one);
+    one.left();
   });
 }
 
 function start(key: string): Kept {
-  const { kept, heapMb, spawn } = state();
+  const { kept, heapMb, startMs, spawn } = state();
   const worker = (spawn ?? spawnBenchWorker)({ heapMb });
-  let announce: (up: boolean) => void = () => {};
-  const one: Kept = { worker, threadId: worker.threadId, ready: new Promise((resolve) => { announce = resolve; }), tasks: new Map(), queue: Promise.resolve(), working: 0, lastUsed: Date.now(), idle: null, ended: false };
+  let up: (ready: boolean) => void = () => {}, left = () => {};
+  const gone = new Promise<void>((resolve) => { left = resolve; });
+  const one: Kept = { key, worker, threadId: worker.threadId, ready: new Promise((resolve) => { up = resolve; }), tasks: new Map(), queue: Promise.resolve(), working: 0, lastUsed: Date.now(), idle: null, ended: false, gone, left };
+  const late = setTimeout(() => { up(false); end(key, one, "The budget's worker could not start."); }, startMs);
+  late.unref?.();
+  const announce = (ready: boolean) => { clearTimeout(late); up(ready); };
   for (const [stream, level] of [[worker.stdout, "info"], [worker.stderr, "warn"]] as const) {
     if (stream) createInterface({ input: stream, crlfDelay: Infinity }).on("line", (line) => { if (line.trim()) logger[level](`[worker] ${redactSecrets(line)}`); });
   }
@@ -88,8 +97,9 @@ function send(key: string, one: Kept, kind: string, input: unknown, limitMs: num
 
 /** Closes the budget in it properly, then ends the thread. */
 async function retire(key: string, one: Kept): Promise<void> {
-  const { kept } = state();
+  const { kept, leaving } = state();
   if (kept.get(key) === one) kept.delete(key);
+  if (!one.ended) leaving.add(one);
   if (one.idle) clearTimeout(one.idle);
   // What it is working on is finished first; each task has a limit of its own.
   await one.queue;
@@ -99,14 +109,22 @@ async function retire(key: string, one: Kept): Promise<void> {
 
 /** Runs one task in the thread kept for `key`, starting one when there is none. Tasks for the same key run one after another. */
 export async function runKeptTask(key: string, kind: string, input: unknown): Promise<KeptOutcome> {
-  const { kept, idleMs } = state();
-  let one = kept.get(key);
-  if (!one) {
-    if (kept.size >= MAX_KEPT) {
+  const { kept, leaving, idleMs } = state();
+  // A thread that is closing may still be finishing a change and still uses its memory, so a new one waits: always for the
+  // one that had the same budget, and for any other when there is no room.
+  while (!kept.has(key)) {
+    const before = [...leaving].find((k) => k.key === key);
+    if (before) { await before.gone; continue; }
+    if (kept.size + leaving.size < MAX_KEPT) break;
+    if (!leaving.size) {
       const spare = [...kept].filter(([, k]) => k.working === 0).sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
       if (!spare) return { status: "busy" };
       void retire(...spare);
     }
+    await Promise.race([...leaving].map((k) => k.gone));
+  }
+  let one = kept.get(key);
+  if (!one) {
     try { one = start(key); } catch (error) { return { status: "failed", message: `A worker could not be started: ${redactSecrets(error instanceof Error ? error.message : String(error))}` }; }
   }
   const mine = one;
@@ -128,6 +146,6 @@ export async function retireKeptWorker(key: string): Promise<void> {
 }
 
 /** Test-only: a fake thread, and no waiting. */
-export function __configureKeptWorkersForTests(overrides: Partial<Pick<State, "spawn" | "idleMs">>): void {
-  (globalThis as { [STATE_KEY]?: State })[STATE_KEY] = { kept: new Map(), heapMb: 512, idleMs: IDLE_MS, ...overrides };
+export function __configureKeptWorkersForTests(overrides: Partial<Pick<State, "spawn" | "idleMs" | "startMs">>): void {
+  (globalThis as { [STATE_KEY]?: State })[STATE_KEY] = { kept: new Map(), leaving: new Set(), heapMb: 512, idleMs: IDLE_MS, startMs: START_LIMIT_MS, ...overrides };
 }

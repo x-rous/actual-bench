@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Check, ChevronRight, Loader2, Minus, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { AlertTriangle, Check, ChevronRight, ExternalLink, Loader2, Minus, TextSearch, X } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { CHANGE_TOOLS } from "@/lib/ai/changes/tools";
 import { AI_TOOLS, type ToolResult } from "@/lib/ai/tools/definitions";
 import { readableCell, readableDates, readableLabel } from "@/lib/ai/tools/readable";
@@ -25,18 +25,40 @@ function reasonFor(error: string): string {
 /** A guide page as paragraphs and lists: each line is one, and steps written in a row become a list. */
 const guideText = (text: string) => text.split("\n").map((line) => (/^(\d+\.|-) |^[{[]/.test(line) ? line : `\n${line.replace(/ (?=\d\. [A-Z])/g, "\n")}\n`)).join("\n");
 
-/** `full`: on its own beside the conversation, with room for a whole table. */
-function Result({ result, page, full }: { result: ToolResult; page?: { label: string; href: string }; full?: boolean }) {
+type Page = { label: string; href: string };
+const periodOf = ({ period }: ToolResult) => period && `${readableDates(period.from)} to ${readableDates(period.to)}${period.partial ? ", not over yet" : ""}`;
+
+/** On its own beside the conversation: the page it is from, the totals, the whole table, and how it was worked out. */
+function FullResult({ result, page }: { result: ToolResult; page?: Page }) {
+  const totals = Object.entries(result.totals ?? {});
   return (
-    <div className={cn("space-y-2 text-xs", !full && "px-2 py-2")}>
-      {result.period && <p className="text-muted-foreground">{readableDates(result.period.from)} to {readableDates(result.period.to)}{result.period.partial ? ", not over yet" : ""}</p>}
+    <div className="space-y-4 text-xs">
+      {page && <Link href={page.href} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}><ExternalLink aria-hidden />Open {page.label}</Link>}
+      {totals.length > 0 && (
+        <dl className="grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-px overflow-hidden rounded-lg border border-border bg-border">
+          {totals.map(([key, value]) => <div key={key} className="bg-background px-3 py-2"><dt className="text-muted-foreground">{readableLabel(key)}</dt><dd className="text-[15px] font-semibold break-words tabular-nums">{readableCell(value)}</dd></div>)}
+        </dl>
+      )}
+      <ResultTable result={result} full />
+      {result.text && <Answer text={guideText(result.text)} />}
+      {result.listed && <p className="text-muted-foreground">{result.listed.shown} of {result.listed.of} listed. The totals cover all of them.</p>}
+      {!!result.notes?.length && <section><h3 className="text-[13px] font-semibold">How it was worked out</h3><ul className="max-w-[76ch] list-disc space-y-1 pt-1.5 pl-4 text-muted-foreground">{result.notes.map((note) => <li key={note}>{readableDates(note)}</li>)}</ul></section>}
+    </div>
+  );
+}
+
+/** Under the answer, where there is less room. */
+function Result({ result, page }: { result: ToolResult; page?: Page }) {
+  return (
+    <div className="space-y-2 px-2 py-2 text-xs">
+      {result.period && <p className="text-muted-foreground">{periodOf(result)}</p>}
       {result.totals && Object.keys(result.totals).length > 0 && (
-        <dl className={cn("grid grid-cols-[1fr_auto] gap-y-0.5", full ? "w-fit gap-x-8" : "gap-x-4")}>
+        <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5">
           {Object.entries(result.totals).map(([key, value]) => <div key={key} className="contents"><dt className="text-muted-foreground">{readableLabel(key)}</dt><dd className="text-right tabular-nums">{readableCell(value)}</dd></div>)}
         </dl>
       )}
-      <ResultTable result={result} full={full} />
-      {result.text && <div className={cn(!full && "max-h-72 overflow-auto")} tabIndex={full ? undefined : 0}><Answer text={guideText(result.text)} /></div>}
+      <ResultTable result={result} />
+      {result.text && <div className="max-h-72 overflow-auto" tabIndex={0}><Answer text={guideText(result.text)} /></div>}
       {result.listed && <p className="text-muted-foreground">{result.listed.shown} of {result.listed.of} listed. The totals cover all of them.</p>}
       {result.notes?.map((note) => <p key={note} className="text-muted-foreground">{readableDates(note)}</p>)}
       {page && <p><Link href={page.href} className="font-medium underline underline-offset-2 hover:text-primary">Open {page.label}</Link></p>}
@@ -53,10 +75,10 @@ export function Source({ part, active, corrected, view }: { /** Set where source
     const result = part.output as ToolResult;
     return (
       <div className={cn("max-w-full", open && !view && "w-full")}>
-        <button type="button" onClick={() => (view ? view.onOpen(part.toolCallId) : setOpenHere(!open))} aria-expanded={open} data-source={part.toolCallId} className={cn("flex max-w-full items-start gap-1.5 rounded-md border border-border px-2 py-1 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring", open && "bg-accent text-foreground")}>
-          {active && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />}
+        <button type="button" onClick={() => (view ? view.onOpen(part.toolCallId) : setOpenHere(!open))} aria-expanded={open} data-source={part.toolCallId} className={cn("flex max-w-full items-start gap-1.5 rounded-2xl border border-border px-2.5 py-1 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring", open && "border-blue-600 bg-accent font-medium text-foreground dark:border-blue-400")}>
+          {active ? <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> : <TextSearch className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />}
           <span className="min-w-0 flex-1 break-words">{readableDates(result.title)}</span>
-          <ChevronRight className={cn("mt-0.5 h-3.5 w-3.5 shrink-0 transition-transform", open && !view && "rotate-90")} aria-hidden />
+          {!view && <ChevronRight className={cn("mt-0.5 h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-90")} aria-hidden />}
         </button>
         {open && !view && <Result result={result} page={info?.page} />}
       </div>
@@ -80,11 +102,11 @@ export function SourceDetails({ part, onClose }: { part: LookupPart; onClose: ()
   const result = part.output as ToolResult;
   return (
     <section aria-label="Source" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border pr-2 pl-4">
-        <h2 className="min-w-0 truncate text-[13px] font-medium" title={readableDates(result.title)}>{readableDates(result.title)}</h2>
+      <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-border py-1.5 pr-2 pl-4">
+        <div className="min-w-0 leading-tight"><h2 className="truncate text-[13px] font-semibold" title={readableDates(result.title)}>{readableDates(result.title)}</h2>{result.period && <p className="text-[11px] text-muted-foreground">{periodOf(result)}</p>}</div>
         <div className="flex shrink-0 items-center gap-1"><SaveCsv result={result} /><Button variant="ghost" size="icon-sm" aria-label="Close source" title="Close" onClick={onClose}><X /></Button></div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4"><Result result={result} page={infoOf(lookupName(part))?.page} full /></div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-4"><FullResult result={result} page={infoOf(lookupName(part))?.page} /></div>
     </section>
   );
 }
