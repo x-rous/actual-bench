@@ -10,8 +10,10 @@ export type StatementAsked = { file?: string; text?: string; account: string };
 
 /** The file that is meant: an attached one that is named, whatever text came with it; else the text that was given, else the newest attached one. */
 export function statementOf(source: ToolSource, { file, text }: Pick<StatementAsked, "file" | "text">): { file: StatementFile; typed: boolean } {
-  const attached = source.statements?.() ?? [], named = file && attached.findLast((f) => fold(f.name) === fold(file));
-  if (named) return { file: named, typed: false };
+  const attached = source.statements?.() ?? [], exact = file && attached.findLast((f) => fold(f.name) === fold(file));
+  if (exact) return { file: exact, typed: false };
+  // Also by a part of its name, as everywhere else; one that fits several is asked about.
+  if (file && attached.some((f) => fold(f.name).includes(fold(file)))) return { file: pick(attached, file, (f) => f.name, "attached file"), typed: false };
   if (text?.trim()) { try { return { file: readStatement(file ?? "Statement", text), typed: true }; } catch (error) { throw error instanceof StatementError ? new ToolError(error.message) : error; } }
   if (!attached.length) throw new ToolError("No file is attached. Give the statement's rows in text, or ask the user to attach a CSV, OFX or QIF file with the paper clip beside the question.");
   return { file: file ? pick(attached, file, (f) => f.name, "attached file") : attached[attached.length - 1], typed: false };
@@ -27,7 +29,7 @@ export async function comparedStatement(source: ToolSource, asked: StatementAske
 export function readingNotes(file: StatementFile, found: Comparison): string[] {
   return [
     ...(found.turned ? ["The file writes money out as positive, so the signs were turned around to match the account."] : []),
-    ...(found.signsUnclear ? ["Its amounts would fit this account with the signs the other way round, but the texts do not, so nothing was turned around. Make sure it is the right account, or open the file in Bank Reconciliation."] : []),
+    ...(found.signsUnclear ? ["It is not clear which amounts are money out, so none of this can be added. Make sure it is the right account, or open the file in Bank Reconciliation."] : []),
     ...(found.swapped ? ["Its dates could be read with the day or the month first. The reading that fits the account was taken."] : file.eitherWay ? [`Its dates could be read with the day or the month first. Read as ${found.from} to ${found.to}.`] : []),
     ...(file.unread ? [`${file.unread} ${file.unread === 1 ? "row" : "rows"} of the file could not be read, such as headings or totals.`] : []),
   ];

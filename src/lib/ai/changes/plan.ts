@@ -12,7 +12,7 @@ import { planSchedules } from "./planSchedules";
 import { planSettings } from "./planSettings";
 import { planTransactions } from "./planTransactions";
 import { CHANGE_TOOLS, type ChangeInput } from "./tools";
-import { MAX_ITEMS, type ChangePlan, type ChangeSubject } from "./types";
+import { MAX_ITEMS, SHOWN_TO_APPS, type ChangePlan, type ChangeSubject } from "./types";
 
 const PLANNERS: { [S in ChangeSubject]: (reader: ChangeReader, input: ChangeInput<S>) => Promise<ChangePlan> } = { budget: planBudget, transactions: planTransactions, names: planNames, schedules: planSchedules, rules: planRules, settings: planSettings, cards: planCards, plans: planPlans, assets: planAssets, loans: planLoans };
 
@@ -39,11 +39,10 @@ export async function planChange(reader: ChangeReader, subject: ChangeSubject, i
   }
 }
 
-const SHOWN = 40;
 /** A prepared change as the model reads it back. */
 export function planResult(plan: ChangePlan, state: string): ToolResult {
   return {
-    title: plan.title, totals: { changes: plan.items.length, state }, columns: ["what", "now", "will be"], rows: plan.items.slice(0, SHOWN).map((i) => [i.what, i.now, i.next]),
-    ...(plan.items.length > SHOWN ? { listed: { shown: SHOWN, of: plan.items.length } } : {}), ...(plan.warnings.length ? { notes: plan.warnings } : {}),
+    title: plan.title, totals: { changes: plan.items.length, state }, columns: ["what", "now", "will be"], rows: plan.items.slice(0, SHOWN_TO_APPS).map((i) => [i.what, i.now, i.next]),
+    ...(plan.items.length > SHOWN_TO_APPS ? { listed: { shown: SHOWN_TO_APPS, of: plan.items.length } } : {}), ...(plan.warnings.length ? { notes: plan.warnings } : {}),
   };
 }

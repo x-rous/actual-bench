@@ -31,6 +31,17 @@ it("never turns signs around on amounts alone, nor in a format that states them"
   expect(await compareStatement(ofx, async () => others)).toMatchObject({ turned: false, signsUnclear: false, missing: [{ minor: 1000, id: "1" }, { minor: 2000 }] });
 });
 
+it("does not take the order of two columns without a heading for a direction", async () => {
+  const text = (a: string, b: string) => `Date,Description,${a},${b}\n2026-06-03,Bakery,10.00,0.00\n2026-06-04,Employer,0.00,20.00\n2026-06-05,Kiosk,3.00,0.00\n`;
+  const at = (found: Awaited<ReturnType<typeof compareStatement>>) => [found.signsUnclear, found.inActual];
+  expect(readStatement("a.csv", text("Debit", "Credit"))).toMatchObject({ signed: true });
+  const plain = readStatement("a.csv", text("Sum 1", "Sum 2"));
+  expect([plain.signed, plain.guessed]).toEqual([undefined, true]);
+  expect(at(await compareStatement(plain, async () => []))).toEqual([true, 0]);
+  // An entry that is there with the same sign bears it out.
+  expect(at(await compareStatement(plain, async () => [there("1", "2026-06-03", -1000, "Bakery")]))).toEqual([false, 1]);
+});
+
 it("keeps a reference apart from the bank's own number, and what was paid in another currency", async () => {
   const file = readStatement("ref.csv", "Date,Description,Reference,Amount\n2026-06-03,CHEQUE,1234,-10.00\n2026-06-10,CORNER HOTEL USD100.00,88,-367.00\n");
   expect(file.entries).toMatchObject([{ ref: "1234" }, { original: { minor: -10000, currency: "USD" } }]);
