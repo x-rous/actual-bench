@@ -1,5 +1,5 @@
 import type { ToolSource } from "@/lib/ai/tools/source";
-import { checkFigures, createSession, textOf, toSave, type AssistantMessage } from "./session";
+import { checkFigures, claimsDone, createSession, textOf, toSave, type AssistantMessage } from "./session";
 import { conversationText, fileName, resultCsv } from "./exports";
 import { blocksOf, spansOf } from "./answerBlocks";
 
@@ -8,12 +8,12 @@ const step = (...chunks: object[]) => [{ type: "start" }, { type: "start-step" }
 const lookup = (id: string, expression: string) => ({ type: "tool-input-available", toolCallId: id, toolName: "calculate", input: { expression } });
 const text = (value: string) => [{ type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: value }, { type: "text-end", id: "t" }];
 
-function start(answers: (object[] | Response | (() => Promise<Response>))[], messages: AssistantMessage[] = [], reads = {} as ToolSource) {
+function start(answers: (object[] | Response | (() => Promise<Response>))[], messages: AssistantMessage[] = [], reads = {} as ToolSource, prepare?: Parameters<typeof createSession>[0]["prepare"]) {
   const bodies: { messages: AssistantMessage[]; providerId: string; baseUrl: string }[] = [];
   const settled: AssistantMessage[][] = [], asked: string[][] = [];
   const using = { providerId: "p", model: "m", baseUrl: "http://one" };
   const session = createSession({
-    id: "c", messages, today: () => "2026-06-15", source: () => reads, settings: () => ({ ...using, budgetName: "B", hasUnsavedChanges: false }), onSettled: (m) => settled.push(m), onAsked: (m) => asked.push(m.map((x) => x.role)),
+    id: "c", messages, today: () => "2026-06-15", source: () => reads, settings: () => ({ ...using, budgetName: "B", hasUnsavedChanges: false, ...(prepare ? { changes: true } : {}) }), ...(prepare ? { prepare } : {}), onSettled: (m) => settled.push(m), onAsked: (m) => asked.push(m.map((x) => x.role)),
     fetch: (async (_url: string, init: RequestInit) => {
       bodies.push(JSON.parse(init.body as string));
       const next = answers.shift();
@@ -63,6 +63,16 @@ it("sends an answer that names a tool back once, but not when the user named it"
   void second.session.ask("What does get_budget do?");
   await until(() => second.settled.length === 1);
   expect(second.bodies).toHaveLength(1);
+});
+
+it("sends an answer back that says a change is made which is only prepared", async () => {
+  expect(["I've set the budget to 500.", "I have now updated it.", "The budget has been changed."].map(claimsDone)).toEqual([true, true, true]);
+  expect(["I've prepared the change.", "You have set 500 before.", "It will be set when you apply it."].map(claimsDone)).toEqual([false, false, false]);
+  const change = step({ type: "tool-input-available", toolCallId: "p", toolName: "change_budget", input: {} });
+  const { session, bodies, settled } = start([change, step(...text("I've set the budget.")), step(...text("It is prepared. Apply it to make it so."))], [], {} as ToolSource, async () => ({ ok: true, result: { title: "Budget" } }));
+  void session.ask("Set my budget");
+  await until(() => settled.length === 1);
+  expect(bodies.map((b) => (b as { claimed?: boolean }).claimed)).toEqual([undefined, undefined, true]);
 });
 
 it("sends an answer back that read how to prepare a change and prepared none", async () => {

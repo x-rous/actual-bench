@@ -43,6 +43,9 @@ export async function planChange(reader: ChangeReader, subject: ChangeSubject, i
 }
 
 /** A prepared change as the model reads it back. */
+/** For a model whose user still has to press Apply. */
+export const NOT_DONE = "Nothing is changed yet. Say that it is prepared and takes effect when the user applies it, never that it is done.";
+
 export function planResult(plan: ChangePlan, state: string): ToolResult {
   return {
     title: plan.title, totals: { changes: plan.items.length, state }, columns: ["what", "now", "will be"], rows: plan.items.slice(0, SHOWN_TO_APPS).map((i) => [i.what, i.now, i.next]),

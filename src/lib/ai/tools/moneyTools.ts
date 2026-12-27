@@ -232,6 +232,7 @@ export const getSpending: Runner<"get_spending"> = async (source, input): Promis
     const groupTotals = [...byGroup(rows).keys()].map((name) => { const own = rows.filter((r) => r.groupName === name); return { name, totalMinor: sum(own.map((r) => r.totalMinor)), byMonth: period.months.map((_, i) => sum(own.map((r) => r.byMonth[i]))) }; });
     const parts = each ? accounts : input.group_by === "group" ? groupTotals.sort((a, b) => b.totalMinor - a.totalMinor) : rows;
     if (each) hints.push("An account's figure is what was paid from it. A card counts on the day of purchase.", ...(accountLabel ? [] : ["This is every account. If only cards or another type were asked about, call again with account, such as credit-card."]));
+    if (input.monthly || input.group_by === "month") hints.push(ALL_MONTHS);
     if (input.monthly || input.group_by === "month") return { ...head, title: title.replace(` by ${input.group_by},`, ` by ${what} and month,`), ...splitByMonth(period, parts), notes: [...standsOut(period, parts, input.kind), ...allNotes], hints: [...hints, `Say which ${what} was the largest and which month the highest, from the first two notes.`] };
     return { ...head, columns: ["account", "amount", "share", "type"], rows: withOthers(accounts, input.limit, (a) => [a.name, money(a.totalMinor), percent(a.totalMinor, total), a.type], (left, name) => { const amount = sum(left.map((a) => a.totalMinor)); return [name, money(amount), percent(amount, total), null]; }), notes: allNotes, hints };
   }
@@ -294,6 +295,8 @@ export const getIncomeAndSpending: Runner<"get_income_and_spending"> = async (so
   };
 };
 
+const ALL_MONTHS = "The totals are for all the months together, not for each month.";
+
 function netWorthAt(ledger: Ledger, month: string): { assets: number; debts: number } {
   let assets = 0, debts = 0;
   for (const account of ledger.account.values()) {
@@ -323,13 +326,13 @@ export const getNetWorth: Runner<"get_net_worth"> = async (source, input): Promi
   return {
     title: `Net worth, ${periodLabel(period)}`, period: range(period),
     totals: {
-      ...(today ? { net_worth_today: money(today.assets - today.debts) } : {}),
+      ...(today ? { net_worth_today: money(today.assets - today.debts), assets_today: money(today.assets), debts_today: money(today.debts) } : {}),
       net_worth_before: money(before.assets - before.debts), net_worth_at_end: money(after.assets - after.debts), change: money(after.assets - after.debts - before.assets + before.debts),
       assets_at_end: money(after.assets), debts_at_end: money(after.debts), cash_and_checking_at_end: money(positions.eligibleCash), savings_at_end: money(positions.savings + positions.fixedDeposits), investments_at_end: money(positions.investments),
     },
     columns: ["end of month", "assets", "debts", "net worth"], rows: months.map((m) => [m.month, money(m.assets), money(m.debts), money(m.assets - m.debts)]),
     notes: [...(moved.length ? [`Effect on net worth by type of account: ${moved.join("; ")}. A loan is minus when more is owed.`, `Accounts that changed most: ${accounts.join("; ")}.`] : []), ...periodNotes(ledger, period), ...notes],
-    ...(today ? { hints: ["If the user asked what their net worth is, start with net_worth_today, then say what changed it in the period."] } : {}),
+    ...(today ? { hints: ["If the user asked what their net worth is, start with net_worth_today, assets_today and debts_today, then say what changed it in the period."] } : {}),
   };
 };
 

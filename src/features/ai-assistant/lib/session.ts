@@ -40,6 +40,11 @@ const stepsOf = (message: AssistantMessage | undefined) => message?.parts.filter
  * One conversation. The model runs on the server one step at a time; its lookups run here, one after another, against the open
  * budget. Stopping is final for a question: a lookup still under way is dropped, not sent.
  */
+const DONE = "set|changed|updated|added|created|deleted|removed|moved|increased|decreased|raised|lowered|reduced|renamed|merged|split|recorded|applied|closed";
+const CLAIMS = new RegExp(`\\bI(?:['’]ve| have)?(?: (?:now|just|already|successfully))* (?:${DONE})\\b|\\b(?:has|have) (?:now |already |successfully )?been (?:successfully )?(?:${DONE})\\b`, "i");
+/** Whether an answer says that a change is made. The assistant only ever prepares one. */
+export const claimsDone = (text: string): boolean => CLAIMS.test(text);
+
 export function createSession(options: SessionOptions) {
   let today = options.today();
   let source = options.source(today);
@@ -67,14 +72,15 @@ export function createSession(options: SessionOptions) {
   };
 
   /** What is wrong with a finished answer, while there is still a try left to write it again: figures that no result has, and names only the model knows. */
-  const faults = (messages: AssistantMessage[]): { unfounded?: string[]; named?: string[]; unprepared?: true } | null => {
+  const faults = (messages: AssistantMessage[]): { unfounded?: string[]; named?: string[]; unprepared?: true; claimed?: true } | null => {
     const last = messages[messages.length - 1];
     if (stopped || sentBack || !working || last?.role !== "assistant" || stepFollows(last) || stepsOf(last) >= MAX_STEPS || last.metadata?.cutShort || !textOf(last).trim()) return null;
     const figures = lookupsOf(last).some((p) => p.state === "output-available") ? checkFigures(messages).get(last.id)?.slice(0, 20).map((f) => f.slice(0, 60)) : undefined;
     const question = messages.findLast((m) => m.role === "user"), named = toolsNamedIn(textOf(last)).filter((name) => !question || !textOf(question).includes(name)).slice(0, 20);
     // It read how to prepare a change, and then prepared none.
     const calls = lookupsOf(last).map(lookupName).filter(isChangeTool), unprepared = calls.length > 0 && calls.every((name) => name === PREPARE_TOOL);
-    return figures?.length || named.length || unprepared ? { ...(unprepared ? { unprepared } : {}), ...(figures?.length ? { unfounded: figures } : {}), ...(named.length ? { named } : {}) } : null;
+    const claimed = claimsDone(textOf(last)) && lookupsOf(last).some((p) => p.state === "output-available" && isChangeTool(lookupName(p)) && lookupName(p) !== PREPARE_TOOL);
+    return figures?.length || named.length || unprepared || claimed ? { ...(claimed ? { claimed } : {}), ...(unprepared ? { unprepared } : {}), ...(figures?.length ? { unfounded: figures } : {}), ...(named.length ? { named } : {}) } : null;
   };
   const goesOn = (messages: AssistantMessage[]) => !stopped && stepsOf(messages[messages.length - 1]) < MAX_STEPS && (lastAssistantMessageIsCompleteWithToolCalls({ messages }) || !!faults(messages));
 

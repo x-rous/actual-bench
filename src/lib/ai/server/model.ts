@@ -38,20 +38,21 @@ export function languageModel(provider: AiProvider, apiKey: string | null, model
 }
 
 /**
- * Asks once more when the provider's own error comes before the first word or lookup. The library asks again only when a request
+ * Asks again, up to twice, when the provider's own error comes before the first word or lookup. The library asks again only when a request
  * is refused at the start, but OpenRouter also reports such errors inside an answer that began well.
  */
 export function askingAgain(model: LanguageModel, waitMs = 1000): LanguageModel {
   if (typeof model === "string" || model.specificationVersion !== "v4") return model;
   return wrapLanguageModel({ model, middleware: { specificationVersion: "v4", wrapStream: async ({ doStream, params }) => {
-    const first = await doStream(), reader = first.stream.getReader(), held: Part[] = [];
-    for (;;) {
+    let first = await doStream(), reader = first.stream.getReader(), held: Part[] = [];
+    for (let again = 1; ;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (value.type === "error" && (statusOf(value.error) ?? 0) >= 500 && !params.abortSignal?.aborted) {
+      if (value.type === "error" && again <= 2 && (statusOf(value.error) ?? 0) >= 500 && !params.abortSignal?.aborted) {
         void reader.cancel().catch(() => {});
-        await new Promise((resolve) => setTimeout(resolve, waitMs));
-        return doStream();
+        await new Promise((resolve) => setTimeout(resolve, waitMs * again));
+        again += 1; first = await doStream(); reader = first.stream.getReader(); held = [];
+        continue;
       }
       held.push(value);
       if (!BEFORE_ANSWER.has(value.type)) break;

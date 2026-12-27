@@ -82,6 +82,7 @@ export const getCreditCards: Runner<"get_credit_cards"> = async (source, input):
         ...(c.problem ? [c.problem] : []), ...unread, ...(c.plans.length ? [`Instalment plans: ${c.plans.map((p) => `${p.name}${p.leftMinor === null ? "" : `, ${money(p.leftMinor)} left`} (${p.status})`).join("; ")}.`] : []),
         ...(c.statements.length > 12 ? ["The last 12 statements are listed."] : []),
       ],
+      hints: ["Bench cannot pay a card. If the user asked to pay it, say that first, then what is due."],
     };
   }
   const known = all.filter((c) => c.owedMinor !== null);
