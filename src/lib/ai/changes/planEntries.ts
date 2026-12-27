@@ -4,7 +4,7 @@ import { ToolError } from "@/lib/ai/tools/source";
 import { shiftDate } from "@/lib/reconciliation/match/matcher";
 import { inOrder, isScheduleRule, runRules, type RuleContext, type RuleEntry } from "@/lib/rules/runRules";
 import type { Rule } from "@/types/entities";
-import { item, payeeOrNew, plural, signed, type ChangeReader, type Directory } from "./directory";
+import { isDay, item, payeeOrNew, plural, signed, type ChangeReader, type Directory } from "./directory";
 import { findRule } from "./planRules";
 import { entryOf, rowStateOf, type EntryNow } from "./state";
 import type { ChangeInput } from "./tools";
@@ -70,11 +70,13 @@ export function planRunRules(dir: Directory, rules: Rules, found: EntryNow[], wh
   return items;
 }
 
+/** The most entries of the other account that are looked through for the other sides. */
+const MOST = 2_000;
 /** Days between the two sides of one transfer, as banks book them. */
 const APART = 5;
 
 /** Makes payments transfers to or from another own account. The other side is made by Actual, or is one that is there already. */
-export async function planToTransfer({ source }: ChangeReader, dir: Directory, found: EntryNow[], name: string, warnings: string[]): Promise<ChangeItem[]> {
+export async function planToTransfer({ source, state }: ChangeReader, dir: Directory, found: EntryNow[], name: string, warnings: string[]): Promise<ChangeItem[]> {
   const other = dir.openAccount(name), payee = dir.transferPayee(other), items: ChangeItem[] = [], reasons = new Map<string, number>(), used = new Set<string>();
   const out = (why: string) => void reasons.set(why, (reasons.get(why) ?? 0) + 1);
   const fits = found.filter(({ row, parent }) => {
@@ -84,19 +86,24 @@ export async function planToTransfer({ source }: ChangeReader, dir: Directory, f
   });
   const days = fits.map((e) => e.row.date).sort();
   const there = fits.length ? await source.query<{ id: string; date: string; amount: number; reconciled: boolean }>({
-    table: "transactions", options: { splits: "all" }, select: ["id", "date", "amount", "reconciled"], limit: 2_000,
+    table: "transactions", options: { splits: "all" }, select: ["id", "date", "amount", "reconciled"], limit: MOST,
     filter: { $and: [{ account: other.id }, { is_child: false }, { is_parent: false }, { "payee.transfer_acct": null }, { $or: [...new Set(fits.map((e) => 0 - e.row.amount))].map((amount) => ({ amount })) }, { date: { $gte: shiftDate(days[0], -APART) } }, { date: { $lte: shiftDate(days[days.length - 1], APART) } }] },
   }) : [];
+  // With some left out, one that has two possible other sides could look as if it had one.
+  if (there.length >= MOST) throw new ToolError(`${other.name} has too many entries of these amounts to look through. Take fewer transactions or a shorter time.`);
+  if (there.length) await state.preload(there.map((t) => t.id));
   let joined = 0;
   for (const entry of fits) {
     const { row } = entry, sides = there.filter((t) => !used.has(t.id) && t.amount === 0 - row.amount && t.date >= shiftDate(row.date, -APART) && t.date <= shiftDate(row.date, APART));
     // Which of them is the other side is for a person to say; a guess would join two payments that have nothing to do with each other.
     if (sides.length > 1) { out(`${other.name} has several entries that could be the other side. Merge or delete the wrong ones first`); continue; }
+    const side = sides.length ? await state.entry(sides[0].id) : null;
+    if (sides.length && (!side || side.row.transferId)) { out(`the other side in ${other.name} has just changed`); continue; }
     const ref = dir.newRef(), before = rowStateOf(row), step: Step = { do: "toTransfer", ref, id: row.id, accountId: row.accountId, to: other.id, payeeId: payee.id, before };
     const crosses = dir.accounts.find((a) => a.id === row.accountId)?.offBudget !== other.offBudget, kept = crosses ? dir.categoryName(row.categoryId) : "no category";
-    if (sides.length) { used.add(sides[0].id); joined += 1; }
+    if (side) { used.add(sides[0].id); joined += 1; }
     items.push(item(nameOf(dir, entry), dir.categoryName(row.categoryId), `transfer ${row.amount < 0 ? "to" : "from"} ${other.name}, ${kept}; ${sides.length ? `the entry of ${sides[0].date} there becomes its other side` : `a new entry in ${other.name}`}`,
-      step, ...(sides.length ? [{ do: "mergeEntries", accountId: other.id, ids: [sides[0].id, ref], before: null } satisfies Step] : [])));
+      step, ...(side ? [{ do: "mergeEntries", accountId: other.id, ids: [side.row.id, ref], before: [rowStateOf(side.row), null] } satisfies Step] : [])));
   }
   if (joined) warnings.push(`${plural(joined, "entry", "entries")} in ${other.name} ${joined === 1 ? "is" : "are"} joined with the new transfer. Actual cannot take that apart again.`);
   if (items.length > joined) warnings.push(`Actual makes the other side in ${other.name}. If that account gets its entries from a bank, the bank's own may come on top.`);
@@ -121,6 +128,7 @@ export function planMerge(dir: Directory, found: EntryNow[]): ChangeItem {
 /** One entry for the difference between what an account holds in Actual and what it really holds. */
 export async function planCorrection({ state, today }: ChangeReader, dir: Directory, asked: NonNullable<Asked["correct_balance"]>, warnings: string[]): Promise<ChangeItem> {
   const account = dir.openAccount(asked.account), balance = await state.balance(account.id), wanted = signed(asked.balance), amount = wanted - balance, date = asked.date ?? today;
+  if (!isDay(date)) throw new ToolError(`${date} is not on the calendar.`);
   if (!amount) throw new ToolError(`${account.name} already holds ${money(balance)}, so there is nothing to correct.`);
   if (account.offBudget && asked.category) throw new ToolError(`"${account.name}" is off budget, so its transactions have no category.`);
   const categoryId = asked.category && !isUncategorized(asked.category) ? dir.category(asked.category).id : null, payee = asked.payee ? payeeOrNew(dir, asked.payee) : null;

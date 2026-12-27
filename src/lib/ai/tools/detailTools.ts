@@ -316,7 +316,12 @@ export function readyFilter(filter: Record<string, unknown>, today: string): Rec
   const lists: Record<string, unknown>[] = [];
   const rest = Object.fromEntries(Object.entries(filter).flatMap(([key, value]): [string, unknown][] => {
     const list = value && typeof value === "object" ? (value as { $oneof?: unknown }).$oneof : null;
-    if (Array.isArray(list) && list.some((v) => typeof v === "number")) { lists.push({ $or: list.map((v) => ({ [key]: v })) }); return []; }
+    const isDate = DATE_FIELDS.has(key);
+    if (Array.isArray(list) && list.length && (isDate || list.some((v) => typeof v === "number"))) {
+      const { $transform } = value as { $transform?: unknown };
+      lists.push({ $or: list.map((v) => { const wanted = isDate && typeof v === "number" ? String(v) : v; return readyFilter({ [key]: $transform ? { $transform, $eq: wanted } : wanted }, today); }) });
+      return [];
+    }
     if ((key === "$and" || key === "$or") && Array.isArray(value)) return [[key, value.map((v) => (v && typeof v === "object" && !Array.isArray(v) ? readyFilter(v as Record<string, unknown>, today) : v))]];
     if (!DATE_FIELDS.has(key) || value === null) return [[key, value]];
     const conditions = dateConditions(value, today);

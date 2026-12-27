@@ -83,13 +83,19 @@ async function check(state: BudgetState, bench: Bench | null, step: Step, /** Wh
     case "mergeEntries": {
       const now = await Promise.all(step.ids.map((id) => state.entry(id)));
       if (now.some((e) => !e)) throw new Refused(GONE);
-      if (step.before?.some((was, i) => !same(rowStateOf(now[i]!.row), was))) throw new Refused(CHANGED);
+      await asShown(state, step);
       if (now[0]!.row.accountId !== now[1]!.row.accountId || now[0]!.row.amount !== now[1]!.row.amount) throw new Refused(CHANGED);
       return;
     }
     case "bankSync": return;
     case "bench": if (!bench) throw new Refused("Bench's own data cannot be changed here."); if (!same(await bench.current(step), step.before)) throw new Refused(CHANGED); return;
   }
+}
+
+/** Whether the entries a merge was prepared with are still as they were shown. */
+async function asShown(state: BudgetState, step: Step): Promise<void> {
+  if (step.do !== "mergeEntries") return;
+  for (const was of step.before) if (was) { const now = await state.entry(was.id); if (!now) throw new Refused(GONE); if (!same(rowStateOf(now.row), was)) throw new Refused(CHANGED); }
 }
 
 async function create(t: ActualBenchTransport, step: Extract<Step, { do: "create" }>): Promise<string> {
@@ -373,14 +379,14 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
       let started: Exclude<Step, BenchStep> | null = null, id: string | null = null;
       try {
         // Before its payee is made, so that a line that is refused leaves nothing behind.
-        if (step === item.steps[0]) for (const later of item.steps.slice(1)) await notArrived(state, later, fromStatement);
+        if (step === item.steps[0]) for (const later of item.steps.slice(1)) { await notArrived(state, later, fromStatement); await asShown(state, later); }
         assertRefs(ids, step);
         const ready = resolved(ids, "ref" in step ? { ...step, ref: "" } : step) as Step;
         await check(state, bench, ready, fromStatement);
         // A line that was begun is finished.
         if (step === item.steps[0]) try {
           // The budget may have changed while it waited for the answer, so it is fetched and compared again.
-          if (await mayWrite?.()) { if (ready.do !== "bench") await latest(transport); state = createState(transport); await check(state, bench, ready, fromStatement); }
+          if (await mayWrite?.()) { if (ready.do !== "bench") await latest(transport); state = createState(transport); await check(state, bench, ready, fromStatement); for (const later of item.steps.slice(1)) await asShown(state, later); }
         } catch (error) { if (error instanceof Refused) throw error; stopped = `Not begun: ${reasonOf(error)}`; throw new Error(stopped); }
         wrote = true;
         // Its route answers with what it saved, so the way back is known already.
@@ -392,13 +398,15 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
         if (id && step.do === "addEntry" && step.bank) fromStatement.add(id);
         // Read back from Actual, not from what was sent, and before a later step goes on from it.
         const result = await patiently(() => landed(state, ready, id)).catch(() => null);
-        if (!result) { started = null; keep(unread(ready, true)); throw new Error("It was written, but could not be read back. Check it in Actual."); }
+        if (!result) { started = null; if (step.do === "mergeEntries") undo.splice(0, undo.length - undoBefore); keep(unread(ready, true)); throw new Error("It was written, but could not be read back. Check it in Actual."); }
         if (!result.ok) throw new Error(result.reason ?? "It was sent, but the budget does not show it. Check it in Actual.");
         // What was put together cannot be taken apart, so what led to it is not undone either.
         if (step.do === "mergeEntries") undo.splice(0, undo.length - undoBefore);
         keep(result.undo);
       } catch (error) {
-        if (started) keep(await leftBehind(state, started, id));
+        // A merge can have gone through although its answer did not arrive.
+        if (started?.do === "mergeEntries") { state.forget(started); if (await patiently(() => landed(state, started!, id)).then((r) => r.ok, () => false)) undo.splice(0, undo.length - undoBefore); }
+        else if (started) keep(await leftBehind(state, started, id));
         outcome = { ok: false, reason: reasonOf(error) };
         break;
       }
@@ -413,4 +421,4 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
   return { items: outcomes, undo, wrote, notes: [...new Set(notes)].slice(0, 20).map((n) => n.slice(0, 1000)) };
 }
 
-const entryIds = (step: Step): string[] => (step.do === "editEntry" || step.do === "deleteEntry" || step.do === "split" || step.do === "unsplit" || step.do === "toTransfer" ? [step.id] : step.do === "fromTransfer" ? [step.id, step.other.id] : step.do === "mergeEntries" && step.before ? step.ids : []);
+const entryIds = (step: Step): string[] => (step.do === "editEntry" || step.do === "deleteEntry" || step.do === "split" || step.do === "unsplit" || step.do === "toTransfer" ? [step.id] : step.do === "fromTransfer" ? [step.id, step.other.id] : step.do === "mergeEntries" ? step.before.flatMap((was) => (was ? [was.id] : [])) : []);
