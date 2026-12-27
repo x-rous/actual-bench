@@ -19,6 +19,8 @@ export const GUIDE_TOPICS = [
 ] as const;
 export type GuideTopic = (typeof GUIDE_TOPICS)[number];
 
+/** One that has no sign. */
+const positive = z.string().regex(/^\d{1,12}(\.\d{1,2})?$/, "Use a plain amount without a minus, such as 1250.00");
 const amount = z.string().regex(/^-?\d{1,12}(\.\d{1,2})?$/, "Use a plain amount such as 1250.00");
 const period = upTo(80).optional();
 const account = z.string().optional().describe("One account, or a type: credit-card, bank, savings, loan, ...");
@@ -93,7 +95,7 @@ export const AI_TOOLS = {
   },
   plan_debts: {
     description: "Which debt to pay first, loans and cards together: highest rate first against smallest first, interest saved, when each is paid off.",
-    input: z.strictObject({ extra: amount.optional().describe("More each month than now"), once: amount.optional().describe("Money there is once"), leave_out: z.array(z.string()).max(50).optional(), show }),
+    input: z.strictObject({ extra: positive.optional().describe("More each month than now"), once: positive.optional().describe("Money there is once"), leave_out: z.array(z.string()).max(50).optional(), show }),
   },
   get_credit_cards: {
     description: "Cards on the Credit Cards page: owed, limit, last statement, left to pay, due date, instalment plans.",

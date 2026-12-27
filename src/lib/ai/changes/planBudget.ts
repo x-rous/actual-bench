@@ -25,6 +25,8 @@ export async function planBudget(reader: ChangeReader, input: ChangeInput<"budge
   };
 
   const items: ChangeItem[] = [], warnings: string[] = [];
+  /** What the months before leave the next ones less, or more, of To Budget. What is only held comes back a month later. */
+  let passedOn = 0;
   for (const month of months) {
     const label = monthLabel(month), data = await state.month(month);
     const cells = new Map(data.categoryGroups.flatMap((g) => g.categories).map((c) => [c.id, c]));
@@ -52,7 +54,7 @@ export async function planBudget(reader: ChangeReader, input: ChangeInput<"budge
       let drafted: Map<string, Drafted> | null = null;
       if (from === "draft") {
         const lastMonth = addMonths(month, -1), last = known.has(lastMonth) ? new Map((await state.month(lastMonth)).categoryGroups.flatMap((g) => g.categories).map((c) => [c.id, c.budgeted ?? 0])) : new Map<string, number>();
-        const made = await draftBudget(source, month, wanted.map((c) => ({ id: c.id, name: c.name, isIncome: c.isIncome, budgeted: now(c) })), last, envelope ? data.toBudget + wanted.reduce((s, c) => s + now(c), 0) : null);
+        const made = await draftBudget(source, month, wanted.map((c) => ({ id: c.id, name: c.name, isIncome: c.isIncome, budgeted: now(c) })), last, envelope ? data.toBudget + passedOn + wanted.reduce((s, c) => s + now(c), 0) : null);
         drafted = made.by; warnings.push(...made.notes);
       }
       for (const c of wanted) {
@@ -80,7 +82,7 @@ export async function planBudget(reader: ChangeReader, input: ChangeInput<"budge
       items.push(item(`Move ${money(amount)} from ${from.name} to ${to.name}, ${label}`, `${money(start[0])} and ${money(start[1])}`, `${money(start[0] - amount)} and ${money(start[1] + amount)}`, { do: "move", month, from: from.id, to: to.id, amount, before: start }));
     }
 
-    let left = data.toBudget;
+    let left = data.toBudget + passedOn;
     const change = [...cells.values()].reduce((s, c) => s + (planned.get(c.id) ?? c.budgeted ?? 0), 0) - before;
     if (input.hold_for_next_month !== undefined) {
       const after = signed(input.hold_for_next_month), held = data.forNextMonth;
@@ -91,6 +93,11 @@ export async function planBudget(reader: ChangeReader, input: ChangeInput<"budge
         items.push(item(`Held for next month, ${label}`, money(held), money(after), { do: "hold", month, before: held, after }));
         left -= after - held;
       }
+    }
+    if (envelope) {
+      // Overspending comes off To Budget of the next month, unless it rolls over: covering it takes nothing from there.
+      const covered = [...planned].reduce((s, [id, after]) => { const c = cells.get(id)!, was = c.balance ?? 0; return c.carryover ? s : s + Math.max(0, -was) - Math.max(0, -(was + after - (c.budgeted ?? 0))); }, 0);
+      passedOn += covered - change;
     }
     if (envelope && change !== 0) {
       const next = left - change;

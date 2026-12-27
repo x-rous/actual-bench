@@ -4,12 +4,13 @@ import { DEBT_TYPE_OPTIONS, labelOf } from "@/features/assets-debt/lib/vocabular
 import { listPlans } from "@/features/cashflow-planning/api";
 import { readBudget, readLedger, readLoanForecasts, readShifts, scheduleSnapshots, snapAccounts } from "@/features/cashflow-planning/lib/reads";
 import { minimumEstimate } from "@/features/credit-cards/lib/cycles";
-import { planStatus } from "@/features/credit-cards/lib/plans";
+import { planStatus, planTermsRemaining } from "@/features/credit-cards/lib/plans";
 import { readCards } from "@/features/credit-cards/lib/readCards";
 import type { CardFact, LoanFact, ToolSource } from "@/lib/ai/tools/source";
 import type { AccountClassMaps } from "@/lib/account-class";
 import type { AccountFlagMaps } from "@/lib/account-class/flags";
 import { placeActualsCached, type OptionalRead, type Snapshot } from "@/lib/cashflow-planning/actuals";
+import { paymentsPerYear } from "@/lib/financial-models/loan/recast";
 import { planEndMonth } from "@/lib/cashflow-planning/document";
 import { computePlan } from "@/lib/cashflow-planning/engine";
 import type { PlanDocument } from "@/lib/cashflow-planning/types";
@@ -28,7 +29,7 @@ export async function loanFacts(connection: ConnectionInstance, today: string): 
       state: debt.blocked ? "not usable" : debt.status === "draft" ? "draft" : debt.paidOffOn ? "paid off" : "active", tracked, trackingUnread: !!debt.trackingStartDueDate && !tracked,
       owedMinor: debt.status === "draft" ? null : owedMinor, originalMinor: debt.openingPrincipalMinor === null ? null : cents(debt.openingPrincipalMinor), ratePercent: rate === null ? null : Number(rate) * 100,
       schedule: summary && {
-        next: summary.next && { date: summary.next.date, amountMinor: cents(summary.next.amountMinor) }, repaymentMinor: summary.regularRepaymentMinor === null ? null : cents(summary.regularRepaymentMinor),
+        next: summary.next && { date: summary.next.date, amountMinor: cents(summary.next.amountMinor) }, repaymentMinor: summary.regularRepaymentMinor === null ? null : cents(summary.regularRepaymentMinor), perYear: debt.repaymentFrequency ? paymentsPerYear(debt.repaymentFrequency) : 12,
         paymentsMade: summary.paymentsMade, totalPayments: summary.totalPayments, interestPaidMinor: cents(summary.interestToDateMinor), interestNext12Minor: cents(summary.interestNext12MonthsMinor),
         interestLeftMinor: cents(Math.max(0, summary.totalInterestMinor - summary.interestToDateMinor)), payoffDate: summary.payoffDate, overdue: summary.overdue?.count ? { count: summary.overdue.count, amountMinor: cents(summary.overdue.amountMinor) } : null,
       },
@@ -40,9 +41,11 @@ export async function loanFacts(connection: ConnectionInstance, today: string): 
 export async function cardFacts(connection: ConnectionInstance): Promise<{ cards: CardFact[]; unreadable: number }> {
   const { workspace, entries, unsupported } = await readCards(connection);
   const cards = entries.map(({ card, name, owed, limitMinor, view, snapshot, today }) => {
+    // A plan kept in the balance of the card is repaid on its own terms, as on the payoff plan of Credit Cards.
+    const inBalancePlansMinor = workspace.plans.filter((p) => p.cardId === card.id && p.status === "active" && p.recordedAs === "card-balance").reduce((sum, p) => sum + (planTermsRemaining(p, card, today) ?? 0), 0);
     const bill = view.rows.find((r) => r.statement.id === view.bank?.id);
     return {
-      name, accountId: card.accountId, owedMinor: owed?.known ? owed.owedMinor : null, inPlansMinor: owed?.known ? owed.inPlanAccountsMinor : 0, limitMinor, aprPercent: card.purchaseAprBps === null ? null : card.purchaseAprBps / 100, minimumMinor: owed?.known ? minimumEstimate(card, owed.owedMinor - owed.inPlanAccountsMinor) : null,
+      name, accountId: card.accountId, owedMinor: owed?.known ? owed.owedMinor : null, inPlansMinor: owed?.known ? owed.inPlanAccountsMinor : 0, inBalancePlansMinor, limitMinor, aprPercent: card.purchaseAprBps === null ? null : card.purchaseAprBps / 100, minimumMinor: owed?.known ? minimumEstimate(card, owed.owedMinor - owed.inPlanAccountsMinor - inBalancePlansMinor) : null,
       bill: bill ? {
         closingDate: bill.statement.closingDate, dueDate: bill.statement.dueDate, balanceMinor: bill.statement.balanceMinor, leftToPayMinor: bill.payment?.known ? bill.payment.leftToPayMinor : null,
         minimumLeftMinor: bill.payment?.known ? bill.payment.minimumLeftMinor : null, status: bill.status.label,

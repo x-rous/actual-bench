@@ -20,10 +20,11 @@ export type PayoffDebt = {
   fixedMinor?: number;
 };
 
+type PaidOff = { id: string; name: string; month: number; interestMinor: number };
 export type PayoffResult =
   | { feasible: false; reason: "below-minimums"; minimumsMinor: number }
   /** Not repaid within MAX_PAYOFF_MONTHS. */
-  | { feasible: false; reason: "too-long"; months: number }
+  | { feasible: false; reason: "too-long"; months: number; /** What is paid off by then all the same. */ order: PaidOff[] }
   /** Interest outgrows the payment: the balance never falls. */
   | { feasible: false; reason: "never" }
   | {
@@ -65,7 +66,7 @@ export function payoffPlan(debts: PayoffDebt[], monthlyMinor: number, strategy: 
   let month = 0;
   while ([...balances.values()].some((value) => value > 0)) {
     month += 1;
-    if (month > MAX_PAYOFF_MONTHS) return { feasible: false, reason: "too-long", months: MAX_PAYOFF_MONTHS };
+    if (month > MAX_PAYOFF_MONTHS) return { feasible: false, reason: "too-long", months: MAX_PAYOFF_MONTHS, order };
     for (const debt of owing) {
       const balance = balances.get(debt.id)!;
       if (balance <= 0) continue;

@@ -45,7 +45,7 @@ export type Step =
   | { do: "close"; id: string; balance: number; moveTo: string | null; categoryId: string | null }
   | { do: "note"; on: "account" | "category" | "month"; id: string; before: string; after: string }
   /** `balance`: refused when the account holds something else by now, because the amount was worked out from it. */
-  | { do: "addEntry"; ref: string; accountId: string; values: EntryValues; split?: SplitLine[]; balance?: number; /** From a statement: the bank's own text, and the entries of this amount the account had between two days when it was compared. Another one since then may be this entry, so it is refused. */ bank?: { text: string; from: string; to: string; seen: string[]; /** The bank's own number, which another import may have used. */ id?: string } }
+  | { do: "addEntry"; ref: string; accountId: string; values: EntryValues; split?: SplitLine[]; balance?: number; /** What is cleared in the account up to a day, with some matched entries after it, just before this one: it is the rest that was worked out from that. */ cleared?: { to: string; late: string[]; total: number }; /** From a statement: the bank's own text, and the entries of this amount the account had between two days when it was compared. Another one since then may be this entry, so it is refused. */ bank?: { text: string; from: string; to: string; seen: string[]; /** The bank's own number, which another import may have used. */ id?: string } }
   | { do: "editEntry"; id: string; accountId: string; before: EntryValues; after: Partial<EntryValues> }
   /** `lines` are those of a split. `again`: it can be made again on undo. */
   | { do: "deleteEntry"; id: string; accountId: string; before: EntryValues; lines?: SplitLine[]; again: boolean }
@@ -82,6 +82,8 @@ export type ChangePlan = {
   items: ChangeItem[];
   /** What a person should know before saying yes. */
   warnings: string[];
+  /** Worked out from a bank statement that went through the model or an app. */
+  statement?: true;
 };
 
 export type ItemOutcome = { ok: true } | { ok: false; reason: string };
@@ -127,7 +129,7 @@ const PERSONAL: readonly BenchKind[] = ["fact", "automation", "automationTiming"
 /** Lines of a change that an app is shown. */
 export const SHOWN_TO_APPS = 40;
 /** A statement's rows went through the app, so somebody has to be able to compare all of them. */
-const hasUnseenRows = ({ items }: ChangePlan) => items.length > SHOWN_TO_APPS && items.some((i) => i.steps.some((s) => s.do === "addEntry" && s.bank));
+const hasUnseenRows = ({ items, statement }: ChangePlan) => items.length > SHOWN_TO_APPS && (!!statement || items.some((i) => i.steps.some((s) => s.do === "addEntry" && s.bank)));
 /** An account on or off budget changes what every month of the budget says. A loan's payments are only ever written from a person's own Apply, as on the Loans page. */
 const movesBudget = (s: Step) => s.do === "update" && s.kind === "account" && "offBudget" in s.after;
 /** Some things are only ever approved by a person: an app must not write what later conversations go by, or decide what runs by itself. */

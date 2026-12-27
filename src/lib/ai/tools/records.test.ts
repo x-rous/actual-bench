@@ -172,6 +172,14 @@ describe("paying off debts", () => {
     const real = await run("plan_debts", { extra: "100" }, over([loan("Car", 100_000, 5, 5_000)], [card({ owedMinor: 200_000 })]));
     expect(real.rows?.map((r) => r[0])).toEqual(["Visa", "Car"]); expect(real.notes?.join(" ")).toMatch(/Highest rate first costs [\d.]+ less interest/);
   });
+  it("counts loans not repaid monthly by the month, leaves out plans in the card's balance, and keeps what is paid off", async () => {
+    const often = { ...loan("Car", 100_000, 0, 20_000), schedule: { repaymentMinor: 20_000, overdue: null, perYear: 26 } }, odd = { ...often, name: "Odd", schedule: { ...often.schedule, perYear: null } };
+    const r = await run("plan_debts", {}, over([often, odd], [card({ inBalancePlansMinor: 80_000 })]));
+    expect(r.totals?.paid_each_month_now).toBe("483.33"); expect(r.rows?.find((x) => x[0] === "Visa")?.[1]).toBe("200.00"); expect(r.notes?.join(" ")).toContain("not known: Odd");
+    const slow = await run("plan_debts", {}, over([loan("Sofa", 10_000, 0, 10_000)], [card({ owedMinor: 5_000_000, minimumMinor: 20_000 })]));
+    expect(slow.rows?.find((x) => x[0] === "Sofa")?.slice(-2)).toEqual(["2026-07", "2026-07"]); expect(slow.totals?.highest_rate_first_free_of_debt).toBe("not within 50 years");
+    expect(await failure("plan_debts", { extra: "-100" })).toContain("without a minus");
+  });
   it("counts a card only when it carries a debt, and says what it does not know", async () => {
     const r = await run("plan_debts", {}, over([loan("Car", 100_000, 5, 5_000), loan("Old", 5_000, 5, null)], [card({ bill: { leftToPayMinor: 0 } })]));
     expect(r.rows?.map((x) => x[0])).toEqual(["Car"]); expect(r.notes?.join(" ")).toContain("the last statement is paid: Visa"); expect(r.notes?.join(" ")).toContain("not known: Old");
