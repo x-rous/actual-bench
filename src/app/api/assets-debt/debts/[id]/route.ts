@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAppDb } from "@/lib/app-db/connection";
 import { readJsonBody } from "@/lib/app-db/routeResponses";
-import { assetsDebtErrorResponse, debtSaveRequestSchema, parseBody } from "@/lib/assets-debt/api/schemas";
+import { assetsDebtErrorResponse, debtUpdateRequestSchema, parseBody } from "@/lib/assets-debt/api/schemas";
 import { archiveDebtConfiguration, deleteArchivedDebtPermanently, discardDraftDebt, getDebtDetail, updateDebtConfiguration } from "@/lib/assets-debt/services/debtConfigService";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -24,8 +24,8 @@ export async function GET(_request: Request, context: RouteContext) {
 export async function PATCH(request: Request, context: RouteContext) {
   try {
     const { id } = await context.params;
-    const { debt, accountDirectory } = parseBody(debtSaveRequestSchema, await readJsonBody(request));
-    return NextResponse.json({ debt: updateDebtConfiguration(getAppDb(), id, debt, accountDirectory) });
+    const { debt, accountDirectory, savedAt } = parseBody(debtUpdateRequestSchema, await readJsonBody(request));
+    return NextResponse.json({ debt: updateDebtConfiguration(getAppDb(), id, debt, accountDirectory, undefined, savedAt) });
   } catch (error) {
     return assetsDebtErrorResponse(error);
   }

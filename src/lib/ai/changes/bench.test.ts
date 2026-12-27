@@ -130,3 +130,67 @@ it("sets when bank syncs run, for a person to approve, and only where Bench may 
   createAutomation(getAppDb(), { type: "bank-sync", name: "Bank sync", scheduleKind: "interval", intervalMinutes: 1440, timezone: "Europe/Berlin", credentialRef: "ours", targetRef: { version: 1, data: {} }, config: { version: 1, data: { connectionFingerprint: "ours" } } });
   expect((await plan("settings", { bank_sync_schedule: { every_hours: 6 } }))[0]).toMatchObject({ now: "Every 24 hours", next: "Every 6 hours", steps: [{ kind: "automationTiming", after: { timezone: "Europe/Berlin", intervalMinutes: 360 } }] });
 });
+
+const HOME = { do: "add", loan: "Home", amount: "200000", rate_percent: "5.1", term_months: 240, start_date: "2026-01-01", account: "mortgage" };
+const PLAN = { create: { name: "Mine", months: 24, start: "2026-06" }, rows: [{ do: "add", row: "Food", section: "expenses", categories: ["Food"] }, { do: "add", row: "Trip", section: "expenses" }] };
+
+it("puts a removed row back where it was, and says what a row follows", async () => {
+  await applied("plans", PLAN);
+  const before = await everything(), { undo } = await applied("plans", { rows: [{ do: "remove", row: "Food" }] });
+  await apply(undo);
+  expect(await everything()).toEqual(before);
+  const [grown] = await plan("plans", { rows: [{ do: "change", row: "Food", growth_percent: 5 }] });
+  expect(grown).toMatchObject({ now: expect.stringContaining("following Food"), next: expect.stringContaining("growing 5% a year") });
+  expect(await prepare("plans", { rows: [{ do: "change", row: "Trip", growth_percent: 5 }] })).toMatchObject({ ok: false });
+});
+
+it("does not shorten a plan over an amount or a goal added since", async () => {
+  await applied("plans", PLAN);
+  const shorter = await plan("plans", { settings: { months: 12 } });
+  await applied("plans", { amounts: [{ row: "Trip", month: "2028-01", amount: "900" }] });
+  expect((await apply(shorter)).items[0]).toMatchObject({ ok: false, reason: expect.stringContaining("past the new end") });
+  expect((await bench.plans())[0].document.months).toBe(24);
+});
+
+it("goes on from its own earlier lines, and from none that changed nothing", async () => {
+  await applied("settings", TYPES); await applied("cards", { items: [{ ...CARD, apr_percent: 20 }] });
+  await applied("cards", { items: [{ do: "change", card: "visa", apr_percent: 20 }, { do: "change", card: "visa", autopay: "full" }] });
+  await applied("loans", { items: [HOME] });
+  await applied("loans", { items: [{ do: "rate", loan: "Home", rate_percent: "5.10", date: "2027-01-01" }, { do: "extra", loan: "Home", amount: "500", date: "2027-02-01" }] });
+  await applied("assets", { items: [{ do: "add", asset: "House", account: "house", type: "real-estate" }] });
+  await applied("assets", { items: [{ do: "change", asset: "House", description: "Brick" }, { do: "archive", asset: "House" }] });
+  expect((await bench.registry()).assets[0]).toMatchObject({ description: "Brick", status: "archived" });
+});
+
+it("lets the first statement correct billing days of which one was a guess", async () => {
+  await applied("settings", TYPES); await applied("cards", { items: [{ do: "add", card: "visa", due_day: 5 }] });
+  expect((await bench.cards()).cards[0].billingDaysSource).toBe("default");
+});
+
+it("finishes deleting a loan that was only archived", async () => {
+  const before = await everything(), { undo } = await applied("loans", { items: [HOME] }), id = (await bench.debts())[0].id;
+  await whileWriting(() => fetch(`/api/assets-debt/debts/${id}`, { method: "DELETE" }));
+  expect((await apply(undo)).items).toEqual([{ ok: true }]);
+  expect(await everything()).toEqual(before);
+  expect((await fetch(`/api/assets-debt/debts/${id}`)).status).toBe(404);
+});
+
+it("does not write over what another tab saved between the comparison and the writing", async () => {
+  await applied("plans", PLAN); await applied("loans", { items: [HOME] });
+  const [row] = await plan("plans", { rows: [{ do: "change", row: "Trip", note: "mine" }] }), [rate] = await plan("loans", { items: [{ do: "rate", loan: "Home", rate_percent: "4", date: "2027-01-01" }] });
+  await applied("plans", { rows: [{ do: "change", row: "Trip", note: "theirs" }] }); await applied("loans", { items: [{ do: "rename", loan: "Home", rename: "Theirs" }] });
+  // `write` is reached only after the comparison, so this is what it finds when somebody was faster.
+  for (const item of [row, rate]) await expect(whileWriting(() => bench.write(item.steps[0] as never, async () => ({ loans: accounts, accounts }) as never))).rejects.toThrow("changed");
+  expect(JSON.stringify(await bench.plans())).toContain("theirs");
+});
+
+it("goes by the type an account will have, which its group decides", async () => {
+  const grouped = accounts.find((a) => a.id === "house")! as { groupId: string | null }, all = transport as unknown as { getAccountGroups: () => Promise<unknown[]> }, none = all.getAccountGroups;
+  grouped.groupId = "far"; all.getAccountGroups = async () => [{ id: "far", name: "Far" }];
+  try {
+    const group = { account_group: "Far", type: "investment" };
+    expect(await prepare("settings", { account_types: [group, { account: "house", type: "savings" }] })).toMatchObject({ ok: false, error: expect.stringContaining("account group") });
+    expect(await prepare("settings", { account_types: [group], leave_out: [{ account: "house", out: true }] })).toMatchObject({ ok: false, error: expect.stringContaining("group decides") });
+    expect(await prepare("settings", { account_types: [group], access: [{ account: "house", usable_now: true }] })).toMatchObject({ ok: true, plan: { items: [{}, { what: "Money in house" }] } });
+  } finally { grouped.groupId = null; all.getAccountGroups = none; }
+});

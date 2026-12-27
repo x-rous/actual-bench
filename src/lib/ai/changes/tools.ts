@@ -119,7 +119,7 @@ export const CHANGE_TOOLS = {
       automations: z.array(z.strictObject({ automation: name, do: z.enum(["run", "turn-on", "turn-off"]) })).max(20).optional().describe("Backups, bank syncs and budget syncs, by the name check_upkeep gives"),
       bank_sync_schedule: z.strictObject({ at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM").optional(), days: z.array(z.enum(DAYS)).max(7).optional().describe("With at; every day if left out"), every_hours: z.number().int().min(1).max(168).optional().describe("Instead of at") }).optional().describe("When Bench fetches from the linked banks by itself; sets it up if there is none"),
     }),
-    guidance: "Give one or more parts. An account's own type wins over its group's. Run a query first, then save it as it worked.",
+    guidance: "Give one or more parts. A group's type wins over its accounts' own, unless the own one is a narrower kind, such as savings in a bank group. Run a query first, then save it as it worked.",
   },
   cards: {
     name: "change_cards",

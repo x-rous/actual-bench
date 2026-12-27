@@ -7,8 +7,9 @@ import { deletePlan, listPlans, savePlan } from "@/features/cashflow-planning/ap
 import type { AccountClass, AccountClassRecordLike } from "@/lib/account-class";
 import type { AccountFlag, AccountFlagScope } from "@/lib/account-class/flags";
 import type { Asset, Registry } from "@/lib/asset-registry/models";
-import type { DebtSaveInput, DebtSummary } from "@/lib/assets-debt/services/debtConfigService";
+import type { DebtDetail, DebtSaveInput, DebtSummary } from "@/lib/assets-debt/services/debtConfigService";
 import type { AccountDirectory } from "@/lib/assets-debt/actual/ledgerPort";
+import { countOutside, planEndMonth } from "@/lib/cashflow-planning/document";
 import type { PlanDocument, PlanGroup, PlanRecord, PlanRow, Goal } from "@/lib/cashflow-planning/types";
 import { BANK_SYNC_JOB_TYPE } from "@/lib/automation/jobs/bankSyncType";
 import { inverseChanges, type ChangeSet } from "@/lib/credit-cards/changes";
@@ -36,6 +37,8 @@ export type LoanValue = Omit<DebtSaveInput, "changeSummary">;
 export const infoOf = ({ name, startMonth, months, minimumCash, savingsGrowthPct }: PlanDocument): PlanInfo => ({ name, startMonth, months, minimumCash, savingsGrowthPct });
 export const assetValue = (a: Asset): AssetValue => ({ actualAccountId: a.actualAccountId, name: a.name, assetType: a.assetType, description: a.description, status: a.status, ownership: a.ownership.map(({ effectiveFrom, ownershipBps }) => ({ effectiveFrom, ownershipBps })), incomeGenerating: a.incomeGenerating, assetTag: a.assetTag });
 
+const entryValue = (m: Registry["metadata"][number] | undefined): AssetEntryValue | null => (m?.assetId && m.classification ? { accountId: m.actualAccountId, assetId: m.assetId, classification: m.classification } : null);
+
 const LISTS = { group: "groups", row: "rows", goal: "goals" } as const;
 type Part = PlanGroup | PlanRow | Goal;
 const partOf = (id: string) => { const [kind, ...rest] = id.split(":"); return { kind, key: rest.join(":") }; };
@@ -45,12 +48,22 @@ export function readPart(doc: PlanDocument, id: string): unknown {
   return kind === "info" ? infoOf(doc) : (doc[LISTS[kind as keyof typeof LISTS]] as Part[]).find((p) => p.id === key) ?? null;
 }
 
-/** The plan with one part put in, replaced or left out. */
-export function writePart(doc: PlanDocument, id: string, value: unknown): PlanDocument {
+/** The place of a part in its list; null when it is not in one. */
+function placeOf(doc: PlanDocument, id: string): number | null {
+  const { kind, key } = partOf(id), at = kind === "info" ? -1 : (doc[LISTS[kind as keyof typeof LISTS]] as Part[]).findIndex((p) => p.id === key);
+  return at < 0 ? null : at;
+}
+
+/** What a new length would drop: amounts typed in later months, and goals set for them. */
+export const pastEnd = (doc: PlanDocument, { startMonth, months }: PlanInfo): number => countOutside(doc, startMonth, months) + doc.goals.filter((g) => g.month < startMonth || g.month > planEndMonth({ startMonth, months })).length;
+export const PAST_END = "Typed amounts or goals lie past the new end. Remove them first, or keep the plan as long as it is.";
+
+/** The plan with one part put in, replaced or left out; a new one goes to the end, or to the place it had. */
+export function writePart(doc: PlanDocument, id: string, value: unknown, at?: number): PlanDocument {
   const { kind, key } = partOf(id);
   if (kind === "info") return { ...doc, ...(value as PlanInfo) };
   const name = LISTS[kind as keyof typeof LISTS], list = doc[name] as Part[];
-  const next = value === null ? list.filter((p) => p.id !== key) : list.some((p) => p.id === key) ? list.map((p) => (p.id === key ? (value as Part) : p)) : [...list, value as Part];
+  const next = value === null ? list.filter((p) => p.id !== key) : list.some((p) => p.id === key) ? list.map((p) => (p.id === key ? (value as Part) : p)) : list.toSpliced(at ?? list.length, 0, value as Part);
   return { ...doc, [name]: next } as PlanDocument;
 }
 
@@ -74,6 +87,9 @@ function withIds(value: LoanValue, was: DebtSaveInput | null): DebtSaveInput {
 export type Directory = { loans: AccountDirectory; accounts: { id: string; name: string; offBudget: boolean; closed: boolean; groupId: string | null }[] };
 
 class BenchError extends Error {}
+const CHANGED = "It was changed since this was prepared.";
+/** What is read right before it is written again has to be what was compared: its revision is used from here on. */
+function unchanged(now: unknown, step: BenchStep): void { if (!same(now, step.before)) throw new BenchError(CHANGED); }
 
 const REVISIONED = ["cards", "statements", "plans"] as const;
 /** The records a card change touches, with what hangs on them and without their revisions: what taking it back has to find. */
@@ -116,12 +132,15 @@ export function createBench(budgetSyncId: string) {
   const plans = async (): Promise<PlanRecord[]> => (await listPlans(budgetSyncId)).plans;
   const registry = () => call<Registry>(`/api/assets-debt/assets?${query}`);
   const debts = (): Promise<DebtSummary[]> => listDebts(budgetSyncId);
-  const loan = async (id: string) => {
-    const detail = await getDebt(id), states = detailToStates(detail);
+  const loanOf = (detail: DebtDetail) => {
+    const states = detailToStates(detail);
     if (!states || detail.debt.status === "archived") return null;
     const built = loanValue(states.simulation, states.tracking, budgetSyncId);
-    return built.ok ? { ...states, value: built.value, saved: built.saved } : null;
+    return built.ok ? { ...states, value: built.value, saved: built.saved, savedAt: detail.debt.updatedAt } : null;
   };
+  const loan = async (id: string) => loanOf(await getDebt(id));
+  /** A loan or an asset is archived before it is deleted. One that got no further still is what this step is to delete. */
+  const goingAway = (step: BenchStep) => (step.after === null ? (step.before as { status?: string } | null)?.status : undefined);
   const planOf = async (id: string) => (await plans()).find((p) => p.id === id) ?? null;
 
   /** What is there now, in the shape of a step's `before` and `after`. */
@@ -140,9 +159,13 @@ export function createBench(budgetSyncId: string) {
       case "cards": return step.before;
       case "plan": return (await planOf(id))?.document ?? null;
       case "planPart": { const plan = await planOf(step.of!); if (!plan) throw new BenchError("The plan is not there any more."); return readPart(plan.document, id); }
-      case "asset": { const asset = (await registry()).assets.find((a) => a.id === id); return asset ? assetValue(asset) : null; }
-      case "assetEntry": { const entry = (await registry()).metadata.find((m) => m.actualTransactionId === id); return entry?.assetId && entry.classification ? ({ accountId: entry.actualAccountId, assetId: entry.assetId, classification: entry.classification } satisfies AssetEntryValue) : null; }
-      case "loan": return id ? (await loan(id))?.value ?? null : null;
+      case "asset": { const asset = (await registry()).assets.find((a) => a.id === id), was = goingAway(step); return asset ? { ...assetValue(asset), ...(was && asset.status === "archived" ? { status: was } : {}) } : null; }
+      case "assetEntry": { return entryValue((await registry()).metadata.find((m) => m.actualTransactionId === id)); }
+      case "loan": {
+        if (!id) return null;
+        const detail = await getDebt(id), was = goingAway(step);
+        return loanOf(was && detail.debt.status === "archived" ? { ...detail, debt: { ...detail.debt, status: was as typeof detail.debt.status } } : detail)?.value ?? null;
+      }
     }
   }
 
@@ -175,37 +198,48 @@ export function createBench(budgetSyncId: string) {
         return { ...step, before: rowsOf(now, inverse), after: inverse };
       }
       case "plan":
-        if (after === null) await deletePlan(budgetSyncId, id);
-        else await savePlan({ budgetSyncId, id, document: after as PlanDocument });
-        return back((await planOf(id))?.document ?? null);
+        if (after === null) { await deletePlan(budgetSyncId, id); return back(null); }
+        return back((await savePlan({ budgetSyncId, id, document: after as PlanDocument })).document);
       case "planPart": {
         const plan = await planOf(step.of!);
         if (!plan) throw new BenchError("The plan is not there any more.");
-        const saved = await savePlan({ budgetSyncId, id: plan.id, baseRevision: plan.revision, document: writePart(plan.document, id, after) });
-        return back(readPart(saved.document, id));
+        unchanged(readPart(plan.document, id), step);
+        // An amount typed in a later month since is no part of what was compared, and would be dropped.
+        if (id.startsWith("info") && pastEnd(plan.document, after as PlanInfo)) throw new BenchError(PAST_END);
+        const saved = await savePlan({ budgetSyncId, id: plan.id, baseRevision: plan.revision, document: writePart(plan.document, id, after, step.at) }), at = after === null ? placeOf(plan.document, id) : null, { at: _used, ...rest } = back(readPart(saved.document, id));
+        void _used;
+        return at === null ? rest : { ...rest, at };
       }
       case "asset": {
         const was = (await registry()).assets.find((a) => a.id === id), { accounts } = await directory();
         const save = (value: AssetValue, revision: number) => call<Registry>("/api/assets-debt/assets", "POST", { budgetSyncId, asset: { id, ...value, revision }, accountDirectory: accounts });
-        if (after !== null) { await save(after as AssetValue, was?.revision ?? 0); return back(await current(step)); }
+        if (after !== null) {
+          unchanged(was ? assetValue(was) : null, step);
+          const saved = (await save(after as AssetValue, was?.revision ?? 0)).assets.find((a) => a.id === id);
+          return back(saved ? assetValue(saved) : after);
+        }
         // Only a change's own new asset gets here, on the way back: it is archived first, as the page asks for.
-        if (was) { await save({ ...assetValue(was), status: "archived" }, was.revision); await call("/api/assets-debt/assets", "DELETE", { budgetSyncId, assetId: id }); }
+        if (was) { if (was.status !== "archived") await save({ ...assetValue(was), status: "archived" }, was.revision); await call("/api/assets-debt/assets", "DELETE", { budgetSyncId, assetId: id }); }
         return back(null);
       }
       case "assetEntry": {
         const was = (await registry()).metadata.find((m) => m.actualTransactionId === id), value = (after ?? step.before) as AssetEntryValue;
+        unchanged(entryValue(was), step);
         await call("/api/assets-debt/assets", "PATCH", { budgetSyncId, changes: [{ actualTransactionId: id, actualAccountId: value.accountId, assetId: value.assetId, classification: value.classification, revision: was?.revision ?? 0, ...(after === null ? { remove: true } : {}) }] });
         return back();
       }
       case "loan": {
         if (after === null) {
-          if ((await getDebt(id)).debt.status !== "draft") await archiveDebt(id).then(() => deleteDebtPermanently(id));
-          else await archiveDebt(id);
+          // A draft is gone with the first call; any other loan is archived by it.
+          const { status } = (await getDebt(id)).debt;
+          if (status !== "archived") await archiveDebt(id);
+          if (status !== "draft") await deleteDebtPermanently(id);
           return back(null);
         }
-        const { loans } = await directory(), input = withIds(after as LoanValue, id ? (await loan(id))?.saved ?? null : null);
-        const saved = id ? await updateDebt(id, input, loans) : await createDebt(input, loans);
-        return back((await loan(saved.debt.id))?.value ?? null, saved.debt.id);
+        const { loans } = await directory(), was = id ? await loan(id) : null, input = withIds(after as LoanValue, was?.saved ?? null);
+        if (id) unchanged(was?.value ?? null, step);
+        const saved = id ? await updateDebt(id, input, loans, was!.savedAt) : await createDebt(input, loans);
+        return back(loanOf(saved)?.value ?? after, saved.debt.id);
       }
     }
   }
