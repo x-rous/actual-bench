@@ -55,12 +55,12 @@ export type Step =
   /** `to`: the other account, `payeeId` its transfer payee. `ref` stands for the entry Actual makes there. */
   | { do: "toTransfer"; ref: string; id: string; accountId: string; to: string; payeeId: string; before: RowState }
   /** Only ever the way back from that. `other` is the entry in the other account. */
-  | { do: "fromTransfer"; id: string; accountId: string; before: RowState; other: RowState; restoreTo: RowState }
+  | { do: "fromTransfer"; id: string; accountId: string; before: RowState; other: RowState; restoreTo: RowState; /** The loan it was a repayment of. */ debtId?: string }
   /** Two entries of one account that are the same payment. `before` has null for one that is made in this same change. */
   | { do: "mergeEntries"; accountId: string; ids: [string, string]; before: [RowState | null, RowState | null] }
   | { do: "bankSync"; accountId: string | null }
-  /** A payment of a loan, split into principal and interest or made a transfer, or put back, as the loan's own page writes it. `payees`: the transfer payees it needs, by account. `offBudget`: which of its accounts are. */
-  | { do: "loanRepayment"; debtId: string; loanAccountId: string; payees: Record<string, string>; offBudget: string[]; proposal: Proposal }
+  /** A payment of a loan, split into principal and interest or made a transfer, or put back, as the loan's own page writes it. `payees`: the transfer payees it needs, by account. `offBudget`: which of its accounts are. `revision`: the loan's, when the amounts were worked out from its terms. */
+  | { do: "loanRepayment"; debtId: string; revision?: number; loanAccountId: string; payees: Record<string, string>; offBudget: string[]; proposal: Proposal }
   | BenchStep;
 
 export type RuleValues = Omit<Rule, "id">;
