@@ -18,7 +18,7 @@ export const MCP_PROMPTS = [
   },
   {
     name: "tidy_up", title: "Tidy up my budget", description: "Broken rules, payees that are the same, entries with no category, and automations that failed.",
-    text: "Help me tidy up my budget. Use check_upkeep for rules, then for payees, then for automations, and count the entries with no category in the last 3 months. Give me a short list, the most useful first, and say what you can prepare for me. Prepare nothing until I choose.",
+    text: "Help me tidy up my budget. Use check_upkeep for rules, then for payees, then for automations, and count the entries with no category in the last 3 months. Give me a short list, the most useful first, and say what you can prepare for me. Prepare nothing until I choose. What is certain can go in one change, with prepare_change and subject tidy.",
   },
   {
     name: "debt_check", title: "Check my debts", description: "Loans and cards: what is owed, what is due, and when it ends.",

@@ -5,6 +5,7 @@ import { ToolError } from "@/lib/ai/tools/source";
 import type { BaseEntity, ConditionOrAction, Rule } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
 import { item, payeeOrNew, plural, titleOf, readDirectory, type ChangeReader, type Directory } from "./directory";
+import { tryRules } from "./planTry";
 import type { ChangeInput } from "./tools";
 import type { ChangeItem, ChangePlan, RuleValues, Step, Values } from "./types";
 
@@ -75,7 +76,7 @@ export function findRule(dir: Directory, rules: readonly Rule[], asked: string, 
 }
 
 export async function planRules(reader: ChangeReader, input: ChangeInput<"rules">): Promise<ChangePlan> {
-  const dir = await readDirectory(reader), rules = [...((await reader.state.entities("rule")) as Rule[])], items: ChangeItem[] = [], warnings = new Set<string>();
+  const dir = await readDirectory(reader), rules = [...((await reader.state.entities("rule")) as Rule[])], items: ChangeItem[] = [], warnings = new Set<string>(), tried: Parameters<typeof tryRules>[2][number][] = [];
   const words = (rule: Rule) => rulePreview(rule, mapsOf(dir)), kindOf = (rule: Rule) => (rule.stage && rule.stage !== "default" ? ` (${rule.stage})` : "");
   const find = (line: Line): Rule => {
     if (!line.rule) throw new ToolError(`${line.do} needs rule: the words of the rule as list_rules gives them.`);
@@ -95,12 +96,14 @@ export async function planRules(reader: ChangeReader, input: ChangeInput<"rules"
     if (old) {
       const before = valuesOf(old), was = words(old);
       if (JSON.stringify(before) === JSON.stringify(after)) continue;
+      tried.push({ rule, words: next, was: { ...old } });
       items.push(item("Rule", `${was}${kindOf(old)}`, `${next}${kindOf(rule)}`, ...steps, { do: "update", kind: "rule", id: old.id, before: before as unknown as Values, after: after as unknown as Values })); Object.assign(old, after);
     } else {
       if (rules.some((r) => fold(words(r)) === fold(next) && r.stage === rule.stage)) throw new ToolError(`This rule is there already: ${next}`);
-      items.push(item("New rule", null, `${next}${kindOf(rule)}`, ...steps, { do: "create", kind: "rule", ref: rule.id, values: after as unknown as Values })); rules.push(rule);
+      items.push(item("New rule", null, `${next}${kindOf(rule)}`, ...steps, { do: "create", kind: "rule", ref: rule.id, values: after as unknown as Values })); rules.push(rule); tried.push({ rule, words: next });
     }
   }
   if (items.some((i) => i.what === "New rule")) warnings.add("A rule works on new transactions. The ones already there stay as they are until it is run over them, with run_rules in change_transactions.");
+  for (const line of await tryRules(reader, dir, tried)) warnings.add(line);
   return { title: items.length === 1 ? titleOf(items[0]) : plural(items.length, "rule change"), items, warnings: [...warnings] };
 }

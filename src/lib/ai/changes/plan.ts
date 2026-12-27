@@ -10,11 +10,12 @@ import { planPlans } from "./planPlans";
 import { planRules } from "./planRules";
 import { planSchedules } from "./planSchedules";
 import { planSettings } from "./planSettings";
+import { planTidy } from "./planTidy";
 import { planTransactions } from "./planTransactions";
 import { CHANGE_TOOLS, type ChangeInput } from "./tools";
 import { MAX_ITEMS, SHOWN_TO_APPS, type ChangePlan, type ChangeSubject } from "./types";
 
-const PLANNERS: { [S in ChangeSubject]: (reader: ChangeReader, input: ChangeInput<S>) => Promise<ChangePlan> } = { budget: planBudget, transactions: planTransactions, names: planNames, schedules: planSchedules, rules: planRules, settings: planSettings, cards: planCards, plans: planPlans, assets: planAssets, loans: planLoans };
+const PLANNERS: { [S in ChangeSubject]: (reader: ChangeReader, input: ChangeInput<S>) => Promise<ChangePlan> } = { budget: planBudget, transactions: planTransactions, names: planNames, schedules: planSchedules, rules: planRules, settings: planSettings, tidy: planTidy, cards: planCards, plans: planPlans, assets: planAssets, loans: planLoans };
 
 /** What was sent as null or as nothing was not meant. */
 function tidy(value: unknown): unknown {

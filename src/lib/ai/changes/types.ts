@@ -71,7 +71,7 @@ export type ChangeItem = {
   steps: Step[];
 };
 
-export const CHANGE_SUBJECTS = ["budget", "transactions", "names", "schedules", "rules", "settings", "cards", "plans", "assets", "loans"] as const;
+export const CHANGE_SUBJECTS = ["budget", "transactions", "names", "schedules", "rules", "settings", "cards", "plans", "assets", "loans", "tidy"] as const;
 export type ChangeSubject = (typeof CHANGE_SUBJECTS)[number];
 
 export type ChangePlan = {

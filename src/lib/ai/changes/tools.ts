@@ -188,6 +188,16 @@ export const CHANGE_TOOLS = {
     }),
     guidance: "add needs amount, rate_percent, term_months and start_date, and makes an ordinary loan with a level monthly repayment; other kinds are set up on the Loans page. Ask for what is missing, never guess terms.",
   },
+  tidy: {
+    name: "change_tidy",
+    title: "Prepare tidying up",
+    description: "Prepare one change from what check_upkeep finds, with only what is certain: categories, payees, rules. Nothing is written until the user applies it.",
+    input: z.strictObject({
+      categories: z.boolean().optional().describe("Transactions without a category get the one the rules or their payee's past say"), payees: z.boolean().optional().describe("Merge payees that are plainly the same"),
+      unused_payees: z.boolean().optional().describe("Delete payees nothing uses"), rules: z.boolean().optional().describe("Delete rules that can never do anything, and copies"), leave: z.array(name).max(50).optional().describe("Payees to leave alone"),
+    }),
+    guidance: "Take the parts the user wants. categories and rules can be undone; payees and unused_payees cannot, and then the whole change waits for the user in Bench, so prepare those apart from the others. What is left over is named: decide it with the user, line by line.",
+  },
 } as const satisfies Record<ChangeSubject, { name: string; title: string; description: string; input: z.ZodType; guidance: string }>;
 
 /**
@@ -196,7 +206,7 @@ export const CHANGE_TOOLS = {
  */
 export const PREPARE_TOOL = "prepare_change";
 export const PREPARE = {
-  description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes. settings: account types, cash buffer, saved queries, automations. cards, plans (cashflow), assets and loans: those pages.",
+  description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes. settings: account types, cash buffer, saved queries, automations. cards, plans (cashflow), assets and loans: those pages. tidy: clean up categories, payees and rules in one go.",
   input: z.strictObject({ subject: z.enum(CHANGE_SUBJECTS) }),
 };
 export const prepareText = (subject: ChangeSubject): string => `${CHANGE_TOOLS[subject].guidance} Look up the exact names or transactions first if you do not have them, then call ${CHANGE_TOOLS[subject].name}.`;

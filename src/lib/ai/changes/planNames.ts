@@ -4,6 +4,7 @@ import { oneMonth } from "@/lib/ai/tools/periods";
 import { fold, pick, shorten } from "@/lib/ai/tools/shared";
 import { ToolError } from "@/lib/ai/tools/source";
 import { isNew, item, plural, titleOf, readAccountGroups, readDirectory, readTags, signed, type ChangeReader } from "./directory";
+import { usesOf } from "./planUses";
 import type { ChangeInput } from "./tools";
 import type { ChangeItem, ChangePlan, EntityKind, Step } from "./types";
 
@@ -20,7 +21,7 @@ export async function planNames(reader: ChangeReader, input: ChangeInput<"names"
   const uses = (kind: Line["kind"]) => input.items.some((l) => l.kind === kind);
   const tags = uses("tag") ? [...(await readTags(reader))] : [];
   const accountGroups = uses("account-group") || input.items.some((l) => l.kind === "account" && (l.do === "move" || l.group)) ? [...(await readAccountGroups(reader))] : [];
-  const items: ChangeItem[] = [], warnings = new Set<string>();
+  const items: ChangeItem[] = [], warnings = new Set<string>(), going: Parameters<typeof usesOf>[1][number][] = [];
   const merged = new Map<string, Set<string>>();
   const need = (value: string | undefined, line: Line, what: string): string => { if (!value) throw new ToolError(`${line.do} ${CALLED[line.kind]} "${line.name}" needs ${what}.`); return value; };
   const settled = (id: string, name: string) => { if (isNew(id)) throw new ToolError(`"${name}" is made in this same change. Put it right in its own line instead.`); return id; };
@@ -133,6 +134,7 @@ export async function planNames(reader: ChangeReader, input: ChangeInput<"names"
       if (list && gone) gone.splice(gone.findIndex((e) => e.id === id), 1);
     }
   }
+  for (const line of await usesOf(reader, going)) warnings.add(line);
   return { title: input.items.length === 1 && items.length === 1 ? titleOf(items[0]) : new Set(input.items.map((l) => l.kind)).size === 1 ? plural(items.length, `${CALLED[input.items[0].kind]} change`) : `${plural(items.length, "change")} to names, groups and notes`, items, warnings: [...warnings] };
 
   async function planDelete(line: Line, id: string, name: string, title: string): Promise<ChangeItem> {
@@ -142,6 +144,7 @@ export async function planNames(reader: ChangeReader, input: ChangeInput<"names"
       return item(title, inside ? plural(inside, "account") : null, "deleted", { do: "delete", kind, id, before: t ? { name: t.name, color: t.color ?? null, description: t.description ?? null } : { name } });
     }
     const count = await state.uses(kind, id);
+    going.push({ id, name, movedOn: !!line.to });
     if (kind === "account") {
       if (count > 0) throw new ToolError(`"${name}" has ${plural(count, "transaction")}. Deleting it would delete them too, so Bench closes accounts instead: use close.`);
       warnings.add("Deleting an account cannot be undone.");
@@ -154,6 +157,7 @@ export async function planNames(reader: ChangeReader, input: ChangeInput<"names"
     }
     const inside = kind === "categoryGroup" ? dir.categories.filter((c) => c.groupId === id) : [];
     if (kind === "categoryGroup" && dir.groups.find((g) => g.id === id)?.isIncome) throw new ToolError("The income group cannot be deleted.");
+    for (const c of inside) if (!isNew(c.id)) going.push({ id: c.id, name: c.name, movedOn: !!line.to });
     let used = count;
     for (const c of inside) used += isNew(c.id) ? 0 : await state.uses("category", c.id);
     const to = line.to ? dir.category(line.to) : null;

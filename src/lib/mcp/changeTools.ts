@@ -112,7 +112,7 @@ export function registerChangeTools(server: McpServer, client: McpClient, everyd
   }
   if (!everyday) server.registerTool("prepare_change", {
     title: "Prepare another change",
-    description: "Prepare any other change. Call it with the subject alone first: it answers with the form. Then call it with change filled in. Nothing is written until it is applied. names: accounts, categories, groups, payees, tags, notes. schedules. rules. settings: account types, cash buffer, saved queries, facts to remember, automations. cards. plans: cashflow plans. assets. loans.",
+    description: "Prepare any other change. Call it with the subject alone first: it answers with the form. Then call it with change filled in. Nothing is written until it is applied. names: accounts, categories, groups, payees, tags, notes. schedules. rules. settings: account types, cash buffer, saved queries, facts to remember, automations. cards. plans: cashflow plans. assets. loans. tidy: categories, payees and rules cleaned up in one go.",
     inputSchema: z.strictObject({ subject: z.enum(ON_REQUEST as [ChangeSubject, ...ChangeSubject[]]), change: z.union([z.record(z.string(), z.unknown()), z.string().max(300_000)]).optional() }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, (value) => said(async () => (value.change === undefined ? words(formOf(value.subject)) : prepare(client, value.subject, asObject(value.change)))));

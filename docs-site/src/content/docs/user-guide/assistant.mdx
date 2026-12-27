@@ -147,6 +147,7 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 | Transactions | "Put last month's Amazon orders under Household" · "Split yesterday's supermarket entry: 20 for Gifts, the rest Groceries" · "Add 12.50 cash for lunch today" |
 | Transactions that are there already | "Run my rules over the uncategorized transactions of this year" · "That payment to my savings is a transfer" · "These two are the same payment, merge them" |
 | A balance that is off | "My wallet really holds 85. Book the difference under Cash" |
+| Tidying up | "Tidy up my categories and rules" · "Merge the payees that are plainly the same" |
 | Categories, payees, accounts, tags and notes | "Merge these two payees" · "Hide the categories I have not used this year" · "Move my wallet off budget" |
 | [Schedules](../schedules/) | "Add my gym, 30 on the last Friday of every month" |
 | [Rules](../rules/) | "Always put this shop under Groceries" |
@@ -175,6 +176,11 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
   would delete or split, or change with a formula, are left out, and so are splits and transfers.
 - When you turn a payment into a transfer and the other account already has the matching entry within 5 days, the two are
   joined. Otherwise Actual makes the entry there.
+- A new or changed rule is tried on the last 12 months first. The card says how many transactions it fits, how many would
+  have got another category or payee, and names a few. A rule that fits nothing is pointed out.
+- Before something is deleted, the card names the rules, schedules, loans, cards, assets and cashflow plans that still use it.
+- Tidying up takes only what is certain: a category from your rules, or the one a payee had at least 4 of 5 times; payees that
+  are plainly the same; payees nothing uses; and rules that are copies or can never do anything. The rest is named, for you to decide.
 - **Changes**, below the list of conversations, lists everything prepared for this budget and what became of it,
   including what [connected apps](../mcp-server/) suggested.
 - To keep the assistant to questions only, switch off **Let the assistant prepare changes** in **Settings**.

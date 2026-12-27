@@ -23,11 +23,17 @@ const asSaved = <T extends BaseEntity>(rows: readonly T[]): StagedMap<T> => Obje
 
 const SEVERITY = { error: "broken", warning: "look at it", info: "could be better" } as const;
 
-async function rules(source: ToolSource): Promise<ToolResult> {
+/** The findings of Rule Diagnostics that were not dismissed there. */
+export async function diagnoseRules(source: ToolSource) {
   const list = await source.rules(), payees = await source.payees(), accounts = await source.accounts(), schedules = await source.schedules(), { categories, groups, dismissals } = await source.upkeep();
   const maps: EntityMaps = { payees: asSaved(payees), categories: asSaved(categories), accounts: asSaved(accounts), categoryGroups: asSaved(groups), schedules: asSaved(schedules) }, byId = new Map(list.map((r) => [r.id, r]));
-  const report = await runDiagnostics(buildWorkingSet(asSaved(list), maps)), { visible, dismissed } = applyDismissals(report.findings, dismissals, byId), shown = cut(visible, 40);
+  const report = await runDiagnostics(buildWorkingSet(asSaved(list), maps)), { visible, dismissed } = applyDismissals(report.findings, dismissals, byId);
   const words = (id: string) => { const rule = byId.get(id); return rule ? shorten(rulePreview(rule, maps), 220)! : "a rule"; };
+  return { list, visible, dismissed, words };
+}
+
+async function rules(source: ToolSource): Promise<ToolResult> {
+  const { list, visible, dismissed, words } = await diagnoseRules(source), shown = cut(visible, 40);
   return {
     title: "Rules that need attention", totals: { rules: list.length, findings: visible.length, broken: visible.filter((f) => f.severity === "error").length },
     columns: ["how bad", "problem", "why", "rules"], ...shown,
@@ -36,10 +42,15 @@ async function rules(source: ToolSource): Promise<ToolResult> {
   };
 }
 
-async function payees(source: ToolSource): Promise<ToolResult> {
+/** What Payee Cleanup finds. */
+export async function scanPayees(source: ToolSource) {
   const list = await source.payees(), all = await source.rules(), { payeeMetadata, uses, suppressions } = await source.upkeep();
   const scan = scanForCleanup(partitionByEligibility(list.map((p) => ({ ...p, metadata: payeeMetadata.get(p.id) ?? fallbackMetadata(p.id, p.transferAccountId ?? null) }))), { suppressions, rules: all, impactSources: { stagedRules: asSaved(all), transactionCounts: uses, transactionsLoading: false } });
-  const count = (id: string) => uses.get(id) ?? 0, same = cut(scan.suggestions.filter((s) => s.confidence.band !== "hidden"), 30), unused = cut(scan.orphans, 60);
+  return { ...scan, uses };
+}
+
+async function payees(source: ToolSource): Promise<ToolResult> {
+  const scan = await scanPayees(source), { uses } = scan, count = (id: string) => uses.get(id) ?? 0, same = cut(scan.suggestions.filter((s) => s.confidence.band !== "hidden"), 30), unused = cut(scan.orphans, 60);
   return {
     title: "Payees that need tidying", totals: { payees_checked: scan.analyzedCount, groups_that_look_the_same: same.listed?.of ?? same.rows.length, not_used_at_all: scan.orphans.length },
     columns: ["keep", "suggested name", "merge into it", "sure", "why", "entries that move"], ...(same.listed ? { listed: same.listed } : {}),
@@ -67,7 +78,7 @@ async function automations(source: ToolSource): Promise<ToolResult> {
     notes: [
       "Only those about this budget. Synced entries that wait are counted once for each sync, also where no automation runs it; they are on the Cross Budget Sync page.",
       ...(credentialsLocked ? ["Bench's stored credentials are locked, so nothing can run on the server. App Health says how to fix it."] : []),
-      ...(backups.copies ? [`The newest backup ${backups.newestCheck === "verified" ? "was opened and checked" : `has the check result "${backups.newestCheck}"`}.`] : [backups.rules ? "There is a backup rule, but no copy of this budget yet." : "This budget is not backed up by Bench: there is no backup rule for it."]),
+      ...(backups.copies ? [`The newest backup ${backups.newestCheck === "passed" ? "was opened and checked" : `has the check result "${backups.newestCheck}"`}.`, ...(backups.recent?.length ? [`The latest copies: ${listNames(backups.recent.map((c) => `${when(c.at)} (${c.check})`), 10)}. They are opened, compared and restored on the Backups page.`] : [])] : [backups.rules ? "There is a backup rule, but no copy of this budget yet." : "This budget is not backed up by Bench: there is no backup rule for it."]),
       ...(reconciliations.length ? [`Bank reconciliations not finished: ${listNames(reconciliations.map((r) => `${r.account ?? "an account"}${r.to ? ` to ${r.to}` : ""} (${r.status})`), 8)}.`] : []),
     ],
   };

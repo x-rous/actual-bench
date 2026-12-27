@@ -15,7 +15,7 @@ export type AutomationStatus = {
 };
 export type BenchStatus = {
   automations: AutomationStatus[];
-  backups: { rules: number; copies: number; newestAt: string | null; newestCheck: string | null };
+  backups: { rules: number; copies: number; newestAt: string | null; newestCheck: string | null; /** The latest copies, newest first. */ recent?: { at: string; check: string }[] };
   /** Reconciliations that were started and not finished. */
   reconciliations: { account: string | null; statement: string | null; from: string | null; to: string | null; status: string }[];
   credentialsLocked: boolean;
