@@ -34,13 +34,13 @@ export async function draftBudget(source: ToolSource, month: string, wanted: rea
   const payees = new Map((await source.payees()).map((p) => [p.id, p]));
   let income = 0;
   for (const s of await source.schedules()) {
-    if (s.completed || (s.accountId && offBudget.has(s.accountId))) continue;
-    // Between two accounts of the budget nothing comes in and nothing is spent.
-    const to = s.payeeId ? payees.get(s.payeeId)?.transferAccountId : null;
-    if (to && !offBudget.has(to)) continue;
+    if (s.completed) continue;
+    // Between two accounts of the budget nothing comes in and nothing is spent. From one off budget to one of the budget it does, seen from the other side.
+    const to = s.payeeId ? payees.get(s.payeeId)?.transferAccountId : null, outside = !!s.accountId && offBudget.has(s.accountId), into = !!to && !offBudget.has(to);
+    if (outside !== into) continue;
     const name = s.name?.trim() || "a schedule without a name", found = scheduleDates(s, lastDayOf(month)), amount = s.amount == null ? 0 : typeof s.amount === "number" ? s.amount : Math.round((s.amount.num1 + s.amount.num2) / 2);
     if (!found.ok) { unread.push(name); continue; }
-    const total = amount * found.dates.filter((d) => d >= `${month}-01`).length, category = categoryOf.get(s.id);
+    const total = (outside ? -1 : 1) * amount * found.dates.filter((d) => d >= `${month}-01`).length, category = categoryOf.get(s.id);
     if (!total) continue;
     if (total > 0) income += total;
     if (category) bills.set(category, (bills.get(category) ?? 0) + total); else if (total < 0) loose.push(`${name} ${money(-total)}`);
@@ -58,7 +58,7 @@ export async function draftBudget(source: ToolSource, month: string, wanted: rea
   if (short > 0) {
     const flexible = sum(spending.map((c) => by.get(c.id)!.usual)), part = flexible ? 1 - short / flexible : 0, needs = `${money(needed)} would be needed and there is ${money(there)}${income ? " with the scheduled income" : ""}`;
     if (part >= LEAST_PART) {
-      for (const c of spending) { const d = by.get(c.id)!; if (!d.usual) continue; const exact = Math.floor(d.usual * part), whole = Math.floor(exact / 100) * 100; by.set(c.id, { ...d, amount: d.bills + (whole >= d.usual * LEAST_PART ? whole : exact) }); }
+      for (const c of spending) { const d = by.get(c.id)!; if (!d.usual) continue; const exact = Math.max(Math.floor(d.usual * part), Math.ceil(d.usual * LEAST_PART)), whole = Math.floor(exact / 100) * 100; by.set(c.id, { ...d, amount: d.bills + (whole >= d.usual * LEAST_PART ? whole : exact) }); }
       notes.push(`${needs}, so what is not a bill was cut to ${Math.floor(part * 100)}% of the usual.`);
     } else notes.push(`${needs}: too little to only cut the usual spending, so nothing was cut. Decide with the user what gets less.`);
   }

@@ -97,7 +97,7 @@ export function categoryScope<T extends Named>(all: readonly T[], { category, gr
   const useGroup = groups.found.length > 0 && (groups.level < categories.level || (groups.level === categories.level && !category));
   if (useGroup) {
     const wanted = new Set(groups.found);
-    return { items: all.filter((c) => wanted.has(c.groupName)), label: groups.found.join(", "), notes: [...(category ? [`"${name}" is a category group, so all its categories are counted.`] : []), ...(groups.found.length > 1 ? [`"${name}" fits ${groups.found.length} category groups; all are counted.`] : [])] };
+    return { items: all.filter((c) => wanted.has(c.groupName)), label: groups.found.length > 3 ? `${groups.found.length} groups with "${name}"` : groups.found.join(", "), notes: [...(category ? [`"${name}" is a category group, so all its categories are counted.`] : []), ...(groups.found.length > 1 ? [`"${name}" fits ${groups.found.length} category groups, all counted: ${groups.found.slice(0, 15).join("; ")}.`] : [])] };
   }
   if (!categories.found.length) throw notFound("category or category group", name, all.flatMap((c) => [c.name, c.groupName]));
   return told(categories.found, name);

@@ -7,9 +7,9 @@ function Spans({ spans }: { spans: Span[] }) {
 }
 
 /** An answer drawn as plain elements: no HTML, links or images from the model (see `answerBlocks`). */
-export const Answer = memo(function Answer({ text }: { text: string }) {
+export const Answer = memo(function Answer({ text, large }: { text: string; /** On its own page, where there is room. */ large?: boolean }) {
   return (
-    <div className="space-y-2.5 text-[13px] leading-relaxed break-words tabular-nums">
+    <div className={cn("space-y-2.5 leading-relaxed break-words tabular-nums [&>:is(p,ol,ul)]:max-w-[76ch]", large ? "text-sm" : "text-[13px]")}>
       {blocksOf(text).map((block, i) => {
         switch (block.kind) {
           case "paragraph": return <p key={i} className="whitespace-pre-line"><Spans spans={block.spans} /></p>;

@@ -8,6 +8,8 @@ import type { ToolSource } from "@/lib/ai/tools/source";
 import * as automationsRoute from "@/app/api/automations/route";
 import * as automationRoute from "@/app/api/automations/[automationId]/route";
 import { createAutomation, getAutomation, listAutomations, pauseAutomationForHealth, recordAutomationOutcome, updateAutomation } from "@/lib/app-db/automationRepository";
+import { finishDebtWrite, startDebtWrite } from "@/lib/app-db/debtTrackingRepository";
+import { saveDepreciationSettings } from "@/lib/app-db/assetDepreciationRepository";
 import { deleteSyncCredential, upsertSyncCredential } from "@/lib/credentials/unattendedCredentials";
 import { answerLocally, whileWriting } from "@/lib/mcp/localApi";
 import { applyItems } from "./apply";
@@ -203,6 +205,12 @@ it("lets the first statement correct billing days of which one was a guess", asy
   expect((await bench.cards()).cards[0].billingDaysSource).toBe("default");
 });
 
+it("works out a loan's schedule for a lookup, which may write nothing", async () => {
+  await applied("loans", { items: [HOME] }); const id = (await bench.debts())[0].id, ask = (path: string) => fetch(path, { method: "POST", body: JSON.stringify({ today: "2026-06-15" }) });
+  expect((await (await ask(`/api/assets-debt/debts/${id}/summary`)).json()).summary).toBeDefined();
+  await expect(ask("/api/assets-debt/debts")).rejects.toThrow("cannot be used here");
+});
+
 it("finishes deleting a loan that was only archived", async () => {
   const before = await everything(), { undo } = await applied("loans", { items: [HOME] }), id = (await bench.debts())[0].id;
   await whileWriting(() => fetch(`/api/assets-debt/debts/${id}`, { method: "DELETE" }));
@@ -257,4 +265,55 @@ it("goes by the type an account will have, which its group decides", async () =>
     expect(await prepare("settings", { account_types: [group], leave_out: [{ account: "house", out: true }] })).toMatchObject({ ok: false, error: expect.stringContaining("group decides") });
     expect(await prepare("settings", { account_types: [group], access: [{ account: "house", usable_now: true }] })).toMatchObject({ ok: true, plan: { items: [{}, { what: "Money in house" }] } });
   } finally { grouped.groupId = null; all.getAccountGroups = none; }
+});
+
+const depreciating = async () => {
+  entries.length = 0;
+  await applied("assets", { items: [{ do: "add", asset: "Home", account: "house", type: "real-estate" }] });
+  const asset = (await bench.registry()).assets[0];
+  saveDepreciationSettings(getAppDb(), { budgetSyncId: BUDGET, assetId: asset.id, assetRevision: asset.revision, expectedUpdatedAt: null, settings: { method: "straight-line", basisMinor: 1_200_00, residualMinor: 0, startDate: "2026-04-01", lifeMonths: 12, annualRateBps: null } });
+  const reads = source as unknown as { query: () => Promise<unknown> }; reads.query = async () => entries.map((e) => ({ id: e.id }));
+  return { items: [{ do: "depreciate", asset: "Home" }] };
+};
+
+it("posts the months of depreciation that are due, once, and takes them back", async () => {
+  const months = await depreciating(), before = await everything(), { undo } = await applied("assets", months);
+  expect(entries.map((e) => [e.date, e.amount])).toEqual([["2026-04-30", -10_000], ["2026-05-31", -10_000]]);
+  expect(await prepare("assets", months)).toMatchObject({ ok: false, error: expect.stringContaining("No month of the depreciation of Home is due") });
+  expect((await apply(undo)).items.every((i) => i.ok)).toBe(true); expect(entries).toEqual([]); expect(await everything()).toEqual(before);
+});
+
+it("makes no second entry for a month that was posted meanwhile, and none below the residual value", async () => {
+  const months = await depreciating(), waiting = await plan("assets", months);
+  expect(await prepare("assets", { items: [...months.items, ...months.items] })).toMatchObject({ ok: false, error: expect.stringContaining("twice") });
+  // Written down by hand after the change was prepared: 150.00 is left, enough for one month.
+  entries.push({ id: "write-down", accountId: "house", amount: -(30_000_000 - 15_000) });
+  expect(await prepare("assets", months)).toMatchObject({ ok: false, error: expect.stringContaining("below its residual value") });
+  expect((await apply(waiting)).items).toEqual([{ ok: true }, { ok: false, reason: expect.stringContaining("residual") }]);
+  entries.shift();
+  expect((await apply(waiting)).items[0]).toEqual({ ok: false, reason: expect.stringContaining("posted since") });
+  expect(entries).toHaveLength(2);
+});
+
+it("keeps a month of depreciation posted when its entry was changed and cannot be taken back", async () => {
+  const { undo } = await applied("assets", await depreciating());
+  entries[0].notes = "Mine now";
+  const back = await apply(undo);
+  expect(back.items.filter((i) => i.ok)).toHaveLength(1); expect(entries).toHaveLength(1);
+  expect((await bench.registry()).metadata.map((m) => m.actualTransactionId)).toEqual([entries[0].id]);
+});
+
+it("holds repayments back while a write to the loan is not settled, or when the loan was changed", async () => {
+  await applied("loans", { items: [{ do: "add", loan: "Home", amount: "200000", rate_percent: "5.1", term_months: 240, start_date: "2026-01-01", account: "mortgage" }] });
+  const [{ id, currentRevision: revision }] = await bench.debts(), planned = { accountId: "mortgage", revision };
+  expect(await bench.loanBlocked(id, planned)).toBeNull();
+  const write = startDebtWrite(getAppDb(), id, { kind: "split", targetIds: ["t"], before: null, after: null });
+  expect(await bench.loanBlocked(id)).toContain("not settled");
+  finishDebtWrite(getAppDb(), id, write.id, { status: "uncertain" }); expect(await bench.loanBlocked(id)).toContain("not settled");
+  finishDebtWrite(getAppDb(), id, write.id, { status: "applied" }); expect(await bench.loanBlocked(id)).toBeNull();
+  expect(await bench.loanBlocked(id, { accountId: "house" })).toContain("was changed");
+  const both = [{ do: "rate", loan: "Home", rate_percent: "4.5", date: "2026-03-01" }, { do: "record", loan: "Home" }];
+  expect(await prepare("loans", { items: both })).toMatchObject({ ok: false, error: expect.stringContaining("without any other line") });
+  await applied("loans", { items: both.slice(0, 1) });
+  expect(await bench.loanBlocked(id, planned)).toContain("was changed");
 });

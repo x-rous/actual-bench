@@ -12,7 +12,7 @@ const MIN_ROWS = 3, MAX_BARS = 60;
 
 /** The columns worth drawing where a result has many; for other lookups, the amounts in the order they come. */
 const COLUMNS: Partial<Record<AiToolName, readonly string[]>> = {
-  get_income_and_spending: ["received", "spent"], get_net_worth: ["assets", "debts", "net worth"], get_cashflow_plan: ["cash at end", "savings at end"],
+  get_income_and_spending: ["received", "spent", "kept"], get_net_worth: ["assets", "debts", "net worth"], get_cashflow_plan: ["cash at end", "savings at end"],
   get_loans: ["owed"], plan_debts: ["owed"], get_credit_cards: ["owed", "left to pay"], get_assets: ["value", "linked debt"], get_budget: ["budgeted", "spent", "received", "spent (income: received)", "overspent by"], get_account_balance: ["balance at end", "balance"], get_month_forecast: ["budgeted", "likely spent"],
 };
 const LINES = new Set<AiToolName>(["get_net_worth", "get_cashflow_plan", "get_account_balance"]);
@@ -26,7 +26,6 @@ export function chartOf(name: AiToolName, result: ToolResult): ResultChart | nul
   if (!amounts.length) return null;
   const byTime = rows.every((r) => isMonth(r[0]));
   if (byTime && amounts.includes("spent") && amounts.includes("money out") && !amounts.includes("received")) return { type: "stacked", columns: amounts.filter((c) => c !== "money out") };
-  if (byTime && amounts.includes("received") && amounts.includes("money out")) return { type: "bars", columns: ["received", "money out"] };
   // One column for each account or category, and their total.
   if (byTime && name === "get_spending" && amounts.length > 2 && amounts.at(-1) === "total") return { type: "stacked", columns: amounts.slice(0, -1) };
   const chosen = COLUMNS[name]?.filter((c) => amounts.includes(c));

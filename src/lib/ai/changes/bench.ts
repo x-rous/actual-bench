@@ -7,6 +7,7 @@ import type { Workspace } from "@/features/credit-cards/lib/models";
 import { deletePlan, listPlans, savePlan } from "@/features/cashflow-planning/api";
 import type { AccountClass, AccountClassRecordLike } from "@/lib/account-class";
 import type { AccountFlag, AccountFlagScope } from "@/lib/account-class/flags";
+import { depreciationSchedule, monthsBetween } from "@/lib/asset-registry/depreciation";
 import type { Asset, Registry } from "@/lib/asset-registry/models";
 import type { DebtDetail, DebtSaveInput, DebtSummary } from "@/lib/assets-debt/services/debtConfigService";
 import type { AccountDirectory } from "@/lib/assets-debt/actual/ledgerPort";
@@ -30,7 +31,7 @@ import type { BenchStep } from "./types";
  */
 
 export type AssetValue = Pick<Asset, "actualAccountId" | "name" | "assetType" | "description" | "status" | "ownership" | "incomeGenerating" | "assetTag">;
-export type AssetEntryValue = { accountId: string; assetId: string; classification: string };
+export type AssetEntryValue = { accountId: string; assetId: string; classification: string; /** The month of its depreciation schedule this entry posts. */ depreciationPeriod?: string; /** The entry as it is written, which the save of such a month is checked against. */ row?: { date: string; amountMinor: number; notes: string } };
 export type QueryValue = { name: string; query: string };
 export type BankSyncValue = Timing & { name: string };
 const timingOf = ({ scheduleKind, intervalMinutes, cronExpression, timezone }: Timing): Timing => ({ scheduleKind, intervalMinutes, cronExpression, timezone });
@@ -41,7 +42,7 @@ export type LoanValue = Omit<DebtSaveInput, "changeSummary">;
 export const infoOf = ({ name, startMonth, months, minimumCash, savingsGrowthPct }: PlanDocument): PlanInfo => ({ name, startMonth, months, minimumCash, savingsGrowthPct });
 export const assetValue = (a: Asset): AssetValue => ({ actualAccountId: a.actualAccountId, name: a.name, assetType: a.assetType, description: a.description, status: a.status, ownership: a.ownership.map(({ effectiveFrom, ownershipBps }) => ({ effectiveFrom, ownershipBps })), incomeGenerating: a.incomeGenerating, assetTag: a.assetTag });
 
-const entryValue = (m: Registry["metadata"][number] | undefined): AssetEntryValue | null => (m?.assetId && m.classification ? { accountId: m.actualAccountId, assetId: m.assetId, classification: m.classification } : null);
+const entryValue = (m: Registry["metadata"][number] | undefined): AssetEntryValue | null => (m?.assetId && m.classification ? { accountId: m.actualAccountId, assetId: m.assetId, classification: m.classification, ...(m.depreciationPeriod ? { depreciationPeriod: m.depreciationPeriod } : {}) } : null);
 
 const LISTS = { group: "groups", row: "rows", goal: "goals" } as const;
 type Part = PlanGroup | PlanRow | Goal;
@@ -153,6 +154,21 @@ export function createBench(budgetSyncId: string) {
   };
   const loan = async (id: string) => loanOf(await getDebt(id));
   const paymentRules = async (id: string) => (await getTrackingBundle(id)).rules;
+  /** Why a repayment of a loan cannot be written or taken back now; null when it can. */
+  async function loanBlocked(id: string, planned?: { accountId: string; revision?: number }): Promise<string | null> {
+    const [{ debt }, { writes }] = await Promise.all([getDebt(id), getTrackingBundle(id)]);
+    if (planned && (debt.liabilityAccountId !== planned.accountId || (planned.revision !== undefined && debt.currentRevision !== planned.revision))) return "The loan was changed since this was prepared.";
+    return writes.some((w) => w.status === "applying" || w.status === "uncertain") ? "An earlier write to this loan is not settled. Its Repayments tab asks what became of it." : null;
+  }
+  /** Why a month of depreciation cannot be posted now, asked before its entry is made; null when it can. `worth`: what the account holds. */
+  async function monthBlocked({ assetId, depreciationPeriod: period, row }: AssetEntryValue, worth: number): Promise<string | null> {
+    if (!period || !row) return null;
+    const { assets, metadata, depreciation } = await registry(), settings = depreciation?.find((s) => s.assetId === assetId);
+    if (metadata.some((m) => m.assetId === assetId && m.depreciationPeriod === period)) return "This month was posted since this was prepared.";
+    const planned = settings && depreciationSchedule(settings, monthsBetween(settings.startDate.slice(0, 7), period) + 1).at(-1);
+    if (assets.find((a) => a.id === assetId)?.status !== "active" || planned?.period !== period || planned.amountMinor !== -row.amountMinor) return CHANGED;
+    return worth + row.amountMinor < settings!.residualMinor ? "It would take the asset below its residual value." : null;
+  }
   /** A loan or an asset is archived before it is deleted. One that got no further still is what this step is to delete. */
   const goingAway = (step: BenchStep) => (step.after === null ? (step.before as { status?: string } | null)?.status : undefined);
   const planOf = async (id: string) => (await plans()).find((p) => p.id === id) ?? null;
@@ -249,6 +265,11 @@ export function createBench(budgetSyncId: string) {
       case "assetEntry": {
         const was = (await registry()).metadata.find((m) => m.actualTransactionId === id), value = (after ?? step.before) as AssetEntryValue;
         unchanged(entryValue(was), step);
+        if (value.depreciationPeriod) {
+          const { row, ...rest } = value, change = { role: "book", actualTransactionId: id, actualAccountId: value.accountId, assetId: value.assetId, classification: value.classification, revision: was?.revision ?? 0 };
+          await call("/api/assets-debt/assets", "PUT", { budgetSyncId, changes: [after === null ? { ...change, remove: true } : { ...change, depreciationPeriod: value.depreciationPeriod }], sources: row ? [{ id, accountId: value.accountId, ...row, parentId: null, transferId: null, categoryId: null }] : [] });
+          return back(after === null ? null : rest);
+        }
         await call("/api/assets-debt/assets", "PATCH", { budgetSyncId, changes: [{ actualTransactionId: id, actualAccountId: value.accountId, assetId: value.assetId, classification: value.classification, revision: was?.revision ?? 0, ...(after === null ? { remove: true } : {}) }] });
         return back();
       }
@@ -268,6 +289,6 @@ export function createBench(budgetSyncId: string) {
     }
   }
 
-  return { budgetSyncId, classes, flags, buffer, queries, facts, status, automations, cards, plans, allPlans, registry, debts, loan, paymentRules, current, write };
+  return { budgetSyncId, classes, flags, buffer, queries, facts, status, automations, cards, plans, allPlans, registry, debts, loan, loanBlocked, monthBlocked, paymentRules, current, write };
 }
 export type Bench = ReturnType<typeof createBench>;

@@ -14,6 +14,7 @@ Figures
 Tools
 - ${everyday ? "" : "Use the tool made for the subject before run_query. "}If a tool says the input was wrong, correct it and call again.
 - period is one text: ${PERIOD_HELP}. last-6 and last-12 are complete months.
+- Actual has two kinds of budget, and results say which this is. Envelope: a balance is money set aside, and To Budget is what can still be given out. Tracking: a balance is what is left of a monthly plan; there is no To Budget and no money to move, and what counts is income less expenses.
 - What is budgeted, spent against it or left, in any month past or future: get_budget. What an account holds, or why the bank shows something else: get_account_balance.${everyday ? "" : " A note, a setting or where something is used: get_details."}
 - Accounts, categories and payees are given by name, and a part of the name will do: "Fuel" finds "T:Fuel". A type of account, such as credit-card, works wherever an account does${everyday ? ".\n- These are the everyday tools. For loans, credit cards, assets, rules or schedules as such, say that the user can connect this app with all tools in Actual Bench." : ", except in get_details.\n- For how Bench or Actual works, or why two figures differ, use read_guide."}
 

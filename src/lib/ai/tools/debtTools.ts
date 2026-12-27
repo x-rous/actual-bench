@@ -14,9 +14,15 @@ const ASSUMED_MINIMUM = 0.03;
 const NO_MINIMUM = { minimumPercentBps: null, minimumFloorMinor: null };
 
 /** Money there is once, given to the first debts of that way of paying. */
+/** The debts in the order in which one way pays them: what is left over goes to the first that is still open. That is not always the first to be paid off. */
+const targets = <T extends Debt>(debts: readonly T[], by: PayoffStrategy): T[] => [...debts].sort((a, b) => {
+  const rate = (b.aprBps ?? 0) - (a.aprBps ?? 0), size = a.balanceMinor - b.balanceMinor;
+  return (by === "avalanche" ? rate || size : size || rate) || a.name.localeCompare(b.name);
+});
+
 function afterOnce(debts: Debt[], once: number, by: PayoffStrategy): Debt[] {
   let left = once;
-  const first = [...debts].sort((a, b) => (by === "avalanche" ? (b.aprBps ?? 0) - (a.aprBps ?? 0) || a.balanceMinor - b.balanceMinor : a.balanceMinor - b.balanceMinor || (b.aprBps ?? 0) - (a.aprBps ?? 0)));
+  const first = targets(debts, by);
   const paid = new Map(first.map((d) => { const part = Math.min(left, d.balanceMinor); left -= part; return [d.id, part]; }));
   return debts.map((d) => ({ ...d, balanceMinor: d.balanceMinor - paid.get(d.id)! }));
 }
@@ -59,23 +65,25 @@ export const planDebts: Runner<"plan_debts"> = async (source, input): Promise<To
     return { by, result, at };
   });
   const [highest, smallest] = ways, end = (r: PayoffResult) => (r.feasible ? when(r.months) : never), cell = (at: Map<string, number>, id: string): ToolCell => (at.has(id) ? when(at.get(id)!) : never);
-  const saved = (r: PayoffResult) => (r.feasible && asNow ? money(asNow.interest - r.interestMinor) : null), order = (at: Map<string, number>) => [...debts].sort((a, b) => (at.get(a.id) ?? 9_999) - (at.get(b.id) ?? 9_999)).map((d) => d.name);
+  const saved = (r: PayoffResult) => (r.feasible && asNow ? money(asNow.interest - r.interestMinor) : null), order = (by: PayoffStrategy) => targets(debts, by).map((d) => d.name);
   const both = highest.result.feasible && smallest.result.feasible ? smallest.result.interestMinor - highest.result.interestMinor : null;
   return {
     title: "Paying off your debts",
     totals: {
+      pay_first_to_save_interest: order("avalanche")[0], pay_first_to_close_one_soonest: order("snowball")[0],
       owed: money(sum(debts.map((d) => d.balanceMinor))), paid_each_month_now: money(regular), ...(extra ? { extra_each_month: money(extra) } : {}), ...(once ? { paid_once: money(once) } : {}),
       as_now_free_of_debt: asNow ? when(asNow.months) : never, as_now_interest_to_come: asNow ? money(asNow.interest) : null,
       highest_rate_first_free_of_debt: end(highest.result), highest_rate_first_interest: highest.result.feasible ? money(highest.result.interestMinor) : null, highest_rate_first_saves: saved(highest.result),
       smallest_first_free_of_debt: end(smallest.result), smallest_first_interest: smallest.result.feasible ? money(smallest.result.interestMinor) : null, smallest_first_saves: saved(smallest.result),
     },
+    hints: ["Start with the name of the debt to pay first, then what that saves."],
     columns: ["debt", "owed", "rate", "paid each month", "paid off as now", "paid off, highest rate first", "paid off, smallest first"],
-    rows: [...debts].sort((a, b) => (highest.at.get(a.id) ?? 9_999) - (highest.at.get(b.id) ?? 9_999)).map((d) => {
+    rows: targets(debts, "avalanche").map((d) => {
       const own = alone.get(d.id)!;
       return [d.name, money(d.balanceMinor), d.aprBps === null ? null : `${d.aprBps / 100}%`, money(d.paymentMinor), own.feasible ? when(own.months) : never, cell(highest.at, d.id), cell(smallest.at, d.id)];
     }),
     notes: [
-      `Highest rate first: ${order(highest.at).join(", ")}. Smallest first: ${order(smallest.at).join(", ")}.`,
+      `Highest rate first: ${order("avalanche").join(", ")}. Smallest first: ${order("snowball").join(", ")}.`,
       "Every debt gets its usual payment, and all that is left over goes to the first one that is still open. When one is paid off, its payment goes to the next. As now means that this does not happen.",
       ...(both === null ? [] : [both > 0 ? `Highest rate first costs ${money(both)} less interest. Smallest first closes single debts sooner.` : "Both ways cost the same."]),
       `An estimate from ${monthLabel(start)} on, with interest once a month and today's rates. The Loans page counts by day and with each loan's own terms, so its dates can differ. Some lenders charge for extra payments.`,

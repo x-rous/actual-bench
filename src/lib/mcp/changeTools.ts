@@ -36,7 +36,7 @@ async function prepare(client: McpClient, subject: ChangeSubject, input: unknown
   if (!prepared.ok) return words(forApps(prepared.text), true);
   if (!listMcpClients(getAppDb()).some((c) => c.id === client.id)) return words("This app is not connected any more.", true);
   const record = saveAiChange(getAppDb(), prepared.budgetSyncId, prepared.plan, { id: client.id, label: client.label });
-  const next = client.access === "change" && !waitsForPerson(record.plan) ? "Nothing is written yet. Show this to the user, and call apply_change with this id once they agree." : `Nothing is written yet.${client.access === "change" ? " An app may not apply this one: it cannot be undone, or it changes every month of the budget, what the assistant knows, or an automation." : ""} The user applies or declines it in Actual Bench, under AI Assistant, Changes.`;
+  const next = client.access === "change" && !waitsForPerson(record.plan) ? "Nothing is written yet. Show this to the user, and call apply_change with this id once they agree." : `Nothing is written yet.${client.access === "change" ? " An app may not apply this one: it cannot be undone, or it changes every month of the budget, a loan's payments, what the assistant knows, or an automation." : ""} The user applies or declines it in Actual Bench, under AI Assistant, Changes.`;
   return words(`${resultText(planResult(record.plan, STATES.waiting))}\nChange id: ${record.id}\n${next}`);
 }
 
@@ -58,7 +58,7 @@ function recordLater(record: () => void, left = RECORD_LATER_TIMES): void {
 
 async function carryOut(client: McpClient, id: string, action: "apply" | "undo") {
   const db = getAppDb(), own = ownChange(client, id);
-  if (action === "apply" && waitsForPerson(own.plan)) return words("This change cannot be undone, has more statement rows than you were shown, or changes what the assistant knows or an automation, so only the user can apply it, in Actual Bench, under AI Assistant, Changes.", true);
+  if (action === "apply" && waitsForPerson(own.plan)) return words("This change cannot be undone, has more statement rows than you were shown, or changes a loan's payments, what the assistant knows or an automation, so only the user can apply it, in Actual Bench, under AI Assistant, Changes.", true);
   if (action === "undo" && !canUndo(own)) return words(`There is nothing to undo: this change is ${STATES[own.state]}.`, true);
   if (action === "undo" && waitsForPerson(own.plan)) return words("The user applied this change in Actual Bench, so only they can take it back, under AI Assistant, Changes.", true);
   const { budgetSyncId, decidedAt, plan, outcome: applied } = claimAiChange(db, own.budgetSyncId, id, action)!, run = decidedAt!;

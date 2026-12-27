@@ -1,5 +1,5 @@
 import type { ToolSource } from "@/lib/ai/tools/source";
-import { checkFigures, createSession, textOf, toSave, type AssistantMessage } from "./session";
+import { checkFigures, claimsDone, createSession, textOf, toSave, type AssistantMessage } from "./session";
 import { conversationText, fileName, resultCsv } from "./exports";
 import { blocksOf, spansOf } from "./answerBlocks";
 
@@ -8,12 +8,12 @@ const step = (...chunks: object[]) => [{ type: "start" }, { type: "start-step" }
 const lookup = (id: string, expression: string) => ({ type: "tool-input-available", toolCallId: id, toolName: "calculate", input: { expression } });
 const text = (value: string) => [{ type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: value }, { type: "text-end", id: "t" }];
 
-function start(answers: (object[] | Response | (() => Promise<Response>))[], messages: AssistantMessage[] = [], reads = {} as ToolSource) {
+function start(answers: (object[] | Response | (() => Promise<Response>))[], messages: AssistantMessage[] = [], reads = {} as ToolSource, prepare?: Parameters<typeof createSession>[0]["prepare"]) {
   const bodies: { messages: AssistantMessage[]; providerId: string; baseUrl: string }[] = [];
   const settled: AssistantMessage[][] = [], asked: string[][] = [];
   const using = { providerId: "p", model: "m", baseUrl: "http://one" };
   const session = createSession({
-    id: "c", messages, today: () => "2026-06-15", source: () => reads, settings: () => ({ ...using, budgetName: "B", hasUnsavedChanges: false }), onSettled: (m) => settled.push(m), onAsked: (m) => asked.push(m.map((x) => x.role)),
+    id: "c", messages, today: () => "2026-06-15", source: () => reads, settings: () => ({ ...using, budgetName: "B", hasUnsavedChanges: false, ...(prepare ? { changes: true } : {}) }), ...(prepare ? { prepare } : {}), onSettled: (m) => settled.push(m), onAsked: (m) => asked.push(m.map((x) => x.role)),
     fetch: (async (_url: string, init: RequestInit) => {
       bodies.push(JSON.parse(init.body as string));
       const next = answers.shift();
@@ -37,6 +37,53 @@ it("runs the lookups, sends the results back and settles once, on the answer", a
   expect(settled[0]).toHaveLength(2);
   // The question alone was reported before anything was answered, and only once.
   expect(asked).toEqual([["user"]]);
+});
+
+it("sends an answer with a figure from nowhere back once, and shows only the new one", async () => {
+  const again = [{ type: "start", messageMetadata: { rewritten: 2 } }, { type: "start-step" }, ...text("It is 2.00"), { type: "finish-step" }, { type: "finish" }];
+  const { session, bodies, settled } = start([step(lookup("a", "1 + 1")), step(...text("It is 74,082.50")), again]);
+  void session.ask("What is it?");
+  await until(() => settled.length === 1);
+  expect(bodies.map((b) => (b as { unfounded?: string[] }).unfounded)).toEqual([undefined, undefined, ["74,082.50"]]);
+  expect(textOf(settled[0][1])).toBe("It is 2.00");
+  // The old words went along to be corrected, and are neither kept nor sent on after that; the lookup is.
+  expect(JSON.stringify(bodies[2].messages)).toContain("It is 74,082.50");
+  expect(JSON.stringify(toSave(settled[0]))).not.toContain("74,082.50"); expect(JSON.stringify(toSave(settled[0]))).toContain("tool-calculate");
+  // Wrong again: it is not asked a third time, and the page points the figure out.
+  const second = start([step(lookup("a", "1 + 1")), step(...text("It is 74,082.50")), [{ type: "start", messageMetadata: { rewritten: 2 } }, { type: "start-step" }, ...text("It is 999.50"), { type: "finish-step" }, { type: "finish" }]]);
+  void second.session.ask("What is it?");
+  await until(() => second.settled.length === 1);
+  expect(second.bodies).toHaveLength(3); expect([...checkFigures(second.settled[0]).values()]).toEqual([["999.50"]]);
+});
+
+it("sends an answer that names a tool back once, but not when the user named it", async () => {
+  const { session, bodies, settled } = start([step(...text("I can use change_budget to fill it.")), [{ type: "start", messageMetadata: { rewritten: 1 } }, { type: "start-step" }, ...text("Here is a draft."), { type: "finish-step" }, { type: "finish" }]]);
+  void session.ask("Draft next month's budget");
+  await until(() => settled.length === 1);
+  expect(bodies.map((b) => (b as { named?: string[] }).named)).toEqual([undefined, ["change_budget"]]);
+  expect(textOf(settled[0][1])).toBe("Here is a draft.");
+  const second = start([step(...text("get_budget reads the budget."))]);
+  void second.session.ask("What does get_budget do?");
+  await until(() => second.settled.length === 1);
+  expect(second.bodies).toHaveLength(1);
+});
+
+it("sends an answer back that says a change is made which is only prepared", async () => {
+  expect(["I've set the budget to 500.", "I have now updated it.", "The budget has been changed."].map(claimsDone)).toEqual([true, true, true]);
+  expect(["I've prepared the change.", "You have set 500 before.", "It will be set when you apply it."].map(claimsDone)).toEqual([false, false, false]);
+  const change = step({ type: "tool-input-available", toolCallId: "p", toolName: "change_budget", input: {} });
+  const { session, bodies, settled } = start([change, step(...text("I've set the budget.")), step(...text("It is prepared. Apply it to make it so."))], [], {} as ToolSource, async () => ({ ok: true, result: { title: "Budget" } }));
+  void session.ask("Set my budget");
+  await until(() => settled.length === 1);
+  expect(bodies.map((b) => (b as { claimed?: boolean }).claimed)).toEqual([undefined, undefined, true]);
+});
+
+it("sends an answer back that read how to prepare a change and prepared none", async () => {
+  const read = step({ type: "tool-input-available", toolCallId: "p", toolName: "prepare_change", input: { subject: "budget" } });
+  const { session, bodies, settled } = start([read, step(...text("Which amounts do you want?")), step(...text("It cannot be done."))]);
+  void session.ask("Draft my budget");
+  await until(() => settled.length === 1);
+  expect(bodies.map((b) => (b as { unprepared?: boolean }).unprepared)).toEqual([undefined, undefined, true]);
 });
 
 it("finishes an answer whose step says something after its lookup, with the provider it was asked with", async () => {

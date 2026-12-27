@@ -1,3 +1,4 @@
+import type { TrackedLoanRead } from "@/features/assets-debt/lib/trackedLoan";
 import type { AccountClassRecordLike } from "@/lib/account-class";
 import { classMapsFromRecords, isAccountClassAllowed, resolveAccountClass } from "@/lib/account-class";
 import { accessOf } from "@/lib/account-class/access";
@@ -42,6 +43,8 @@ export type ToolSource = {
   query<T>(actualQL: Record<string, unknown>): Promise<T[]>;
   /** What the Loans, Credit Cards, Assets, Financial Insights and Cashflow Planning pages work out, by their own calculators. */
   loans(): Promise<LoanFact[]>;
+  /** One loan with its payments in Actual, as its Repayments tab plans them. */
+  trackedLoan?(debtId: string): Promise<TrackedLoanRead>;
   cards(): Promise<{ cards: CardFact[]; /** Saved card records this version cannot read. */ unreadable: number }>;
   assets(period: ResolvedPeriod): Promise<{ rows: AssetValueRow[]; equity: HomeEquity }>;
   cashBuffer(): Promise<{ buffer: Status<CashBuffer>; settings: BufferSettings }>;

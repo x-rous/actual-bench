@@ -13,10 +13,33 @@ import type { ChangeItem, ChangePlan } from "./types";
 type States = { simulation: SimulationState; tracking: TrackingState };
 const fraction = (percent: string): string => { const parsed = percentToFraction(percent); if (!parsed.ok || parsed.value === null) throw new ToolError("Give a rate as a plain percentage, such as 5.4."); return parsed.value; };
 
+/** The payments of a loan that are in Actual and not split into principal and interest yet, as its Repayments tab would record them. */
+async function planRepayments({ source }: ChangeReader, debt: { id: string; name: string; currentRevision: number }, until: string | undefined, warnings: Set<string>): Promise<ChangeItem[]> {
+  const read = await source.trackedLoan?.(debt.id);
+  if (!read || read.state === "untracked") throw new ToolError(`Bench does not follow the payments of "${debt.name}" yet. The user can turn that on under Link to Actual on the loan's page.`);
+  if (read.state !== "ready") throw new ToolError(`The payments of "${debt.name}" could not be read: ${read.reason}.`);
+  const { plan, debt: { liabilityAccountId }, forWrites } = read.loan;
+  if (!forWrites || forWrites.unresolved) throw new ToolError(`An earlier write to "${debt.name}" is not settled. The loan's Repayments tab asks what became of it; nothing else is written before that.`);
+  const { accounts, transferPayeeByAccount } = forWrites.context, wanted = plan.installments.filter((i) => !until || i.dueDate <= until), items: ChangeItem[] = [];
+  for (const inst of wanted) {
+    if (inst.status !== "unrecorded" || !inst.proposal || !inst.payment) continue;
+    const { row } = inst.payment, used = [liabilityAccountId, row.accountId], split = inst.proposal.kind === "split";
+    items.push(item(`Repayment ${inst.no} of ${debt.name}, paid ${row.date} from ${accounts.find((a) => a.id === row.accountId)?.name ?? "an account"}`, `${money(row.amount)} as one transaction`,
+      split ? [`principal ${money(inst.principalMinor)}`, `interest ${money(inst.interestMinor)}`, inst.feesMinor ? `fees ${money(inst.feesMinor)}` : null].filter(Boolean).join(", ") : "a transfer to the loan account",
+      { do: "loanRepayment", debtId: debt.id, revision: debt.currentRevision, loanAccountId: liabilityAccountId, payees: Object.fromEntries(Object.entries(transferPayeeByAccount).filter(([id]) => used.includes(id))), offBudget: accounts.filter((a) => a.offBudget && used.includes(a.id)).map((a) => a.id), proposal: inst.proposal }));
+  }
+  const check = wanted.filter((i) => i.status === "check"), missing = wanted.filter((i) => i.status === "missing");
+  if (check.length) warnings.add(`${plural(check.length, "repayment")} of ${debt.name} ${check.length === 1 ? "needs" : "need"} a decision on its Repayments tab: ${check.slice(0, 5).map((i) => `${i.dueDate}${i.note ? ` (${i.note.replace(/\.$/, "")})` : ""}`).join("; ")}.`);
+  if (missing.length) warnings.add(`No payment was found for ${plural(missing.length, "repayment")} of ${debt.name}, due ${missing.slice(0, 6).map((i) => i.dueDate).join(", ")}${missing.length > 6 ? " and later" : ""}.`);
+  if (plan.openingAdjustment) warnings.add(`The opening balance of ${debt.name} differs from Actual by ${money(plan.opening.differenceMinor)}. That is put right on its Repayments tab.`);
+  if (!items.length && !check.length && !missing.length) warnings.add(`Every repayment of ${debt.name} so far is recorded.`);
+  return items;
+}
+
 /** Loans: setting one up, a new rate, planned extra repayments and its name. */
 export async function planLoans(reader: ChangeReader, input: ChangeInput<"loans">): Promise<ChangePlan> {
   const store = benchOf(reader), items: ChangeItem[] = [], warnings = new Set<string>(), debts = await store.debts();
-  const accounts = (await reader.state.entities("account")) as Account[], open = new Map<string, States & { value: LoanValue }>(), made = new Set(debts.map((d) => fold(d.name)));
+  const accounts = (await reader.state.entities("account")) as Account[], open = new Map<string, States & { value: LoanValue }>(), made = new Set(debts.map((d) => fold(d.name))), recorded = new Set<string>();
   const built = (states: States, name: string): LoanValue => {
     const result = loanValue(states.simulation, states.tracking, store.budgetSyncId);
     if (!result.ok) throw new ToolError(`${name}: ${result.error}.`);
@@ -51,6 +74,9 @@ export async function planLoans(reader: ChangeReader, input: ChangeInput<"loans"
     }
     const debt = pick(debts, line.loan, (d) => d.name, "loan"), now = open.get(debt.id) ?? (await store.loan(debt.id));
     if (!now) throw new ToolError(`"${debt.name}" cannot be changed here. Open it on the Loans page.`);
+    // The split of a repayment follows from the loan's saved terms, so the two are never changed together.
+    if (recorded.has(debt.id) || (line.do === "record" && open.has(debt.id))) throw new ToolError(`Record the repayments of "${debt.name}" once, in a change without any other line about this loan.`);
+    if (line.do === "record") { recorded.add(debt.id); items.push(...(await planRepayments(reader, debt, line.until, warnings))); continue; }
     let { simulation, tracking } = now, shown: [string, string | null, string];
     if (line.do === "rename") {
       if (!line.rename) throw new ToolError(`Give the new name of "${debt.name}" in rename.`);
