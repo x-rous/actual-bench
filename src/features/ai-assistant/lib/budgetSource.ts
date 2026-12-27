@@ -19,10 +19,11 @@ import { buildLedger, cashBuffer, type LoanScheduleInput } from "@/lib/financial
 import { readPayeeRows } from "@/lib/financial-insights/reads";
 import { assetValues, homeEquity, type AssetBook } from "@/lib/financial-insights/wealth";
 import type { ConnectionInstance } from "@/store/connection";
+import { connectionFingerprint } from "@/lib/sync/connectionRef";
 import { cardFacts, loanFacts, planReader } from "./pageReaders";
 
-async function readBench<T>(path: string, budgetSyncId: string): Promise<T> {
-  const response = await fetch(`${path}?budgetSyncId=${encodeURIComponent(budgetSyncId)}`);
+async function readBench<T>(path: string, budgetSyncId: string, more: Record<string, string> = {}): Promise<T> {
+  const response = await fetch(`${path}?${new URLSearchParams({ budgetSyncId, ...more })}`);
   if (!response.ok) throw new Error(`${path} answered ${response.status}`);
   return (await response.json()) as T;
 }
@@ -100,7 +101,7 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
       const spendingMinor = settings.method === "median" ? bufferSpendingGroups(ledger, today, snapshot.categories, settings)?.spendingMinor : undefined;
       return { buffer: cashBuffer(ledger, today, schedules, { months: settings.averageMonths, method: settings.method, spendingMinor }), settings };
     }),
-    status: () => once("status", () => readBench<BenchStatus>("/api/ai/status", connection.budgetSyncId)),
+    status: () => once("status", () => readBench<BenchStatus>("/api/ai/status", connection.budgetSyncId, { connection: connectionFingerprint(connection) })),
     upkeep: () => once("upkeep", async () => {
       const { categories, groups } = await transport().getCategoryGroups();
       const payeeMetadata = await getPayeeCleanupMetadata(connection), uses = await getAllTransactionCounts(connection, "payee");

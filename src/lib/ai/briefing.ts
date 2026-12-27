@@ -101,7 +101,7 @@ export async function monthBriefing(source: ToolSource): Promise<Briefing> {
   });
 
   await part("automations and backups", async () => {
-    const { automations } = await source.status(), bad = automations.filter((a) => a.status === "failing" || a.status === "paused" || (a.status === "warning" && a.on)), waiting = sum(automations.map((a) => a.waiting));
+    const { automations, waiting } = await source.status(), bad = automations.filter((a) => a.status === "failing" || a.status === "paused" || (a.status === "warning" && a.on));
     if (bad.length || waiting) {
       const text = [...(bad.length ? [`${s(bad.length, "automation needs", "automations need")} a look: ${listNames(bad.map((a) => `${a.name} (${a.type})`), 3)}.`] : []), ...(waiting ? [`${s(waiting, "synced entry waits", "synced entries wait")} for you.`] : [])].join(" ");
       add({ id: "automations", look: true, text, ask: "What went wrong with my automations and backups, and what should I do?", page: { label: "Automations", href: "/automations" } });

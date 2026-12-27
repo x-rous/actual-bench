@@ -13,4 +13,6 @@ export type BenchStatus = {
   /** Reconciliations that were started and not finished. */
   reconciliations: { account: string | null; statement: string | null; from: string | null; to: string | null; status: string }[];
   credentialsLocked: boolean;
+  /** Entries that need a person, over all syncs of this budget and each sync once, whether or not an automation runs it. */
+  waiting: number;
 };

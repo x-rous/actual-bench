@@ -56,13 +56,13 @@ const when = (iso: string | null) => (iso ? `${iso.slice(0, 16).replace("T", " "
 const STATE = { ok: "fine", warning: "look at it", failing: "failing", paused: "paused after failures", idle: "idle" } as const;
 
 async function automations(source: ToolSource): Promise<ToolResult> {
-  const { automations: list, backups, reconciliations, credentialsLocked } = await source.status();
+  const { automations: list, backups, reconciliations, credentialsLocked, waiting } = await source.status();
   return {
-    title: "Automations, backups and syncs", totals: { automations: list.length, need_a_look: list.filter((a) => a.status === "failing" || a.status === "warning" || a.status === "paused").length, backup_copies: backups.copies, newest_backup: when(backups.newestAt) },
+    title: "Automations, backups and syncs", totals: { automations: list.length, need_a_look: list.filter((a) => a.status === "failing" || a.status === "warning" || a.status === "paused").length, backup_copies: backups.copies, newest_backup: when(backups.newestAt), synced_entries_waiting_for_you: waiting },
     columns: ["name", "kind", "state", "what happened", "schedule", "last run", "last success", "next run", "entries waiting for you"],
     rows: list.map((a) => [a.name, a.type, a.on ? STATE[a.status] : a.status === "paused" ? STATE.paused : "turned off", shorten(a.summary, 300), a.inBrowser ? `${a.schedule}, only while Bench is open in a browser` : a.schedule, when(a.lastRunAt), when(a.lastSuccessAt), when(a.nextRunAt), a.waiting || null]),
     notes: [
-      "Only those about this budget.",
+      "Only those about this budget. Synced entries that wait are counted once for each sync, also where no automation runs it; they are on the Cross Budget Sync page.",
       ...(credentialsLocked ? ["Bench's stored credentials are locked, so nothing can run on the server. App Health says how to fix it."] : []),
       ...(backups.copies ? [`The newest backup ${backups.newestCheck === "verified" ? "was opened and checked" : `has the check result "${backups.newestCheck}"`}.`] : [backups.rules ? "There is a backup rule, but no copy of this budget yet." : "This budget is not backed up by Bench: there is no backup rule for it."]),
       ...(reconciliations.length ? [`Bank reconciliations not finished: ${listNames(reconciliations.map((r) => `${r.account ?? "an account"}${r.to ? ` to ${r.to}` : ""} (${r.status})`), 8)}.`] : []),

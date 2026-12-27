@@ -11,10 +11,10 @@ export const runtime = "nodejs";
 export function GET(request: Request) {
   const off = aiUnavailableResponse();
   if (off) return off;
-  const budgetSyncId = new URL(request.url).searchParams.get("budgetSyncId");
+  const asked = new URL(request.url).searchParams, budgetSyncId = asked.get("budgetSyncId");
   if (!budgetSyncId) return NextResponse.json({ error: "budgetSyncId is required" }, { status: 400 });
   try {
-    return NextResponse.json(benchStatus(getAppDb(), budgetSyncId));
+    return NextResponse.json(benchStatus(getAppDb(), budgetSyncId, asked.get("connection")));
   } catch (error) {
     return appDbErrorResponse(error);
   }
