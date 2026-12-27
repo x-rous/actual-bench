@@ -127,6 +127,7 @@ export async function planNames(reader: ChangeReader, input: ChangeInput<"names"
       const known = merged.get(stays.id) ?? merged.set(stays.id, new Set()).get(stays.id)!; if (known.has(id)) continue; known.add(id);
       items.push(item(title, plural(await state.uses("payee", id), "transaction"), `merged into ${stays.name}`, { do: "merge", into: stays.id, ids: [id] }));
       dir.payees.splice(dir.payees.findIndex((p) => p.id === id), 1);
+      going.push({ id, name, movedOn: true });
       warnings.add("Merging payees cannot be undone.");
     } else {
       items.push(await planDelete(line, id, name, title));

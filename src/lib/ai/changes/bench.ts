@@ -1,5 +1,6 @@
 import { strategyAdvice } from "@/features/assets-debt/lib/strategyAdvice";
 import { createDebt, deleteDebtPermanently, archiveDebt, getDebt, listDebts, updateDebt } from "@/features/assets-debt/lib/debtsApi";
+import { getTrackingBundle } from "@/features/assets-debt/lib/trackingApi";
 import { detailToStates, statesToSaveInput, type SimulationState, type TrackingState } from "@/features/assets-debt/lib/simulatorModel";
 import { httpPersistence, loadedWorkspace } from "@/features/credit-cards/lib/store/persistence";
 import type { Workspace } from "@/features/credit-cards/lib/models";
@@ -139,7 +140,9 @@ export function createBench(budgetSyncId: string) {
     return editableAutomation(((await response.json()) as { automation: AutomationDefinition }).automation);
   };
   const cards = async (): Promise<Workspace> => loadedWorkspace(await httpPersistence.read(budgetSyncId)).workspace;
-  const plans = async (): Promise<PlanRecord[]> => (await listPlans(budgetSyncId)).plans;
+  /** With those that cannot be read, by name. */
+  const allPlans = () => listPlans(budgetSyncId);
+  const plans = async (): Promise<PlanRecord[]> => (await allPlans()).plans;
   const registry = () => call<Registry>(`/api/assets-debt/assets?${query}`);
   const debts = (): Promise<DebtSummary[]> => listDebts(budgetSyncId);
   const loanOf = (detail: DebtDetail) => {
@@ -149,6 +152,7 @@ export function createBench(budgetSyncId: string) {
     return built.ok ? { ...states, value: built.value, saved: built.saved, savedAt: detail.debt.updatedAt } : null;
   };
   const loan = async (id: string) => loanOf(await getDebt(id));
+  const paymentRules = async (id: string) => (await getTrackingBundle(id)).rules;
   /** A loan or an asset is archived before it is deleted. One that got no further still is what this step is to delete. */
   const goingAway = (step: BenchStep) => (step.after === null ? (step.before as { status?: string } | null)?.status : undefined);
   const planOf = async (id: string) => (await plans()).find((p) => p.id === id) ?? null;
@@ -269,6 +273,6 @@ export function createBench(budgetSyncId: string) {
     }
   }
 
-  return { budgetSyncId, classes, flags, buffer, queries, facts, status, automations, cards, plans, registry, debts, loan, current, write };
+  return { budgetSyncId, classes, flags, buffer, queries, facts, status, automations, cards, plans, allPlans, registry, debts, loan, paymentRules, current, write };
 }
 export type Bench = ReturnType<typeof createBench>;
