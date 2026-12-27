@@ -26,6 +26,8 @@ export const shortTime = (iso: string) => { const at = new Date(iso), old = at.g
 const Note = ({ children }: { children: React.ReactNode }) => <p className="flex items-start gap-1.5"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden /><span className="min-w-0">{children}</span></p>;
 
 const CARRY_OUT = ["ai-assistant", "carry-out"];
+/** What came of a change is only known on this page until it is recorded, so nothing may lead away from it before that. */
+export const useUnrecorded = () => useMutationState({ filters: { mutationKey: CARRY_OUT }, select: ({ state }) => state.status === "pending" || state.error instanceof NotRecorded }).some(Boolean);
 
 /** A change that was prepared: every line of it before and after, and the buttons that decide. Nothing is written until Apply is pressed. */
 export function ChangeDetails({ record, connection, tall, link }: { record: ChangeRecord; connection: ConnectionInstance; /** On its own page: as tall as there is room for, with the buttons always in sight. */ tall?: boolean; /** Where else it can be seen, at the end of the last row. */ link?: React.ReactNode }) {
@@ -54,9 +56,7 @@ export function ChangeDetails({ record, connection, tall, link }: { record: Chan
   // Counted in lines, as they are shown. When only some can be taken back there is no saying how many.
   const done = plan.items.length - failed, undoes = done > 1 && isReversible(plan) && (outcome?.undo.length ?? 0) >= done ? `Undo ${done} changes` : "Undo";
 
-  // What came of a change is only known on this page until it is recorded, so no card leads away from it before that.
-  const unrecorded = useMutationState({ filters: { mutationKey: CARRY_OUT }, select: ({ state: s }) => s.status === "pending" || s.error instanceof NotRecorded }).some(Boolean);
-  const away = unrecorded ? null : link;
+  const away = useUnrecorded() ? null : link;
 
   return (
     <section aria-label={`Prepared change: ${plan.title}`} className={cn("flex flex-col overflow-hidden rounded-lg border border-border text-xs", tall && "max-h-full min-h-0")}>

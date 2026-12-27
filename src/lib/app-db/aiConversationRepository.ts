@@ -53,7 +53,7 @@ export async function conversationOfChange(db: SqliteDatabase, budgetSyncId: str
     const found = read.get<{ title: string; messages: string }>(budget, id, text);
     // The text alone could stand anywhere: it has to be the result of a call that prepared it, as the chat shows it.
     const messages = found ? (JSON.parse(found.messages) as { role?: string; parts?: { type?: string; state?: string; output?: { change?: unknown } | null }[] }[]) : [];
-    if (found && messages.some((m) => m.role === "assistant" && m.parts?.some((p) => p.type?.startsWith("tool-") && p.state === "output-available" && p.output?.change === change))) return { id, title: found.title };
+    if (found && messages.some((m) => m.role === "assistant" && m.parts?.some((p) => (p.type?.startsWith("tool-") || p.type === "dynamic-tool") && p.state === "output-available" && p.output?.change === change))) return { id, title: found.title };
   }
   return null;
 }

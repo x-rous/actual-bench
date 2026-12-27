@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import type { ConnectionInstance } from "@/store/connection";
 import { aiApi, changeKey, changesKey, conversationsKey } from "../api";
 import { ASSISTANT_HREF } from "../store";
-import { changeTime, ChangeDetails, shortTime, StateBadge } from "./ChangeCard";
+import { changeTime, ChangeDetails, shortTime, StateBadge, useUnrecorded } from "./ChangeCard";
 import { SplitHandle, useSplit } from "./SplitHandle";
 
 const STEP = 100;
@@ -44,6 +44,7 @@ export function Changes({ connection }: { connection: ConnectionInstance }) {
   if (wanted !== followed) { setFollowed(wanted); setPicked(wanted); }
   const [search, setSearch] = useState(""), [filter, setFilter] = useState<Filter>("all");
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const unrecorded = useUnrecorded();
   const split = useSplit("changes", 35, 24, 60);
   const clear = useMutation({ mutationFn: () => aiApi.clearChanges(budget), onSuccess: () => {
     // What was read of them one by one is gone too, and so is the one that is open if it was among them.
@@ -72,7 +73,7 @@ export function Changes({ connection }: { connection: ConnectionInstance }) {
             <SearchInput size="default" className="min-w-0 flex-1" aria-label="Search changes" placeholder="Search changes" value={search} onValueChange={setSearch} />
             {finished && <Button variant="ghost" size="sm" className="shrink-0 text-muted-foreground" disabled={clear.isPending} onClick={() => setConfirm({ title: "Clear the finished changes?", message: "The list of what was applied, declined or undone is deleted from Bench, and those changes can no longer be undone from here. Your budget stays as it is.", destructiveLabel: "Clear", onConfirm: () => clear.mutate() })}><Trash2 />Clear finished</Button>}
           </div>
-          <div role="group" aria-label="Status" className="flex overflow-x-auto"><PillGroup value={filter} onChange={(next) => { setFilter(next); setPicked(null); }} options={[{ value: "all", label: "All" }, { value: "pending", label: "Pending", count: data?.pending || undefined }, { value: "applied", label: "Applied" }, { value: "incomplete", label: "Not completed" }, { value: "declined", label: "Declined" }, { value: "undone", label: "Undone" }]} /></div>
+          <div role="group" aria-label="Status" className="flex overflow-x-auto"><PillGroup value={filter} onChange={(next) => { setFilter(next); /* One that is not recorded yet stays open. */ setPicked(unrecorded && open ? open.id : null); }} options={[{ value: "all", label: "All" }, { value: "pending", label: "Pending", count: data?.pending || undefined }, { value: "applied", label: "Applied" }, { value: "incomplete", label: "Not completed" }, { value: "declined", label: "Declined" }, { value: "undone", label: "Undone" }]} /></div>
           {clear.error && <p role="alert" className="text-xs text-destructive">{clear.error.message}</p>}
         </div>
         <ul aria-label="Changes" className="@container min-h-0 flex-1 overflow-y-auto">
