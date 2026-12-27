@@ -7,7 +7,8 @@ import { ledgerChain, savingBetween, whatIfChain, chainOf, type LedgerEvent, typ
 import { createDefaultRunner, SupersededError, type ProjectionRunner } from "./projectionRunner";
 import { headline, type Headline } from "./results";
 import type { SimulationState } from "./simulatorModel";
-import { inputFor, ProjectionRunnerContext, type TrackedProjection } from "./useLiveProjection";
+import { inputFor, type TrackedProjection } from "./projectionInput";
+import { ProjectionRunnerContext } from "./useLiveProjection";
 
 /**
  * Runs the savings chains (`eventSavings.ts`) after the main results settle, on a worker of its own so they never

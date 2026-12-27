@@ -3,7 +3,8 @@
 import { useMemo } from "react";
 import { progressView } from "@/lib/financial-insights/progress";
 import { isFixedAssetAccount, type PropertySeries } from "@/lib/financial-insights/wealth";
-import { bufferSpendingGroups, type ReadyData } from "../hooks/useFinancialInsights";
+import type { ReadyData } from "../hooks/useFinancialInsights";
+import { bufferSpendingGroups } from "../lib/bufferSpending";
 import type { ProgressSwitches } from "../hooks/useProgressSwitches";
 import { useWealth } from "../hooks/useWealth";
 import { ProgressTab } from "./ProgressTab";
