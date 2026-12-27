@@ -15,10 +15,14 @@ import type { ChangeItem, EntryValues, Step } from "./types";
 type Asked = ChangeInput<"transactions">;
 const nameOf = (dir: Directory, { row }: EntryNow) => `${dir.payeeName(row.payeeId)}, ${row.date}, ${money(row.amount)}, in ${dir.accountName(row.accountId)}`;
 
+export function rulesContext(dir: Directory): RuleContext {
+  const groups = new Map(dir.categories.map((c) => [c.id, c.groupId]));
+  return { groupOf: (id) => groups.get(id), offBudget: new Set(dir.accounts.filter((a) => a.offBudget).map((a) => a.id)) };
+}
+
 /** The budget's rules, ready to be run over entries. */
 export async function readRules({ state }: ChangeReader, dir: Directory) {
-  const rules = (await state.entities("rule")) as Rule[], groups = new Map(dir.categories.map((c) => [c.id, c.groupId]));
-  const context: RuleContext = { groupOf: (id) => groups.get(id), offBudget: new Set(dir.accounts.filter((a) => a.offBudget).map((a) => a.id)) };
+  const rules = (await state.entities("rule")) as Rule[], context = rulesContext(dir);
   const ordered = inOrder(rules);
   return { rules, run: (entry: RuleEntry, only: readonly Rule[] = ordered) => runRules(only, entry, context) };
 }

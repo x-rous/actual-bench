@@ -18,11 +18,13 @@ export const MCP_PROMPTS = [
   },
   {
     name: "tidy_up", title: "Tidy up my budget", description: "Broken rules, payees that are the same, entries with no category, and automations that failed.",
-    text: "Help me tidy up my budget. Use check_upkeep for rules, then for payees, then for automations, and count the entries with no category in the last 3 months. Give me a short list, the most useful first, and say what you can prepare for me. Prepare nothing until I choose.",
+    text: "Help me tidy up my budget. Use check_upkeep for rules, then for payees, then for automations, and count the entries with no category in the last 3 months. Give me a short list, the most useful first.",
+    /** Only for an app that may prepare changes. */
+    changes: " Say what you can prepare for me. Prepare nothing until I choose. What is certain can go in one change, with prepare_change and subject tidy.",
   },
   {
     name: "debt_check", title: "Check my debts", description: "Loans and cards: what is owed, what is due, and when it ends.",
-    text: "Check my debts. Look up my loans and credit cards. For each, give what is owed, the next payment and its date, and when it will be paid off if that is known. Then say how much of a typical month's income the repayments take.",
+    text: "Check my debts. Look up my loans and credit cards. For each, give what is owed, the next payment and its date, and when it will be paid off if that is known. With more than one debt, compare paying the highest rate first with the smallest first, and say what an extra amount each month would save. Then say how much of a typical month's income the repayments take.",
   },
   {
     name: "can_i_afford", title: "Can I afford it?", description: "Checks a purchase against cash, bills and the budget.",

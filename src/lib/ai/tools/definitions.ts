@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ACCOUNT_CLASSES } from "@/lib/account-class";
+import { upTo } from "../text";
 
 /**
  * What each AI Assistant tool is called, does and accepts. Definitions only, with nothing that runs: the server sends them to
@@ -18,8 +19,10 @@ export const GUIDE_TOPICS = [
 ] as const;
 export type GuideTopic = (typeof GUIDE_TOPICS)[number];
 
+/** One that has no sign. */
+const positive = z.string().regex(/^\d{1,12}(\.\d{1,2})?$/, "Use a plain amount without a minus, such as 1250.00");
 const amount = z.string().regex(/^-?\d{1,12}(\.\d{1,2})?$/, "Use a plain amount such as 1250.00");
-const period = z.string().max(80).optional();
+const period = upTo(80).optional();
 const account = z.string().optional().describe("One account, or a type: credit-card, bank, savings, loan, ...");
 const limit = (max: number, normal: number) => z.number().int().min(1).max(max).default(normal);
 const kind = z.enum(["spending", "income"]).default("spending");
@@ -33,14 +36,14 @@ export const AI_TOOLS = {
   },
   find: {
     description: "Look up names by a part, or notes by their text. With kind and no text, lists all; payees the most used first.",
-    input: z.strictObject({ text: z.string().max(100).optional(), kind: z.enum(["account", "account-group", "category", "group", "payee", "tag", "note"]).optional() }),
+    input: z.strictObject({ text: upTo(100).optional(), kind: z.enum(["account", "account-group", "category", "group", "payee", "tag", "note"]).optional() }),
   },
   get_spending: {
-    description: "Spending or income of a period with its total, by category, group, payee, account or month, and money out: spent plus loan principal repaid. With payee: at one shop or person. For each credit card: account credit-card with group_by account.",
+    description: "Spending or income of a period with its total, and money out: spent plus loan principal repaid. For each credit card: account credit-card with group_by account.",
     input: z.strictObject({
-      period, group_by: z.enum(["category", "group", "payee", "account", "month"]).default("category"), monthly: z.boolean().optional().describe("Also split by month: one row a month, one column for each account, category or group"), kind,
-      category: z.string().optional().describe("Only this category; part of the name will do"), group: z.string().optional().describe("Only this category group"), payee: z.string().max(100).optional().describe("Only this payee; part of the name will do"), account, limit: limit(100, 10),
-      count: z.enum(["spent", "money-out"]).optional().describe("money-out adds each loan repaid to the rows; whole budget only"), show,
+      period, group_by: z.enum(["category", "group", "payee", "account", "month"]).default("category"), monthly: z.boolean().optional().describe("Also split by month: one row a month"), kind,
+      category: z.string().optional().describe("Part of the name will do"), group: z.string().optional().describe("A category group"), payee: upTo(100).optional().describe("One shop or person"), account, limit: limit(100, 10),
+      count: z.enum(["spent", "money-out"]).optional().describe("money-out: whole budget only"), show,
     }),
   },
   get_income_and_spending: {
@@ -48,8 +51,8 @@ export const AI_TOOLS = {
     input: z.strictObject({ period, account, show }),
   },
   compare_periods: {
-    description: "What changed in spending or income between two periods, largest change first.",
-    input: z.strictObject({ period, compare_to: z.string().max(80).optional().describe("previous (default), year-ago, or a period"), group_by: z.enum(["category", "group"]).default("category"), kind, account, limit: limit(100, 10), show }),
+    description: "What changed in spending or income between two periods: of everything, or of one category, group or payee.",
+    input: z.strictObject({ period, compare_to: upTo(80).optional().describe("previous (default), year-ago, or a period"), group_by: z.enum(["category", "group"]).default("category"), category: z.string().optional(), group: z.string().optional(), payee: upTo(100).optional(), kind, account, limit: limit(100, 10), show }),
   },
   get_net_worth: {
     description: "Assets, debts and net worth at each month end of a period, and which kinds of account made it change.",
@@ -62,33 +65,37 @@ export const AI_TOOLS = {
   get_budget: {
     description: "The budget, past or future: budgeted, spent and balance of a category, a group or everything, for one month or several. Budget against actual.",
     input: z.strictObject({
-      period: period.describe("Default this-month; also months ahead"), category: z.string().max(200).optional().describe("Part of the name will do"), group: z.string().max(200).optional().describe("A category group"),
+      period: period.describe("Default this-month; also months ahead"), category: upTo(200).optional().describe("Part of the name will do"), group: upTo(200).optional().describe("A category group"),
       by: z.enum(["category", "group", "month"]).optional(), only: z.enum(["overspent", "money-left", "not-budgeted"]).optional(), show,
     }),
   },
   get_month_forecast: {
     description: "Will this month stay within budget: spent so far, likely still to come, categories that will be short.",
-    input: z.strictObject({ category: z.string().max(200).optional(), group: z.string().max(200).optional(), show }),
+    input: z.strictObject({ category: upTo(200).optional(), group: upTo(200).optional(), show }),
   },
   get_account_balance: {
     description: "Balance of an account on a day, cleared and not cleared, or over a period with money in and out. With bank_says: why the bank shows another balance.",
-    input: z.strictObject({ account: z.string().max(200).describe("Name or type"), on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").optional(), period, by: z.enum(["day", "week", "month"]).optional().describe("With period"), bank_says: amount.optional(), show }),
+    input: z.strictObject({ account: upTo(200).describe("Name or type"), on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").optional(), period, by: z.enum(["day", "week", "month"]).optional().describe("With period"), bank_says: amount.optional(), show }),
   },
   get_details: {
     description: "All Actual keeps about one account, category, group, payee, tag or budget month: note, settings, use, rules and schedules.",
-    input: z.strictObject({ kind: z.enum(["account", "category", "group", "payee", "tag", "month"]), name: z.string().min(1).max(200) }),
+    input: z.strictObject({ kind: z.enum(["account", "category", "group", "payee", "tag", "month"]), name: upTo(200, 1) }),
   },
   get_upcoming: {
     description: "What is due in the next days: scheduled bills and income, loan and card payments.",
-    input: z.strictObject({ days: z.number().int().min(1).max(366).default(30), text: z.string().max(100).optional().describe("Only this bill, with all its dates"), show }),
+    input: z.strictObject({ days: z.number().int().min(1).max(366).default(30), text: upTo(100).optional().describe("Only this bill, with all its dates"), show }),
   },
   list_schedules: {
     description: "All recurring bills, subscriptions and income, with amount, next date and how often.",
-    input: z.strictObject({ text: z.string().max(100).optional().describe("In name, payee or account"), include_completed: z.boolean().optional() }),
+    input: z.strictObject({ text: upTo(100).optional().describe("In name, payee or account"), include_completed: z.boolean().optional() }),
   },
   get_loans: {
     description: "Loans on the Loans page: owed, rate, next payment, interest paid and to come, payoff date.",
     input: z.strictObject({ loan: z.string().optional().describe("Only this loan, with more detail"), show }),
+  },
+  plan_debts: {
+    description: "Which debt to pay first, loans and cards together: highest rate first against smallest first, interest saved, when each is paid off.",
+    input: z.strictObject({ extra: positive.optional().describe("More each month than now"), once: positive.optional().describe("Money there is once"), leave_out: z.array(z.string()).max(50).optional(), show }),
   },
   get_credit_cards: {
     description: "Cards on the Credit Cards page: owed, limit, last statement, left to pay, due date, instalment plans.",
@@ -119,31 +126,31 @@ export const AI_TOOLS = {
   },
   check_statement: {
     description: "Compare a bank statement with an account: missing in Actual, not in the file, or not sure. The attached file or pasted rows.",
-    input: z.strictObject({ account: z.string().max(200), file: z.string().max(200).optional().describe("Name, if several are attached"), text: z.string().max(200_000).optional().describe("Without a file: the rows as CSV, OFX or QIF, unchanged") }),
+    input: z.strictObject({ account: upTo(200), file: upTo(200).optional().describe("Name, if several are attached"), text: upTo(200_000).optional().describe("Without a file: the rows as CSV, OFX or QIF, unchanged") }),
   },
   search_transactions: {
     description: "Single transactions, such as the largest purchases (direction purchase, sort largest), with the count and total of all matches.",
     input: z.strictObject({
-      text: z.string().max(100).optional().describe("In payee, imported payee or notes"), payee: z.string().optional(), category: z.string().optional().describe("Or a group, or 'Uncategorized'"), account, period, tag: z.string().max(100).optional(), state: z.enum(["not-cleared", "cleared", "reconciled"]).optional(),
+      text: upTo(100).optional().describe("In payee, imported payee or notes"), payee: z.string().optional(), category: z.string().optional().describe("Or a group, or 'Uncategorized'"), account, period, tag: upTo(100).optional(), state: z.enum(["not-cleared", "cleared", "reconciled"]).optional(),
       min_amount: amount.optional(), max_amount: amount.optional(), direction: z.enum(["in", "out", "purchase"]).optional(), transfers: z.enum(["exclude", "include", "only"]).default("exclude"),
       sort: z.enum(["newest", "oldest", "largest"]).default("newest"), limit: limit(50, 20), skip: z.number().int().min(0).max(100_000).optional().describe("For the next ones"), show,
     }),
   },
   list_rules: {
     description: "Rules that change transactions automatically, in words.",
-    input: z.strictObject({ text: z.string().max(100).optional().describe("Such as a payee or category"), limit: limit(100, 30) }),
+    input: z.strictObject({ text: upTo(100).optional().describe("Such as a payee or category"), limit: limit(100, 30) }),
   },
   run_query: {
     description: "A read-only ActualQL query, for questions no other tool answers. Read the actualql guide first, unless it is already in this conversation.",
     input: z.strictObject({
       table: z.enum(["transactions", "accounts", "categories", "category_groups", "payees", "schedules", "rules", "notes"]),
-      period: period.describe("Transactions only, instead of a date filter"), filter: z.record(z.string(), z.unknown()).optional(), select: expressions.min(1).max(15), group_by: expressions.max(5).optional(), order_by: expressions.max(3).optional(),
-      account_types: z.array(z.enum(ACCOUNT_CLASSES)).max(13).optional().describe("Transactions only: only in accounts of these Bench types"), limit: limit(200, 50), show,
+      period: period.describe("Transactions only"), filter: z.record(z.string(), z.unknown()).optional(), select: expressions.min(1).max(15), group_by: expressions.max(5).optional(), order_by: expressions.max(3).optional(),
+      account_types: z.array(z.enum(ACCOUNT_CLASSES)).max(13).optional().describe("Transactions only"), limit: limit(200, 50), show,
     }),
   },
   calculate: {
     description: "Exact arithmetic with + - * / and brackets.",
-    input: z.strictObject({ expression: z.string().min(1).max(500), label: z.string().max(100).optional() }),
+    input: z.strictObject({ expression: upTo(500, 1), label: upTo(100).optional() }),
   },
   read_guide: {
     description: "How Bench and Actual work: what a page does, where to do something, how a figure is worked out.",
