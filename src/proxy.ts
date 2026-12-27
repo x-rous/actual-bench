@@ -142,8 +142,7 @@ export function proxy(request: NextRequest) {
   const gate = signInGate(request);
   if (gate.kind === "respond") return gate.response;
 
-  // The MCP endpoint answers programs, not pages.
-  if (isApi || request.nextUrl.pathname === "/mcp") return NextResponse.next();
+  if (isApi) return NextResponse.next();
 
   const response = request.nextUrl.pathname.startsWith("/_next/")
     ? NextResponse.next()

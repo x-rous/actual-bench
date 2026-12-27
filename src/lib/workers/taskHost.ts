@@ -8,7 +8,6 @@ import type { ConnectionInstance } from "@/store/connection";
 import { openServerTransport, resolveServerConnection } from "@/lib/actual/serverTransport";
 import { verifyConnection, verifyConnectionInput } from "@/lib/actual/verifyConnection";
 import { getAppDb } from "@/lib/app-db/connection";
-import { MCP_OPEN_TASKS, mcpTaskHandlers } from "@/lib/mcp/worker";
 import { ensureAutomationJobTypesRegistered } from "@/lib/automation/bootstrap";
 import { executeJob } from "@/lib/automation/jobExecution";
 import { backupTaskHandlers } from "@/lib/backup/workerTasks";
@@ -77,9 +76,6 @@ const handlers: Record<string, TaskHandler> = {
   // The Backups page's verify, inspect, discover, upload and recovery-point
   // work, kept off the web server's thread.
   ...backupTaskHandlers,
-
-  // Lookups for AI apps. Their worker is kept for a while (`keptWorkers.ts`).
-  ...mcpTaskHandlers,
 
   /**
    * Prove a worker can do real work, not merely start: load every job type,
@@ -179,8 +175,8 @@ export function createTaskHost(post: (message: WorkerToParentMessage) => void): 
         });
       } finally {
         controllers.delete(message.taskId);
-        // Whatever the task did, no budget and no downloaded copy outlives it. A kept worker is told when to close.
-        if (!MCP_OPEN_TASKS.has(message.kind)) await closeNodeRuntime().catch(() => undefined);
+        // Whatever the task did, no budget and no downloaded copy outlives it.
+        await closeNodeRuntime().catch(() => undefined);
       }
     },
   };

@@ -16,8 +16,7 @@ export const OPEN_API_PATHS = [
   "/api/connection-vault/passphrase",
 ] as const;
 
-// `/mcp` takes no cookie: it answers only to an access token of its own (`src/lib/mcp/access.ts`).
-const OPEN_PAGES = new Set(["/login", "/.well-known/security.txt", "/mcp"]);
+const OPEN_PAGES = new Set(["/login", "/.well-known/security.txt"]);
 
 // The sign-in page's own scripts, styles, fonts and images.
 const OPEN_ASSET_PREFIXES = ["/_next/"];

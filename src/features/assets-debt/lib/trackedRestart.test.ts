@@ -1,5 +1,5 @@
 import { projectDebt } from "@/lib/financial-models/loan/projection";
-import { inputFor } from "./projectionInput";
+import { inputFor } from "./useLiveProjection";
 import { projectWithOffsetSeed } from "./offsetSeed";
 import { DAILY_MONTHLY_CHARGE, offsetOf, project, sim } from "./simulatorTestKit";
 
