@@ -46,6 +46,9 @@ it("sends an answer with a figure from nowhere back once, and shows only the new
   await until(() => settled.length === 1);
   expect(bodies.map((b) => (b as { unfounded?: string[] }).unfounded)).toEqual([undefined, undefined, ["74,082.50"]]);
   expect(textOf(settled[0][1])).toBe("It is 2.00");
+  // The old words went along to be corrected, and are neither kept nor sent on after that; the lookup is.
+  expect(JSON.stringify(bodies[2].messages)).toContain("It is 74,082.50");
+  expect(JSON.stringify(toSave(settled[0]))).not.toContain("74,082.50"); expect(JSON.stringify(toSave(settled[0]))).toContain("tool-calculate");
   // Wrong again: it is not asked a third time, and the page points the figure out.
   const second = start([step(lookup("a", "1 + 1")), step(...text("It is 74,082.50")), [{ type: "start", messageMetadata: { rewritten: 2 } }, { type: "start-step" }, ...text("It is 999.50"), { type: "finish-step" }, { type: "finish" }]]);
   void second.session.ask("What is it?");

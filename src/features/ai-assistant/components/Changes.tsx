@@ -34,7 +34,7 @@ export function Changes({ connection }: { connection: ConnectionInstance }) {
     <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
       <div className="flex max-h-[40%] min-h-0 shrink-0 flex-col border-b border-border lg:max-h-none lg:w-[46%] lg:border-r lg:border-b-0">
         <div className="flex h-10 shrink-0 items-center gap-3 border-b border-border pr-2 pl-4 text-xs">
-          <p className="min-w-0 flex-1 truncate text-muted-foreground"><span className={cn(waiting > 0 && "font-medium text-foreground")}>{waiting} not applied yet</span>, {over}{changes.length >= shown ? " or more" : ""} finished</p>
+          <p className="min-w-0 flex-1 truncate text-muted-foreground"><span className={cn(waiting > 0 && "font-medium text-foreground")}>{waiting}{waiting >= shown ? " or more" : ""} not applied yet</span>, {over}{changes.length >= shown ? " or more" : ""} finished</p>
           {clear.error && <p role="alert" className="min-w-0 truncate text-destructive" title={clear.error.message}>{clear.error.message}</p>}
           {over > 0 && <Button variant="ghost" size="sm" className="shrink-0 text-muted-foreground" disabled={clear.isPending} onClick={() => setConfirm({ title: "Clear the finished changes?", message: "The list of what was applied, declined or undone is deleted from Bench, and those changes can no longer be undone from here. Your budget stays as it is.", destructiveLabel: "Clear", onConfirm: () => clear.mutate() })}><Trash2 />Clear finished</Button>}
         </div>

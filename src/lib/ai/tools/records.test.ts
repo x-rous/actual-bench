@@ -173,6 +173,9 @@ describe("paying off debts", () => {
     expect(real.rows?.map((r) => r[0])).toEqual(["Visa", "Car"]); expect(real.notes?.join(" ")).toMatch(/Highest rate first costs [\d.]+ less interest/);
   });
   it("counts loans not repaid monthly by the month, leaves out plans in the card's balance, and keeps what is paid off", async () => {
+    // A tiny debt is gone first either way, but what is left over goes to the one with the highest rate.
+    const first = await run("plan_debts", { extra: "100" }, over([loan("Big", 1_000_000, 24, 30_000), loan("Tiny", 10_000, 0, 10_000)]));
+    expect(first.totals).toMatchObject({ pay_first_to_save_interest: "Big", pay_first_to_close_one_soonest: "Tiny" });
     const often = { ...loan("Car", 100_000, 0, 20_000), schedule: { repaymentMinor: 20_000, overdue: null, perYear: 26 } }, odd = { ...often, name: "Odd", schedule: { ...often.schedule, perYear: null } };
     const r = await run("plan_debts", {}, over([often, odd], [card({ inBalancePlansMinor: 80_000 })]));
     expect(r.totals?.paid_each_month_now).toBe("483.33"); expect(r.rows?.find((x) => x[0] === "Visa")?.[1]).toBe("200.00"); expect(r.notes?.join(" ")).toContain("not known: Odd");

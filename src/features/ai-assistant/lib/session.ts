@@ -86,7 +86,7 @@ export function createSession(options: SessionOptions) {
 
   const chat = new Chat<AssistantMessage>({
     id: options.id, messages: options.messages ?? [],
-    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => { if (fresh) { fresh = false; options.onAsked?.(messages, asked); } const again = faults(messages); if (again) sentBack = true; return { body: { ...body, ...again, prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages) } }; }, ...(options.fetch ? { fetch: options.fetch } : {}) }),
+    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => { if (fresh) { fresh = false; options.onAsked?.(messages, asked); } const again = faults(messages); if (again) sentBack = true; return { body: { ...body, ...again, prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages.map(withoutReplaced)) } }; }, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     sendAutomaticallyWhen: ({ messages }) => goesOn(messages),
     onToolCall: ({ toolCall }) => {
       if (toolCall.dynamic) return;
@@ -186,9 +186,20 @@ export function textOf(message: AssistantMessage): string {
   return steps.flatMap((s, i) => ((s.failed && i < last) || (i <= replaced && last > replaced) ? [] : s.words)).join("\n\n");
 }
 
+/** A message without the words that were sent back and written again: they are not shown, so they are not kept or sent on either. Its lookups and steps stay. */
+export function withoutReplaced(message: AssistantMessage): AssistantMessage {
+  const replaced = message.metadata?.rewritten ?? 0;
+  if (!replaced) return message;
+  const steps: AssistantMessage["parts"][] = [[]];
+  for (const part of message.parts) { if (part.type === "step-start") steps.push([part]); else steps[steps.length - 1].push(part); }
+  // Until there are new words, the model still needs the old ones to correct them.
+  if (!steps.slice(replaced + 1).some((step) => step.some((p) => p.type === "text" && p.text.trim()))) return message;
+  return { ...message, parts: steps.flatMap((step, i) => (i > replaced ? step : step.filter((p) => p.type !== "text" && (p.type !== "reasoning" || step.some(isLookup))))) };
+}
+
 /** What is saved: everything but the model's reasoning, which is only of use while it works. */
 export function toSave(messages: readonly AssistantMessage[]) {
-  return messages.flatMap((m) => {
+  return messages.map(withoutReplaced).flatMap((m) => {
     const parts = m.parts.filter((p) => p.type !== "reasoning").map((p) => Object.fromEntries(Object.entries(p).filter(([key]) => !/providerMetadata$/i.test(key))));
     return parts.length ? [{ ...m, parts }] : [];
   });

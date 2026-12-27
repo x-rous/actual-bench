@@ -1,6 +1,6 @@
 import { convertToModelMessages, jsonSchema, createUIMessageStreamResponse, InvalidToolInputError, NoSuchToolError, streamText, tool, toUIMessageStream, type LanguageModel, type ToolSet, type UIMessage, type UIMessageChunk } from "ai";
 import { z } from "zod";
-import { CHANGE_TOOLS, PREPARE, PREPARE_TOOL, subjectOfTool, subjectsIn } from "../changes/tools";
+import { CHANGE_TOOLS, isChangeTool, PREPARE, PREPARE_TOOL, subjectOfTool, subjectsIn } from "../changes/tools";
 import { CHANGE_STATES } from "../changes/types";
 import { AI_TOOLS, isAiToolName, optionsOf, tidied, type AiToolName, type ToolResult } from "../tools/definitions";
 import { resultText } from "../tools/readable";
@@ -91,8 +91,10 @@ function usageSoFar(messages: ChatRequest["messages"]): AssistantMetadata {
 }
 
 /** Said to the model once, as a message of its own, because an answer cannot be the last thing in a conversation with every provider. */
-function rewrite({ unfounded, named, unprepared, claimed }: Pick<ChatRequest, "unfounded" | "named" | "unprepared" | "claimed">): string {
-  return `[From Actual Bench, not from the user] ${[...(unfounded ? [wrongFigures(unfounded)] : []), ...(named ? [`Your last answer names ${list(named)}, which the user cannot see or use. If the user asked for something that needs it, use it now, with the likeliest choices, instead of describing it. Otherwise write the whole answer again in plain words, without names of tools or their options.`] : []), ...(claimed ? ["Your last answer says that the change is made. It is only prepared, and takes effect when the user applies it. Write the whole answer again and say that."] : []), ...(unprepared ? ["You read how to prepare a change but prepared none. If the user asked for a change, prepare it now with the likeliest choices. If something is missing that only the user knows, or it cannot be done, say that in one or two sentences."] : [])].join(" ")} Do not mention this message or a correction.`;
+function rewrite({ unfounded, named, unprepared, claimed, messages }: Pick<ChatRequest, "unfounded" | "named" | "unprepared" | "claimed" | "messages">): string {
+  // Preparing the same thing again would leave the user with two of it.
+  const parts = (messages[messages.length - 1]?.parts ?? []) as { type: string; state?: string }[], prepared = parts.some((p) => p.state === "output-available" && p.type.startsWith("tool-") && p.type !== `tool-${PREPARE_TOOL}` && isChangeTool(p.type.slice(5)));
+  return `[From Actual Bench, not from the user] ${[...(unfounded ? [wrongFigures(unfounded)] : []), ...(named ? [`Your last answer names ${list(named)}, which the user cannot see or use. ${prepared ? "What you prepared is there already, so do not prepare it again." : "If the user asked for something that needs it, use it now, with the likeliest choices, instead of describing it. Otherwise"} ${prepared ? "Write" : "write"} the whole answer again in plain words, without names of tools or their options.`] : []), ...(claimed ? ["Your last answer says that the change is made. It is only prepared, and takes effect when the user applies it. Write the whole answer again and say that."] : []), ...(unprepared ? ["You read how to prepare a change but prepared none. If the user asked for a change, prepare it now with the likeliest choices. If something is missing that only the user knows, or it cannot be done, say that in one or two sentences."] : [])].join(" ")} Do not mention this message or a correction.`;
 }
 const isRewrite = (input: ChatRequest) => !!(input.unfounded || input.named || input.unprepared || input.claimed);
 const list = (items: readonly string[]) => items.map((f) => f.replace(/[\r\n\t"`]+/g, " ")).join(", ");
