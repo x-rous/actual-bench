@@ -283,6 +283,17 @@ describe("Bench's own pages", () => {
     expect(result.rows?.map((r) => [r[1], r[3]])).toEqual([["Missed", "overdue scheduled bill"], ["Gym", "scheduled bill"], ["Pay", "scheduled income"], ["Mortgage", "scheduled transfer"], ["Home", "loan payment"]]);
     expect(result.notes?.join(" ")).toContain("listed twice: Home");
   });
+  it("asked for one payment, warns only about that one, and never takes what could not be read for nothing due", async () => {
+    const schedule = (id: string, payeeId: string, date: string) => ({ id, name: id, payeeId, accountId: "bank", amount: -5_000, nextDate: date, date, completed: false });
+    const over = { loans: async () => [loan], payees: async () => [{ id: "shop", name: "Shop" }, { id: "to-loan", name: "Home", transferAccountId: "l1" }] as never, schedules: async () => [schedule("Gym", "shop", "2026-06-20"), schedule("Home transfer", "to-loan", "2026-07-01")] as never,
+      cards: async () => ({ cards: [{ name: "Visa", accountId: "card", owedMinor: 0, inPlansMinor: 0, limitMinor: null, aprPercent: null, bill: null, statements: [], plans: [], problem: null }], unreadable: 0 }) };
+    const about = async (text: string) => (await run("get_upcoming", { days: 30, text }, over)).notes?.join(" ");
+    expect(await about("Gym")).not.toContain("twice");
+    expect(await about("Home")).toContain("listed twice: Home.");
+    expect(await failure("get_upcoming", { days: 30, text: "Boat" }, over)).toContain('Nothing called "Boat" is due');
+    const unread = await failure("get_upcoming", { days: 30, text: "Boat" }, { ...over, loans: async () => { throw new Error("no"); } });
+    expect(unread).toContain("Loans could not be read"); expect(unread).toContain("may still be due");
+  });
 });
 
 it("says which amounts due are estimates", async () => {

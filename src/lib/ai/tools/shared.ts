@@ -77,3 +77,6 @@ export const shorten = (text: string | null | undefined, max = 160): string | nu
 export const moneyOrNull = (minor: number | null | undefined): string | null => (minor == null ? null : money(minor));
 
 export const listNames = (names: readonly string[], max = 6) => (names.length <= max ? names.join(", ") : `${names.slice(0, max).join(", ")} and ${names.length - max} more`);
+
+/** Linked to a bank, as Actual and Bench's bank sync see it: the name of the provider alone may be left over from an earlier link. */
+export const isLinked = (a: { account_sync_source?: string | null; account_id?: string | null }) => !!a.account_sync_source && !!a.account_id;

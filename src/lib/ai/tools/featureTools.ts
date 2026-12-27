@@ -177,22 +177,23 @@ export type DueItem = { date: string; what: string; kind: "bill" | "income" | "t
 export async function readDue(source: ToolSource, days: number) {
   const until = new Date(Date.parse(`${source.today}T00:00:00Z`) + (days - 1) * 86_400_000).toISOString().slice(0, 10);
   const schedules = await source.schedules(), payees = new Map((await source.payees()).map((p) => [p.id, p])), accounts = new Map((await source.accounts()).map((a) => [a.id, a.name]));
-  const items: DueItem[] = [], notes: string[] = [], unclear: string[] = [], paidTo = new Set<string>();
+  const items: DueItem[] = [], notes: string[] = [], unclear: string[] = [], paidTo = new Map<string, string[]>();
   for (const s of schedules) {
     if (s.completed) continue;
     const payee = s.payeeId ? payees.get(s.payeeId) : undefined, name = s.name?.trim() || payee?.name || "Unnamed schedule";
     const found = scheduleDates(s, until);
     if (!found.ok) { unclear.push(name); continue; }
-    if (found.dates.length && payee?.transferAccountId) paidTo.add(payee.transferAccountId);
+    if (found.dates.length && payee?.transferAccountId) paidTo.set(payee.transferAccountId, [...(paidTo.get(payee.transferAccountId) ?? []), name]);
     const amount = s.amount == null ? null : typeof s.amount === "number" ? s.amount : Math.round((s.amount.num1 + s.amount.num2) / 2);
     for (const date of found.dates) items.push({ date, what: name, kind: payee?.transferAccountId ? "transfer" : (amount ?? 0) > 0 ? "income" : "bill", minor: amount === null ? null : Math.abs(amount), ...(amount === null ? {} : aboutOf(s)), account: (s.accountId && accounts.get(s.accountId)) || null });
   }
-  const twice: string[] = [];
+  /** Payments that are also there as a scheduled transfer, with what that is called. */
+  const twice: { name: string; by: string[] }[] = [];
   const read = async <T,>(what: string, from: () => Promise<T[]>): Promise<T[]> => { try { return await from(); } catch { notes.push(`${what} could not be read, so their payments are missing.`); return []; } };
   for (const l of await read("Loans", () => source.loans())) {
     if (l.state !== "active" || l.lent || !l.schedule?.next || l.schedule.next.date > until) continue;
     items.push({ date: l.schedule.next.date, what: l.name, kind: "loan", minor: l.schedule.next.amountMinor, account: null });
-    if (l.accountId && paidTo.has(l.accountId)) twice.push(l.name);
+    if (l.accountId && paidTo.has(l.accountId)) twice.push({ name: l.name, by: paidTo.get(l.accountId)! });
   }
   const before = notes.length;
   let unreadCards = 0;
@@ -201,7 +202,7 @@ export async function readDue(source: ToolSource, days: number) {
   for (const c of cards) {
     if (!c.bill?.leftToPayMinor || c.bill.dueDate > until) continue;
     items.push({ date: c.bill.dueDate, what: c.name, kind: "card", minor: c.bill.leftToPayMinor, account: null });
-    if (paidTo.has(c.accountId)) twice.push(c.name);
+    if (paidTo.has(c.accountId)) twice.push({ name: c.name, by: paidTo.get(c.accountId)! });
   }
   // Silence about a card would read as nothing to pay.
   const noBill = cards.filter((c) => c.owedMinor !== 0 && (!c.bill || c.bill.leftToPayMinor === null)).map((c) => c.name);
@@ -211,7 +212,7 @@ export async function readDue(source: ToolSource, days: number) {
 }
 
 export const getUpcoming: Runner<"get_upcoming"> = async (source, input): Promise<ToolResult> => {
-  const { until, items, notes, unclear, twice, cards, cardsRead } = await readDue(source, input.days);
+  const { until, items, notes, unclear, twice: both, cards, cardsRead } = await readDue(source, input.days);
   const settled = cards.filter((c) => c.bill?.leftToPayMinor === 0).map((c) => c.name), later = cards.filter((c) => c.bill?.leftToPayMinor && c.bill.dueDate > until);
   if (cardsRead) notes.push(...(await notAdded(source, "credit-card", new Set(cards.map((c) => c.accountId)), "Credit Cards").catch(() => [])));
   const missing = notes.length > 0;
@@ -221,8 +222,12 @@ export const getUpcoming: Runner<"get_upcoming"> = async (source, input): Promis
   if (input.text) {
     // Every figure below is then about this one.
     const wanted = input.text; items.splice(0, items.length, ...items.filter((i) => fits(i.what, wanted)));
+    // What is missing from the list may be the very one that was asked for.
+    const unread = [...(missing ? notes : []), ...(unclear.length ? [`The dates of ${listNames(unclear)} could not be worked out.`] : [])];
+    if (!items.length && unread.length) throw new ToolError(`Nothing called "${wanted}" was found for the next ${input.days} days, but the list is not complete, so it may still be due. ${unread.join(" ")}`);
     if (!items.length) throw new ToolError(`Nothing called "${wanted}" is due in the next ${input.days} days. Use list_schedules to look for it, or ask for more days.`);
   }
+  const listed = new Set(items.map((i) => i.what)), twice = both.filter((t) => listed.has(t.name) && t.by.some((b) => listed.has(b))).map((t) => t.name);
   const isLate = (i: DueItem) => i.date < source.today, late = items.filter(isLate), due = items.filter((i) => !isLate(i));
   // Told in order, because a small model compares amounts that are close wrongly.
   const largest = due.filter((i) => i.minor && (i.kind === "bill" || i.kind === "loan" || i.kind === "card")).sort((a, b) => b.minor! - a.minor!).slice(0, 3);

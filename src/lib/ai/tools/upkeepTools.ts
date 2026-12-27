@@ -13,7 +13,7 @@ import type { ToolResult } from "./definitions";
 import { money } from "@/features/financial-insights/format";
 import { monthLabel, monthOf } from "@/lib/financial-insights/period";
 import { shiftDate } from "@/lib/reconciliation/match/matcher";
-import { cut, listNames, shorten, type Runner } from "./shared";
+import { cut, isLinked, listNames, shorten, type Runner } from "./shared";
 import type { ToolSource } from "./source";
 
 /** What needs tidying: the same checks as Rule Diagnostics and Payee Cleanup, with what was dismissed there left out, and how what runs by itself is doing. */
@@ -78,8 +78,8 @@ async function budget(source: ToolSource): Promise<ToolResult> {
   const count = async (filters: object[]) => (await source.query<{ count: number }>({ table: "transactions", options: { splits: "inline" }, filter: { $and: [{ "account.closed": false }, ...filters] }, select: [{ count: { $count: "$id" } }] }))[0]?.count ?? 0;
   const old = shiftDate(source.today, -30), month = monthOf(source.today), months = await source.budgetMonths(), now = months.includes(month) ? await source.budgetMonth(month) : null;
   const uncategorized = await count([{ category: null }, { "account.offbudget": false }, { $or: [{ "payee.transfer_acct": null }, { "payee.transfer_acct.offbudget": true }] }]), waiting = await count([{ cleared: false }, { date: { $lt: old } }]), noPayee = await count([{ payee: null }, { "account.offbudget": false }]), ahead = await count([{ date: { $gt: source.today } }]);
-  const over = now ? now.categoryGroups.flatMap((g) => (g.is_income ? [] : g.categories)).filter((c) => (c.balance ?? 0) < 0) : [], envelope = (await source.budgetType()) === "envelope";
-  const links = (await source.query<{ name: string; last_sync: string | null; account_sync_source: string | null }>({ table: "accounts", filter: { closed: false }, select: ["name", "last_sync", "account_sync_source"] })).filter((a) => a.account_sync_source), stale = links.filter((a) => !a.last_sync || Number(a.last_sync) < Date.parse(`${shiftDate(source.today, -7)}T00:00:00Z`));
+  const envelope = (await source.budgetType()) === "envelope", over = now ? now.categoryGroups.flatMap((g) => (g.is_income || (!envelope && g.hidden) ? [] : g.categories.filter((c) => envelope || !c.hidden))).filter((c) => (c.balance ?? 0) < 0) : [];
+  const links = (await source.query<{ name: string; last_sync: string | null; account_sync_source: string | null; account_id: string | null }>({ table: "accounts", filter: { closed: false }, select: ["name", "last_sync", "account_sync_source", "account_id"] })).filter(isLinked), stale = links.filter((a) => !a.last_sync || Number(a.last_sync) < Date.parse(`${shiftDate(source.today, -7)}T00:00:00Z`));
   const { notes } = await source.insights(), rows: [string, string | number, string][] = [
     ["entries with no category", uncategorized, "search_transactions with category Uncategorized lists them"], ["entries not cleared for over 30 days", waiting, "the bank may never have had them"], ["entries with no payee", noPayee, "they cannot be found by name"], ["entries dated ahead", ahead, "balances of today leave them out"],
     [`overspent categories in ${monthLabel(month)}`, over.length, over.length ? listNames(over.map((c) => c.name), 6) : "none"], ...(now && envelope ? [["to budget", money(now.toBudget), now.toBudget < 0 ? "more is budgeted than there is" : "not given to a category yet"] as [string, string, string]] : []),
