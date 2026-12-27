@@ -172,3 +172,13 @@ it("gives the model what the user wants known about the budget, apart from the p
   expect(known.now).toContain("- The school fee is paid three times a year");
   expect(plainPrompt.now).not.toContain("wants you to know");
 });
+
+it("does not ask for a change again that is prepared already, when the answer names a tool", async () => {
+  const sent = async (tool: string) => {
+    const model = says("Done"), part = { type: `tool-${tool}`, toolCallId: "t", state: "output-available", input: {}, output: { title: "Budget" } };
+    await (await chatResponse({ ...ask([user("Q"), { id: "a", role: "assistant", parts: [{ type: "step-start" }, part, { type: "step-start" }, { type: "text", text: "I used change_budget" }] }]), named: ["change_budget"] }, provider, model, new AbortController().signal)).text();
+    return JSON.stringify(model.doStreamCalls[0].prompt);
+  };
+  expect(await sent("change_budget")).toContain("do not prepare it again"); expect(await sent("change_budget")).not.toContain("use it now");
+  expect(await sent("get_net_worth")).toContain("use it now");
+});

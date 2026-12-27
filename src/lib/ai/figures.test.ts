@@ -38,6 +38,8 @@ it("trusts a calculation with a percentage written as a part of one", () => {
 it("accepts how much more a prepared change gives", () => {
   const change: Lookup = { name: "change_budget", result: { title: "Budget", columns: ["what", "now", "will be"], rows: [["Groceries", "450.00", "500.00"]] } };
   expect(check("That is 50.00 more, not 75.00.", [change])).toEqual(["75.00"]);
+  const below: Lookup = { name: "change_budget", result: { title: "Budget", columns: ["what", "now", "will be"], rows: [["Coffee", "-450.00", "500.00"]] } };
+  expect(check("That is 950.00 more, not 50.00.", [below])).toEqual(["50.00"]);
 });
 
 it("reports a day no lookup returned, however it is written", () => {

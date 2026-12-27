@@ -67,6 +67,9 @@ it("draws each result once and the two totals once, and suggests what was not as
   const answer = { id: "2", role: "assistant", parts } as unknown as AssistantMessage;
   const visuals = visualsOf(answer);
   expect(visuals.map((v) => [v.id, v.withTotals])).toEqual([["b", true], ["c", false]]);
+  // What two accounts kept is told for each, though neither has a money out.
+  const account = (id: string, kept: string) => ({ type: "tool-get_income_and_spending", toolCallId: id, state: "output-available", input: {}, output: { title: id, display: "table", totals: { received: "9.00", spent: "1.00", kept }, columns: ["month"], rows: [["2026-05"]] } });
+  expect(visualsOf({ id: "k", role: "assistant", parts: [account("x", "8.00"), account("y", "7.00"), account("z", "7.00")] } as unknown as AssistantMessage).map((v) => v.withKept)).toEqual([true, true, false]);
   expect(visualText(visuals[0])).toMatch(/Spent .* \+ Loan principal 387\.65 = Money out/);
   const next = followUps([{ id: "1", role: "user", parts: [{ type: "text", text: "Which payees did I spend the most on in May 2026?" }] }, answer]);
   expect(next[0]).toBe("What changed in my spending in May 2026 against the period before?");

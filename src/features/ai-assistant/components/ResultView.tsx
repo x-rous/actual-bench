@@ -48,8 +48,9 @@ export function SaveCsv({ result }: { result: ToolResult }) {
 export function ResultTable({ result, full, framed }: { result: ToolResult; full?: boolean; framed?: boolean }) {
   const all = result.columns;
   if (!all || !result.rows?.length) return null;
-  // Under an answer the group is the first to go when there is no room: the source has it.
-  const drop = !full && all.length > MAX_COLUMNS ? all.indexOf("group", 1) : -1, keep = <T,>(row: T[]) => (drop < 0 ? row : row.filter((_, i) => i !== drop));
+  // Under an answer the group is the first to go when there is no room, unless it tells two rows of one name apart: the source has it.
+  const alike = new Set(result.rows.map((row) => row[0])).size < result.rows.length;
+  const drop = !full && !alike && all.length > MAX_COLUMNS ? all.indexOf("group", 1) : -1, keep = <T,>(row: T[]) => (drop < 0 ? row : row.filter((_, i) => i !== drop));
   const columns = keep(all), rows = result.rows.map(keep);
   // Months against accounts or categories only read as a grid, so that one scrolls instead.
   const grid = columns[0] === "month";
@@ -133,9 +134,9 @@ function SumLine({ sum }: { sum: SumPart[] }) {
 }
 
 /** What Bench shows under an answer: the household's two totals where there are two, and the chart or the table. */
-export function Visual({ result, withTotals }: { result: ToolResult; /** False when an earlier one already gave the same totals. */ withTotals: boolean }) {
+export function Visual({ result, withTotals, withKept }: { result: ToolResult; /** False when an earlier one already gave the same totals. */ withTotals: boolean; /** The same for what was kept. */ withKept: boolean }) {
   const [view, setView] = useState(result.display), [large, setLarge] = useState(false);
-  const sum = withTotals ? moneyOutLine(result) : null, title = readableDates(result.title), apart = putAside(result), kept = withTotals ? keptLine(result) : null;
+  const sum = withTotals ? moneyOutLine(result) : null, title = readableDates(result.title), apart = putAside(result), kept = withKept ? keptLine(result) : null;
   if (result.display === "figures" && !sum) return null;
   const drawn = result.display !== "figures";
   const buttons = drawn && <>

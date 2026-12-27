@@ -1,6 +1,6 @@
 import { money } from "@/features/financial-insights/format";
 import { accountClassLabel, isLiability } from "@/lib/account-class";
-import { incomeBreakdown, monthlyFlows, payeeSpending, spendingBreakdown, type CategoryInfo, type SpendingRow } from "@/lib/financial-insights/breakdowns";
+import { incomeBreakdown, monthlyFlows, payeeSpending, SPECIAL_ROW, spendingBreakdown, type CategoryInfo, type SpendingRow } from "@/lib/financial-insights/breakdowns";
 import { percentChange } from "@/lib/financial-insights/compare";
 import { buildLedger, positionsAt, type Ledger } from "@/lib/financial-insights/measures";
 import { addMonths, lastDayOf, monthLabel, monthOf, type ResolvedPeriod } from "@/lib/financial-insights/period";
@@ -27,10 +27,13 @@ function scopedRows(ledger: Ledger, period: ResolvedPeriod, snapshot: InsightsSn
   const kindOf = (c: CategoryInfo) => c.isIncome === (scope.kind === "income");
   // What Bench adds itself, such as loan interest, is no category of the budget.
   const special = rows.filter((r) => r.special && (scope.category ? fold(r.name) === fold(scope.category) : !!scope.group && fold(r.groupName) === fold(scope.group)));
+  const named = (scope.kind === "income" ? [SPECIAL_ROW.offBudgetIncome] : [SPECIAL_ROW.loanInterest, SPECIAL_ROW.loanFees]).find((r) => (scope.category ? fold(r.name) === fold(scope.category) : !!scope.group && fold(r.group) === fold(scope.group)));
   // The budget can have a group of the same name; then both belong to it, as in the list by group.
   const ownGroup = !scope.category && all.some((c) => kindOf(c) && fold(c.groupName) === fold(scope.group ?? ""));
   if (isUncategorized(scope.category ?? scope.group ?? "")) { rows = rows.filter((r) => r.id === null); label = " with no category"; only = new Set(); }
   else if (special.length && !ownGroup) { rows = special; label = `: ${scope.category ? special[0].name : special[0].groupName}`; only = new Set(); }
+  // Bench's own rows are only there in months that have them. Asked for by name, such a month has nothing, which is not a wrong name.
+  else if (named && !ownGroup && !all.some((c) => kindOf(c) && fold(c.name) === fold(scope.category ?? ""))) { rows = []; label = `: ${scope.category ? named.name : named.group}`; only = new Set(); }
   else if (scope.category || scope.group) {
     // A name that also fits categories of the other kind means the ones of this kind.
     let found = categoryScope(all, scope)!;

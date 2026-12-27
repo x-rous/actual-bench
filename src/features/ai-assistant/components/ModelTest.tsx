@@ -10,7 +10,7 @@ import { readModelKey } from "../lib/choice";
 import { ModelSelect } from "./ModelSelect";
 import { SettingsRow } from "./SettingsParts";
 
-type Summary = { key: string; model: string; right: number; of: number; tokens: number; cost: number | null; seconds: number };
+type Summary = { key: string; model: string; right: number; of: number; /** Not answered, because the provider failed: tokens, price and time are then not those of a full test. */ missed: number; tokens: number; cost: number | null; seconds: number };
 const dollars = (cost: number | null) => (cost === null ? "" : `, $${cost.toFixed(4)}`);
 
 const costOf = (outcomes: SampleOutcome[]) => (outcomes.some((o) => o.cost !== null) ? outcomes.reduce((a, o) => a + (o.cost ?? 0), 0) : null);
@@ -49,7 +49,7 @@ export function ModelTest({ providers, standard }: { providers: AiProvider[]; /*
         setState((s) => s && { ...s, outcomes: done });
       }, undefined, SAMPLES.filter((x) => !kept.some((o) => o.about === x.about)));
       if (done.length === SAMPLES.length) {
-        const summary = { key: modelKey, model: using.model, right: done.filter((o) => !o.problem).length, of: done.filter((o) => !o.unanswered).length, tokens: done.reduce((a, o) => a + o.tokens, 0), cost: costOf(done), seconds: done.reduce((a, o) => a + o.seconds, 0) };
+        const summary = { key: modelKey, model: using.model, right: done.filter((o) => !o.problem).length, of: done.filter((o) => !o.unanswered).length, missed: done.filter((o) => o.unanswered).length, tokens: done.reduce((a, o) => a + o.tokens, 0), cost: costOf(done), seconds: done.reduce((a, o) => a + o.seconds, 0) };
         setPast((all) => [...all.filter((x) => x.key !== modelKey), summary]);
       }
     } catch (e) {
@@ -89,7 +89,7 @@ export function ModelTest({ providers, standard }: { providers: AiProvider[]; /*
         <table className="w-full text-xs">
           <caption className="pb-1 text-left text-muted-foreground">Tested since you opened this page</caption>
           <thead><tr className="border-b border-border text-left"><th scope="col" className="py-1 font-medium">Model</th><th scope="col" className="text-right font-medium">Right</th><th scope="col" className="text-right font-medium">Tokens</th><th scope="col" className="text-right font-medium">Price</th><th scope="col" className="text-right font-medium">Time</th></tr></thead>
-          <tbody>{past.map((p) => <tr key={p.key} className="border-b border-border/50 tabular-nums"><th scope="row" className="py-1 text-left font-normal break-all">{p.model}</th><td className="text-right whitespace-nowrap">{p.right} of {p.of}</td><td className="text-right">{p.tokens.toLocaleString("en-US")}</td><td className="text-right">{p.cost === null ? "-" : `$${p.cost.toFixed(4)}`}</td><td className="text-right">{p.seconds} s</td></tr>)}</tbody>
+          <tbody>{past.map((p) => <tr key={p.key} className="border-b border-border/50 tabular-nums"><th scope="row" className="py-1 text-left font-normal break-all">{p.model}</th><td className="text-right whitespace-nowrap">{p.right} of {p.of}{p.missed > 0 && <span className="text-muted-foreground">, {p.missed} not answered</span>}</td><td className="text-right">{p.tokens.toLocaleString("en-US")}</td><td className="text-right">{p.cost === null ? "-" : `$${p.cost.toFixed(4)}`}</td><td className="text-right">{p.seconds} s</td></tr>)}</tbody>
         </table>
       )}
     </div>

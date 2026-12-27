@@ -169,10 +169,16 @@ export const getCashflowPlan: Runner<"get_cashflow_plan"> = async (source, input
 };
 
 /** Schedules can hold an approximate amount or a range: giving one figure for either would claim more than is known. */
+/** From and to, of an amount that is not one exact figure. Actual takes "about" as 7.5% either way. */
+const rangeOf = ({ amount, amountOp }: Schedule): { range?: [number, number] } => {
+  if (amount && typeof amount === "object") { const [a, b] = [amount.num1, amount.num2].map(Math.abs); return { range: [Math.min(a, b), Math.max(a, b)] }; }
+  const middle = Math.abs(amount ?? 0), off = Math.round(middle * 0.075);
+  return amountOp === "isapprox" ? { range: [middle - off, middle + off] } : {};
+};
 const aboutOf = ({ amount, amountOp }: Schedule): { about?: string } =>
   amount && typeof amount === "object" ? { about: [amount.num1, amount.num2].map(Math.abs).sort((a, b) => a - b).map(money).join(" to ") } : amountOp === "isapprox" ? { about: `about ${money(Math.abs(amount ?? 0))}` } : {};
 
-export type DueItem = { date: string; what: string; kind: "bill" | "income" | "transfer" | "loan" | "card"; minor: number | null; /** The amount as the schedule has it, where that is not one exact figure. */ about?: string; account: string | null };
+export type DueItem = { date: string; what: string; kind: "bill" | "income" | "transfer" | "loan" | "card"; minor: number | null; /** The amount as the schedule has it, where that is not one exact figure. */ about?: string; range?: [number, number]; account: string | null };
 
 /** Everything due in the next `days` days, with what is overdue, and what could not be read or worked out. */
 export async function readDue(source: ToolSource, days: number) {
@@ -186,7 +192,7 @@ export async function readDue(source: ToolSource, days: number) {
     if (!found.ok) { unclear.push(name); continue; }
     if (found.dates.length && payee?.transferAccountId) paidTo.set(payee.transferAccountId, [...(paidTo.get(payee.transferAccountId) ?? []), name]);
     const amount = s.amount == null ? null : typeof s.amount === "number" ? s.amount : Math.round((s.amount.num1 + s.amount.num2) / 2);
-    for (const date of found.dates) items.push({ date, what: name, kind: payee?.transferAccountId ? "transfer" : (amount ?? 0) > 0 ? "income" : "bill", minor: amount === null ? null : Math.abs(amount), ...(amount === null ? {} : aboutOf(s)), account: (s.accountId && accounts.get(s.accountId)) || null });
+    for (const date of found.dates) items.push({ date, what: name, kind: payee?.transferAccountId ? "transfer" : (amount ?? 0) > 0 ? "income" : "bill", minor: amount === null ? null : Math.abs(amount), ...(amount === null ? {} : { ...aboutOf(s), ...rangeOf(s) }), account: (s.accountId && accounts.get(s.accountId)) || null });
   }
   /** Payments that are also there as a scheduled transfer, with what that is called. */
   const twice: { name: string; by: string[] }[] = [];
@@ -234,9 +240,9 @@ export const getUpcoming: Runner<"get_upcoming"> = async (source, input): Promis
   const largest = due.filter((i) => i.minor && (i.kind === "bill" || i.kind === "loan" || i.kind === "card")).sort((a, b) => b.minor! - a.minor!).slice(0, 3);
   const add = (from: DueItem[]) => moneyOrNull(from.length ? sum(from.map((i) => i.minor ?? 0)) : null);
   const total = (kind: DueItem["kind"]) => add(due.filter((i) => i.kind === kind));
-  // The sum is given, or a model adds the parts up itself. Transfers are left out, and there is none when a bill has the amount of a loan or card payment: it may be the same payment.
-  const toPay = due.filter((i) => i.minor !== null && (i.kind === "bill" || i.kind === "loan" || i.kind === "card")), bills = new Set(toPay.flatMap((i) => (i.kind === "bill" ? [i.minor] : [])));
-  const inAll = new Set(toPay.map((i) => i.kind)).size > 1 && !toPay.some((i) => i.kind !== "bill" && bills.has(i.minor));
+  // The sum is given, or a model adds the parts up itself. Transfers are left out, and there is none when a bill has the amount of a loan or card payment, or may have it: it may be the same payment.
+  const toPay = due.filter((i) => i.minor !== null && (i.kind === "bill" || i.kind === "loan" || i.kind === "card")), bills = toPay.flatMap((i) => (i.kind === "bill" ? [i.range ?? [i.minor!, i.minor!]] : []));
+  const inAll = new Set(toPay.map((i) => i.kind)).size > 1 && !toPay.some((i) => i.kind !== "bill" && bills.some(([from, to]) => i.minor! >= from && i.minor! <= to));
   const lateIn = late.filter((i) => i.kind === "income"), lateOut = late.filter((i) => i.kind !== "income");
   const shown = cut(items, 80), label = { bill: "scheduled bill", income: "scheduled income", transfer: "scheduled transfer", loan: "loan payment", card: "card payment" };
   return {

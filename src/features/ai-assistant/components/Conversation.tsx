@@ -99,7 +99,7 @@ function AssistantTurn({ message, active, newest, large, unmatched, sources, onA
   return (
     <div className="group/message space-y-3">
       {text && <Answer text={text} large={large} />}
-      {visuals.map((v) => <Visual key={v.id} result={v.result} withTotals={v.withTotals} />)}
+      {visuals.map((v) => <Visual key={v.id} result={v.result} withTotals={v.withTotals} withKept={v.withKept} />)}
       {(!active || written) && renderChange && changes.map((id) => <div key={id}>{renderChange(id)}</div>)}
       {!active && unmatched && (
         <p role="note" className="flex items-start gap-1.5 rounded-md bg-amber-500/10 px-2 py-1.5 text-xs">
