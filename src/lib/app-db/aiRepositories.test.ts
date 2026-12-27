@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAiProviderKey } from "@/lib/credentials/aiProviderSecrets";
 import { deleteAiConversation, deleteAllAiConversations, getAiConversation, listAiConversations, saveAiConversation, searchAiConversations, updateAiConversation } from "./aiConversationRepository";
-import { claimAiChange, clearAiChanges, countWaitingChanges, endAiChange, finishAiChange, getAiChange, getAppChange, isAiChangeRunning, listAiChanges, reportAiChange, saveAiChange } from "./aiChangeRepository";
+import { claimAiChange, clearAiChanges, countWaitingChanges, endAiChange, finishAiChange as finishRun, getAiChange, getAppChange, isAiChangeRunning, listAiChanges, reportAiChange, saveAiChange } from "./aiChangeRepository";
 import { createAiProvider, deleteAiProvider, listAiProviders, updateAiProvider } from "./aiProviderRepository";
 import { getAppDb, resetAppDbForTests } from "./connection";
 import type { SqliteDatabase } from "./types";
@@ -114,8 +114,12 @@ it("does not let one tab write over what another added to the same conversation"
 });
 
 describe("prepared changes", () => {
+  /** For the run that is going on, unless another is named. */
+  const finishAiChange = (d: typeof db, budget: string, id: string, outcome: unknown, run = (() => { const now = getAiChange(d, budget, id); return now && ["applying", "undoing"].includes(now.state) ? now.decidedAt! : "none"; })()) => finishRun(d, budget, id, outcome, run);
   const item = (what: string) => ({ what, now: "1", next: "2", steps: [{ do: "budget", month: "2026-01", categoryId: what, before: 1, after: 2 }] });
   const plan = { title: "Two lines", items: [item("a"), item("b")], warnings: [] };
+  const ok = { ok: true }, all = { items: [ok, ok], undo: [item("b"), item("a")], wrote: true, notes: [] };
+  const longAgo = (id: string) => { const at = "2020-01-01T00:00:00.000Z", kept = JSON.parse(db.prepare("SELECT outcome FROM ai_changes WHERE id = ?").get<{ outcome: string }>(id)!.outcome ?? "null"); if (kept?.running) kept.running.at = at; if (kept?.alive) kept.alive = at; db.prepare("UPDATE ai_changes SET decided_at = ?, outcome = ? WHERE id = ?").run(at, kept && JSON.stringify(kept), id); return at; };
   const no = { ok: false, reason: "It was changed since this was prepared." };
 
   it("is taken up once only, whoever asks", () => {
@@ -149,15 +153,16 @@ describe("prepared changes", () => {
   });
 
   it("clears what is over or was lost, never what waits or may still run", () => {
-    const [waiting, declined, running, lost] = [0, 1, 2, 3].map(() => saveAiChange(db, "b1", plan, null).id);
-    claimAiChange(db, "b1", declined, "decline"); claimAiChange(db, "b1", running, "apply"); claimAiChange(db, "b1", lost, "apply");
-    db.prepare("UPDATE ai_changes SET decided_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", lost);
+    const [waiting, declined, running, lost, unbegun] = [0, 1, 2, 3, 4].map(() => saveAiChange(db, "b1", plan, null).id);
+    claimAiChange(db, "b1", declined, "decline"); claimAiChange(db, "b1", running, "apply"); claimAiChange(db, "b1", unbegun, "apply");
+    reportAiChange(db, "b1", lost, claimAiChange(db, "b1", lost, "apply")!.decidedAt!, { items: [ok], undo: [item("a")] });
+    longAgo(lost); longAgo(unbegun);
+    // Nothing is written before the first progress is kept, so one without any can be applied again.
+    expect(getAiChange(db, "b1", unbegun)).toMatchObject({ state: "waiting", decidedAt: null });
     expect(clearAiChanges(db, "b1")).toBe(2);
-    expect(listAiChanges(db, "b1").map((c) => c.id).sort()).toEqual([waiting, running].sort());
+    expect(listAiChanges(db, "b1").map((c) => c.id).sort()).toEqual([waiting, running, unbegun].sort());
   });
 
-  const ok = { ok: true }, all = { items: [ok, ok], undo: [item("b"), item("a")], wrote: true, notes: [] };
-  const longAgo = (id: string) => { const at = "2020-01-01T00:00:00.000Z", kept = JSON.parse(db.prepare("SELECT outcome FROM ai_changes WHERE id = ?").get<{ outcome: string }>(id)!.outcome ?? "null"); if (kept?.running) kept.running.at = at; if (kept?.alive) kept.alive = at; db.prepare("UPDATE ai_changes SET decided_at = ?, outcome = ? WHERE id = ?").run(at, kept && JSON.stringify(kept), id); return at; };
 
   it("keeps what was done when nothing comes after it, and still takes a late report", () => {
     const { id } = saveAiChange(db, "b1", plan, null), run = claimAiChange(db, "b1", id, "apply")!.decidedAt!;
@@ -224,6 +229,8 @@ describe("prepared changes", () => {
     const mine = saveAiChange(db, "b1", plan, null).id; claimAiChange(db, "b1", mine, "apply"); finishAiChange(db, "b1", mine, all);
     for (let i = 0; i < 501; i++) { const { id } = saveAiChange(db, "b1", plan, { id: "app", label: "App" }); claimAiChange(db, "b1", id, "decline"); }
     expect(getAiChange(db, "b1", mine)).toMatchObject({ state: "applied" });
+    // It can still be found behind all of theirs.
+    expect(listAiChanges(db, "b1", 600).some((c) => c.id === mine)).toBe(true);
   });
 });
 
