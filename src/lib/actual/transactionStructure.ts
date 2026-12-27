@@ -307,9 +307,12 @@ export function preflightOf(row: RawTxn, parent: RawTxn | null, accountId: strin
 
 const PREFLIGHT_KEYS: (keyof TransactionPreflight)[] = ["accountId", "date", "amount", "payeeId", "categoryId", "notes", "reconciled", "transferId", "isParent", "isChild", "parentId", "childCount"];
 
+/** An empty text and none are the same: Actual keeps whichever was written, and Bench's reads differ in which they give. */
+const equal = (a: unknown, b: unknown) => (a === "" ? null : a) === (b === "" ? null : b);
+
 export function preflightDifferences(expected: TransactionPreflight, now: TransactionPreflight | null): string[] {
   if (!now) return [`${expected.id} no longer exists`];
-  return PREFLIGHT_KEYS.filter((key) => expected[key] !== now[key]).map((key) => `${key} of ${expected.id}`);
+  return PREFLIGHT_KEYS.filter((key) => !equal(expected[key], now[key])).map((key) => `${key} of ${expected.id}`);
 }
 
 export function stateOf(row: RawTxn, parent: RawTxn | null, accountId: string): RowState {
@@ -327,7 +330,7 @@ const STATE_KEYS: (keyof RowState)[] = [...PREFLIGHT_KEYS, "cleared", "importedI
 /** Every field an exact restoration compares; `ignore` names fields that may legitimately differ. */
 export function stateDifferences(expected: RowState, now: RowState | null, ignore: (keyof RowState)[] = []): string[] {
   if (!now) return [`${expected.id} no longer exists`];
-  return STATE_KEYS.filter((key) => !ignore.includes(key) && expected[key] !== now[key]).map((key) => `${key} of ${expected.id}`);
+  return STATE_KEYS.filter((key) => !ignore.includes(key) && !equal(expected[key], now[key])).map((key) => `${key} of ${expected.id}`);
 }
 
 /**

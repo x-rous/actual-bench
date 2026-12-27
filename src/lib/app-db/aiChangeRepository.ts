@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CHANGE_STATES, MAX_ITEMS, UNDO_FROM, type ChangeOutcome, type ChangePlan, type ChangeProgress, type ChangeRecord, type ChangeState } from "@/lib/ai/changes/types";
+import { CHANGE_STATES, isReversible, MAX_ITEMS, UNDO_FROM, type ChangeOutcome, type ChangePlan, type ChangeProgress, type ChangeRecord, type ChangeState } from "@/lib/ai/changes/types";
 import { generateId } from "@/lib/uuid";
 import { AppDbValidationError } from "./errors";
 import type { SqliteDatabase } from "./types";
@@ -64,8 +64,15 @@ export function getAppChange(db: SqliteDatabase, clientId: string, id: string): 
   return row ? toRecord(row) : null;
 }
 
+/** How many changes wait for an answer, whoever prepared them. */
+export function countPendingChanges(db: SqliteDatabase, budgetSyncId: string): number {
+  settleLost(db);
+  return db.prepare("SELECT COUNT(*) AS n FROM ai_changes WHERE budget_sync_id = ? AND state = 'waiting'").get<{ n: number }>(requireBudget(budgetSyncId))?.n ?? 0;
+}
+
 /** How many of an app's suggestions wait for an answer. */
 export function countWaitingChanges(db: SqliteDatabase, budgetSyncId: string): number {
+  settleLost(db);
   return db.prepare("SELECT COUNT(*) AS n FROM ai_changes WHERE budget_sync_id = ? AND state = 'waiting' AND client_id IS NOT NULL").get<{ n: number }>(requireBudget(budgetSyncId))?.n ?? 0;
 }
 
@@ -112,12 +119,13 @@ const AGAIN = Symbol("again");
 const beforeUndo = (outcome: ChangeOutcome | null): ChangeState => (outcome?.items.every((i) => i.ok) ? "applied" : "partly");
 
 /** The state and record that an outcome leaves behind. `before`: what an undo started from. */
-function settled(action: Action, before: ChangeOutcome | null, outcome: ChangeOutcome): [ChangeState, ChangeOutcome] {
+function settled(action: Action, plan: ChangePlan, before: ChangeOutcome | null, outcome: ChangeOutcome): [ChangeState, ChangeOutcome] {
   const done = outcome.items.filter((i) => i.ok).length, all = outcome.items.length;
   if (action === "apply") return [done === all ? "applied" : outcome.wrote && (done > 0 || outcome.undo.length > 0) ? "partly" : "failed", outcome];
   // What could not be taken back stays there to try again; the rest is done with.
-  const reasons = outcome.items.flatMap((i) => (i.ok ? [] : [i.reason]));
-  return [done === all ? "undone" : done === 0 ? beforeUndo(before) : "partly", { ...(before ?? NOTHING), undo: (before?.undo ?? []).filter((_, i) => !outcome.items[i]?.ok), notes: [...new Set([...reasons, ...outcome.notes])].slice(0, 10) }];
+  const reasons = outcome.items.flatMap((i) => (i.ok ? [] : [i.reason])), stays = plan.items.filter((i, n) => before?.items[n]?.ok && !isReversible({ items: [i] })).length;
+  if (done === all && stays) reasons.push(`Everything that can be undone was. ${stays === 1 ? "One line cannot be, and stays as it was applied." : `${stays} lines cannot be, and stay as they were applied.`}`);
+  return [done === all ? (stays ? "partly" : "undone") : done === 0 ? beforeUndo(before) : "partly", { ...(before ?? NOTHING), undo: (before?.undo ?? []).filter((_, i) => !outcome.items[i]?.ok), notes: [...new Set([...reasons, ...outcome.notes])].slice(0, 10) }];
 }
 
 /**
@@ -136,7 +144,7 @@ export function finishAiChange(db: SqliteDatabase, budgetSyncId: string, id: str
     if (!action) return toRecord(row);
     const before = running ? plainOutcome(kept) : kept!.lost!.before;
     if (parsed.data.items.length !== (action === "apply" ? toRecord(row).plan.items : before?.undo ?? []).length) throw new AppDbValidationError("The outcome does not fit this change.");
-    const [state, next] = settled(action, before, parsed.data as unknown as ChangeOutcome);
+    const [state, next] = settled(action, toRecord(row).plan, before, parsed.data as unknown as ChangeOutcome);
     return store(db, row, state, next) ? toRecord(rowOf(db, budgetSyncId, id)!) : AGAIN;
   });
 }
@@ -172,7 +180,7 @@ function end(db: SqliteDatabase, row: Row): boolean {
   if (!kept?.running) return action === "undo" ? store(db, row, beforeUndo(before), before) : store(db, row, "waiting", null, null);
   const { items: known, undo, unsent } = kept.running, items = unsent ? known.map((i) => (i.ok ? { ok: false as const, reason: UNSURE } : i)) : known, all = (action === "apply" ? toRecord(row).plan.items : before?.undo ?? []).length;
   const outcome: ChangeOutcome = { items: [...items, ...Array.from({ length: Math.max(0, all - items.length) }, () => ({ ok: false as const, reason: LOST }))], undo, wrote: true, notes: action === "apply" ? [LOST] : [] };
-  const [state, next] = settled(action, before, outcome);
+  const [state, next] = settled(action, toRecord(row).plan, before, outcome);
   // Never "not applied": the line it stopped at may have been written.
   return store(db, row, state === "failed" ? "partly" : state, { ...next, lost: { action, before } });
 }

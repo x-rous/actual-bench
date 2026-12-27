@@ -137,6 +137,9 @@ export const searchTransactions: Runner<"search_transactions"> = async (source, 
   const where = (extra: Record<string, unknown>[] = []) => { const all = [...filters, ...extra]; return all.length ? { filter: { $and: all } } : {}; };
   const [totals] = await source.query<{ total: number | null; count: number }>({ ...base, ...where(), select: [{ total: { $sum: "$amount" } }, { count: { $count: "$id" } }] });
   const count = totals?.count ?? 0;
+  // The largest "money out" of a year may be what a car or a fund lost in value: nobody paid it.
+  const asMoney = (input.direction === "in" || input.direction === "out") && count > 0;
+  const [valued] = asMoney ? await source.query<{ total: number | null; count: number }>({ ...base, ...where([{ "account.offbudget": true }, { payee: null }]), select: [{ total: { $sum: "$amount" } }, { count: { $count: "$id" } }] }) : [];
   const select = ["id", "date", "amount", "notes", "payee.name", "category.name", "account.name", "cleared", "reconciled", "is_child"];
   const list = (orderBy: unknown[], extra?: Record<string, unknown>[]) => source.query<FoundTransaction>({ ...base, ...where(extra), select, orderBy, limit: input.limit + (input.sort === "largest" ? skip : 0), ...(skip && input.sort !== "largest" ? { offset: skip } : {}) });
   let rows: FoundTransaction[] = [];
@@ -158,6 +161,7 @@ export const searchTransactions: Runner<"search_transactions"> = async (source, 
       ...readAs, ...(skip ? [`The first ${skip} are left out.`] : []),
       ...(input.sort === "largest" && !skip && rows.length > 1 ? [`Largest: ${rows.slice(0, 3).map((r) => `${money(Math.abs(r.amount))} on ${r.date}, ${r["payee.name"] || "no payee"}`).join("; ")}.`] : []),
       ...(input.direction === "purchase" ? ["Every payment that counts as spending is included, also bills and loan interest. Refunds are not taken off, so the total can be higher than what was spent."] : []),
+      ...(valued?.count ? [`${valued.count} of the matches, ${money(valued.total ?? 0)} together, ${valued.count === 1 ? "is" : "are"} in off-budget accounts and ${valued.count === 1 ? "has" : "have"} no payee. That is usually a change in value, not money ${input.direction === "in" ? "received" : "paid"}. Without ${valued.count === 1 ? "it" : "them"}: ${money((totals?.total ?? 0) - (valued.total ?? 0))}.`] : []),
       ...(transfers === "exclude" ? ["Transfers between accounts are not included."] : []),
       ...(rows.some((r) => r.is_child) ? ["The parts of a split are listed and counted one by one."] : []),
       ...(!days ? ["No period was set, so all dates are included, also any in the future."] : []),

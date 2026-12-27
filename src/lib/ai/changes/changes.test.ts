@@ -1,8 +1,11 @@
 import type { ActualBenchTransport, SyncSourceTransaction } from "@/lib/actual/transport";
 import type { ToolSource } from "@/lib/ai/tools/source";
+import { draftBudget } from "./planDraft";
 import { checkStatement } from "@/lib/ai/tools/statementTools";
 import { applyItems, NotBegun } from "./apply";
 import { planChange } from "./plan";
+import { readDirectory } from "./directory";
+import { tryRules } from "./planTry";
 import { createState } from "./state";
 import { MAX_ITEMS, waitsForPerson, type ChangeSubject } from "./types";
 
@@ -127,6 +130,11 @@ it("drafts later months with what the earlier ones leave, keeps the money of pai
   expect(paid.items.map((i) => i.next)).toContain("101.00 (bills 101.00)");
   const moved = await draft({ month: "2026-07" }, { query: usual(50_000), payees: async () => [{ id: "to-card", name: "Card", transferAccountId: "card" }], schedules: async () => [{ id: "s", name: "Top up", payeeId: "to-card", completed: false, nextDate: "2026-07-05", date: "2026-07-05", amount: 50_000, accountId: "bank" }] });
   expect(moved.warnings.join(" ")).not.toContain("is scheduled"); expect(moved.items[0].next).toBe("300.00 (usual 500.00)");
+  // From an account off budget, written from its side: money comes in.
+  const brought = await draft({ month: "2026-07" }, { query: usual(50_000), accounts: async () => b.db.accounts.map((a) => ({ ...a, offBudget: a.id !== "card" })), payees: async () => [{ id: "to-card", name: "Card", transferAccountId: "card" }], schedules: async () => [{ id: "s", name: "Top up", payeeId: "to-card", completed: false, nextDate: "2026-07-05", date: "2026-07-05", amount: -50_000, accountId: "bank" }] });
+  expect(brought.warnings.join(" ")).toContain("Income of 500.00 is scheduled");
+  // Half of the usual stays half, however small.
+  expect((await draftBudget(Object.assign(b.source, { query: (async (q: { select: unknown[] }) => (q.select[0] === "schedule" ? [] : JSON.stringify(q).includes("2026-05-01") ? [{ category: "food", total: -1 }, { category: "fun", total: -1 }] : [])) as never, schedules: async () => [] }), "2026-07", ["food", "fun"].map((id) => ({ id, name: id, isIncome: false, budgeted: 0 })), new Map(), 199)).by.get("food")?.amount).toBe(1);
 });
 
 it("leaves a value alone that was changed after the change was prepared", async () => {
@@ -490,6 +498,12 @@ describe("entries that are there already", () => {
   });
 });
 
+it("writes nothing when somebody gave up on the run while the budget was fetched again", async () => {
+  const b = budget(), plan = await b.planned("budget", { set: [{ category: "Food", amount: "10" }] }), before = structuredClone(b.db.budgeted); let asked = 0;
+  const done = await applyItems(b.transport, plan.items, { mayWrite: async () => { if ((asked += 1) > 1) throw new Error("somebody gave up on it."); return true; } });
+  expect(done).toMatchObject({ wrote: false, items: [{ ok: false, reason: "Not begun: somebody gave up on it." }] }); expect(b.db.budgeted).toEqual(before);
+});
+
 it("books the rest of a statement only on the balance it was worked out from", async () => {
   const text = "Date,Description,Amount\n2026-06-03,Shop,-25.00\n2026-06-04,Kiosk,-40.00", settle = (over: object) => ({ add_missing: { account: "Card", text, settle: { closing_balance: "-66.00", book_rest: "Fun", ...over } } });
   const start = () => { const b = budget(); b.db.entries[0].payeeName = "Shop"; b.db.entries[1].payeeName = "Kiosk"; b.db.entries.forEach((e) => { e.cleared = true; }); return b; };
@@ -497,6 +511,12 @@ it("books the rest of a statement only on the balance it was worked out from", a
   expect(plan.items.map((i) => i.next)).toEqual(["-1.00, Fun"]); expect(plan.warnings.join(" ")).toContain("give its closing date too");
   late.db.entries.push({ id: "own", accountId: "card", date: "2026-06-04", amount: -100, payeeId: "shop", categoryId: null, notes: null, cleared: true });
   expect((await late.apply(plan.items)).items).toEqual([{ ok: false, reason: expect.stringContaining("cleared balance is not the one") }]); expect(late.db.entries).toHaveLength(3);
+  // Two lines that were not done and cancel each other out leave the balance as expected, and still nothing is booked.
+  const pair = start(); for (const [id, amount, name] of [["up", 1_000, "Refund"], ["down", -1_000, "Cinema"]] as const) pair.db.entries.push({ id, accountId: "card", date: "2026-06-04", amount, payeeId: null, payeeName: name, categoryId: null, notes: null, cleared: false });
+  const four = await pair.planned("transactions", { add_missing: { account: "Card", text: `${text}\n2026-06-04,Refund,10.00\n2026-06-04,Cinema,-10.00`, settle: { closing_balance: "-66.00", book_rest: "Fun" } } });
+  expect(four.items.map((i) => i.next)).toEqual(["cleared", "cleared", "-1.00, Fun"]);
+  for (const e of pair.db.entries.slice(-2)) e.notes = "changed meanwhile";
+  expect((await pair.apply(four.items)).items.map((i) => (i.ok ? "ok" : i.reason))).toEqual([expect.stringContaining("changed since"), expect.stringContaining("changed since"), expect.stringContaining("line of the statement before")]);
   // An entry given in the same change counts, and so does one between the last row and the closing date.
   const both = start(), fee = { account: "Card", date: "2026-06-04", amount: "-1", cleared: true };
   expect((await both.planned("transactions", { add: [fee], ...settle({}) })).warnings.join(" ")).toContain("then agrees with the statement: -66.00");
@@ -518,4 +538,81 @@ it("settles a statement: clears, adds, corrects when asked, and says or books wh
   const done = await b.apply(all.items); expect(done.items.every((i) => i.ok)).toBe(true);
   expect(b.db.entries.reduce((n, e) => n + Number(e.amount), 0)).toBe(-7_500); expect(b.db.entries.every((e) => e.cleared)).toBe(true);
   expect(await b.prepare("transactions", ask({ closing_balance: "-75.00" }))).toMatchObject({ ok: false, error: expect.stringContaining("then agrees with the statement: -75.00") });
+});
+
+it("says what a new rule would have done to past transactions", async () => {
+  const b = budget(), row = (id: string, over: object) => ({ id, date: "2026-06-03", amount: -2_500, account: "card", payee: "shop", category: null, notes: null, imported_payee: "SHOP 0042", cleared: true, reconciled: false, is_parent: false, transfer_id: null, ...over });
+  Object.assign(b.source, { query: async () => [row("e1", {}), row("e2", { category: "food" }), row("e3", { imported_payee: "BAKERY" }), row("e4", { transfer_id: "x" })] });
+  const rule = (value: string) => ({ items: [{ do: "create", when: [{ field: "imported_payee", op: "contains", value }], then: [{ set: "category", to: "Food" }] }] });
+  expect((await b.planned("rules", rule("shop"))).warnings.join(" ")).toContain("It fits 2 transactions of the last 12 months. 1 would have got another category or payee than now, such as 2026-06-03 Shop -25.00: no category to Food");
+  expect((await b.planned("rules", rule("shpo"))).warnings.join(" ")).toContain("fits no transaction of the last 12 months, so check what it looks for");
+});
+
+it("does not call a transaction unchanged when it cannot tell what a rule would do to it", async () => {
+  const b = budget(); b.db.rules.push({ id: "split", stage: "default", conditionsOp: "and", conditions: [{ field: "imported_payee", op: "contains", value: "shop", type: "string" }], actions: [{ op: "set-split-amount", value: 100, options: { splitIndex: 1, method: "fixed-amount" } }] });
+  Object.assign(b.source, { query: async () => [{ id: "e1", date: "2026-06-03", amount: -2_500, account: "card", payee: "shop", category: null, notes: null, imported_payee: "SHOP 0042", cleared: true, reconciled: false, is_parent: false, transfer_id: null }] });
+  const dir = await readDirectory({ today: "2026-06-15", source: b.source, state: createState(b.transport) });
+  expect(await tryRules({ today: "2026-06-15", source: b.source, state: createState(b.transport) }, dir, [{ rule: b.db.rules[0] as never, words: "shops" }])).toEqual(["It fits 1 transaction of the last 12 months. What it would have done to them is not known, because it splits it."]);
+});
+
+const tidied = (b: ReturnType<typeof budget>) => Object.assign(b.source, {
+  query: async (q: { groupBy?: unknown }) => (q.groupBy ? [{ payee: "kiosk", category: "food", count: 9 }] : b.db.entries.filter((e) => !e.categoryId).map((e) => ({ id: e.id, payee: e.payeeId }))), rules: async () => structuredClone(b.db.rules), payees: async () => b.db.payees, schedules: async () => [],
+  upkeep: async () => ({ categories: b.db.categories, groups: b.db.groups, dismissals: [], suppressions: [], payeeMetadata: new Map(), uses: new Map(b.db.payees.map((p) => [p.id, b.db.entries.filter((e) => e.payeeId === p.id).length])) }),
+});
+
+it("leaves rules for a person when deleting one could change what happens", async () => {
+  const b = budget(), rule = (id: string, category: string, conditions: object[]) => ({ id, stage: "default", conditionsOp: "and", conditions, actions: [{ op: "set", field: "category", value: category, type: "id" }] }), shop = [{ field: "imported_payee", op: "is", value: "shop", type: "string" }];
+  tidied(b);
+  // The copy has the last word over the rule in between. A year and a month of it do not contradict each other.
+  b.db.rules = [rule("a", "food", shop), rule("b", "fun", shop), rule("c", "food", shop), rule("d", "fun", [{ field: "date", op: "is", value: "2026", type: "date" }, { field: "date", op: "is", value: "2026-06", type: "date" }])];
+  expect(await b.prepare("tidy", { rules: true })).toMatchObject({ ok: false, error: expect.stringMatching(/nothing here that is certain enough.*decision/) });
+  // A schedule's rule in between can set the category too.
+  b.db.rules = [rule("a", "food", shop), { ...rule("b", "fun", shop), actions: [{ op: "link-schedule", value: "s", type: "id" }, { op: "set", field: "category", value: "fun", type: "id" }] }, rule("c", "food", shop)];
+  expect(await b.prepare("tidy", { rules: true })).toMatchObject({ ok: false });
+  // Adding a note twice is not the same as adding it once.
+  const note = { stage: "default", conditionsOp: "and", conditions: shop, actions: [{ op: "append-notes", value: "x" }] }; b.db.rules = [{ id: "a", ...note }, { id: "b", ...note }];
+  expect(await b.prepare("tidy", { rules: true })).toMatchObject({ ok: false });
+});
+
+it("keeps a payee that a loan uses or a new rule names, and does not guess when Bench's pages cannot be read", async () => {
+  const b = budget(); tidied(b); b.db.schedules = []; b.db.payees = [{ id: "shop", name: "Shop" }, { id: "lender", name: "Lender" }, { id: "nobody", name: "Nobody" }];
+  const bench = (paymentRules: () => Promise<unknown[]>) => ({ cards: async () => ({ cards: [] }), allPlans: async () => ({ plans: [], unreadable: [] }), registry: async () => ({ assets: [] }), debts: async () => [{ id: "d", name: "Car" }], loan: async () => null, paymentRules }) as never;
+  const ask = (paymentRules: () => Promise<unknown[]>) => planChange({ today: "2026-06-15", source: b.source, state: createState(b.transport), bench: bench(paymentRules) }, "tidy", { unused_payees: true });
+  const answer = await ask(async () => [{ conditions: [{ field: "payee", operator: "equals", value: "lender" }] }]); if (!answer.ok) throw new Error(answer.error);
+  expect(answer.plan.items.map((i) => i.what)).toEqual(["Payee Nobody"]); expect(answer.plan.warnings.join(" ")).toContain("Lender (the loan Car)");
+  b.db.rules = [{ id: "new", stage: "default", conditionsOp: "and", conditions: [{ field: "payee", op: "is", value: "nobody", type: "id" }], actions: [] }];
+  expect((await b.apply(answer.plan.items)).items).toEqual([{ ok: false, reason: "A rule uses it by now." }]);
+  b.db.rules = []; expect(await ask(async () => { throw new Error("no"); })).toMatchObject({ ok: false, error: expect.stringContaining("the loan Car could not be read") });
+});
+
+it("still takes back a category after the same change merged the payee", async () => {
+  const b = budget(), before = { date: "2026-06-03", amount: -2_500, payeeId: "shop", categoryId: null, notes: null, cleared: true }, set = { what: "Shop", now: null, next: "Food", steps: [{ do: "editEntry" as const, id: "e1", accountId: "card", before, after: { categoryId: "food" } }] }, merge = { what: "Payee", now: null, next: "merged", steps: [{ do: "merge" as const, into: "shop2", ids: ["shop"] }] };
+  const done = await b.apply([set, merge]); expect(done.items.every((i) => i.ok)).toBe(true);
+  expect((await b.apply(done.undo)).items).toEqual([{ ok: true }]); expect(b.db.entries.find((e) => e.id === "e1")).toMatchObject({ categoryId: null, payeeId: "shop2" });
+});
+
+it("says what still uses something before it is deleted", async () => {
+  const b = budget(); b.db.payees.push({ id: "old-payee", name: "Old payee" }); b.db.entries.length = 0;
+  b.db.rules.push({ id: "r-old", stage: "default", conditionsOp: "and", conditions: [{ field: "payee", op: "is", value: "old-payee", type: "id" }], actions: [{ op: "set", field: "category", value: "food", type: "id" }] });
+  b.db.schedules.push({ id: "s-old", name: "Old bill", completed: false, payeeId: "old-payee", accountId: null });
+  const plan = await b.planned("names", { items: [{ kind: "payee", do: "delete", name: "Old payee" }] });
+  expect(plan.warnings.join(" ")).toContain('"Old payee" is still used by 1 rule, 1 schedule (Old bill). They will');
+});
+
+it("tidies up only what is certain, and names the rest", async () => {
+  const b = budget(), usual = [{ payee: "shop", category: "food", count: 9 }, { payee: "shop", category: "fun", count: 1 }, { payee: "kiosk", category: "food", count: 2 }];
+  b.db.payees.push({ id: "kiosk", name: "Kiosk" }); b.db.entries.push({ id: "e9", accountId: "card", date: "2026-06-09", amount: -300, payeeId: "kiosk", categoryId: null, notes: null, cleared: true });
+  const same = { stage: "default", conditionsOp: "and", conditions: [{ field: "imported_payee", op: "contains", value: "gym", type: "string" }], actions: [{ op: "set", field: "category", value: "fun", type: "id" }] };
+  b.db.rules = [{ id: "a", ...same }, { id: "b", ...structuredClone(same) }, { id: "c", ...structuredClone(same), conditions: [{ field: "payee", op: "is", value: "gone", type: "id" }] }, { id: "d", ...structuredClone(same), conditionsOp: "or", conditions: [{ field: "payee", op: "is", value: "gone", type: "id" }, { field: "payee", op: "is", value: "shop", type: "id" }] }];
+  Object.assign(b.source, {
+    query: async (q: { groupBy?: unknown }) => (q.groupBy ? usual : b.db.entries.filter((e) => !e.categoryId).map((e) => ({ id: e.id, payee: e.payeeId }))), rules: async () => structuredClone(b.db.rules), payees: async () => b.db.payees, schedules: async () => [],
+    upkeep: async () => ({ categories: b.db.categories, groups: b.db.groups, dismissals: [], suppressions: [], payeeMetadata: new Map(), uses: new Map() }),
+  });
+  // The second rule of "or" can still fit through the shop, so it is left for a person; it also gives the shop's entry its category.
+  const plan = await b.planned("tidy", { categories: true, rules: true });
+  expect(plan.items.map((i) => [i.now, i.next])).toEqual([["no category", "Fun (by your rules)"], ["it looks for something that was deleted", "deleted"], ["the same as the rule before it", "deleted"]]);
+  expect(plan.warnings.join(" ")).toMatch(/1 transaction without a category has no payee with a usual one.* need/);
+  b.db.rules = []; expect((await b.planned("tidy", { categories: true })).items[0].next).toBe("Food (9 of 10 times before)");
+  const done = await b.apply(plan.items.slice(0, 1)); expect(done.items).toEqual([{ ok: true }]); expect(b.db.entries.find((e) => e.id === "e1")!.categoryId).toBe("fun");
+  expect(await b.prepare("tidy", {})).toMatchObject({ ok: false, error: expect.stringContaining("Say what to tidy") });
 });

@@ -79,15 +79,32 @@ describe("the budget", () => {
     const r = await run("get_month_forecast", {}, { query });
     // Groceries: 100.00 spent and 550.00 usually to come, with 500.00 left. A refund is not counted on.
     expect(r.rows?.[0]).toEqual(["🛒 Groceries", "600.00", "100.00", "550.00", "650.00", "-50.00", "[L1] Living"]);
-    expect(r.totals).toMatchObject({ spent_so_far: "300.00", likely_still_to_come: "550.00", categories_likely_short: 1, likely_short_by: "50.00" });
+    expect(r.totals).toMatchObject({ spent_so_far: "300.00", likely_still_to_come: "550.00", likely_spent_at_month_end: "850.00", likely_under_budget_by: "950.00", categories_likely_short: 1 });
+    // What is short in one category is never how far the whole is over.
+    expect(r.notes?.join(" ")).toContain("1 category is likely to end below zero, 50.00 together.");
     expect(await failure("get_month_forecast", {})).toContain("no complete month");
     // The 31st of May is not still to come on the last day of June.
     const lastDay = await run("get_month_forecast", {}, { today: "2026-06-30", query: (async (q: object) => (JSON.stringify(q).includes("$gte") ? [{ category: "food", total: -1 }] : [{ category: "food", total: -55_000 }])) as never });
     expect(lastDay.totals).toMatchObject({ likely_still_to_come: "0.00" });
   });
+  it("tells the two kinds of budget apart: savings against a plan, or money still to give out", async () => {
+    const tracking = { budgetType: async () => "tracking" as const, budgetMonth: async (m: string) => { const b = await budgetMonth(m); for (const g of b.categoryGroups) for (const c of g.categories) if (c.is_income) c.budgeted = 450_000; return b as never; } };
+    // 4,500.00 planned to come in less 1,850.00 planned to go out; 5,000.00 less 1,615.00 is what happened.
+    const past = await run("get_budget", { period: "2026-05" }, tracking);
+    expect(past.totals).toMatchObject({ savings_planned: "2,650.00", saved: "3,385.00" }); expect(past.totals).not.toHaveProperty("to_budget");
+    expect((await run("get_budget", {}, tracking)).totals).toHaveProperty("saved_so_far");
+    // Nothing is saved yet in a month that has not started.
+    expect(Object.keys((await run("get_budget", { period: "2026-08" }, tracking)).totals!).filter((k) => k.startsWith("saved"))).toEqual([]);
+    expect((await run("get_budget", { category: "Fuel" }, tracking)).notes?.join(" ")).toContain("not money set aside");
+    expect((await run("get_budget", { category: "Fuel" })).notes?.join(" ")).toContain("money still set aside");
+    expect((await run("get_budget", {})).totals).not.toHaveProperty("savings_planned");
+  });
   it("leaves hidden categories out of a whole tracking budget only", async () => {
     const withHidden = { budgetType: async () => "tracking" as const, budgetMonth: async (m: string) => { const b = await budgetMonth(m); for (const g of b.categoryGroups) for (const c of g.categories) if (c.hidden) { c.budgeted = 7_000; c.spent = -9_000; } return b as never; } };
     expect((await run("get_budget", { period: "2026-05" }, withHidden)).totals).toMatchObject({ budgeted: "1,850.00", spent: "1,615.00" });
+    // The same goes for income nobody sees any more.
+    const income = { ...withHidden, budgetMonth: async (m: string) => { const b = await budgetMonth(m), g = b.categoryGroups.find((x) => x.is_income)!; g.categories[0].budgeted = 450_000; g.categories.push({ ...g.categories[0], id: "gone", name: "Old job", hidden: true, budgeted: 99_000 }); return b as never; } };
+    expect((await run("get_budget", { period: "2026-05" }, income)).totals).toMatchObject({ income_budgeted: "4,500.00", savings_planned: "2,650.00" });
     expect((await run("get_budget", { period: "2026-05" }, { ...withHidden, budgetType: async () => "envelope" })).totals).toMatchObject({ budgeted: "1,920.00" });
     expect((await run("get_budget", { period: "2026-05", category: "Old" }, withHidden)).totals).toMatchObject({ budgeted: "70.00", spent: "90.00" });
   });
@@ -96,6 +113,10 @@ describe("the budget", () => {
     expect((await run("get_budget", { category: "Public transport", period: "2026-05 to 2026-06", only: "overspent" })).rows).toEqual([["2026-05", "50.00", "75.00", "-25.00", "-25.00"]]);
     const both = { budgetMonth: async (m: string) => { const b = await budgetMonth(m); for (const g of b.categoryGroups) for (const c of g.categories) if (!c.is_income) { c.budgeted = 0; c.spent = -100; } return b as never; } };
     expect((await run("get_budget", { period: "2026-05 to 2026-06", by: "group" }, both)).rows?.map((r) => r[4])).toEqual([2, 2, null]);
+  });
+  it("finds the categories by month, also when others of that month have a budget", async () => {
+    const r = await run("get_budget", { period: "2026-05 to 2026-06", by: "month", only: "not-budgeted" });
+    expect(r.columns?.slice(0, 4)).toEqual(["month", "categories", "budgeted", "spent"]); expect(r.rows?.map((x) => x.slice(0, 4))).toEqual([["2026-05", 1, "0.00", "40.00"]]); expect(r.totals).toMatchObject({ months: 1, spent: "40.00" });
   });
   it("lists what was spent without a budget, and income as received", async () => {
     expect((await run("get_budget", { period: "2026-05", only: "not-budgeted" })).rows?.map((r) => r[0])).toEqual(["Healthcare"]);
@@ -134,7 +155,7 @@ describe("one account or name", () => {
     const r = await run("get_details", { kind: "group", name: "fuel" });
     expect([r.title, r.notes?.[0]]).toEqual(["Category T:Fuel", "Note: Full tank twice a month"]);
     expect((await run("get_details", { kind: "category", name: "Transportation" })).title).toBe("Category group [L3] Transportation");
-    expect((await run("get_details", { kind: "month", name: "2026-06" })).notes).toEqual(["Note: Tight month"]);
+    expect((await run("get_details", { kind: "month", name: "2026-06" })).notes).toEqual([expect.stringContaining("envelope budget"), "Note: Tight month"]);
     expect((await run("find", { kind: "note", text: "joint" })).rows).toEqual([["note", "account Main Bank", "Joint account"]]);
     expect((await run("find", { kind: "tag" })).rows).toEqual([["tag", "#trip", "Holidays"]]);
   });
@@ -159,6 +180,9 @@ describe("paying off debts", () => {
     expect(real.rows?.map((r) => r[0])).toEqual(["Visa", "Car"]); expect(real.notes?.join(" ")).toMatch(/Highest rate first costs [\d.]+ less interest/);
   });
   it("counts loans not repaid monthly by the month, leaves out plans in the card's balance, and keeps what is paid off", async () => {
+    // A tiny debt is gone first either way, but what is left over goes to the one with the highest rate.
+    const first = await run("plan_debts", { extra: "100" }, over([loan("Big", 1_000_000, 24, 30_000), loan("Tiny", 10_000, 0, 10_000)]));
+    expect(first.totals).toMatchObject({ pay_first_to_save_interest: "Big", pay_first_to_close_one_soonest: "Tiny" });
     const often = { ...loan("Car", 100_000, 0, 20_000), schedule: { repaymentMinor: 20_000, overdue: null, perYear: 26 } }, odd = { ...often, name: "Odd", schedule: { ...often.schedule, perYear: null } };
     const r = await run("plan_debts", {}, over([often, odd], [card({ inBalancePlansMinor: 80_000 })]));
     expect(r.totals?.paid_each_month_now).toBe("483.33"); expect(r.rows?.find((x) => x[0] === "Visa")?.[1]).toBe("200.00"); expect(r.notes?.join(" ")).toContain("not known: Odd");

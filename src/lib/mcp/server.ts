@@ -57,7 +57,7 @@ function serverFor(client: McpClient, everyday: boolean): McpServer {
     const said = (text: string) => ({ messages: [{ role: "user" as const, content: { type: "text" as const, text } }] });
     const about = { title: prompt.title, description: prompt.description };
     if ("argument" in prompt) server.registerPrompt(prompt.name, { ...about, argsSchema: z.object({ [prompt.argument.name]: z.string().max(300).describe(prompt.argument.description) }) }, (args) => said(prompt.text.replace(`{${prompt.argument.name}}`, String(args[prompt.argument.name]))));
-    else server.registerPrompt(prompt.name, about, () => said(prompt.text));
+    else server.registerPrompt(prompt.name, about, () => said("changes" in prompt && client.access !== "read" ? prompt.text + prompt.changes : prompt.text));
   }
   return server;
 }
