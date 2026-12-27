@@ -30,7 +30,7 @@ function recordText(record: ChangeRecord): string {
 }
 
 async function prepare(client: McpClient, subject: ChangeSubject, input: unknown) {
-  const outcome = await inTime(runKeptTask(client.connectionFingerprint, MCP_PREPARE_TASK, { connectionFingerprint: client.connectionFingerprint, today: dayIn(client.timeZone), subject, input }));
+  const outcome = await inTime(runKeptTask(client.connectionFingerprint, MCP_PREPARE_TASK, { connectionFingerprint: client.connectionFingerprint, today: dayIn(client.timeZone), timeZone: client.timeZone, subject, input }));
   if (!outcome.ok) return words(outcome.text, true);
   const prepared = outcome.output as McpPrepared;
   if (!prepared.ok) return words(prepared.text, true);

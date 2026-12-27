@@ -104,7 +104,7 @@ export async function planSettings(reader: ChangeReader, input: ChangeInput<"set
     if (!at === !every_hours || (days?.length && !at)) throw new ToolError("Give at (with days, if not every day), or every_hours.");
     if (known.length > 1) throw new ToolError("This budget has several bank syncs. Change them on the Automations page.");
     const on = [...new Set(days ?? [])].map((d) => DAYS.indexOf(d)).sort(), [hour, minute] = (at ?? "0:0").split(":").map(Number);
-    const timing: Timing = { timezone: known[0]?.timing!.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, ...(at ? { scheduleKind: "cron" as const, intervalMinutes: null, cronExpression: `${minute} ${hour} * * ${on.length && on.length < 7 ? on.join(",") : "*"}` } : { scheduleKind: "interval" as const, intervalMinutes: every_hours! * 60, cronExpression: null }) };
+    const timing: Timing = { timezone: known[0]?.timing!.timezone ?? (reader.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone), ...(at ? { scheduleKind: "cron" as const, intervalMinutes: null, cronExpression: `${minute} ${hour} * * ${on.length && on.length < 7 ? on.join(",") : "*"}` } : { scheduleKind: "interval" as const, intervalMinutes: every_hours! * 60, cronExpression: null }) };
     if (known[0]) {
       if (describeSchedule(known[0].timing!) !== describeSchedule(timing)) items.push(item(`${known[0].type}: ${known[0].name}`, known[0].schedule, describeSchedule(timing), bench("automationTiming", known[0].id, known[0].timing, timing)));
       if (!known[0].on) warnings.push("It is turned off, and stays off until it is turned on.");

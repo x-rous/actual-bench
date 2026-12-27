@@ -45,11 +45,11 @@ const reasonOf = (error: unknown) => { const code = classifyActualError(error); 
 
 const GONE = "Bench can no longer open this budget for apps. The owner can allow it again in the AI Assistant's settings.";
 
-const prepareInput = z.object({ connectionFingerprint: z.string().min(1), today: z.string(), subject: z.enum(CHANGE_SUBJECTS), input: z.unknown() });
+const prepareInput = z.object({ connectionFingerprint: z.string().min(1), today: z.string(), timeZone: z.string().default(""), subject: z.enum(CHANGE_SUBJECTS), input: z.unknown() });
 export type McpPrepared = { ok: true; budgetSyncId: string; plan: ChangePlan } | { ok: false; text: string };
 
 async function prepare(raw: unknown): Promise<McpPrepared> {
-  const { connectionFingerprint, today, subject, input } = prepareInput.parse(raw);
+  const { connectionFingerprint, today, timeZone, subject, input } = prepareInput.parse(raw);
   const { resolveServerConnection, openServerTransport } = await import("@/lib/actual/serverTransport");
   const connection = resolveServerConnection(getAppDb(), connectionFingerprint);
   if (!connection) return { ok: false, text: GONE };
@@ -58,7 +58,7 @@ async function prepare(raw: unknown): Promise<McpPrepared> {
     // Not from what was kept: what is shown before a change has to be what is there now.
     kept = null;
     const source = await sourceFor(connection, today);
-    const answer = await planChange({ today, source, state: createState(openServerTransport(connection)), bench: createBench(connection.budgetSyncId) }, subject, input, reasonOf);
+    const answer = await planChange({ today, timeZone, source, state: createState(openServerTransport(connection)), bench: createBench(connection.budgetSyncId) }, subject, input, reasonOf);
     return answer.ok ? { ok: true, budgetSyncId: connection.budgetSyncId, plan: answer.plan } : { ok: false, text: answer.error };
   } catch (error) {
     kept = null;

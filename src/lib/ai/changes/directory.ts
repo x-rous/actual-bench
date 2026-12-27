@@ -7,7 +7,7 @@ import type { BudgetState } from "./state";
 import type { ChangeItem, Step } from "./types";
 
 /** What a planner can reach. Both can only read, so preparing a change cannot make one. */
-export type ChangeReader = { today: string; source: ToolSource; state: BudgetState; /** What Bench itself keeps. */ bench?: Bench | null };
+export type ChangeReader = { today: string; /** Of the user, where this does not run in their browser. */ timeZone?: string; source: ToolSource; state: BudgetState; /** What Bench itself keeps. */ bench?: Bench | null };
 
 export function benchOf({ bench }: ChangeReader): Bench { if (!bench) throw new ToolError("Bench's own data cannot be changed here."); return bench; }
 

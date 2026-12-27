@@ -154,7 +154,7 @@ export function createBench(budgetSyncId: string) {
       case "fact": return (await facts()).includes(id) ? id : null;
       case "automation": case "automationRun": { const found = (await automations()).find((a) => a.id === id); if (!found) throw new BenchError("The automation is not there any more."); return kind === "automation" ? found.on : null; }
       case "automationTiming": return (await automations()).find((a) => a.id === id)?.timing ?? null;
-      case "bankSyncRule": { const found = id ? (await automations()).find((a) => a.id === id) : null; return found?.timing ? { name: found.name, ...found.timing } : null; }
+      case "bankSyncRule": { const found = (await automations()).find((a) => (id ? a.id === id : a.timing)); /* A new one: another may have been set up since. */ return found?.timing ? { name: found.name, ...found.timing } : null; }
       // Its own rows carry revisions, and the route compares them.
       case "cards": return step.before;
       case "plan": return (await planOf(id))?.document ?? null;

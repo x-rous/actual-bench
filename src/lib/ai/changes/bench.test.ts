@@ -126,8 +126,12 @@ it("sets when bank syncs run, for a person to approve, and only where Bench may 
   expect(await prepare("settings", { bank_sync_schedule: { days: ["mon"] } })).toMatchObject({ ok: false });
   const change = { title: "", items: await plan("settings", { bank_sync_schedule: { at: "06:30", days: ["fri", "mon"] } }), warnings: [] };
   expect([change.items[0].next, waitsForPerson(change), isReversible(change)]).toEqual([expect.stringMatching(/^Monday.*Friday at 06:30/), true, true]);
+  // For a connected app this runs on the server, whose own time zone says nothing about the user.
+  expect(await planChange({ today: "2026-06-15", timeZone: "Asia/Tokyo", source, state: createState(transport), bench }, "settings", { bank_sync_schedule: { at: "06:30" } })).toMatchObject({ plan: { items: [{ next: expect.stringContaining("Asia/Tokyo") }] } });
   expect((await apply(change.items)).items[0].ok).toBe(false); // Its routes are not there for a worker.
   createAutomation(getAppDb(), { type: "bank-sync", name: "Bank sync", scheduleKind: "interval", intervalMinutes: 1440, timezone: "Europe/Berlin", credentialRef: "ours", targetRef: { version: 1, data: {} }, config: { version: 1, data: { connectionFingerprint: "ours" } } });
+  // Set up meanwhile: a change that was to make the first one does not make a second.
+  expect(await bench.current(change.items[0].steps[0] as never)).toMatchObject({ name: "Bank sync" });
   expect((await plan("settings", { bank_sync_schedule: { every_hours: 6 } }))[0]).toMatchObject({ now: "Every 24 hours", next: "Every 6 hours", steps: [{ kind: "automationTiming", after: { timezone: "Europe/Berlin", intervalMinutes: 360 } }] });
 });
 

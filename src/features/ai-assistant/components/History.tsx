@@ -74,7 +74,7 @@ export function History({ budgetSyncId, currentId, onOpen, onDeleted }: { budget
       <div className="shrink-0 p-3"><SearchInput size="default" className="w-full" aria-label="Search conversations" placeholder="Search conversations" value={search} onValueChange={setSearch} /></div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pb-3">
         {query.isLoading ? <p className="px-2 text-xs text-muted-foreground">Loading…</p> : query.error ? <p role="alert" className="px-2 text-xs text-destructive">{query.error.message}</p>
-          : !groups.length ? <p className="px-2 text-xs text-muted-foreground">{text ? settled !== text || inside.isFetching ? "Searching…" : "No conversation says this." : "No saved conversations for this budget."}</p>
+          : !groups.length ? <p className="px-2 text-xs text-muted-foreground">{text ? settled !== text || inside.isFetching ? "Searching…" : inside.isError ? "What was said could not be searched. No title has this." : "No conversation says this." : "No saved conversations for this budget."}</p>
           : groups.map((group) => (
             <section key={group.label} aria-label={group.label}>
               <h3 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">{group.label}</h3>
