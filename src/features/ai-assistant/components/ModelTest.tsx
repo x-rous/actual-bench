@@ -29,24 +29,30 @@ export function ModelTest({ providers, standard }: { providers: AiProvider[]; /*
     try { await navigator.clipboard.writeText(outcomesText(readModelKey(modelKey)?.model ?? "", state?.outcomes ?? [])); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { toast.error("The results could not be copied."); }
   }
 
-  async function start() {
+  /** With `rest`, only what has no answer yet is asked, so nothing is paid for twice. */
+  async function start(rest = false) {
     const control = new AbortController(), picked = readModelKey(modelKey), provider = providers.find((p) => p.id === picked?.providerId);
     if (!picked || !provider) return;
     const using = { ...picked, baseUrl: provider.baseUrl };
     running.current = control;
-    setState({ outcomes: [], of: 0, running: true, error: null });
+    const kept = rest ? (state?.outcomes ?? []).filter((o) => !o.unanswered) : [];
+    setState({ outcomes: kept, of: 0, running: true, error: null });
     let error: string | null = null;
-    const done: SampleOutcome[] = [];
+    let done = kept;
     try {
       const { SAMPLES, testModel } = await import("../lib/modelTest");
       setState((s) => s && { ...s, of: SAMPLES.length });
-      await testModel(using, control.signal, (outcome) => { done.push(outcome); setState((s) => s && { ...s, outcomes: [...done] }); });
+      await testModel(using, control.signal, (outcome) => {
+        const all = [...done, outcome];
+        done = SAMPLES.flatMap((x) => all.find((o) => o.about === x.about) ?? []);
+        setState((s) => s && { ...s, outcomes: done });
+      }, undefined, SAMPLES.filter((x) => !kept.some((o) => o.about === x.about)));
       if (done.length === SAMPLES.length) {
         const summary = { key: modelKey, model: using.model, right: done.filter((o) => !o.problem).length, of: done.filter((o) => !o.unanswered).length, tokens: done.reduce((a, o) => a + o.tokens, 0), cost: costOf(done), seconds: done.reduce((a, o) => a + o.seconds, 0) };
         setPast((all) => [...all.filter((x) => x.key !== modelKey), summary]);
       }
     } catch (e) {
-      error = `The test stopped: two questions in a row could not be asked. ${(e as Error).message}`;
+      error = `The test stopped: three questions in a row got no answer. ${(e as Error).message}`;
     }
     if (running.current === control) setState((s) => s && { ...s, running: false, error });
   }
@@ -62,6 +68,7 @@ export function ModelTest({ providers, standard }: { providers: AiProvider[]; /*
         {state?.running
           ? <Button variant="outline" size="sm" onClick={() => running.current?.abort()}><Loader2 className="animate-spin" />Stop the test</Button>
           : <Button variant="outline" size="sm" disabled={!modelKey} onClick={() => void start()}>Test with sample questions</Button>}
+        {state && !state.running && answered > 0 && state.of > answered && <Button variant="outline" size="sm" title="Only the questions without an answer are asked. The others stay as they are." onClick={() => void start(true)}>Ask the other {state.of - answered}</Button>}
         <span className="text-muted-foreground" role="status">{state && `${right} of ${answered} right${!state.running && state.of > answered ? `, ${state.of - answered} not answered` : ""}${state.running ? ", still asking…" : `, ${tokens.toLocaleString("en-US")} tokens${dollars(cost)}`}`}</span>
       </div>
       {state?.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}

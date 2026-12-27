@@ -38,34 +38,29 @@ export function languageModel(provider: AiProvider, apiKey: string | null, model
 }
 
 /**
- * Asks again, up to twice, when the provider's own error comes before the first word or lookup. The library asks again only when a request
- * is refused at the start, but OpenRouter also reports such errors inside an answer that began well.
+ * For one step of an answer, which the library asks for again by itself when the provider reports an error before the first word or
+ * lookup. OpenRouter gives the same number for a server that is down and for a model that wrote nothing it could read, and the same
+ * request tends to end the same way: so from the second time on the model is told. The library also drops the reason that comes with
+ * such an error; it is put back here, for the log and for telling a bad call from an outage.
  */
-export function askingAgain(model: LanguageModel, waitMs = 1000): LanguageModel {
+export function tellingWhatFailed(model: LanguageModel): LanguageModel {
   if (typeof model === "string" || model.specificationVersion !== "v4") return model;
-  return wrapLanguageModel({ model, middleware: { specificationVersion: "v4", wrapStream: async ({ doStream, params }) => {
-    let first = await doStream(), reader = first.stream.getReader(), held: Part[] = [];
-    for (let again = 1; ;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value.type === "error" && again <= 2 && (statusOf(value.error) ?? 0) >= 500 && !params.abortSignal?.aborted) {
-        void reader.cancel().catch(() => {});
-        await new Promise((resolve) => setTimeout(resolve, waitMs * again));
-        again += 1; first = await doStream(); reader = first.stream.getReader(); held = [];
-        continue;
-      }
-      held.push(value);
-      if (!BEFORE_ANSWER.has(value.type)) break;
-    }
-    return { ...first, stream: new ReadableStream<Part>({
-      start(controller) { for (const part of held) controller.enqueue(part); },
-      async pull(controller) { const { done, value } = await reader.read(); if (done) controller.close(); else controller.enqueue(value); },
-      cancel: (reason) => reader.cancel(reason),
-    }) };
+  let unreadable = false;
+  return wrapLanguageModel({ model, middleware: { specificationVersion: "v4", wrapStream: async ({ model: asked, params }) => {
+    const prompt = unreadable ? [...params.prompt, { role: "user" as const, content: [{ type: "text" as const, text: UNREADABLE }] }] : params.prompt;
+    const answer = await asked.doStream({ ...params, prompt, includeRawChunks: true });
+    let last: { error?: { metadata?: unknown }; choices?: { native_finish_reason?: unknown }[] } | undefined;
+    return { ...answer, stream: answer.stream.pipeThrough(new TransformStream<Part, Part>({ transform(part, controller) {
+      if (part.type === "raw") { last = part.rawValue as typeof last; if (params.includeRawChunks) controller.enqueue(part); return; }
+      if (part.type !== "error") { controller.enqueue(part); return; }
+      if ((statusOf(part.error) ?? 0) >= 500) unreadable = true;
+      const plain = !!part.error && typeof part.error === "object" && !(part.error instanceof Error), reason = last?.choices?.[0]?.native_finish_reason;
+      controller.enqueue(plain ? { ...part, error: { ...(part.error as object), ...(last?.error?.metadata ? { metadata: last.error.metadata } : {}), ...(reason ? { native_finish_reason: reason } : {}) } } : part);
+    } })) };
   } } });
 }
 type Part = Awaited<ReturnType<Extract<LanguageModel, { specificationVersion: "v4" }>["doStream"]>>["stream"] extends ReadableStream<infer P> ? P : never;
-const BEFORE_ANSWER = new Set<string>(["stream-start", "response-metadata", "raw"]);
+const UNREADABLE = "[From Actual Bench, not from the user] Your last try ended without anything that could be read. If you need a tool, call one now with plain, valid JSON as its input and no code. Otherwise answer in words. Do not mention this message.";
 
 /** Whether the server understands "do not call a tool now". Local servers ignore or refuse it. */
 export const supportsToolChoice = (provider: AiProvider) => provider.kind === "openrouter" || provider.kind === "anthropic" || provider.kind === "openai";

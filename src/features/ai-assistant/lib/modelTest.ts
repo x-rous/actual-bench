@@ -171,21 +171,21 @@ function reasonOf(error: unknown): string {
 /** The whole test as text, to keep or to show to somebody. */
 export const outcomesText = (model: string, outcomes: readonly SampleOutcome[]): string => [`Model: ${model}`, ...outcomes.map((o) => [`${o.unanswered ? "NOT ANSWERED" : o.problem ? "WRONG" : "RIGHT"}: ${o.question}`, ...(o.problem ? [`Why: ${o.problem}`] : []), ...(o.calls ?? []).map((c) => `Looked up: ${c}`), ...(o.said ? [`Answer: ${o.said}`] : [])].join("\n"))].join("\n\n");
 
-/** Asks the samples one after another. When the provider fails on one the test goes on; twice in a row ends it, with the reason. */
-export async function testModel(using: { providerId: string; model: string; baseUrl: string }, signal: AbortSignal, onOutcome: (outcome: SampleOutcome) => void, fetcher?: typeof fetch): Promise<void> {
-  let failedBefore = false;
-  for (const sample of SAMPLES) {
+/** Asks the samples one after another. When the provider fails on one the test goes on; three in a row end it, with the reason. */
+export async function testModel(using: { providerId: string; model: string; baseUrl: string }, signal: AbortSignal, onOutcome: (outcome: SampleOutcome) => void, fetcher?: typeof fetch, samples: readonly Sample[] = SAMPLES): Promise<void> {
+  let failed = 0;
+  for (const sample of samples) {
     if (signal.aborted) return;
     const start = Date.now();
     let messages: AssistantMessage[];
     try { messages = await askSample(sample, using, signal, fetcher); } catch (error) {
       if (signal.aborted) return;
-      if (failedBefore) throw new Error(reasonOf(error));
-      failedBefore = true;
+      failed += 1;
       onOutcome({ about: sample.about, question: sample.question, problem: reasonOf(error), unanswered: true, seconds: Math.round((Date.now() - start) / 1000), tokens: 0, cost: null });
+      if (failed === 3) throw new Error(reasonOf(error));
       continue;
     }
-    failedBefore = false;
+    failed = 0;
     if (signal.aborted) return;
     const last = messages[messages.length - 1], text = last?.role === "assistant" ? textOf(last) : "";
     const results = last ? lookupsOf(last).filter((p) => p.state === "output-available").map((p) => ({ name: lookupName(p), input: (p.input ?? {}) as Record<string, unknown>, result: p.output as ToolResult })) : [];

@@ -78,7 +78,7 @@ it("sends only text and lookups on, and drops old lookups", () => {
   expect(sent.map((m) => m.parts.map((p) => p.type))).toEqual([["text"], ["text"], ["text"], ["text"], ["text"], ["step-start", "tool-get_net_worth"]]);
 });
 
-it("asks once more when the provider fails inside an answer before its first word, and not after it", async () => {
+it("asks again, with a word to the model, when the provider fails inside an answer before its first word, and not after it", async () => {
   const stream = (parts: object[]) => ({ stream: new ReadableStream({ start(c) { for (const p of parts) c.enqueue(p as never); c.close(); } }) }) as never;
   const start = { type: "stream-start", warnings: [] }, down = { type: "error", error: { code: 502, message: "Provider returned error" } }, end = { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage };
   const words = (delta: string) => [{ type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta }, { type: "text-end", id: "t" }];
@@ -86,6 +86,14 @@ it("asks once more when the provider fails inside an answer before its first wor
   const once = model([start, down], [start, ...words("Here it is"), end]);
   const body = await send(once, [user("Q")]);
   expect(once.doStreamCalls).toHaveLength(2); expect(body).toContain("Here it is"); expect(body).not.toContain('"type":"error"');
+  // The second time the model is told, and the reason the library leaves out reaches the log.
+  expect(JSON.stringify(once.doStreamCalls.map((c) => c.prompt.at(-1)))).toMatch(/"Q".*could be read/);
+  (console.warn as jest.Mock).mockClear();
+  const raw = { type: "raw", rawValue: { error: { code: 502, message: "Payee Bob", metadata: { error_type: "provider_unavailable" } }, choices: [{ native_finish_reason: "MALFORMED_FUNCTION_CALL" }] } };
+  // Three times in all: the library asks again by itself, so nothing here may do so too.
+  const never = model([start, raw, down]);
+  expect(await send(never, [user("Q")])).toContain("could not be read"); expect(never.doStreamCalls).toHaveLength(3);
+  expect((console.warn as jest.Mock).mock.calls.flat().join()).toMatch(/BAD_CALL 502 provider_unavailable MALFORMED_FUNCTION_CALL$/);
   const late = model([start, ...words("Half"), down]);
   expect(await send(late, [user("Q")])).toContain("not available right now"); expect(late.doStreamCalls).toHaveLength(1);
   expect(describeAiError({ code: 502, message: "Provider returned error", metadata: { raw: "MALFORMED_FUNCTION_CALL" } }, provider).code).toBe("BAD_CALL");

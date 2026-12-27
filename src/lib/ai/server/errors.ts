@@ -42,8 +42,10 @@ export function statusOf(error: unknown): number | null {
 /** For the log: the status and the kind of failure. Only a plain code word gets through, never a sentence of the provider's. */
 export function detailOf(error: unknown): string {
   if (RetryError.isInstance(error)) return detailOf(error.lastError);
-  const kind = (error as { metadata?: { error_type?: unknown } } | null)?.metadata?.error_type;
-  return [statusOf(error), typeof kind === "string" && /^[a-z_]{3,40}$/.test(kind) ? kind : null].filter((x) => x !== null).map((x) => ` ${x}`).join("");
+  // The library wraps an error from inside an answer, and keeps what came in `data`.
+  const { metadata, native_finish_reason } = ((error as { data?: unknown } | null)?.data ?? error ?? {}) as { metadata?: { error_type?: unknown; provider_code?: unknown } | null; native_finish_reason?: unknown };
+  const words = [metadata?.error_type, metadata?.provider_code, native_finish_reason].filter((x) => typeof x === "string" && /^[A-Za-z_]{3,40}$/.test(x));
+  return [statusOf(error), ...words].filter((x) => x !== null).map((x) => ` ${x}`).join("");
 }
 
 export function describeAiError(error: unknown, provider: AiProvider): AiFailure {

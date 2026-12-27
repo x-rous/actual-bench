@@ -49,7 +49,10 @@ it("goes on after one failure of the provider, and does not count it as a wrong 
   expect(outcomes.filter((o) => o.unanswered)).toEqual([expect.objectContaining({ about: SAMPLES[2].about, problem: "Down" })]);
 });
 
-it("ends when the provider fails twice in a row", async () => {
+it("ends when the provider fails three times in a row, and can ask only some of the questions", async () => {
+  const some: string[] = [];
+  await testModel({ providerId: "p", model: "m", baseUrl: "http://x" }, new AbortController().signal, (o) => some.push(o.about), (async () => say("I do not know")) as typeof fetch, SAMPLES.slice(3, 5));
+  expect(some).toEqual([SAMPLES[3].about, SAMPLES[4].about]);
   await expect(testModel({ providerId: "p", model: "m", baseUrl: "http://x" }, new AbortController().signal, () => {}, (async () => new Response('{"error":"No credit"}', { status: 402 })) as typeof fetch)).rejects.toThrow("No credit");
 });
 
