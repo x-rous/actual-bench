@@ -195,7 +195,12 @@ export function createBench(budgetSyncId: string) {
           return back(saved ? assetValue(saved) : after);
         }
         // Only a change's own new asset gets here, on the way back: it is archived first, as the page asks for.
-        if (was) { if (was.status !== "archived") await save({ ...assetValue(was), status: "archived" }, was.revision); await call("/api/assets-debt/assets", "DELETE", { budgetSyncId, assetId: id }); }
+        if (was) {
+          const archived = was.status === "archived", status = archived ? (goingAway(step) as AssetValue["status"] | undefined) ?? was.status : was.status;
+          unchanged({ ...assetValue(was), status }, step);
+          const revision = archived ? was.revision : (await save({ ...assetValue(was), status: "archived" }, was.revision)).assets.find((a) => a.id === id)?.revision;
+          await call("/api/assets-debt/assets", "DELETE", { budgetSyncId, assetId: id, revision });
+        }
         return back(null);
       }
       case "assetEntry": {
