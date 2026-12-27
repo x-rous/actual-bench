@@ -3,7 +3,8 @@ import { accountClassLabel, classMapsFromRecords, resolveAccountClass } from "@/
 import { ToolError } from "@/lib/ai/tools/source";
 import { pick } from "@/lib/ai/tools/shared";
 import { ASSET_TYPES, defaultIncomeGenerating, ownershipAt, type Asset } from "@/lib/asset-registry/models";
-import { withTypeTag } from "@/lib/asset-registry/tags";
+import { depreciationSchedule, forecastMonths, periodStatuses } from "@/lib/asset-registry/depreciation";
+import { DEPRECIATION_TAG, withTypeTag } from "@/lib/asset-registry/tags";
 import { generateId } from "@/lib/uuid";
 import type { Account } from "@/types/entities";
 import { assetValue, type AssetValue } from "./bench";
@@ -47,6 +48,24 @@ export async function planAssets(reader: ChangeReader, input: ChangeInput<"asset
         { do: "addEntry", ref, accountId: asset.actualAccountId, balance, values: { date: today, amount, payeeId: null, categoryId: null, notes: withTypeTag(line.note || "Value update", "revaluation"), cleared: false } },
         { do: "bench", kind: "assetEntry", id: ref, before: null, after: { accountId: asset.actualAccountId, assetId: asset.id, classification: "revaluation" } }));
       warnings.add("A new value is written as an entry of today for the difference, in the asset's account in Actual.");
+      continue;
+    }
+    if (line.do === "depreciate") {
+      const settings = registry.depreciation?.find((s) => s.assetId === asset.id);
+      if (!settings) throw new ToolError(`"${asset.name}" has no depreciation schedule. It is set up on the Assets page.`);
+      if (asset.status !== "active") throw new ToolError(`"${asset.name}" is archived. Restore it first.`);
+      if (asset.assetTag) throw new ToolError(`"${asset.name}" shares its account with other assets. Post its depreciation on the Assets page.`);
+      const there = new Set((await reader.source.query<{ id: string }>({ table: "transactions", options: { splits: "all" }, filter: { account: asset.actualAccountId }, select: ["id"] })).map((r) => r.id));
+      const months = periodStatuses(depreciationSchedule(settings, forecastMonths(settings, today)), registry.metadata, asset.id, there, today).filter((p) => p.state === "due" && (!line.until || p.postDate <= line.until));
+      for (const m of months) {
+        // Its entry was deleted in Actual: whether it is to be posted once more is for a person to say.
+        if (registry.metadata.some((x) => x.assetId === asset.id && x.depreciationPeriod === m.period)) { warnings.add(`${m.period} of ${asset.name} was posted before and its entry is gone. Post it again on the Assets page if it is still wanted.`); continue; }
+        const ref = `new:asset${(made += 1)}`, notes = `Depreciation ${m.period} ${DEPRECIATION_TAG}`;
+        items.push(item(`Depreciation of ${asset.name}, ${m.period}`, null, money(-m.amountMinor),
+          { do: "addEntry", ref, accountId: asset.actualAccountId, values: { date: m.postDate, amount: -m.amountMinor, payeeId: null, categoryId: null, notes, cleared: false } },
+          { do: "bench", kind: "assetEntry", id: ref, before: null, after: { accountId: asset.actualAccountId, assetId: asset.id, classification: "depreciation", depreciationPeriod: m.period, row: { date: m.postDate, amountMinor: -m.amountMinor, notes } } }));
+      }
+      if (!months.length) warnings.add(`No month of the depreciation of ${asset.name} is due.`); else warnings.add("Each month is written as an entry on its last day, in the asset's account in Actual.");
       continue;
     }
     const after: AssetValue = { ...before, ...(line.rename ? { name: line.rename } : {}), ...(line.description !== undefined ? { description: line.description || null } : {}), ...(line.earns_income !== undefined ? { incomeGenerating: line.earns_income } : {}), ...(line.do === "archive" ? { status: "archived" } : line.do === "restore" ? { status: "active" } : {}),

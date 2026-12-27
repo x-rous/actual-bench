@@ -1,3 +1,4 @@
+import { applyProposals } from "@/features/assets-debt/lib/trackingWrites";
 import type { QueryClient } from "@tanstack/react-query";
 import { describeRiskyChange, shouldTakeRecoveryPoint, takeRecoveryPoint } from "@/features/backups/lib/safetyPoint";
 import { listPlans } from "@/features/cashflow-planning/api";
@@ -125,7 +126,7 @@ export async function carryOut(connection: ConnectionInstance, queryClient: Quer
   const leaving = (event: BeforeUnloadEvent) => event.preventDefault();
   window.addEventListener("beforeunload", leaving);
   try {
-    const outcome = await applyItems(getTransport(connection), items, { bench: createBench(budget), mayWrite, onProgress: (progress) => { onProgress?.(progress.items.length, items.length); return report(progress); } }).catch(async (error: unknown): Promise<ChangeOutcome> => {
+    const outcome = await applyItems(getTransport(connection), items, { bench: createBench(budget), loanWriter: applyProposals, mayWrite, onProgress: (progress) => { onProgress?.(progress.items.length, items.length); return report(progress); } }).catch(async (error: unknown): Promise<ChangeOutcome> => {
       if (error instanceof NotBegun) { await release(budget, record.id, run, queryClient); throw error; }
       return { items: items.map(() => ({ ok: false, reason: error instanceof Error ? error.message.slice(0, 300) : "The budget could not be reached." })), undo: [], wrote: false, notes: [] };
     });

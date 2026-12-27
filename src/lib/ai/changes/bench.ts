@@ -29,7 +29,7 @@ import type { BenchStep } from "./types";
  */
 
 export type AssetValue = Pick<Asset, "actualAccountId" | "name" | "assetType" | "description" | "status" | "ownership" | "incomeGenerating" | "assetTag">;
-export type AssetEntryValue = { accountId: string; assetId: string; classification: string };
+export type AssetEntryValue = { accountId: string; assetId: string; classification: string; /** The month of its depreciation schedule this entry posts. */ depreciationPeriod?: string; /** The entry as it is written, which the save of such a month is checked against. */ row?: { date: string; amountMinor: number; notes: string } };
 export type QueryValue = { name: string; query: string };
 export type BankSyncValue = Timing & { name: string };
 const timingOf = ({ scheduleKind, intervalMinutes, cronExpression, timezone }: Timing): Timing => ({ scheduleKind, intervalMinutes, cronExpression, timezone });
@@ -40,7 +40,7 @@ export type LoanValue = Omit<DebtSaveInput, "changeSummary">;
 export const infoOf = ({ name, startMonth, months, minimumCash, savingsGrowthPct }: PlanDocument): PlanInfo => ({ name, startMonth, months, minimumCash, savingsGrowthPct });
 export const assetValue = (a: Asset): AssetValue => ({ actualAccountId: a.actualAccountId, name: a.name, assetType: a.assetType, description: a.description, status: a.status, ownership: a.ownership.map(({ effectiveFrom, ownershipBps }) => ({ effectiveFrom, ownershipBps })), incomeGenerating: a.incomeGenerating, assetTag: a.assetTag });
 
-const entryValue = (m: Registry["metadata"][number] | undefined): AssetEntryValue | null => (m?.assetId && m.classification ? { accountId: m.actualAccountId, assetId: m.assetId, classification: m.classification } : null);
+const entryValue = (m: Registry["metadata"][number] | undefined): AssetEntryValue | null => (m?.assetId && m.classification ? { accountId: m.actualAccountId, assetId: m.assetId, classification: m.classification, ...(m.depreciationPeriod ? { depreciationPeriod: m.depreciationPeriod } : {}) } : null);
 
 const LISTS = { group: "groups", row: "rows", goal: "goals" } as const;
 type Part = PlanGroup | PlanRow | Goal;
@@ -245,6 +245,11 @@ export function createBench(budgetSyncId: string) {
       case "assetEntry": {
         const was = (await registry()).metadata.find((m) => m.actualTransactionId === id), value = (after ?? step.before) as AssetEntryValue;
         unchanged(entryValue(was), step);
+        if (value.depreciationPeriod) {
+          const { row, ...rest } = value, change = { role: "book", actualTransactionId: id, actualAccountId: value.accountId, assetId: value.assetId, classification: value.classification, revision: was?.revision ?? 0 };
+          await call("/api/assets-debt/assets", "PUT", { budgetSyncId, changes: [after === null ? { ...change, remove: true } : { ...change, depreciationPeriod: value.depreciationPeriod }], sources: row ? [{ id, accountId: value.accountId, ...row, parentId: null, transferId: null, categoryId: null }] : [] });
+          return back(after === null ? null : rest);
+        }
         await call("/api/assets-debt/assets", "PATCH", { budgetSyncId, changes: [{ actualTransactionId: id, actualAccountId: value.accountId, assetId: value.assetId, classification: value.classification, revision: was?.revision ?? 0, ...(after === null ? { remove: true } : {}) }] });
         return back();
       }

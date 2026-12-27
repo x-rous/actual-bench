@@ -1,4 +1,5 @@
 import type { RowState, TransactionPreflight } from "@/lib/actual/transactionStructure";
+import type { Proposal } from "@/lib/assets-debt/tracking/proposals";
 import type { ScheduleWriteInput } from "@/lib/actual/transport";
 import type { Rule } from "@/types/entities";
 
@@ -58,6 +59,8 @@ export type Step =
   /** Two entries of one account that are the same payment. `before` null: one of them is made in this same change. */
   | { do: "mergeEntries"; accountId: string; ids: [string, string]; before: [RowState, RowState] | null }
   | { do: "bankSync"; accountId: string | null }
+  /** A payment of a loan, split into principal and interest or made a transfer, or put back, as the loan's own page writes it. `payees`: the transfer payees it needs, by account. `offBudget`: which of its accounts are. */
+  | { do: "loanRepayment"; debtId: string; loanAccountId: string; payees: Record<string, string>; offBudget: string[]; proposal: Proposal }
   | BenchStep;
 
 export type RuleValues = Omit<Rule, "id">;
@@ -125,9 +128,9 @@ const PERSONAL: readonly BenchKind[] = ["fact", "automation", "automationTiming"
 export const SHOWN_TO_APPS = 40;
 /** A statement's rows went through the app, so somebody has to be able to compare all of them. */
 const hasUnseenRows = ({ items }: ChangePlan) => items.length > SHOWN_TO_APPS && items.some((i) => i.steps.some((s) => s.do === "addEntry" && s.bank));
-/** An account on or off budget changes what every month of the budget says. */
+/** An account on or off budget changes what every month of the budget says. A loan's payments are only ever written from a person's own Apply, as on the Loans page. */
 const movesBudget = (s: Step) => s.do === "update" && s.kind === "account" && "offBudget" in s.after;
 /** Some things are only ever approved by a person: an app must not write what later conversations go by, or decide what runs by itself. */
-export const waitsForPerson = (plan: ChangePlan): boolean => !isReversible(plan) || hasUnseenRows(plan) || plan.items.some((i) => i.steps.some((s) => (s.do === "bench" && PERSONAL.includes(s.kind)) || movesBudget(s)));
+export const waitsForPerson = (plan: ChangePlan): boolean => !isReversible(plan) || hasUnseenRows(plan) || plan.items.some((i) => i.steps.some((s) => (s.do === "bench" && PERSONAL.includes(s.kind)) || movesBudget(s) || s.do === "loanRepayment"));
 
 export const canUndo = (r: Pick<ChangeRecord, "state" | "outcome">) => (r.state === "applied" || r.state === "partly") && !!r.outcome?.undo.length;

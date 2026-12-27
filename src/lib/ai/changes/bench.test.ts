@@ -8,6 +8,7 @@ import type { ToolSource } from "@/lib/ai/tools/source";
 import * as automationsRoute from "@/app/api/automations/route";
 import * as automationRoute from "@/app/api/automations/[automationId]/route";
 import { createAutomation, getAutomation, listAutomations, pauseAutomationForHealth, recordAutomationOutcome, updateAutomation } from "@/lib/app-db/automationRepository";
+import { saveDepreciationSettings } from "@/lib/app-db/assetDepreciationRepository";
 import { deleteSyncCredential, upsertSyncCredential } from "@/lib/credentials/unattendedCredentials";
 import { answerLocally, whileWriting } from "@/lib/mcp/localApi";
 import { applyItems } from "./apply";
@@ -256,4 +257,16 @@ it("goes by the type an account will have, which its group decides", async () =>
     expect(await prepare("settings", { account_types: [group], leave_out: [{ account: "house", out: true }] })).toMatchObject({ ok: false, error: expect.stringContaining("group decides") });
     expect(await prepare("settings", { account_types: [group], access: [{ account: "house", usable_now: true }] })).toMatchObject({ ok: true, plan: { items: [{}, { what: "Money in house" }] } });
   } finally { grouped.groupId = null; all.getAccountGroups = none; }
+});
+
+it("posts the months of depreciation that are due, once, and takes them back", async () => {
+  entries.length = 0;
+  await applied("assets", { items: [{ do: "add", asset: "Home", account: "house", type: "real-estate" }] });
+  const asset = (await bench.registry()).assets[0];
+  saveDepreciationSettings(getAppDb(), { budgetSyncId: BUDGET, assetId: asset.id, assetRevision: asset.revision, expectedUpdatedAt: null, settings: { method: "straight-line", basisMinor: 1_200_00, residualMinor: 0, startDate: "2026-04-01", lifeMonths: 12, annualRateBps: null } });
+  const reads = source as unknown as { query: () => Promise<unknown> }; reads.query = async () => entries.map((e) => ({ id: e.id }));
+  const months = { items: [{ do: "depreciate", asset: "Home" }] }, before = await everything(), { undo } = await applied("assets", months);
+  expect(entries.map((e) => [e.date, e.amount])).toEqual([["2026-04-30", -10_000], ["2026-05-31", -10_000]]);
+  expect(await prepare("assets", months)).toMatchObject({ ok: false, error: expect.stringContaining("No month of the depreciation of Home is due") });
+  expect((await apply(undo)).items.every((i) => i.ok)).toBe(true); expect(entries).toEqual([]); expect(await everything()).toEqual(before);
 });

@@ -27,7 +27,7 @@ type Handler = (request: NextRequest, context: { params: Promise<Record<string, 
 type Routes = Partial<Record<"GET" | "POST" | "PUT" | "PATCH" | "DELETE", unknown>>;
 /** Each with what may be done there besides reading, and that only while a change is carried out. */
 const ROUTES: [pattern: string, route: Routes, writes: string][] = [
-  ["/api/account-classes", accountClasses, "PUT"], ["/api/account-flags", accountFlags, "PUT"], ["/api/assets-debt/assets", assets, "POST PATCH DELETE"],
+  ["/api/account-classes", accountClasses, "PUT"], ["/api/account-flags", accountFlags, "PUT"], ["/api/assets-debt/assets", assets, "POST PUT PATCH DELETE"],
   ["/api/assets-debt/debts", debts, "POST"], ["/api/assets-debt/debts/:id", debt, "PATCH DELETE"], ["/api/assets-debt/debts/:id/tracking", debtTracking, ""],
   ["/api/cash-buffer-settings", cashBufferSettings, "PUT"], ["/api/cashflow-plans", cashflowPlans, "PUT DELETE"], ["/api/credit-cards", creditCards, "POST"],
   ["/api/ai/status", aiStatus, ""], ["/api/payee-cleanup-suppressions", payeeSuppressions, ""], ["/api/rule-diagnostics-dismissals", ruleDismissals, ""],

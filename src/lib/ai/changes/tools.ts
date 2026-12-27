@@ -165,28 +165,28 @@ export const CHANGE_TOOLS = {
   assets: {
     name: "change_assets",
     title: "Prepare Assets",
-    description: "Prepare a new asset, its details, or what it is worth now. Shows before and after; nothing is written until the user applies it.",
+    description: "Prepare a new asset, its details, what it is worth now, or the months of depreciation that are due. Shows before and after; nothing is written until the user applies it.",
     input: z.strictObject({
       items: z.array(z.strictObject({
-        do: z.enum(["add", "change", "value", "archive", "restore"]), asset: name, account: name.optional().describe("add: its own off-budget account"), type: z.enum(["real-estate", "vehicle", "precious-metal", "collectible", "other"]).optional(),
-        value: positive.optional().describe("value: what it is worth today"), note: z.string().max(200).optional(), rename: name.optional(), description: z.string().max(2000).optional(), owned_percent: z.number().min(0).max(100).optional(), earns_income: z.boolean().optional(),
+        do: z.enum(["add", "change", "value", "depreciate", "archive", "restore"]), asset: name, account: name.optional().describe("add: its own off-budget account"), type: z.enum(["real-estate", "vehicle", "precious-metal", "collectible", "other"]).optional(),
+        value: positive.optional().describe("value: what it is worth today"), note: z.string().max(200).optional(), rename: name.optional(), description: z.string().max(2000).optional(), owned_percent: z.number().min(0).max(100).optional(), earns_income: z.boolean().optional(), until: day.optional().describe("depreciate: months ending up to then"),
       })).min(1).max(40),
     }),
-    guidance: "add needs account and type; make the account first with change_names if there is none. value writes the difference as an entry of today in the asset's account. Buying, selling, depreciation and linked costs are done on the Assets page.",
+    guidance: "add needs account and type; make the account first with change_names if there is none. value writes the difference as an entry of today in the asset's account. depreciate posts the months that are due by the asset's own schedule. That schedule, buying, selling and linked costs are done on the Assets page.",
   },
   loans: {
     name: "change_loans",
     title: "Prepare Loans",
-    description: "Prepare a new loan, a rate change, a planned extra repayment or a new name. Shows before and after; nothing is written until the user applies it.",
+    description: "Prepare a new loan, a rate change, a planned extra repayment, a new name, or its payments split into principal and interest. Shows before and after; nothing is written until the user applies it.",
     input: z.strictObject({
       items: z.array(z.strictObject({
-        do: z.enum(["add", "rate", "extra", "rename"]), loan: name, rename: name.optional(),
+        do: z.enum(["add", "rate", "extra", "rename", "record"]), loan: name, rename: name.optional(),
         amount: positive.optional().describe("add: what was borrowed at start_date. extra: the repayment"), rate_percent: z.string().regex(/^\d{1,2}(\.\d{1,6})?$/, "Use a plain percentage such as 5.4").optional().describe("A year"), term_months: z.number().int().min(1).max(600).optional(), start_date: day.optional(), first_payment: day.optional(),
         type: z.enum(["mortgage", "personal-loan", "car-loan", "student-loan", "other"]).optional(), account: name.optional().describe("add: the loan's own off-budget account"), pay_from: name.optional(), lent: z.boolean().optional().describe("Money lent to somebody else"),
-        date: day.optional().describe("rate and extra: from this day"), until: day.optional().describe("extra: every month until then"), note: z.string().max(500).optional(),
+        date: day.optional().describe("rate and extra: from this day"), until: day.optional().describe("extra: every month until then. record: due up to then"), note: z.string().max(500).optional(),
       })).min(1).max(20),
     }),
-    guidance: "add needs amount, rate_percent, term_months and start_date, and makes an ordinary loan with a level monthly repayment; other kinds are set up on the Loans page. Ask for what is missing, never guess terms.",
+    guidance: "add needs amount, rate_percent, term_months and start_date, and makes an ordinary loan with a level monthly repayment; other kinds are set up on the Loans page. record takes the payments that are in Actual already and splits each into principal and interest, or makes it a transfer to the loan; it needs a loan whose payments Bench follows. Ask for what is missing, never guess terms.",
   },
   tidy: {
     name: "change_tidy",
