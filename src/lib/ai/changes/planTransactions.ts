@@ -76,13 +76,14 @@ export async function planTransactions(reader: ChangeReader, input: ChangeInput<
   return { title: titles.join(", "), items, warnings };
 }
 
-/** Entries left out that are named one by one, and how many in one warning, so that each stays short enough to keep. */
-const UNSURE_NAMED = 40, IN_ONE = 8;
+/** Every entry left out is named on the card, so there is an end to how many there can be. Several go in one warning, which stays short enough to keep. */
+const MAX_UNSURE = 40, IN_ONE = 8;
 
 /** What the statement has and the account does not. Dates and amounts come from the file, never from the model. */
 async function planMissing({ source }: ChangeReader, dir: Directory, asked: NonNullable<ChangeInput<"transactions">["add_missing"]>, warnings: string[]): Promise<{ items: ChangeItem[]; /** What they were read from, for the title. */ from: string }> {
   const account = dir.openAccount(asked.account), { file, typed, found } = await comparedStatement(source, { ...asked, account: account.name }), used = new Set<number>();
   if (found.signsUnclear) throw new ToolError("It is not clear which amounts of this file are money out: they fit the account only with the signs the other way round, and the texts do not agree. Use Bank Reconciliation for this file.");
+  if (found.unsure.length > MAX_UNSURE) throw new ToolError(`${found.unsure.length} entries of this file may be in the account already, with another date or amount. That is too many to leave out: use Bank Reconciliation, or a shorter period.`);
   const said = (text: string) => { const i = (asked.as ?? []).findIndex((a) => fold(text).includes(fold(a.text))); if (i >= 0) used.add(i); return i < 0 ? null : asked.as![i]; };
   const wanted = found.missing.map((e) => ({ e, words: e.text || e.notes || "", as: said([e.text, e.notes].filter(Boolean).join(" ")) })), rows = wanted.filter((w) => !w.as?.skip);
   const unused = (asked.as ?? []).filter((_a, i) => !used.has(i));
@@ -104,8 +105,8 @@ async function planMissing({ source }: ChangeReader, dir: Directory, asked: NonN
   }
   if (bare) warnings.push(`${plural(bare, "entry has", "entries have")} no category.`);
   if (found.unsure.length) warnings.push(`${plural(found.unsure.length, "entry", "entries")} of the file may be in the account already, with another date or amount, and ${found.unsure.length === 1 ? "is" : "are"} left out. Bank Reconciliation lets you decide.`);
-  const named = found.unsure.slice(0, UNSURE_NAMED).map(({ entry: u }) => `${u.date} ${money(u.minor)} ${shorten(u.text || u.notes, 60) ?? ""}`.trim());
-  for (let i = 0; i < named.length; i += IN_ONE) warnings.push(`${i ? "Also left out" : "Left out"}: ${named.slice(i, i + IN_ONE).join("; ")}${i + IN_ONE >= named.length && found.unsure.length > named.length ? `; and ${found.unsure.length - named.length} more` : ""}.`);
+  const named = found.unsure.map(({ entry: u }) => `${u.date} ${money(u.minor)} ${shorten(u.text || u.notes, 60) ?? ""}`.trim());
+  for (let i = 0; i < named.length; i += IN_ONE) warnings.push(`${i ? "Also left out" : "Left out"}: ${named.slice(i, i + IN_ONE).join("; ")}.`);
   if (typed) warnings.push("These rows were passed on as text, not read from an attached file. Compare the dates and amounts with your statement.");
   warnings.push(...readingNotes(file, found));
   return { items, from: typed ? "the statement" : shorten(file.name, 80)! };
