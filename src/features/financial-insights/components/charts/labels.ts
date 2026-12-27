@@ -19,10 +19,17 @@ export function spreadLabels(ys: readonly number[], gap: number, min: number, ma
   return result;
 }
 
-/** A month label that fits its slot: "Nov 2025" when there is room, otherwise "Nov", with the year kept on the first bar and on each January. */
+/** Narrower than this, one label would run into the next. */
+const LABEL_MIN_SLOT = 30, LABEL_SPACE = 42;
+
+/**
+ * A month label that fits its slot: "Nov 2025" when there is room, otherwise "Nov", with the year kept on the first bar and on each January.
+ * Where not even that fits, only every second (or third, and so on) month is named, each with its year.
+ */
 export function tickLabel(label: string, index: number, slot: number): string {
   if (slot >= 66) return label;
   const [month, year] = label.split(" ");
   if (!year) return label;
+  if (slot > 0 && slot < LABEL_MIN_SLOT) return index % Math.ceil(LABEL_SPACE / slot) ? "" : `${month} ${year.slice(-2)}`;
   return index === 0 || month === "Jan" || month === "Q1" ? `${month} ${year.slice(-2)}` : month;
 }

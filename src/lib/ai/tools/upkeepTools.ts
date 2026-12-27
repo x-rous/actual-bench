@@ -10,7 +10,10 @@ import { rulePreview, type EntityMaps } from "@/features/rules/utils/rulePreview
 import type { BaseEntity } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
 import type { ToolResult } from "./definitions";
-import { cut, listNames, shorten, type Runner } from "./shared";
+import { money } from "@/features/financial-insights/format";
+import { monthLabel, monthOf } from "@/lib/financial-insights/period";
+import { shiftDate } from "@/lib/reconciliation/match/matcher";
+import { cut, isLinked, listNames, shorten, type Runner } from "./shared";
 import type { ToolSource } from "./source";
 
 /** What needs tidying: the same checks as Rule Diagnostics and Payee Cleanup, with what was dismissed there left out, and how what runs by itself is doing. */
@@ -20,11 +23,17 @@ const asSaved = <T extends BaseEntity>(rows: readonly T[]): StagedMap<T> => Obje
 
 const SEVERITY = { error: "broken", warning: "look at it", info: "could be better" } as const;
 
-async function rules(source: ToolSource): Promise<ToolResult> {
+/** The findings of Rule Diagnostics that were not dismissed there. */
+export async function diagnoseRules(source: ToolSource) {
   const list = await source.rules(), payees = await source.payees(), accounts = await source.accounts(), schedules = await source.schedules(), { categories, groups, dismissals } = await source.upkeep();
   const maps: EntityMaps = { payees: asSaved(payees), categories: asSaved(categories), accounts: asSaved(accounts), categoryGroups: asSaved(groups), schedules: asSaved(schedules) }, byId = new Map(list.map((r) => [r.id, r]));
-  const report = await runDiagnostics(buildWorkingSet(asSaved(list), maps)), { visible, dismissed } = applyDismissals(report.findings, dismissals, byId), shown = cut(visible, 40);
+  const report = await runDiagnostics(buildWorkingSet(asSaved(list), maps)), { visible, dismissed } = applyDismissals(report.findings, dismissals, byId);
   const words = (id: string) => { const rule = byId.get(id); return rule ? shorten(rulePreview(rule, maps), 220)! : "a rule"; };
+  return { list, visible, dismissed, words };
+}
+
+async function rules(source: ToolSource): Promise<ToolResult> {
+  const { list, visible, dismissed, words } = await diagnoseRules(source), shown = cut(visible, 40);
   return {
     title: "Rules that need attention", totals: { rules: list.length, findings: visible.length, broken: visible.filter((f) => f.severity === "error").length },
     columns: ["how bad", "problem", "why", "rules"], ...shown,
@@ -33,10 +42,15 @@ async function rules(source: ToolSource): Promise<ToolResult> {
   };
 }
 
-async function payees(source: ToolSource): Promise<ToolResult> {
+/** What Payee Cleanup finds. */
+export async function scanPayees(source: ToolSource) {
   const list = await source.payees(), all = await source.rules(), { payeeMetadata, uses, suppressions } = await source.upkeep();
   const scan = scanForCleanup(partitionByEligibility(list.map((p) => ({ ...p, metadata: payeeMetadata.get(p.id) ?? fallbackMetadata(p.id, p.transferAccountId ?? null) }))), { suppressions, rules: all, impactSources: { stagedRules: asSaved(all), transactionCounts: uses, transactionsLoading: false } });
-  const count = (id: string) => uses.get(id) ?? 0, same = cut(scan.suggestions.filter((s) => s.confidence.band !== "hidden"), 30), unused = cut(scan.orphans, 60);
+  return { ...scan, uses };
+}
+
+async function payees(source: ToolSource): Promise<ToolResult> {
+  const scan = await scanPayees(source), { uses } = scan, count = (id: string) => uses.get(id) ?? 0, same = cut(scan.suggestions.filter((s) => s.confidence.band !== "hidden"), 30), unused = cut(scan.orphans, 60);
   return {
     title: "Payees that need tidying", totals: { payees_checked: scan.analyzedCount, groups_that_look_the_same: same.listed?.of ?? same.rows.length, not_used_at_all: scan.orphans.length },
     columns: ["keep", "suggested name", "merge into it", "sure", "why", "entries that move"], ...(same.listed ? { listed: same.listed } : {}),
@@ -52,7 +66,8 @@ async function payees(source: ToolSource): Promise<ToolResult> {
   };
 }
 
-const when = (iso: string | null) => (iso ? `${iso.slice(0, 16).replace("T", " ")} UTC` : null);
+/** A backup made elsewhere can carry another time zone. */
+const when = (iso: string | null) => { const at = iso ? Date.parse(iso) : NaN; return Number.isNaN(at) ? iso : `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`; };
 const STATE = { ok: "fine", warning: "look at it", failing: "failing", paused: "paused after failures", idle: "idle" } as const;
 
 async function automations(source: ToolSource): Promise<ToolResult> {
@@ -64,10 +79,25 @@ async function automations(source: ToolSource): Promise<ToolResult> {
     notes: [
       "Only those about this budget. Synced entries that wait are counted once for each sync, also where no automation runs it; they are on the Cross Budget Sync page.",
       ...(credentialsLocked ? ["Bench's stored credentials are locked, so nothing can run on the server. App Health says how to fix it."] : []),
-      ...(backups.copies ? [`The newest backup ${backups.newestCheck === "verified" ? "was opened and checked" : `has the check result "${backups.newestCheck}"`}.`] : [backups.rules ? "There is a backup rule, but no copy of this budget yet." : "This budget is not backed up by Bench: there is no backup rule for it."]),
+      ...(backups.copies ? [`The newest backup ${backups.newestCheck === "passed" ? "was opened and checked" : `has the check result "${backups.newestCheck}"`}.`, ...(backups.recent?.length ? [`The latest copies: ${listNames(backups.recent.map((c) => `${when(c.at)} (${c.check})`), 10)}. They are opened, compared and restored on the Backups page.`] : [])] : [backups.rules ? "There is a backup rule, but no copy of this budget yet." : "This budget is not backed up by Bench: there is no backup rule for it."]),
       ...(reconciliations.length ? [`Bank reconciliations not finished: ${listNames(reconciliations.map((r) => `${r.account ?? "an account"}${r.to ? ` to ${r.to}` : ""} (${r.status})`), 8)}.`] : []),
     ],
   };
 }
 
-export const checkUpkeep: Runner<"check_upkeep"> = (source, { of }) => (of === "rules" ? rules(source) : of === "payees" ? payees(source) : automations(source));
+/** The budget itself: what is left undone in it. */
+async function budget(source: ToolSource): Promise<ToolResult> {
+  const count = async (filters: object[]) => (await source.query<{ count: number }>({ table: "transactions", options: { splits: "inline" }, filter: { $and: [{ "account.closed": false }, ...filters] }, select: [{ count: { $count: "$id" } }] }))[0]?.count ?? 0;
+  const old = shiftDate(source.today, -30), month = monthOf(source.today), months = await source.budgetMonths(), now = months.includes(month) ? await source.budgetMonth(month) : null;
+  const uncategorized = await count([{ category: null }, { "account.offbudget": false }, { $or: [{ "payee.transfer_acct": null }, { "payee.transfer_acct.offbudget": true }] }]), waiting = await count([{ cleared: false }, { date: { $lt: old } }]), noPayee = await count([{ payee: null }, { "account.offbudget": false }]), ahead = await count([{ date: { $gt: source.today } }]);
+  const envelope = (await source.budgetType()) === "envelope", over = now ? now.categoryGroups.flatMap((g) => (g.is_income || (!envelope && g.hidden) ? [] : g.categories.filter((c) => envelope || !c.hidden))).filter((c) => (c.balance ?? 0) < 0) : [];
+  const links = (await source.query<{ name: string; last_sync: string | null; account_sync_source: string | null; account_id: string | null }>({ table: "accounts", filter: { closed: false }, select: ["name", "last_sync", "account_sync_source", "account_id"] })).filter(isLinked), stale = links.filter((a) => !a.last_sync || Number(a.last_sync) < Date.parse(`${shiftDate(source.today, -7)}T00:00:00Z`));
+  const { notes } = await source.insights(), rows: [string, string | number, string][] = [
+    ["entries with no category", uncategorized, "search_transactions with category Uncategorized lists them"], ["entries not cleared for over 30 days", waiting, "the bank may never have had them"], ["entries with no payee", noPayee, "they cannot be found by name"], ["entries dated ahead", ahead, "balances of today leave them out"],
+    [`overspent categories in ${monthLabel(month)}`, over.length, over.length ? listNames(over.map((c) => c.name), 6) : "none"], ...(now && envelope ? [["to budget", money(now.toBudget), now.toBudget < 0 ? "more is budgeted than there is" : "not given to a category yet"] as [string, string, string]] : []),
+    ["accounts linked to a bank", links.length, stale.length ? `not synced for over a week: ${listNames(stale.map((a) => a.name), 6)}` : links.length ? "all synced in the last week" : "none is linked"],
+  ];
+  return { title: "The state of the budget", totals: { budget_type: envelope ? "envelope" : "tracking", first_month: months.at(0) ?? null, last_month: months.at(-1) ?? null }, columns: ["what", "how many", "about it"], rows, notes: ["Closed accounts are left out.", ...notes] };
+}
+
+export const checkUpkeep: Runner<"check_upkeep"> = (source, { of }) => (of === "budget" ? budget(source) : of === "rules" ? rules(source) : of === "payees" ? payees(source) : automations(source));

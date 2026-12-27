@@ -2,9 +2,9 @@ import { Chat } from "@ai-sdk/react";
 import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls, type UIMessage } from "ai";
 import { MAX_STEPS, type AssistantMetadata, type SpendingLead } from "@/lib/ai/chatTypes";
 import { FigureCheck } from "@/lib/ai/figures";
-import { isChangeTool } from "@/lib/ai/changes/tools";
+import { CHANGE_TOOLS, isChangeTool, PREPARE_TOOL } from "@/lib/ai/changes/tools";
 import type { ChangeState } from "@/lib/ai/changes/types";
-import type { ToolResult } from "@/lib/ai/tools/definitions";
+import { AI_TOOLS, type ToolResult } from "@/lib/ai/tools/definitions";
 import { runAiTool } from "@/lib/ai/tools/run";
 import type { ToolSource } from "@/lib/ai/tools/source";
 import { STATEMENT_PART, type StatementFile } from "@/lib/ai/statement";
@@ -25,8 +25,14 @@ export type SessionOptions = {
   source: (today: string) => ToolSource;
   /** An answer is complete, or ended early: worth keeping either way. With the model that was asked. */
   onSettled: (messages: AssistantMessage[], asked: { providerId: string; model: string }) => void;
+  /** A question was sent, and nothing is answered yet: worth keeping, in case the page is closed before the answer is complete. */
+  onAsked?: (messages: AssistantMessage[], asked: { providerId: string; model: string }) => void;
   fetch?: typeof fetch;
 };
+
+/** What the lookups and changes are called between Bench and the model. */
+const TOOL_NAMES = new RegExp(`\\b(?:${[...Object.keys(AI_TOOLS).filter((n) => n.includes("_")), ...Object.values(CHANGE_TOOLS).map((t) => t.name), PREPARE_TOOL].join("|")})\\b`, "g");
+export const toolsNamedIn = (text: string): string[] => [...new Set(text.match(TOOL_NAMES) ?? [])];
 
 const stepsOf = (message: AssistantMessage | undefined) => message?.parts.filter((p) => p.type === "step-start").length ?? 0;
 
@@ -34,6 +40,11 @@ const stepsOf = (message: AssistantMessage | undefined) => message?.parts.filter
  * One conversation. The model runs on the server one step at a time; its lookups run here, one after another, against the open
  * budget. Stopping is final for a question: a lookup still under way is dropped, not sent.
  */
+const DONE = "set|changed|updated|added|created|deleted|removed|moved|increased|decreased|raised|lowered|reduced|renamed|merged|split|recorded|applied|closed";
+const CLAIMS = new RegExp(`\\bI(?:['’]ve| have)?(?: (?:now|just|already|successfully))* (?:${DONE})\\b|\\b(?:has|have) (?:now |already |successfully )?been (?:successfully )?(?:${DONE})\\b`, "i");
+/** Whether an answer says that a change is made. The assistant only ever prepares one. */
+export const claimsDone = (text: string): boolean => CLAIMS.test(text);
+
 export function createSession(options: SessionOptions) {
   let today = options.today();
   let source = options.source(today);
@@ -43,12 +54,16 @@ export function createSession(options: SessionOptions) {
   // A question is being worked on. Only then is there anything to stop, or to save.
   let working = false;
   let queue: Promise<unknown> = Promise.resolve();
-  let discarded = false;
+  let discarded = false, savedId = options.id;
+  // The question was not sent yet.
+  let fresh = false;
+  // Its answer was sent back once because of a figure that no result has, or because it names a tool. Once is enough: after that the page points the figure out.
+  let sentBack = false;
   // Chosen when a question is asked: the rest of its answer never goes to a provider picked meanwhile, or to another address of the same one.
   let asked = { providerId: "", model: "", baseUrl: "" };
   const settle = (messages: AssistantMessage[]) => { if (working) { working = false; options.onSettled(messages, asked); } };
   const begin = () => {
-    turn += 1; stopped = false; working = true;
+    turn += 1; stopped = false; working = true; sentBack = false;
     const { providerId, model, baseUrl } = options.settings();
     asked = { providerId, model, baseUrl };
     // A lookup of an earlier question that never ends must not hold this one up.
@@ -56,11 +71,22 @@ export function createSession(options: SessionOptions) {
     today = options.today(); source = options.source(today);
   };
 
-  const goesOn = (messages: AssistantMessage[]) => !stopped && stepsOf(messages[messages.length - 1]) < MAX_STEPS && lastAssistantMessageIsCompleteWithToolCalls({ messages });
+  /** What is wrong with a finished answer, while there is still a try left to write it again: figures that no result has, and names only the model knows. */
+  const faults = (messages: AssistantMessage[]): { unfounded?: string[]; named?: string[]; unprepared?: true; claimed?: true } | null => {
+    const last = messages[messages.length - 1];
+    if (stopped || sentBack || !working || last?.role !== "assistant" || stepFollows(last) || stepsOf(last) >= MAX_STEPS || last.metadata?.cutShort || !textOf(last).trim()) return null;
+    const figures = lookupsOf(last).some((p) => p.state === "output-available") ? checkFigures(messages).get(last.id)?.slice(0, 20).map((f) => f.slice(0, 60)) : undefined;
+    const question = messages.findLast((m) => m.role === "user"), named = toolsNamedIn(textOf(last)).filter((name) => !question || !textOf(question).includes(name)).slice(0, 20);
+    // It read how to prepare a change, and then prepared none.
+    const calls = lookupsOf(last).map(lookupName).filter(isChangeTool), unprepared = calls.length > 0 && calls.every((name) => name === PREPARE_TOOL);
+    const claimed = claimsDone(textOf(last)) && lookupsOf(last).some((p) => p.state === "output-available" && isChangeTool(lookupName(p)) && lookupName(p) !== PREPARE_TOOL);
+    return figures?.length || named.length || unprepared || claimed ? { ...(claimed ? { claimed } : {}), ...(unprepared ? { unprepared } : {}), ...(figures?.length ? { unfounded: figures } : {}), ...(named.length ? { named } : {}) } : null;
+  };
+  const goesOn = (messages: AssistantMessage[]) => !stopped && stepsOf(messages[messages.length - 1]) < MAX_STEPS && (lastAssistantMessageIsCompleteWithToolCalls({ messages }) || !!faults(messages));
 
   const chat = new Chat<AssistantMessage>({
     id: options.id, messages: options.messages ?? [],
-    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => ({ body: { ...body, prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages) } }), ...(options.fetch ? { fetch: options.fetch } : {}) }),
+    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => { if (fresh) { fresh = false; options.onAsked?.(messages, asked); } const again = faults(messages); if (again) sentBack = true; return { body: { ...body, ...again, prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages.map(withoutReplaced)) } }; }, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     sendAutomaticallyWhen: ({ messages }) => goesOn(messages),
     onToolCall: ({ toolCall }) => {
       if (toolCall.dynamic) return;
@@ -77,7 +103,7 @@ export function createSession(options: SessionOptions) {
     },
     onFinish: ({ messages, isAbort, isError }) => {
       const last = messages[messages.length - 1];
-      const waiting = !stopped && last?.role === "assistant" && stepFollows(last);
+      const waiting = !stopped && last?.role === "assistant" && (stepFollows(last) || (!isAbort && !isError && !!faults(messages)));
       if (isAbort || isError || !waiting) settle(messages);
     },
   });
@@ -86,6 +112,9 @@ export function createSession(options: SessionOptions) {
 
   return {
     chat,
+    /** The name it is kept under: another one than its chat has, once it goes on in a copy. */
+    savedId: () => savedId,
+    keptAs(id: string) { savedId = id; },
     /** The last answer was ended by the user. */
     wasStopped: () => stopped,
     /** An answer is being worked on, also between two steps. */
@@ -93,18 +122,18 @@ export function createSession(options: SessionOptions) {
     /** False for an answer loaded from history: nothing is running for it. */
     isRunning: (messageId: string) => !stopped && !opened.has(messageId),
     ask(text: string, file?: StatementFile | null) {
-      begin();
+      begin(); fresh = true;
       return chat.sendMessage(file ? { role: "user", parts: [{ type: "text", text }, { type: STATEMENT_PART, data: file }] } : { text });
     },
     /** Asks a question again in other words. What was answered to it goes, and so does everything after it. */
     edit(messageId: string, text: string) {
-      begin();
+      begin(); fresh = true;
       const file = chat.messages.find((m) => m.id === messageId)?.parts.find((p) => p.type === STATEMENT_PART);
       return chat.sendMessage(file ? { role: "user", messageId, parts: [{ type: "text", text }, file] } : { text, messageId });
     },
     /** Asks the last question again, after a failure or for another answer: with another model, for example. */
     retry() {
-      begin();
+      begin(); fresh = false;
       return chat.regenerate();
     },
     stop() {
@@ -153,13 +182,24 @@ export function textOf(message: AssistantMessage): string {
     else if (part.type === "text") step.words.push(part.text);
     else if (isLookup(part) && part.state === "output-error") step.failed = true;
   }
-  const last = steps.findLastIndex((s) => s.words.some((w) => w.trim()));
-  return steps.flatMap((s, i) => (s.failed && i < last ? [] : s.words)).join("\n\n");
+  const last = steps.findLastIndex((s) => s.words.some((w) => w.trim())), replaced = message.metadata?.rewritten ?? 0;
+  return steps.flatMap((s, i) => ((s.failed && i < last) || (i <= replaced && last > replaced) ? [] : s.words)).join("\n\n");
+}
+
+/** A message without the words that were sent back and written again: they are not shown, so they are not kept or sent on either. Its lookups and steps stay. */
+export function withoutReplaced(message: AssistantMessage): AssistantMessage {
+  const replaced = message.metadata?.rewritten ?? 0;
+  if (!replaced) return message;
+  const steps: AssistantMessage["parts"][] = [[]];
+  for (const part of message.parts) { if (part.type === "step-start") steps.push([part]); else steps[steps.length - 1].push(part); }
+  // Until there are new words, the model still needs the old ones to correct them.
+  if (!steps.slice(replaced + 1).some((step) => step.some((p) => p.type === "text" && p.text.trim()))) return message;
+  return { ...message, parts: steps.flatMap((step, i) => (i > replaced ? step : step.filter((p) => p.type !== "text" && (p.type !== "reasoning" || step.some(isLookup))))) };
 }
 
 /** What is saved: everything but the model's reasoning, which is only of use while it works. */
 export function toSave(messages: readonly AssistantMessage[]) {
-  return messages.flatMap((m) => {
+  return messages.map(withoutReplaced).flatMap((m) => {
     const parts = m.parts.filter((p) => p.type !== "reasoning").map((p) => Object.fromEntries(Object.entries(p).filter(([key]) => !/providerMetadata$/i.test(key))));
     return parts.length ? [{ ...m, parts }] : [];
   });

@@ -80,8 +80,10 @@ export async function monthBriefing(source: ToolSource): Promise<Briefing> {
 
   await part("the budget", async () => {
     if (!(await source.budgetMonths()).includes(month)) return;
-    const over = (await source.budgetMonth(month)).categoryGroups.filter((g) => !g.is_income).flatMap((g) => g.categories).filter((c) => (c.balance ?? 0) < 0).sort((a, b) => (a.balance ?? 0) - (b.balance ?? 0));
-    if (over.length) add({ id: "overspent", look: true, text: `${s(over.length, "category is", "categories are")} overspent, ${money(-sum(over.map((c) => c.balance ?? 0)))} in all. Most: ${listNames(over.slice(0, 3).map((c) => `${c.name} ${money(-(c.balance ?? 0))}`), 3)}.`, ask: "Which categories are overspent this month, and where could I move money from?", page: { label: "Budget Cockpit", href: "/budget-management" } });
+    // A tracking budget is a plan: its hidden categories do not count, and there is no money in one to move to another.
+    const plan = (await source.budgetType()) === "tracking";
+    const over = (await source.budgetMonth(month)).categoryGroups.filter((g) => !g.is_income && !(plan && g.hidden)).flatMap((g) => g.categories.filter((c) => !(plan && c.hidden))).filter((c) => (c.balance ?? 0) < 0).sort((a, b) => (a.balance ?? 0) - (b.balance ?? 0));
+    if (over.length) add({ id: "overspent", look: true, text: `${s(over.length, "category is", "categories are")} ${plan ? "over plan" : "overspent"}, ${money(-sum(over.map((c) => c.balance ?? 0)))} in all. Most: ${listNames(over.slice(0, 3).map((c) => `${c.name} ${money(-(c.balance ?? 0))}`), 3)}.`, ask: plan ? "Which categories are over plan this month, and what was bought there?" : "Which categories are overspent this month, and where could I move money from?", page: { label: "Budget Cockpit", href: "/budget-management" } });
   });
 
   const recent = new Set([addMonths(month, -1), month]);

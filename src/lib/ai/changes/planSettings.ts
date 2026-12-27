@@ -2,20 +2,22 @@ import { accountClassLabel, classMapsFromRecords, isAccountClassAllowedForSet, r
 import { ACCESS_LABEL, accessChoosable, accessFlagChanges, accessOf } from "@/lib/account-class/access";
 import { accessOverrides, flagMapsFromRecords, type AccountFlag } from "@/lib/account-class/flags";
 import { MAX_FACTS } from "@/lib/ai/memory";
+import type { Timing } from "@/lib/ai/status";
+import { describeSchedule } from "@/lib/automation/schedule";
 import { pick } from "@/lib/ai/tools/shared";
 import { ToolError } from "@/lib/ai/tools/source";
 import type { BufferSettings } from "@/lib/financial-insights/bufferScenario";
 import type { AccountClassRecordLike } from "@/lib/account-class";
 import type { Account, AccountGroup } from "@/types/entities";
 import { benchOf, item, plural, readAccountGroups, titleOf, type ChangeReader } from "./directory";
-import type { ChangeInput } from "./tools";
+import { DAYS, type ChangeInput } from "./tools";
 import type { BenchStep, ChangeItem, ChangePlan } from "./types";
 
 const bench = (kind: BenchStep["kind"], id: string, before: unknown, after: unknown): BenchStep => ({ do: "bench", kind, id, before, after });
 
 /** Account types, what Financial Insights leaves out, the cash buffer, saved queries, what to remember and automations. */
 export async function planSettings(reader: ChangeReader, input: ChangeInput<"settings">): Promise<ChangePlan> {
-  const store = benchOf(reader), items: ChangeItem[] = [];
+  const store = benchOf(reader), items: ChangeItem[] = [], warnings: string[] = [];
   const accounts = (await reader.state.entities("account")) as Account[];
   const needsGroups = [...(input.account_types ?? []), ...(input.leave_out ?? [])].some((l) => l.account_group);
   const groups: AccountGroup[] = needsGroups ? await readAccountGroups(reader) : [];
@@ -100,5 +102,19 @@ export async function planSettings(reader: ChangeReader, input: ChangeInput<"set
       } else if (a.on !== (what === "turn-on")) items.push(item(label, a.on ? "on" : a.status === "paused" ? "paused after failures" : "off", a.on ? "off until it is turned on again" : `on: ${a.schedule}`, bench("automation", a.id, a.on, !a.on)));
     }
   }
-  return { title: items.length === 1 ? titleOf(items[0]) : plural(items.length, "settings change"), items, warnings: [] };
+  if (input.bank_sync_schedule) {
+    const { at, days, every_hours } = input.bank_sync_schedule, { automations: list, enrolled } = await store.status(), known = list.filter((a) => a.timing);
+    if (!at === !every_hours || (days?.length && !at)) throw new ToolError("Give at (with days, if not every day), or every_hours.");
+    if (known.length > 1) throw new ToolError("This budget has several bank syncs. Change them on the Automations page.");
+    const on = [...new Set(days ?? [])].map((d) => DAYS.indexOf(d)).sort(), [hour, minute] = (at ?? "0:0").split(":").map(Number);
+    const timing: Timing = { timezone: known[0]?.timing!.timezone ?? (reader.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone), ...(at ? { scheduleKind: "cron" as const, intervalMinutes: null, cronExpression: `${minute} ${hour} * * ${on.length && on.length < 7 ? on.join(",") : "*"}` } : { scheduleKind: "interval" as const, intervalMinutes: every_hours! * 60, cronExpression: null }) };
+    if (known[0]) {
+      if (describeSchedule(known[0].timing!) !== describeSchedule(timing)) items.push(item(`${known[0].type}: ${known[0].name}`, known[0].schedule, describeSchedule(timing), bench("automationTiming", known[0].id, known[0].timing, timing)));
+      if (!known[0].on) warnings.push("It is turned off, and stays off until it is turned on.");
+    } else {
+      if (!enrolled) throw new ToolError("Bench has no stored access to this budget, so it cannot fetch anything by itself. The user can allow it with New automation on the Automations page, which also sets the schedule.");
+      items.push(item("Automatic bank sync", null, `${describeSchedule(timing)}, all accounts linked to a bank in Actual`, bench("bankSyncRule", "", null, { name: "Bank sync", ...timing })));
+    }
+  }
+  return { title: items.length === 1 ? titleOf(items[0]) : plural(items.length, "settings change"), items, warnings };
 }

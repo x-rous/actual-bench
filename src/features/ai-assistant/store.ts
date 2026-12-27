@@ -5,7 +5,7 @@ import type { AssistantSession } from "./lib/session";
 
 export const ASSISTANT_HREF = "/assistant", SETTINGS_HREF = "/assistant/settings", CHANGES_HREF = "/assistant/changes";
 /** Each conversation has an address of its own; the page without one is a new conversation. */
-export const conversationHref = (session: AssistantSession | null) => (session?.chat.messages.length ? `${ASSISTANT_HREF}?c=${encodeURIComponent(session.chat.id)}` : ASSISTANT_HREF);
+export const conversationHref = (session: AssistantSession | null) => (session?.chat.messages.length ? `${ASSISTANT_HREF}?c=${encodeURIComponent(session.savedId())}` : ASSISTANT_HREF);
 export const isAssistantPage = (pathname: string) => pathname === ASSISTANT_HREF || pathname.startsWith(`${ASSISTANT_HREF}/`);
 
 type AssistantState = {

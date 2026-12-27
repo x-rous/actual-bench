@@ -1,12 +1,13 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Pin, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, type ConfirmState } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { SearchInput } from "@/components/ui/search-input";
+import { OverlayScrollArea } from "@/features/budget-management/components/OverlayScrollArea";
 import { localToday } from "@/features/assets-debt/lib/calendarDate";
 import type { AiConversationSummary } from "@/lib/app-db/aiConversationRepository";
 import { formatDay } from "@/lib/financial-insights/period";
@@ -61,24 +62,29 @@ export function History({ budgetSyncId, currentId, onOpen, onDeleted }: { budget
     onSuccess: () => queryClient.invalidateQueries({ queryKey: conversationsKey(budgetSyncId) }),
   });
   const all = query.data?.conversations ?? [], text = search.trim().toLowerCase();
+  // What was said is searched on the server, once typing rests; titles match at once.
+  const [settled, setSettled] = useState("");
+  useEffect(() => { const timer = setTimeout(() => setSettled(text), 250); return () => clearTimeout(timer); }, [text]);
+  const inside = useQuery({ queryKey: [...conversationsKey(budgetSyncId), "search", settled], queryFn: () => aiApi.searchConversations(budgetSyncId, settled), enabled: settled.length > 1, placeholderData: keepPreviousData });
+  const said = new Map(text.length > 1 && settled.length > 1 ? inside.data?.found.filter((f) => (settled === text && !inside.isPlaceholderData) || f.snippet.toLowerCase().includes(text)).map((f) => [f.id, f.snippet]) : []);
   const today = localToday();
-  const found = all.filter((c) => c.title.toLowerCase().includes(text)).map((c) => ({ ...c, day: localToday(new Date(c.updatedAt)) }));
+  const found = all.filter((c) => c.title.toLowerCase().includes(text) || said.has(c.id)).map((c) => ({ ...c, day: localToday(new Date(c.updatedAt)) }));
   const groups = grouped(found, today), failed = remove.error ?? change.error;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 p-3"><SearchInput size="default" className="w-full" aria-label="Search conversations" placeholder="Search conversations" value={search} onValueChange={setSearch} /></div>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pb-3">
+      <div className="shrink-0 px-3 py-2"><SearchInput size="default" className="w-full" aria-label="Search conversations" placeholder="Search conversations" value={search} onValueChange={setSearch} /></div>
+      <OverlayScrollArea className="flex-1"><div className="space-y-3 px-3 pb-3">
         {query.isLoading ? <p className="px-2 text-xs text-muted-foreground">Loading…</p> : query.error ? <p role="alert" className="px-2 text-xs text-destructive">{query.error.message}</p>
-          : !groups.length ? <p className="px-2 text-xs text-muted-foreground">{text ? "No conversation has this in its title." : "No saved conversations for this budget."}</p>
+          : !groups.length ? <p className="px-2 text-xs text-muted-foreground">{text ? settled !== text || inside.isFetching ? "Searching…" : inside.isError ? "What was said could not be searched. No title has this." : "No conversation says this." : "No saved conversations for this budget."}</p>
           : groups.map((group) => (
             <section key={group.label} aria-label={group.label}>
               <h3 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">{group.label}</h3>
               <ul className="space-y-0.5">
                 {group.rows.map((c) => (
-                  <li key={c.id} className={cn("group/row relative flex h-8 items-center rounded-md", c.id === currentId ? "bg-accent font-medium" : "hover:bg-accent/50 has-focus-visible:bg-accent/50")}>
+                  <li key={c.id} className={cn("group/row relative flex min-h-8 items-center rounded-md", c.id === currentId ? "bg-accent font-medium" : "hover:bg-accent/50 has-focus-visible:bg-accent/50")}>
                     {renaming === c.id ? <TitleField title={c.title} onDone={(title) => { setRenaming(null); if (title) change.mutate({ id: c.id, title }); }} /> : <>
                     <button type="button" aria-current={c.id === currentId ? "true" : undefined} onClick={() => onOpen(c.id)} className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-md px-2 text-left text-[13px] focus-visible:outline-2 focus-visible:outline-ring">
-                      <span className="min-w-0 flex-1 truncate" title={c.title}>{c.title}</span>
+                      <span className="min-w-0 flex-1"><span className="block truncate" title={c.title}>{c.title}</span>{said.has(c.id) && <span className="block truncate pb-1 text-xs font-normal text-muted-foreground" title={said.get(c.id)}>{said.get(c.id)}</span>}</span>
                       {group.dated && <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">{formatDay(c.day)}</span>}
                     </button>
                     {/* Over the end of the row, so the title stays where it is. Without a mouse there is no hovering: there they have a place of their own. */}
@@ -93,8 +99,9 @@ export function History({ budgetSyncId, currentId, onOpen, onDeleted }: { budget
               </ul>
             </section>
           ))}
+        {!!text && !!groups.length && inside.isError && <p role="status" className="px-2 text-xs text-muted-foreground">What was said could not be searched. These are found by their title.</p>}
         {failed && <p role="alert" className="px-2 text-xs text-destructive">{failed.message}</p>}
-      </div>
+      </div></OverlayScrollArea>
       <ConfirmDialog open={!!confirm} onOpenChange={(open) => { if (!open) setConfirm(null); }} state={confirm} />
     </div>
   );
