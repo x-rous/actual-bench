@@ -87,8 +87,8 @@ function Chat({ connection, providers }: { connection: ConnectionInstance; provi
         </div>
         <History budgetSyncId={connection.budgetSyncId} currentId={session?.savedId()} onOpen={(id) => { setListOpen(false); open(id); }} onDeleted={deleted} />
         <div className="flex shrink-0 flex-col gap-0.5 border-t border-border p-2">
-          <Link href={CHANGES_HREF} className={footLink} title="What the assistant and connected apps prepared for this budget"><ListChecks className="h-4 w-4 shrink-0" aria-hidden />Changes{waiting > 0 && <Badge variant="status-warning" className="ml-auto h-4 px-1.5 text-[10px]">{waiting} waiting</Badge>}</Link>
-          <Link href={SETTINGS_HREF} className={footLink}><Settings className="h-4 w-4 shrink-0" aria-hidden />Settings</Link>
+          <Link href={CHANGES_HREF} className={footLink} title="What the assistant and connected apps prepared for this budget"><ListChecks className="h-4 w-4 shrink-0" aria-hidden />Assistant Changes{waiting > 0 && <Badge variant="status-warning" className="ml-auto h-4 px-1.5 text-[10px]">{waiting} waiting</Badge>}</Link>
+          <Link href={SETTINGS_HREF} className={footLink}><Settings className="h-4 w-4 shrink-0" aria-hidden />Assistant Settings</Link>
         </div>
       </div>
       <div className={cn("min-h-0 min-w-0 flex-1 flex-col lg:flex", listOpen ? "hidden" : "flex")}>
@@ -104,7 +104,7 @@ function Chat({ connection, providers }: { connection: ConnectionInstance; provi
   );
 }
 
-const HEADINGS = { settings: "AI Assistant settings", changes: "Prepared changes" };
+const HEADINGS = { settings: "Assistant Settings", changes: "Assistant Changes" };
 
 export function AssistantPage({ view }: { /** Its settings or the prepared changes, in place of the conversation. */ view?: keyof typeof HEADINGS }) {
   const { data, error, refetch } = useAiProviders();

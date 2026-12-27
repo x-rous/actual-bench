@@ -234,11 +234,14 @@ export const getUpcoming: Runner<"get_upcoming"> = async (source, input): Promis
   const largest = due.filter((i) => i.minor && (i.kind === "bill" || i.kind === "loan" || i.kind === "card")).sort((a, b) => b.minor! - a.minor!).slice(0, 3);
   const add = (from: DueItem[]) => moneyOrNull(from.length ? sum(from.map((i) => i.minor ?? 0)) : null);
   const total = (kind: DueItem["kind"]) => add(due.filter((i) => i.kind === kind));
+  // The sum is given, or a model adds the parts up itself. Transfers are left out, and there is none when a bill has the amount of a loan or card payment: it may be the same payment.
+  const toPay = due.filter((i) => i.minor !== null && (i.kind === "bill" || i.kind === "loan" || i.kind === "card")), bills = new Set(toPay.flatMap((i) => (i.kind === "bill" ? [i.minor] : [])));
+  const inAll = new Set(toPay.map((i) => i.kind)).size > 1 && !toPay.some((i) => i.kind !== "bill" && bills.has(i.minor));
   const lateIn = late.filter((i) => i.kind === "income"), lateOut = late.filter((i) => i.kind !== "income");
   const shown = cut(items, 80), label = { bill: "scheduled bill", income: "scheduled income", transfer: "scheduled transfer", loan: "loan payment", card: "card payment" };
   return {
     title: `${input.text ? `"${input.text}" due` : "Due"} in the next ${input.days} days`, period: { from: source.today, to: until },
-    totals: { scheduled_bills: total("bill"), scheduled_income: total("income"), scheduled_transfers: total("transfer"), loan_payments: total("loan"), card_payments: total("card"), ...(lateOut.length ? { overdue_payments: add(lateOut) } : {}), ...(lateIn.length ? { overdue_income: add(lateIn) } : {}) },
+    totals: { scheduled_bills: total("bill"), scheduled_income: total("income"), scheduled_transfers: total("transfer"), loan_payments: total("loan"), card_payments: total("card"), ...(inAll ? { bills_loans_and_cards_together: add(toPay) } : {}), ...(lateOut.length ? { overdue_payments: add(lateOut) } : {}), ...(lateIn.length ? { overdue_income: add(lateIn) } : {}) },
     columns: ["date", "what", "amount", "kind", "account"], ...shown, rows: shown.rows.map((i) => [i.date, i.what, i.about ?? moneyOrNull(i.minor), `${isLate(i) ? "overdue " : ""}${label[i.kind]}`, i.account]),
     notes: [
       ...(largest.length > 1 ? [`Largest to pay: ${largest.map((i) => `${i.what} ${money(i.minor!)} on ${i.date}`).join("; ")}.`] : []),

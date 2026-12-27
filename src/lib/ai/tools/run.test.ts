@@ -273,15 +273,17 @@ describe("Bench's own pages", () => {
     expect(notes).toContain("1 saved credit card record could not be read");
     expect(notes).toMatch(/not added to the Credit Cards page.*Visa/);
   });
-  it("lists what is due by date, with a total for each kind and never one for all", async () => {
+  it("lists what is due by date, with a total for each kind, and one for all only when no payment can be in it twice", async () => {
     const schedule = (id: string, payeeId: string, amount: number, nextDate: string) => ({ id, name: id, payeeId, accountId: "bank", amount, nextDate, date: nextDate, completed: false });
     const result = await run("get_upcoming", { days: 30 }, {
       loans: async () => [loan], payees: async () => [{ id: "shop", name: "Shop" }, { id: "to-loan", name: "Home", transferAccountId: "l1" }] as never,
       schedules: async () => [schedule("Gym", "shop", -5_000, "2026-06-20"), schedule("Pay", "shop", 300_000, "2026-06-25"), schedule("Mortgage", "to-loan", -80_000, "2026-07-01"), schedule("Later", "shop", -100, "2026-09-01"), schedule("Missed", "shop", -7_000, "2026-05-02")] as never,
     });
-    expect(result.totals).toEqual({ scheduled_bills: "50.00", scheduled_income: "3,000.00", scheduled_transfers: "800.00", loan_payments: "800.00", card_payments: null, overdue_payments: "70.00" });
+    expect(result.totals).toEqual({ scheduled_bills: "50.00", scheduled_income: "3,000.00", scheduled_transfers: "800.00", loan_payments: "800.00", card_payments: null, bills_loans_and_cards_together: "850.00", overdue_payments: "70.00" });
     expect(result.rows?.map((r) => [r[1], r[3]])).toEqual([["Missed", "overdue scheduled bill"], ["Gym", "scheduled bill"], ["Pay", "scheduled income"], ["Mortgage", "scheduled transfer"], ["Home", "loan payment"]]);
     expect(result.notes?.join(" ")).toContain("listed twice: Home");
+    const billed = await run("get_upcoming", { days: 30 }, { loans: async () => [loan], payees: async () => [{ id: "shop", name: "Shop" }] as never, schedules: async () => [schedule("Mortgage", "shop", -80_000, "2026-07-01")] as never });
+    expect(billed.totals).not.toHaveProperty("bills_loans_and_cards_together");
   });
   it("asked for one payment, warns only about that one, and never takes what could not be read for nothing due", async () => {
     const schedule = (id: string, payeeId: string, date: string) => ({ id, name: id, payeeId, accountId: "bank", amount: -5_000, nextDate: date, date, completed: false });

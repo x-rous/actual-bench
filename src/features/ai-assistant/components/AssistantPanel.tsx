@@ -46,7 +46,7 @@ export function AssistantPanel({ connection, providers }: { connection: Connecti
         <Badge variant="status-warning" className="mr-auto h-4 px-1.5 text-[9px]">Experimental</Badge>
         <Button variant="ghost" size="icon-sm" aria-label="New conversation" title="New conversation" onClick={() => { startNew(); setView("chat"); }}><Plus /></Button>
         <Button variant="ghost" size="icon-sm" aria-label="Conversations" title="Conversations" aria-pressed={view === "history"} onClick={() => setView(view === "history" ? "chat" : "history")}><HistoryIcon /></Button>
-        <Link href={SETTINGS_HREF} className={headerLink} aria-label="AI Assistant settings" title="AI Assistant settings"><Settings /></Link>
+        <Link href={SETTINGS_HREF} className={headerLink} aria-label="Assistant Settings" title="Assistant Settings"><Settings /></Link>
         <Link href={conversationHref(session)} onClick={(e) => { /* The first question may have come after this was drawn. */ if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); router.push(conversationHref(session)); }} className={headerLink} aria-label="Open full page" title="Open full page"><Maximize2 /></Link>
         <Button ref={closeRef} variant="ghost" size="icon-sm" aria-label="Close assistant" title="Close" onClick={() => { setOpen(false); document.getElementById("assistant-toggle")?.focus(); }}><X /></Button>
       </div>

@@ -129,7 +129,7 @@ Ask for a change in your own words and the assistant prepares it: a card lists e
 - **What cannot be undone** (merging payees or transactions, deleting an account, category, group or payee, closing an account that still holds money, a bank sync, running an automation) is said before you apply. A recovery point is taken first for deletes, merges and large changes when recovery points are turned on in Backups and a backup rule covers the budget; a recent one can be used again. Changes a connected app applies itself take none.
 - **Refused:** deleting reconciled entries, an account with transactions, or a payee in use, and a filter that would match everything.
 - **Interrupted:** when Bench is closed or a connected app's work stops in the middle, the lines that were done are kept and can still be undone. The one being written at that moment is marked to be checked in Actual.
-- **Changes page:** everything that was prepared for the budget, by the assistant or a connected app, with what became of each line (the latest 500 of the assistant and of each app). A badge on **AI Assistant** in the top bar counts what connected apps are waiting on.
+- **Assistant Changes page:** everything that was prepared for the budget, by the assistant or a connected app, with what became of each line (the latest 500 of the assistant and of each app). A badge on **AI Assistant** in the top bar counts what connected apps are waiting on.
 
 ### Connected apps (MCP server)
 
@@ -138,7 +138,7 @@ Bench has its own MCP server at `/mcp`, so Claude Code, Claude Desktop, Claude o
 - **One app, one budget:** each app gets a token for a single enrolled budget. The token decides the budget; an app cannot name another.
 - **Small:** all tools take about 26 KiB of what a model is sent, and a set of everyday tools about 15 KiB, chosen by the address. The forms of less common changes are given when an app asks for one.
 - **Same lookups,** figures and guide as the AI Assistant, in Direct and HTTP API modes.
-- **Three levels, chosen for each app:** read only; suggest changes (the default), which wait on the Changes page until you apply or decline them; or make changes, where the app may apply and undo its own changes. A change that cannot be undone, or that changes what the assistant knows, always waits for you, and only you can take the latter back. An app sees only the changes it prepared, and may have 25 waiting.
+- **Three levels, chosen for each app:** read only; suggest changes (the default), which wait on the Assistant Changes page until you apply or decline them; or make changes, where the app may apply and undo its own changes. A change that cannot be undone, or that changes what the assistant knows, always waits for you, and only you can take the latter back. An app sees only the changes it prepared, and may have 25 waiting.
 - **Setup text** for each app, ready to copy. The token is shown once; Bench keeps only its hash. The list shows when each app was last used, and disconnecting stops its token at once.
 - **Ready-made requests:** How does my month look?, Review my month, Look back at my year, Find what I could spend less on, Tidy up my budget, Check my debts, Can I afford it?
 - **Separate from the sign-in:** the address accepts only an app's token, never a browser session, and refuses requests from web pages.

@@ -244,7 +244,7 @@ export function AssistantSettings({ connection, providers }: { connection: Conne
           <Section title="Changes" about="The assistant can prepare changes to your budget. It never applies one itself.">
             <div className="space-y-2 text-xs">
               <label className="flex items-center gap-2"><Switch checked={prepares} onCheckedChange={(on) => { setMayPrepareChanges(on); setPrepares(on); }} aria-label="Let the assistant prepare changes" />Let the assistant prepare changes</label>
-              <p className="text-muted-foreground">You see every line before and after, and press Apply yourself. What was prepared, applied and undone is listed under <Link href={CHANGES_HREF} className="underline underline-offset-2">Changes</Link>. This switch is kept in this browser.</p>
+              <p className="text-muted-foreground">You see every line before and after, and press Apply yourself. What was prepared, applied and undone is listed under <Link href={CHANGES_HREF} className="underline underline-offset-2">Assistant Changes</Link>. This switch is kept in this browser.</p>
             </div>
           </Section>
           <ConnectedApps connection={connection} />
