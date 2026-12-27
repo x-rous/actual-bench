@@ -18,6 +18,10 @@ it("reads every kind of condition as Actual does", () => {
   expect(CASES.map(([field, op, value, , options]) => [field, op, value, holds({ field, op, value, options }, entry, context)])).toEqual(CASES.map((c) => c.slice(0, 4)));
 });
 
+it("does not guess at a date that Actual would not take", () => {
+  expect(["isapprox", "gte"].map((op) => holds({ field: "date", op, value: "2026-06" }, entry, context))).toEqual([null, null]);
+});
+
 it("lets the more exact rule have the last word, stage by stage, each seeing what came before", () => {
   const exact = rule("a", [{ field: "imported_payee", op: "is", value: "Shop 0042 Paris" }], [category("fun")]), loose = rule("b", [{ field: "imported_payee", op: "contains", value: "shop" }], [category("food"), { op: "append-notes", value: "!" }]);
   const post = rule("0", [{ field: "category", op: "is", value: "fun" }], [{ op: "set", field: "cleared", value: true }], { stage: "post" }), pre = rule("z", [{ field: "payee", op: "is", value: "shop" }], [{ op: "set", field: "payee", value: "cafe" }], { stage: "pre" });
