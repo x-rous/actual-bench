@@ -60,6 +60,7 @@ async function carryOut(client: McpClient, id: string, action: "apply" | "undo")
   const db = getAppDb(), own = ownChange(client, id);
   if (action === "apply" && waitsForPerson(own.plan)) return words("This change cannot be undone, or it changes what the assistant knows or an automation, so only the user can apply it, in Actual Bench, under AI Assistant, Changes.", true);
   if (action === "undo" && !canUndo(own)) return words(`There is nothing to undo: this change is ${STATES[own.state]}.`, true);
+  if (action === "undo" && waitsForPerson(own.plan)) return words("The user applied this change in Actual Bench, so only they can take it back, under AI Assistant, Changes.", true);
   const { budgetSyncId, decidedAt, plan, outcome: applied } = claimAiChange(db, own.budgetSyncId, id, action)!, run = decidedAt!;
   const items = action === "apply" ? plan.items : applied!.undo;
   const alive = setInterval(() => { try { reportAiChange(db, budgetSyncId, id, run); } catch { /* The next one may get through. */ } }, 60_000);

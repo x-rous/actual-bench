@@ -31,7 +31,7 @@ const ROUTES: [pattern: string, route: Routes, writes: string][] = [
   ["/api/assets-debt/debts", debts, "POST"], ["/api/assets-debt/debts/:id", debt, "PATCH DELETE"], ["/api/assets-debt/debts/:id/tracking", debtTracking, ""],
   ["/api/cash-buffer-settings", cashBufferSettings, "PUT"], ["/api/cashflow-plans", cashflowPlans, "PUT DELETE"], ["/api/credit-cards", creditCards, "POST"],
   ["/api/ai/status", aiStatus, ""], ["/api/payee-cleanup-suppressions", payeeSuppressions, ""], ["/api/rule-diagnostics-dismissals", ruleDismissals, ""],
-  ["/api/ai/memory", aiMemory, "PUT"], ["/api/saved-queries", savedQueries, "POST"], ["/api/saved-queries/:id", savedQuery, "DELETE"],
+  ["/api/ai/memory", aiMemory, "PATCH"], ["/api/saved-queries", savedQueries, "POST"], ["/api/saved-queries/:id", savedQuery, "DELETE"],
 ];
 
 let writing = false;

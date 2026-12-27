@@ -43,6 +43,7 @@ export function MonthBriefing({ connection, onAsk }: { connection: ConnectionIns
         {data && <span className="text-xs text-muted-foreground">day {data.day} of {data.days}</span>}
         <Button variant="ghost" size="icon" className="-mr-1.5 ml-auto h-7 w-7 text-muted-foreground" aria-label="Work it out again" title="Work it out again" disabled={isFetching} onClick={() => void refetch()}>{isFetching ? <Loader2 className="animate-spin" /> : <RotateCw />}</Button>
       </header>
+      {data && error && !isFetching && <p role="alert" className="border-b border-border px-3 py-2 text-xs text-destructive">This could not be worked out again, so these are the earlier figures.</p>}
       {!data ? <p className="px-3 py-3 text-xs text-muted-foreground">{error ? "Your month could not be worked out. The budget could not be read." : "Looking at your month…"}</p> : <>
         <div className="flex flex-wrap gap-x-6 gap-y-3 px-3 py-3 max-sm:flex-col">
           <Measure label="Spent" value={data.spent} gone={gone} />
@@ -50,7 +51,7 @@ export function MonthBriefing({ connection, onAsk }: { connection: ConnectionIns
           <Measure label="Received" value={data.received} gone={gone} />
         </div>
         <ul className="divide-y divide-border border-t border-border">
-          {!data.lines.some((l) => l.look) && <li className="px-3 py-2 text-xs text-muted-foreground">{data.unread.length ? "Nothing needs a look in what could be read." : "Nothing needs a look."}</li>}
+          {!data.lines.some((l) => l.look) && <li className="px-3 py-2 text-xs text-muted-foreground">{data.partial ? "Nothing needs a look in what could be checked." : "Nothing needs a look."}</li>}
           {data.lines.map((l) => (
             <li key={l.id} className="flex items-start gap-2 px-3 py-2 text-[13px]">
               {l.look ? <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-label="Needs a look" /> : <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Good to know" />}
@@ -63,6 +64,7 @@ export function MonthBriefing({ connection, onAsk }: { connection: ConnectionIns
           ))}
         </ul>
         {(data.unread.length > 0 || data.usualMonths > 0) && <p className="border-t border-border px-3 py-2 text-[11px] text-muted-foreground">{data.unread.length > 0 && <>Could not be read, so not checked: {[...new Set(data.unread)].join(", ")}. </>}{data.usualMonths > 0 && <>Usual is the average of the {data.usualMonths === 1 ? "complete month" : `${data.usualMonths} complete months`} before this one. Worked out by Bench, without AI.</>}</p>}
+        {data.notes.length > 0 && <ul className="space-y-1 border-t border-border px-3 py-2 text-[11px] text-muted-foreground">{data.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
       </>}
     </section>
   );
