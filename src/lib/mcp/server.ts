@@ -47,7 +47,7 @@ function factsFor(client: McpClient): string[] {
 }
 
 function serverFor(client: McpClient, everyday: boolean): McpServer {
-  const server = new McpServer({ name: "actual-bench", title: "Actual Bench", version: process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0" }, { instructions: mcpInstructions(client.access, factsFor(client)) });
+  const server = new McpServer({ name: "actual-bench", title: "Actual Bench", version: process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0" }, { instructions: mcpInstructions(client.access, factsFor(client), everyday) });
   for (const name of everyday ? EVERYDAY : (Object.keys(AI_TOOLS) as AiToolName[])) {
     server.registerTool(name, { title: TITLES[name], description: AI_TOOLS[name].description, inputSchema: inputOf(name), annotations: { readOnlyHint: true, openWorldHint: false } }, (input: unknown) => answer(client, name, input));
   }

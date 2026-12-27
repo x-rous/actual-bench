@@ -81,6 +81,9 @@ describe("the budget", () => {
     expect(r.rows?.[0]).toEqual(["🛒 Groceries", "600.00", "100.00", "550.00", "650.00", "-50.00", "[L1] Living"]);
     expect(r.totals).toMatchObject({ spent_so_far: "300.00", likely_still_to_come: "550.00", categories_likely_short: 1, likely_short_by: "50.00" });
     expect(await failure("get_month_forecast", {})).toContain("no complete month");
+    // The 31st of May is not still to come on the last day of June.
+    const lastDay = await run("get_month_forecast", {}, { today: "2026-06-30", query: (async (q: object) => (JSON.stringify(q).includes("$gte") ? [{ category: "food", total: -1 }] : [{ category: "food", total: -55_000 }])) as never });
+    expect(lastDay.totals).toMatchObject({ likely_still_to_come: "0.00" });
   });
   it("leaves hidden categories out of a whole tracking budget only", async () => {
     const withHidden = { budgetType: async () => "tracking" as const, budgetMonth: async (m: string) => { const b = await budgetMonth(m); for (const g of b.categoryGroups) for (const c of g.categories) if (c.hidden) { c.budgeted = 7_000; c.spent = -9_000; } return b as never; } };

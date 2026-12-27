@@ -24,12 +24,14 @@ export const getMonthForecast: Runner<"get_month_forecast"> = async (source, inp
     // A month without any entry would halve the average: it was not kept.
     if (!(await read(`${m}-01`, "$gte")).length) continue;
     used.push(m);
-    if (`${m}-${day}` < lastDayOf(m)) for (const r of await read(`${m}-${day}`, "$gt")) later.set(r.category, (later.get(r.category) ?? 0) + r.total);
+    // After the last day nothing comes any more, also when the month before was longer. Before it, what was paid on a day this month does not have is still to come.
+    if (source.today < lastDayOf(month) && `${m}-${day}` < lastDayOf(m)) for (const r of await read(`${m}-${day}`, "$gt")) later.set(r.category, (later.get(r.category) ?? 0) + r.total);
   }
   if (!used.length) throw new ToolError("There is no complete month before this one to compare with, so no forecast can be made.");
-  const all = (await source.budgetMonth(month)).categoryGroups.flatMap((g) => g.categories.filter((c) => !g.is_income && !c.is_income).map((c) => ({ id: c.id, name: c.name, groupName: g.name, budgeted: c.budgeted ?? 0, spent: 0 - (c.spent ?? 0), balance: c.balance ?? 0 })));
-  const scope = categoryScope(all, input);
-  const lines = (scope?.items ?? all).map((c) => { const toCome = Math.max(0, Math.round(-(later.get(c.id) ?? 0) / used.length)); return { ...c, toCome, end: c.spent + toCome, left: c.balance - toCome }; });
+  const all = (await source.budgetMonth(month)).categoryGroups.flatMap((g) => g.categories.filter((c) => !g.is_income && !c.is_income).map((c) => ({ hidden: !!(g.hidden || c.hidden), id: c.id, name: c.name, groupName: g.name, budgeted: c.budgeted ?? 0, spent: 0 - (c.spent ?? 0), balance: c.balance ?? 0 })));
+  // A tracking budget leaves hidden categories out of its totals, as get_budget does.
+  const scope = categoryScope(all, input), tracking = (await source.budgetType()) === "tracking";
+  const lines = (scope?.items ?? (tracking ? all.filter((c) => !c.hidden) : all)).map((c) => { const toCome = Math.max(0, Math.round(-(later.get(c.id) ?? 0) / used.length)); return { ...c, toCome, end: c.spent + toCome, left: c.balance - toCome }; });
   const short = lines.filter((l) => l.left < 0).sort((a, b) => a.left - b.left), shown = lines.filter((l) => scope || l.budgeted || l.end || l.left).sort((a, b) => a.left - b.left);
   const total = (key: "budgeted" | "spent" | "toCome" | "end") => sum(lines.map((l) => l[key]));
   return {
