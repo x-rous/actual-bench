@@ -282,6 +282,19 @@ it("adds no line of a statement that may have arrived in the meantime, also days
   expect((await b.planned("transactions", input)).items).toHaveLength(1);
 });
 
+it("names the entries of a statement it is not sure about, in warnings short enough to be kept", async () => {
+  const b = budget(), day = (i: number) => `2026-06-${String(1 + (i % 28)).padStart(2, "0")}`, name = (i: number) => `UNCLEAR MERCHANT WITH A LONG NAME ${"X".repeat(40)} ${i}`;
+  // The same reference with another amount: Bank Reconciliation asks about these.
+  for (let i = 0; i < 45; i++) b.db.entries.push({ id: `u${i}`, accountId: "card", date: day(i), amount: -(10000 + i), payeeId: "shop", importedId: `R-${i}`, categoryId: null, notes: null, cleared: true });
+  const rows = Array.from({ length: 45 }, (_, i) => `${day(i)},${name(i)},R-${i},-${(500 + i).toFixed(2)}`);
+  const plan = await b.planned("transactions", { add_missing: { account: "Card", text: ["Date,Description,Reference,Amount", ...rows, "2026-06-11,KIOSK,Z-1,-3.00", ""].join("\n") } });
+  expect(plan.items).toHaveLength(1);
+  const left = plan.warnings.filter((w) => /^(Left|Also left) out/.test(w));
+  expect(left).toHaveLength(5);
+  expect([left[0].includes("2026-06-01 -500.00"), left[4].endsWith("; and 5 more.")]).toEqual([true, true]);
+  expect(Math.max(...plan.warnings.map((w) => w.length))).toBeLessThanOrEqual(1000);
+});
+
 it("begins no other line once it may not write any more", async () => {
   const b = budget(), plan = await b.planned("budget", { set: [{ category: "Food", amount: "10" }, { category: "Fun", amount: "20" }] });
   let asked = 0;

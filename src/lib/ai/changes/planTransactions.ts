@@ -65,7 +65,7 @@ export async function planTransactions(reader: ChangeReader, input: ChangeInput<
 
   if (input.add_missing) {
     const made = await planMissing(reader, dir, input.add_missing, warnings);
-    items.push(...made); titles.push(`Add ${plural(made.length, "transaction")} from the statement`);
+    items.push(...made.items); titles.push(`Add ${plural(made.items.length, "transaction")} from ${made.from}`);
   }
 
   if (input.bank_sync) {
@@ -76,11 +76,11 @@ export async function planTransactions(reader: ChangeReader, input: ChangeInput<
   return { title: titles.join(", "), items, warnings };
 }
 
-/** Entries left out that a warning names one by one. */
-const UNSURE_NAMED = 25;
+/** Entries left out that are named one by one, and how many in one warning, so that each stays short enough to keep. */
+const UNSURE_NAMED = 40, IN_ONE = 8;
 
 /** What the statement has and the account does not. Dates and amounts come from the file, never from the model. */
-async function planMissing({ source }: ChangeReader, dir: Directory, asked: NonNullable<ChangeInput<"transactions">["add_missing"]>, warnings: string[]): Promise<ChangeItem[]> {
+async function planMissing({ source }: ChangeReader, dir: Directory, asked: NonNullable<ChangeInput<"transactions">["add_missing"]>, warnings: string[]): Promise<{ items: ChangeItem[]; /** What they were read from, for the title. */ from: string }> {
   const account = dir.openAccount(asked.account), { file, typed, found } = await comparedStatement(source, { ...asked, account: account.name }), used = new Set<number>();
   if (found.signsUnclear) throw new ToolError("It is not clear which amounts of this file are money out: they fit the account only with the signs the other way round, and the texts do not agree. Use Bank Reconciliation for this file.");
   const said = (text: string) => { const i = (asked.as ?? []).findIndex((a) => fold(text).includes(fold(a.text))); if (i >= 0) used.add(i); return i < 0 ? null : asked.as![i]; };
@@ -103,10 +103,12 @@ async function planMissing({ source }: ChangeReader, dir: Directory, asked: NonN
     }));
   }
   if (bare) warnings.push(`${plural(bare, "entry has", "entries have")} no category.`);
-  if (found.unsure.length) warnings.push(`${plural(found.unsure.length, "entry", "entries")} of the file may be in the account already, with another date or amount, and ${found.unsure.length === 1 ? "is" : "are"} left out: ${found.unsure.slice(0, UNSURE_NAMED).map(({ entry: u }) => `${u.date} ${money(u.minor)} ${shorten(u.text || u.notes, 60) ?? ""}`.trim()).join("; ")}${found.unsure.length > UNSURE_NAMED ? `; and ${found.unsure.length - UNSURE_NAMED} more` : ""}. Bank Reconciliation lets you decide.`);
+  if (found.unsure.length) warnings.push(`${plural(found.unsure.length, "entry", "entries")} of the file may be in the account already, with another date or amount, and ${found.unsure.length === 1 ? "is" : "are"} left out. Bank Reconciliation lets you decide.`);
+  const named = found.unsure.slice(0, UNSURE_NAMED).map(({ entry: u }) => `${u.date} ${money(u.minor)} ${shorten(u.text || u.notes, 60) ?? ""}`.trim());
+  for (let i = 0; i < named.length; i += IN_ONE) warnings.push(`${i ? "Also left out" : "Left out"}: ${named.slice(i, i + IN_ONE).join("; ")}${i + IN_ONE >= named.length && found.unsure.length > named.length ? `; and ${found.unsure.length - named.length} more` : ""}.`);
   if (typed) warnings.push("These rows were passed on as text, not read from an attached file. Compare the dates and amounts with your statement.");
   warnings.push(...readingNotes(file, found));
-  return items;
+  return { items, from: typed ? "the statement" : shorten(file.name, 80)! };
 }
 
 /** The payee and category an entry with the same text from the bank had last time. */
