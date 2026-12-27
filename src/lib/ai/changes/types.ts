@@ -55,8 +55,8 @@ export type Step =
   | { do: "toTransfer"; ref: string; id: string; accountId: string; to: string; payeeId: string; before: RowState }
   /** Only ever the way back from that. `other` is the entry in the other account. */
   | { do: "fromTransfer"; id: string; accountId: string; before: RowState; other: RowState; restoreTo: RowState }
-  /** Two entries of one account that are the same payment. `before` null: one of them is made in this same change. */
-  | { do: "mergeEntries"; accountId: string; ids: [string, string]; before: [RowState, RowState] | null }
+  /** Two entries of one account that are the same payment. `before` has null for one that is made in this same change. */
+  | { do: "mergeEntries"; accountId: string; ids: [string, string]; before: [RowState | null, RowState | null] }
   | { do: "bankSync"; accountId: string | null }
   | BenchStep;
 

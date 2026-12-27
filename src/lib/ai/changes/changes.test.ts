@@ -59,7 +59,7 @@ function budget() {
       wrote("no transfer"); db.entries = db.entries.filter((e) => e.id !== counterpart.id); const { payeeId, categoryId, notes } = restoreTo, row = db.entries.find((e) => e.id === restoreTo.id)!;
       Object.assign(row, { payeeId, categoryId, notes }); delete row.transferId; return { differences: [], counterpartRemains: false };
     },
-    mergeTransactions: async ([keep, drop]: string[]) => { wrote("merge entries"); db.entries = db.entries.filter((e) => e.id !== drop); return keep; },
+    mergeTransactions: async ([keep, drop]: string[]) => { wrote("merge entries"); const [a, b] = [keep, drop].map((id) => db.entries.find((e) => e.id === id)!), linked = a.transferId ? a : b; db.entries = db.entries.filter((e) => e.id !== drop); if (linked.transferId) { Object.assign(a, { transferId: linked.transferId, payeeId: linked.payeeId, categoryId: null }); db.entries.find((e) => e.id === linked.transferId)!.transferId = keep; } if (db.failOn === "merge answer") { db.failOn = ""; throw new Error("no answer"); } return keep; },
     deleteTransactionForSync: async ({ transactionId }: { transactionId: string }) => { wrote("delete entry"); db.entries.splice(db.entries.findIndex((e) => e.id === transactionId), 1); },
     runQuery: async ({ ActualQLquery: { filter } }: { ActualQLquery: { filter: Row & { $and?: [{ account: string }, unknown, { $or: [{ $and: [{ amount: number }, { date: { $gte: string } }, { date: { $lte: string } }] }, { imported_id: { $oneof: string[] } }?] }] } } }) => {
       if (filter.$and) { const [{ account }, , { $or: [{ $and: [{ amount }, { date: { $gte } }, { date: { $lte } }] }, byId] }] = filter.$and; return { data: db.entries.filter((e) => e.accountId === account && ((e.amount === amount && String(e.date) >= $gte && String(e.date) <= $lte) || (byId && byId.imported_id.$oneof.includes(String(e.importedId))))).map((e) => ({ id: e.id, imported_id: e.importedId })) }; }
@@ -412,6 +412,21 @@ describe("entries that are there already", () => {
     expect(plan.items[0].next).toContain("the entry of 2026-06-05 there becomes its other side"); expect(waitsForPerson(plan)).toBe(true);
     const done = await b.apply(plan.items);
     expect(done).toMatchObject({ items: [{ ok: true }], undo: [] }); expect(b.db.entries).toHaveLength(2);
+    const [from, to] = [b.db.entries.find((e) => e.id === "e1")!, b.db.entries.find((e) => e.id === "in")!];
+    expect([from.transferId, to.transferId]).toEqual(["in", "e1"]); expect([from.payeeId, to.payeeId]).toEqual(["t-bank", "t-card"]);
+  });
+
+  it("does not join an entry that changed since, and offers no way back from a merge whose answer got lost", async () => {
+    const joining = async () => {
+      const b = budget(); b.db.entries.splice(1);
+      const query = b.source.query; b.db.entries.push({ id: "in", accountId: "bank", date: "2026-06-05", amount: 2500, payeeId: "shop2", categoryId: null, notes: null, cleared: true });
+      Object.assign(b.source, { query: async (q: { select: string[] }) => (q.select.includes("reconciled") ? query(q as never) : [{ id: "e1" }]) });
+      return { b, plan: await b.planned("transactions", { where: { text: "x" }, transfer_to: "Bank" }) };
+    };
+    const moved = await joining(); moved.b.db.entries[1].date = "2026-07-05";
+    expect((await moved.b.apply(moved.plan.items)).items).toEqual([{ ok: false, reason: expect.stringContaining("changed since") }]); expect(moved.b.db.writes).toEqual([]);
+    const lost = await joining(); lost.b.db.failOn = "merge answer";
+    expect(await lost.b.apply(lost.plan.items)).toMatchObject({ items: [{ ok: false }], undo: [] }); expect(lost.b.db.entries).toHaveLength(2);
   });
 
   it("merges two entries of one amount only", async () => {

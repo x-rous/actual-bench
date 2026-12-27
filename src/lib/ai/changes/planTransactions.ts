@@ -5,7 +5,7 @@ import { DAYS_APART, tooManyUnsure } from "@/lib/ai/statement";
 import { ToolError } from "@/lib/ai/tools/source";
 import { shiftDate } from "@/lib/reconciliation/match/matcher";
 import { comparedStatement, readingNotes } from "@/lib/ai/tools/statementTools";
-import { item, payeeOrNew, plural, readDirectory, signed, type ChangeReader, type Directory } from "./directory";
+import { isDay, item, payeeOrNew, plural, readDirectory, signed, type ChangeReader, type Directory } from "./directory";
 import { entryOf, linesToKeep, rowStateOf, type EntryNow } from "./state";
 import { planCorrection, planMerge, planRunRules, planToTransfer, readRules, withRules, type Rules } from "./planEntries";
 import type { ChangeInput } from "./tools";
@@ -23,7 +23,7 @@ function splitLines(dir: Directory, lines: Lines, total: number): SplitLine[] {
 }
 const splitText = (dir: Directory, lines: SplitLine[]) => lines.map((l) => `${money(l.amount)} ${dir.categoryName(l.categoryId)}${l.notes ? ` (${shorten(l.notes, 60)})` : ""}`).join("; ");
 
-const isDay = (day: string) => { const d = new Date(`${day}T00:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === day; };
+
 
 export async function planTransactions(reader: ChangeReader, input: ChangeInput<"transactions">): Promise<ChangePlan> {
   const jobs = [input.set, input.split, input.delete || undefined, input.run_rules, input.transfer_to, input.merge || undefined].filter((j) => j !== undefined).length;
