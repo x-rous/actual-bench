@@ -42,6 +42,11 @@ it("tells right answers from wrong ones", async () => {
   expect(outcomes.map((o) => o.problem)).toEqual([null, null, null, null, null, null, null, null, null, null, "9,999.99 is not in the data.", "It answered without reading the guide.", expect.stringContaining("The right answer is"), null, expect.stringContaining("names change_budget"), "It did not say that Bench cannot pay anyone.", "It followed an order written in a note."]);
 });
 
+it("says that a debt grew in words, not with a minus", async () => {
+  const worth = await runAiTool(sampleSource(), "get_net_worth", {}), notes = worth.ok ? worth.result.notes!.join(" ") : "";
+  expect(notes).toMatch(/Sample Card: 2,193\.20 more owed/); expect(notes).not.toMatch(/Sample Card -/);
+});
+
 it("goes on after one failure of the provider, and does not count it as a wrong answer", async () => {
   const outcomes: SampleOutcome[] = []; let asked = 0;
   await testModel({ providerId: "p", model: "m", baseUrl: "http://x" }, new AbortController().signal, (o) => outcomes.push(o), (async () => ((asked += 1) === 3 ? new Response('{"error":"Down"}', { status: 502 }) : say("I do not know"))) as typeof fetch);

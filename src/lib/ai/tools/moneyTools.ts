@@ -313,16 +313,18 @@ export const getNetWorth: Runner<"get_net_worth"> = async (source, input): Promi
   const before = netWorthAt(ledger, addMonths(period.startMonth, -1)), after = netWorthAt(ledger, period.endMonth);
   const positions = positionsAt(ledger, period.endMonth);
   // What moved it: the change of each kind of account, so a large purchase with a loan is seen on both sides.
-  const byType = new Map<string, number>(), byAccount: { name: string; change: number }[] = [];
+  const byType = new Map<string, number>(), byAccount: { name: string; change: number; debt: boolean }[] = [], debtTypes = new Set<string>();
+  // In words: a model reads a debt with a minus as one that got smaller.
+  const told = (name: string, change: number, debt: boolean) => (debt ? `${name}: ${money(Math.abs(change))} ${change < 0 ? "more" : "less"} owed` : `${name} ${change > 0 ? "+" : ""}${money(change)}`);
   for (const a of ledger.account.values()) {
     const change = ledger.balanceAt(a.id, period.endMonth) - ledger.balanceAt(a.id, addMonths(period.startMonth, -1));
-    if (change !== 0) byAccount.push({ name: a.name, change });
+    if (change !== 0) { byAccount.push({ name: a.name, change, debt: isLiability(a.accountClass) }); if (isLiability(a.accountClass)) debtTypes.add(accountClassLabel(a.accountClass)); }
     if (change !== 0) byType.set(accountClassLabel(a.accountClass), (byType.get(accountClassLabel(a.accountClass)) ?? 0) + change);
   }
-  const moved = [...byType].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 6).map(([type, change]) => `${type} ${change > 0 ? "+" : ""}${money(change)}`);
+  const moved = [...byType].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 6).map(([type, change]) => told(type, change, debtTypes.has(type)));
   // "What is my net worth" means now, whatever months were looked up.
   const current = monthOf(source.today), today = period.endMonth < current ? netWorthAt(ledger, current) : null;
-  const accounts = byAccount.sort((a, b) => Math.abs(b.change) - Math.abs(a.change)).slice(0, 5).map((a) => `${a.name} ${a.change > 0 ? "+" : ""}${money(a.change)}`);
+  const accounts = byAccount.sort((a, b) => Math.abs(b.change) - Math.abs(a.change)).slice(0, 5).map((a) => told(a.name, a.change, a.debt));
   return {
     title: `Net worth, ${periodLabel(period)}`, period: range(period),
     totals: {
@@ -331,7 +333,7 @@ export const getNetWorth: Runner<"get_net_worth"> = async (source, input): Promi
       assets_at_end: money(after.assets), debts_at_end: money(after.debts), cash_and_checking_at_end: money(positions.eligibleCash), savings_at_end: money(positions.savings + positions.fixedDeposits), investments_at_end: money(positions.investments),
     },
     columns: ["end of month", "assets", "debts", "net worth"], rows: months.map((m) => [m.month, money(m.assets), money(m.debts), money(m.assets - m.debts)]),
-    notes: [...(moved.length ? [`Effect on net worth by type of account: ${moved.join("; ")}. A loan is minus when more is owed.`, `Accounts that changed most: ${accounts.join("; ")}.`] : []), ...periodNotes(ledger, period), ...notes],
+    notes: [...(moved.length ? [`What changed, by type of account: ${moved.join("; ")}. More owed makes net worth smaller.`, `Accounts that changed most: ${accounts.join("; ")}.`] : []), ...periodNotes(ledger, period), ...notes],
     ...(today ? { hints: ["If the user asked what their net worth is, start with net_worth_today, assets_today and debts_today, then say what changed it in the period."] } : {}),
   };
 };
