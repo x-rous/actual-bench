@@ -362,7 +362,7 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
     await progress();
   }
   if (wroteActual && !(await sent(transport, mustArrive ? TRIES : 1))) {
-    if (mustArrive) outcomes = outcomes.map((o, i) => (o.ok && items[i].steps.some((s) => s.do !== "bench") ? { ok: false, reason: UNSENT } : o));
+    if (mustArrive) outcomes = outcomes.map((o, i) => (o.ok && items[i].steps.some((s) => s.do !== "bench") ? { ok: false, reason: items[i].steps.some((s) => s.do === "bench") ? `${UNSENT} What Bench itself keeps about it is saved, and Undo covers both.` : UNSENT } : o));
     else notes.push("The change is in this copy of the budget, but could not be sent to the server yet. It goes with the next sync.");
   }
   return { items: outcomes, undo, wrote, notes: [...new Set(notes)].slice(0, 20).map((n) => n.slice(0, 1000)) };

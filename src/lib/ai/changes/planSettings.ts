@@ -1,10 +1,11 @@
-import { accountClassLabel, classMapsFromRecords, isAccountClassAllowedForSet, resolveAccountClass, type AccountClass } from "@/lib/account-class";
+import { accountClassLabel, classMapsFromRecords, isAccountClassAllowedForSet, resolveAccountClass } from "@/lib/account-class";
 import { ACCESS_LABEL, accessChoosable, accessFlagChanges, accessOf } from "@/lib/account-class/access";
 import { accessOverrides, flagMapsFromRecords, type AccountFlag } from "@/lib/account-class/flags";
 import { MAX_FACTS } from "@/lib/ai/memory";
 import { pick } from "@/lib/ai/tools/shared";
 import { ToolError } from "@/lib/ai/tools/source";
 import type { BufferSettings } from "@/lib/financial-insights/bufferScenario";
+import type { AccountClassRecordLike } from "@/lib/account-class";
 import type { Account, AccountGroup } from "@/types/entities";
 import { benchOf, item, plural, readAccountGroups, titleOf, type ChangeReader } from "./directory";
 import type { ChangeInput } from "./tools";
@@ -19,7 +20,10 @@ export async function planSettings(reader: ChangeReader, input: ChangeInput<"set
   const needsGroups = [...(input.account_types ?? []), ...(input.leave_out ?? [])].some((l) => l.account_group);
   const groups: AccountGroup[] = needsGroups ? await readAccountGroups(reader) : [];
   const records = await store.classes(), flagRecords = input.leave_out || input.access ? await store.flags() : [];
-  const maps = classMapsFromRecords(records), flags = flagMapsFromRecords(flagRecords), chosen = new Map<string, AccountClass | null>();
+  /** The types as they will be: a group's wins over its accounts' own, so what an account counts as is only known with all of them. */
+  let planned: AccountClassRecordLike[] = [...records];
+  const typeOf = (a: Account) => resolveAccountClass(a.id, a.groupId, classMapsFromRecords(planned));
+  const flags = flagMapsFromRecords(flagRecords);
   const target = (line: { account?: string; account_group?: string }) => {
     if (!line.account === !line.account_group) throw new ToolError("Give each line account or account_group, not both.");
     if (line.account_group) { const g = pick(groups, line.account_group, (x) => x.name, "account group"); return { scope: "group" as const, id: g.id, name: `account group ${g.name}`, members: accounts.filter((a) => a.groupId === g.id && !a.closed) }; }
@@ -30,17 +34,31 @@ export async function planSettings(reader: ChangeReader, input: ChangeInput<"set
   for (const line of input.account_types ?? []) {
     const { scope, id, name, members } = target(line), before = records.find((r) => r.scope === scope && r.accountId === id)?.accountClass ?? null, after = line.type === "none" ? null : line.type;
     if (!isAccountClassAllowedForSet(after, { onBudget: members.some((a) => !a.offBudget), offBudget: members.some((a) => a.offBudget) })) throw new ToolError(`${accountClassLabel(after!)} does not fit ${name}: it is for ${after === "credit-card" ? "on" : "off"}-budget accounts.`);
-    if (scope === "account") chosen.set(id, after);
+    // Choosing an account's own type also ends the one kept for it from an earlier version, as on the Accounts page.
+    planned = planned.filter((r) => !(r.accountId === id && (r.scope === scope || (scope === "account" && r.scope === "refinement"))));
+    if (after) planned.push({ scope, accountId: id, accountClass: after });
     if (before !== after) items.push(item(`Type of ${name}`, before ? accountClassLabel(before) : "not set", after ? accountClassLabel(after) : "not set", bench("accountType", `${scope}:${id}`, before, after)));
   }
+  for (const line of input.account_types ?? []) {
+    if (!line.account || line.type === "none") continue;
+    const account = pick(accounts, line.account, (a) => a.name, "account"), { accountClass, source } = typeOf(account);
+    if (accountClass !== line.type) throw new ToolError(`"${account.name}" would stay ${accountClassLabel(accountClass!)}: ${source === "group" ? "its account group has that type, and it counts for every account in the group. Change the type of the account_group, or move the account" : "it is in here twice"}.`);
+  }
+  const groupOut = new Set(flagRecords.flatMap((f) => (f.scope === "group" && f.flag === "excluded" ? [f.targetId] : [])));
+  for (const line of input.leave_out ?? []) if (line.account_group) { const { id } = target(line); if (line.out) groupOut.add(id); else groupOut.delete(id); }
   for (const line of input.leave_out ?? []) {
     const { scope, id, name, members } = target(line), before = flagRecords.some((f) => f.scope === scope && f.targetId === id && f.flag === "excluded");
     if (line.out && members.some((a) => !a.offBudget)) throw new ToolError(`${name} is on budget. Only off-budget accounts can be left out of Financial Insights.`);
+    if (scope === "account") {
+      const [account] = members;
+      if (typeOf(account).source === "group") throw new ToolError(`${name} takes its type from its account group, so the group decides whether it is counted. Give the account_group instead.`);
+      if (!line.out && account.groupId && groupOut.has(account.groupId)) throw new ToolError(`${name} is left out with its account group. Give the account_group instead.`);
+    }
     if (before !== line.out) items.push(item(`${name} in Financial Insights`, before ? "left out" : "counted", line.out ? "left out" : "counted", bench("accountFlag", `${scope}:excluded:${id}`, before, line.out)));
   }
   for (const line of input.access ?? []) {
     const account = pick(accounts, line.account, (a) => a.name, "account");
-    const type = chosen.has(account.id) ? chosen.get(account.id)! : resolveAccountClass(account.id, account.groupId, maps).accountClass;
+    const type = typeOf(account).accountClass;
     if (!type || !accessChoosable(type, account.offBudget)) throw new ToolError(`Whether money can be used now is only chosen for off-budget accounts such as savings, deposits and investments. "${account.name}" ${type ? `is ${accountClassLabel(type)}${account.offBudget ? "" : ", on budget"}` : "has no type yet"}.`);
     const before = accessOf(type, account.offBudget, accessOverrides(account.id, type, account.offBudget, flags)), after = line.usable_now ? "available" : "locked", wanted = accessFlagChanges(type, after);
     const has = (flag: AccountFlag) => flagRecords.some((f) => f.scope === "account" && f.targetId === account.id && f.flag === flag);

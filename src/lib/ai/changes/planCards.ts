@@ -9,6 +9,7 @@ import { diffWorkspaces } from "@/lib/credit-cards/changes";
 import { addDays, addMonths } from "@/lib/financial-models/calendar/dates";
 import type { Account } from "@/types/entities";
 import { benchOf, item, plural, signed, titleOf, type ChangeReader } from "./directory";
+import { same } from "./state";
 import type { ChangeInput } from "./tools";
 import type { ChangeItem, ChangePlan } from "./types";
 
@@ -60,7 +61,7 @@ export async function planCards(reader: ChangeReader, input: ChangeInput<"cards"
         if (card) throw new ToolError(`"${account.name}" is set up in Credit Cards already. Use change.`);
         const type = resolveAccountClass(account.id, account.groupId, maps).accountClass;
         if (type !== "credit-card") throw new ToolError(`"${account.name}" ${type ? "has another type" : "has no type yet"}. Give it the type credit-card first, with change_settings.`);
-        await copy.getState().registerCard({ ...NEW_CARD_DEFAULTS, budgetSyncId: budget, accountId: account.id, bankTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(line.limit !== undefined ? { creditLimitMinor: signed(line.limit) } : {}), ...settings(line), ...(line.closing_day !== undefined || line.due_day !== undefined || line.due_days_after_closing !== undefined ? { billingDaysSource: "user" } : {}) });
+        await copy.getState().registerCard({ ...NEW_CARD_DEFAULTS, budgetSyncId: budget, accountId: account.id, bankTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(line.limit !== undefined ? { creditLimitMinor: signed(line.limit) } : {}), ...settings(line), .../* With one of the two still a guess, the first statement may correct them. */ (line.closing_day !== undefined && (line.due_day ?? line.due_days_after_closing) !== undefined ? { billingDaysSource: "user" } : {}) });
         const made = now().cards.find((c) => c.accountId === account.id)!;
         shown = [`Card ${account.name}`, null, wordsOf(made, made.creditLimitMinor, () => true)];
         if (line.closing_day === undefined || (line.due_day ?? line.due_days_after_closing) === undefined) warnings.add("Billing days that were not given start as a guess, and are corrected by the first statement you enter.");
@@ -70,6 +71,8 @@ export async function planCards(reader: ChangeReader, input: ChangeInput<"cards"
         // A limit that was there is history: the page shows how much of it was used back then.
         const from = line.limit_from ?? reader.today, first = line.limit !== undefined && card.creditLimitMinor === null && !history.length;
         const limits = line.limit === undefined || first ? undefined : [...history.filter((l) => l.effectiveDate !== from), { effectiveDate: from, limitMinor: signed(line.limit) }];
+        // Saving raises the revision the next line starts from, so a line that changes nothing is not even tried.
+        if (same({ ...card, ...settings(line) }, card) && (line.limit === undefined || limitOn(before, card, from) === signed(line.limit))) continue;
         await copy.getState().updateCard(budget, id, revision, { ...values, ...settings(line), ...(first ? { creditLimitMinor: signed(line.limit!) } : {}) }, limits);
         const only = touched(line), next = now().cards.find((c) => c.id === id)!;
         shown = [`Card ${account.name}`, wordsOf(card, limitOn(before, card, from), only), `${wordsOf(next, limitOn(now(), next, from), only)}${limits ? `, from ${from}` : ""}`];
@@ -84,7 +87,6 @@ export async function planCards(reader: ChangeReader, input: ChangeInput<"cards"
       if (error instanceof ToolError) throw error;
       throw new ToolError(`${account.name}: ${error instanceof Error && !error.message.startsWith("[") ? error.message : "these figures do not fit together. Check the dates and amounts."}`);
     }
-    if (shown[1] === shown[2]) continue;
     items.push(item(...shown, { do: "bench", kind: "cards", id: account.id, before: null, after: diffWorkspaces(before, now()) }));
   }
   return { title: items.length === 1 ? titleOf(items[0]) : plural(items.length, "credit card change"), items, warnings: [...warnings] };
