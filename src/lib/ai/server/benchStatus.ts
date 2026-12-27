@@ -3,7 +3,7 @@ import { listAutomations } from "@/lib/app-db/automationRepository";
 import { listAutomationRuns } from "@/lib/app-db/automationRunRepository";
 import { getBackupPolicy, listBackupArtifacts, listBackupPolicies, listLocationsByArtifact } from "@/lib/app-db/backupRepository";
 import { listReconciliationSessions } from "@/lib/app-db/reconciliationRepository";
-import { getSyncFlow } from "@/lib/app-db/syncFlowRepository";
+import { getSyncFlow, listSyncFlows } from "@/lib/app-db/syncFlowRepository";
 import { listSyncFlowAttention } from "@/lib/app-db/syncRunRepository";
 import type { AutomationDefinition, SqliteDatabase } from "@/lib/app-db/types";
 import { BACKUP_JOB_TYPE, BACKUP_SCRUB_JOB_TYPE } from "@/lib/automation/jobs/backupType";
@@ -23,7 +23,8 @@ import { isVaultReady } from "@/lib/credentials/vaultSummary";
 const TYPES: Record<string, string> = { [BACKUP_JOB_TYPE]: "Backup", [BACKUP_SCRUB_JOB_TYPE]: "Verify backups", [BANK_SYNC_JOB_TYPE]: "Bank sync", [BUDGET_FILE_SYNC_JOB_TYPE]: "Cross Budget Sync" };
 const flowId = (a: AutomationDefinition) => (a.type === BUDGET_FILE_SYNC_JOB_TYPE && typeof a.targetRef.data.flowId === "string" ? a.targetRef.data.flowId : null);
 
-export function benchStatus(db: SqliteDatabase, budgetSyncId: string, nowMs = Date.now()): BenchStatus {
+/** `connection` is the one the user has open. Bench may hold no access of its own to it, and a backup rule for it is known by nothing else. */
+export function benchStatus(db: SqliteDatabase, budgetSyncId: string, connection: string | null = null, nowMs = Date.now()): BenchStatus {
   const enrolled = new Set(listSyncCredentialMeta(db).filter((m) => m.budgetSyncId === budgetSyncId).map((m) => m.connectionFingerprint));
   const isOurs = (ref: Record<string, unknown> | null | undefined) => ref?.budgetId === budgetSyncId || (typeof ref?.connectionFingerprint === "string" && enrolled.has(ref.connectionFingerprint));
   const about = (a: AutomationDefinition): boolean => {
@@ -32,10 +33,9 @@ export function benchStatus(db: SqliteDatabase, budgetSyncId: string, nowMs = Da
     const flow = flowId(a) && getSyncFlow(db, flowId(a)!);
     return !!flow && (isOurs(flow.sourceRef.data) || isOurs(flow.targetRef.data));
   };
-  const waiting = new Map(listSyncFlowAttention(db).map((f) => [f.flowId, f]));
+  const waiting = new Map(listSyncFlowAttention(db).map((f) => [f.flowId, f.failed + f.waitingForRate + f.blocked + f.review]));
   const automations = listAutomations(db).filter(about).map((a) => {
-    const [last] = listAutomationRuns(db, { automationId: a.id, limit: 1 }), { status, summary } = statusFor(a, last ?? null, isStale(a, nowMs)), left = waiting.get(flowId(a) ?? "");
-    const open = left ? left.failed + left.waitingForRate + left.blocked + left.review : 0;
+    const [last] = listAutomationRuns(db, { automationId: a.id, limit: 1 }), { status, summary } = statusFor(a, last ?? null, isStale(a, nowMs)), open = waiting.get(flowId(a) ?? "") ?? 0;
     return {
       id: a.id, name: a.name, type: TYPES[a.type] ?? a.type, on: a.enabled && !a.autoPausedAt, inBrowser: a.executionMode !== "server", status, summary, schedule: describeSchedule(a),
       lastRunAt: a.lastRunAt, lastSuccessAt: a.lastSuccessAt, nextRunAt: a.enabled && !a.autoPausedAt ? a.nextRunAt : null, waiting: open,
@@ -44,8 +44,9 @@ export function benchStatus(db: SqliteDatabase, budgetSyncId: string, nowMs = Da
   const places = listLocationsByArtifact(db), copies = listBackupArtifacts(db, { sourceBudgetId: budgetSyncId, limit: "all" }).filter((c) => places.get(c.id)?.some((l) => l.status === "stored"));
   return {
     automations,
-    backups: { rules: listBackupPolicies(db).filter((p) => isOurs(p.sourceRef.data)).length, copies: copies.length, newestAt: copies[0]?.createdAt ?? null, newestCheck: copies[0]?.verificationStatus ?? null },
+    backups: { rules: listBackupPolicies(db).filter((p) => isOurs(p.sourceRef.data) || (!!connection && p.sourceRef.data.connectionFingerprint === connection)).length, copies: copies.length, newestAt: copies[0]?.createdAt ?? null, newestCheck: copies[0]?.verificationStatus ?? null },
     reconciliations: listReconciliationSessions(db, budgetSyncId).filter((s) => s.status !== "completed").map((s) => ({ account: s.accountName, statement: s.statementName, from: s.statementStart, to: s.statementEnd, status: s.status.replace(/_/g, " ") })),
     credentialsLocked: !isVaultReady(getVaultSummary(db)),
+    waiting: listSyncFlows(db).filter((f) => isOurs(f.sourceRef.data) || isOurs(f.targetRef.data)).reduce((n, f) => n + (waiting.get(f.id) ?? 0), 0),
   };
 }
