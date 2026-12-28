@@ -5,7 +5,9 @@ import { modelFromDetail } from "@/lib/assets-debt/model/buildModel";
 import type { DebtDetail } from "@/lib/assets-debt/services/debtConfigService";
 import { projectWithOffsetSeed } from "./offsetSeed";
 import { readOffsetHistories, type OffsetHistorySnapshot } from "@/lib/assets-debt/services/offsetHistoryService";
-import { planTracking, trackingAgrees, type TrackingDebt, type TrackingResult } from "@/lib/assets-debt/tracking/plan";
+import type { ProposalContext } from "@/lib/assets-debt/tracking/proposals";
+import { isUnresolved } from "@/lib/assets-debt/tracking/writes";
+import { planTracking, proposalContext, trackingAgrees, type TrackingDebt, type TrackingResult } from "@/lib/assets-debt/tracking/plan";
 import { explainBlocks } from "@/lib/financial-models/loan/blockMessages";
 import type { DebtProjection, DebtProjectionEvent } from "@/lib/financial-models/loan/projection";
 import type { DebtSummary } from "@/lib/assets-debt/services/debtConfigService";
@@ -15,8 +17,8 @@ import { detailToStates, type SimulationState } from "./simulatorModel";
 import { followsHistory, trackedHistory } from "./trackedSchedule";
 import { getTrackingBundle } from "./trackingApi";
 import { readTracking, ruleAccounts } from "./trackingReads";
-import { inputFor } from "./useLiveProjection";
-import { readWindowStart, trackingDebtOf, trackingDetail } from "./useLoanTracking";
+import { inputFor } from "./projectionInput";
+import { readWindowStart, trackingDebtOf, trackingDetail } from "./trackingSettings";
 
 /**
  * A loan tracked in Actual, read and planned the way the Loans page plans it: what really happened from the loan ledger,
@@ -32,6 +34,8 @@ export type TrackedLoan = {
   histories?: OffsetHistorySnapshot[];
   /** Whether the calculation agrees with the loan account in Actual (the Loans module's own rule). */
   agrees: boolean;
+  /** What writing a repayment of it needs. */
+  forWrites?: { context: ProposalContext; /** A write whose outcome is not known yet: nothing else is written until somebody settled it on the page. */ unresolved: boolean };
 };
 
 export type TrackedLoanRead = { state: "untracked" } | { state: "unavailable"; reason: string } | { state: "ready"; loan: TrackedLoan };
@@ -81,7 +85,7 @@ export async function readTrackedLoan(connection: ConnectionInstance, detail: De
       const byAccount = new Map(history.snapshots.map((snapshot) => [snapshot.accountId, snapshot]));
       histories = offsets.flatMap((o) => { const snapshot = byAccount.get(o.actualAccountId); return snapshot ? [{ ...snapshot, accountId: `offset:${o.id}` }] : []; });
     }
-    return { state: "ready", loan: { debt, simulation: states.simulation, plan, histories, agrees: trackingAgrees(plan, debt.toleranceMinor) } };
+    return { state: "ready", loan: { debt, simulation: states.simulation, plan, histories, agrees: trackingAgrees(plan, debt.toleranceMinor), forWrites: { context: proposalContext(debt, directory.accounts, reads.transferPayeeByAccount), unresolved: bundle.writes.some((w) => isUnresolved(w)) } } };
   } catch (error) {
     return unavailable(error instanceof Error ? error.message : "The loan could not be read");
   }

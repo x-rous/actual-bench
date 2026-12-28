@@ -56,9 +56,9 @@ const node = createJestConfig({
   testPathIgnorePatterns: [...ignore, ...TS_TESTS_NEEDING_DOM],
 })
 
-// TanStack Table 9 ships as ES modules only. `next/jest` always leaves `node_modules` untransformed (and keeps that default whatever is
-// passed in), so the pattern is replaced once the config is built, letting just the table packages through the transform.
-const TRANSFORMED_PACKAGES = ['@tanstack/react-table', '@tanstack/table-core', '@tanstack/react-store', '@tanstack/store']
+// TanStack Table 9 and the AI SDK ship as ES modules only. `next/jest` always leaves `node_modules` untransformed (and keeps that default whatever is
+// passed in), so the pattern is replaced once the config is built, letting just these packages through the transform.
+const TRANSFORMED_PACKAGES = ['@tanstack/react-table', '@tanstack/table-core', '@tanstack/react-store', '@tanstack/store', 'ai', '@ai-sdk', 'zod', '@workflow', 'eventsource-parser']
 const withEsmPackages = (config) => ({
   ...config,
   transformIgnorePatterns: [

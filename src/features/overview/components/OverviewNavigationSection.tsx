@@ -1,8 +1,26 @@
 "use client";
 
 import Link from "next/link";
+import { BotMessageSquare } from "lucide-react";
 import { FeatureLinks, FeatureMaturity } from "@/components/layout/FeatureInformation";
-import { FEATURE_SECTIONS, type FeatureDefinition } from "@/lib/features/catalogue";
+import { useAiProviders } from "@/features/ai-assistant/api";
+import { DOCS_BASE_URL, FEATURE_SECTIONS, type FeatureDefinition } from "@/lib/features/catalogue";
+
+/** Not in the catalogue, because the sidebar lists it above the groups. Here it is the last box of its group. */
+const ASSISTANT: FeatureDefinition = {
+  id: "assistant",
+  label: "AI Assistant",
+  href: "/assistant",
+  groupId: "financial-management",
+  icon: BotMessageSquare,
+  description: "Ask about your budget in your own words, get charts and tables, and open the exact data behind every answer. Uses the AI provider you choose.",
+  accessSummary: "Read-only budget data.",
+  maturity: "experimental",
+  docsUrl: `${DOCS_BASE_URL}user-guide/assistant/`,
+  usesStagedActions: false,
+  pendingChangesPanel: "none",
+  requiresSavedData: false,
+};
 
 function FeatureTile({ feature }: { feature: FeatureDefinition }) {
   const Icon = feature.icon;
@@ -30,6 +48,8 @@ function FeatureTile({ feature }: { feature: FeatureDefinition }) {
 }
 
 export function OverviewNavigationSection() {
+  // Left out where AI is switched off, such as the public demo.
+  const assistantAvailable = !!useAiProviders().data?.available;
   return (
     <section className="space-y-5" aria-label="Feature directory">
       {FEATURE_SECTIONS.map((section) => {
@@ -38,6 +58,7 @@ export function OverviewNavigationSection() {
             <h2 id={`feature-group-${section.id}`} className="mb-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/70">{section.label}</h2>
             <div className="grid gap-3 md:grid-cols-2 min-[100rem]:grid-cols-3">
               {section.items.map((feature) => <FeatureTile key={feature.id} feature={feature} />)}
+              {assistantAvailable && section.id === ASSISTANT.groupId && <FeatureTile feature={ASSISTANT} />}
             </div>
           </section>
         );

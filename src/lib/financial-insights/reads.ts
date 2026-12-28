@@ -17,7 +17,7 @@ type Response<T> = { data: T[] };
 
 const STARTING = "Starting Balance";
 /** Not a starting balance: the flag is not set (false or never set) and the payee is not the one Actual names "Starting Balance". */
-const notStarting = { $and: [{ $or: [{ starting_balance_flag: false }, { starting_balance_flag: null }] }, { $or: [{ payee: null }, { "payee.name": { $ne: STARTING } }] }] };
+export const notStarting = { $and: [{ $or: [{ starting_balance_flag: false }, { starting_balance_flag: null }] }, { $or: [{ payee: null }, { "payee.name": { $ne: STARTING } }] }] };
 /** A starting balance: flagged by Actual, or (imported budgets) the payee carries the name. */
 const isStarting = { $or: [{ starting_balance_flag: true }, { "payee.name": STARTING }] };
 const upToToday = (today: string) => ({ date: { $lte: today } });

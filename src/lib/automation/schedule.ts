@@ -250,6 +250,12 @@ export type DueInput = {
   lastRunAtMs: number | null;
   nowMs: number;
   /**
+   * When the automation was last set up or edited, ms. One that has never run
+   * is measured from here: from `now` the next time is always in the future,
+   * so a new daily or weekly automation would wait for its first run forever.
+   */
+  setUpAtMs?: number | null;
+  /**
    * A stored "not before" floor (`next_run_at`), honoured in addition to the
    * schedule. It carries a position the schedule alone cannot know — chiefly a
    * flow migrated onto the engine, whose last run predates any automation run
@@ -299,9 +305,9 @@ export function nextRunAt(input: DueInput): number | null {
 
   if (definition.scheduleKind === "cron") {
     if (!definition.cronExpression) return null;
-    // Never run: the first occurrence is the next one after now, so creating an
-    // automation does not fire it immediately.
-    const from = lastRunAtMs ?? nowMs;
+    // Never run: the first occurrence is the next one after it was set up, so
+    // creating an automation does not fire it immediately.
+    const from = lastRunAtMs ?? input.setUpAtMs ?? nowMs;
     try {
       return nextCronRun(definition.cronExpression, definition.timezone, from);
     } catch {

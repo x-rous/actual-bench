@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useConnectionStore, selectActiveInstance } from "@/store/connection";
 import type { AccountFlagRecord } from "@/lib/app-db/types";
-import type { AccountFlag, AccountFlagChange, AccountFlagMaps } from "@/lib/account-class/flags";
+import { flagMapsFromRecords, type AccountFlagChange, type AccountFlagMaps } from "@/lib/account-class/flags";
 import { saveAccountFlags } from "../lib/accountFlagApi";
 
 /**
@@ -39,17 +39,7 @@ export function useAccountFlags() {
     onError: (error: Error) => toast.error(error.message),
   });
 
-  const maps = useMemo((): AccountFlagMaps => {
-    const accounts = new Map<AccountFlag, Set<string>>();
-    const groups = new Set<string>();
-    for (const record of query.data ?? []) {
-      if (record.scope === "group") { if (record.flag === "excluded") groups.add(record.targetId); continue; }
-      const set = accounts.get(record.flag) ?? new Set<string>();
-      set.add(record.targetId);
-      accounts.set(record.flag, set);
-    }
-    return { accounts, groups };
-  }, [query.data]);
+  const maps = useMemo((): AccountFlagMaps => flagMapsFromRecords(query.data ?? []), [query.data]);
 
   const { mutate } = mutation;
   const apply = useCallback(

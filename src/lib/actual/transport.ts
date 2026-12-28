@@ -539,6 +539,8 @@ export interface ActualBenchTransport {
   /** Undo a counterpart link: detach the counterpart, then restore the source (T276). */
   unlinkTransfer?(input: UnlinkTransferInput): Promise<UnlinkTransferResult>;
   /** Make an existing payment the loan transfer by its payee (T277). */
+  /** Actual's own merge of two transactions of one account and amount; answers with the one that stays. */
+  mergeTransactions?(ids: [string, string]): Promise<string>;
   convertToTransfer?(input: ConvertToTransferInput): Promise<ConvertToTransferResult>;
   /** Undo a conversion: the payment's own payee back; Actual deletes its counterpart (T277). */
   revertTransferConversion?(input: RevertTransferInput): Promise<RevertTransferResult>;

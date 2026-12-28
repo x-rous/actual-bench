@@ -14,6 +14,7 @@ export type ActualErrorCode =
   | "ENCRYPTION_KEY_REQUIRED"
   | "ENCRYPTION_KEY_WRONG"
   | "AUTH_FAILED"
+  | "TOO_MANY_REQUESTS"
   | "SERVER_UNREACHABLE"
   | "BUDGET_NOT_FOUND";
 
@@ -41,6 +42,13 @@ const RULES: Rule[] = [
     codes: ["network-failure", "network"],
     text: /network-failure|offline or unreachable|Could not get remote files|fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|getaddrinfo|socket hang up/i,
     message: "Could not reach the Actual server. Check the address and that it is running.",
+  },
+  {
+    // Before a wrong password: signing in is where the server's limit usually shows, and nothing is wrong with the password.
+    code: "TOO_MANY_REQUESTS",
+    codes: ["too-many-requests"],
+    text: /too[ -]many[ -]requests/i,
+    message: "The Actual server is getting too many requests. Wait a minute, then try again.",
   },
   {
     code: "AUTH_FAILED",

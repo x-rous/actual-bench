@@ -7,16 +7,12 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Ban, CircleCheck, CircleDashed, Archive, House, CarFront, GraduationCap, Landmark, CreditCard, ArrowUpRight, CircleAlert } from "lucide-react";
 import { getTransport } from "@/lib/actual";
-import { actualUnitsToMinor, toDebtMagnitude } from "@/lib/assets-debt/actual/ledgerPort";
 import type { DebtSummary } from "@/lib/assets-debt/services/debtConfigService";
 import { cn } from "@/lib/utils";
 import { selectActiveInstance, useConnectionStore } from "@/store/connection";
-import { trackedLoanSummary } from "../lib/trackedLoan";
-import { readOffsetHistories } from "@/lib/assets-debt/services/offsetHistoryService";
 import { Figure } from "@/features/credit-cards/components/primitives/Figure";
 import { useLocalToday } from "../lib/useLocalToday";
-import { withLoanOverviewRead } from "../lib/overviewReads";
-import { getLoanSummary } from "../lib/debtsApi";
+import { owedInActual, readLoanStanding } from "../lib/loanOverview";
 import { percentPaid } from "../lib/loanProgress";
 import { formatAmount } from "../lib/money";
 import { loanPath } from "../lib/routes";
@@ -103,18 +99,7 @@ function scheduleQuery(debt: DebtSummary, today: string, connection: Connection)
   const usable = !debt.blocked && debt.openingPrincipalMinor !== null && !!debt.openingDate;
   return {
     queryKey: ["assets-debt", "card-schedule", connection?.id, debt.id, debt.currentRevision, today],
-    queryFn: async () => withLoanOverviewRead(connection?.id ?? debt.budgetSyncId ?? "stored-summary", async () => {
-      // A loan tracked in Actual is summed up from what really happened, so a payment made early is not still to come.
-      if (connection && debt.trackingStartDueDate && (!debt.budgetSyncId || connection.budgetSyncId === debt.budgetSyncId)) {
-        const tracked = await trackedLoanSummary(connection, debt, today).catch(() => null);
-        if (tracked) return tracked;
-      }
-      const accounts = (debt.offsetAccountLinks ?? []).filter((offset) => offset.useActualBalance).map((offset) => offset.actualAccountId);
-      if (accounts.length && (!connection || (debt.budgetSyncId && connection.budgetSyncId !== debt.budgetSyncId))) throw new Error("Connect to this loan’s budget to read offsets.");
-      const offsets = accounts.length ? await readOffsetHistories(getTransport(connection!), { accountIds: accounts, asOfDate: today }) : null;
-      if (offsets && !offsets.ok) throw new Error(offsets.failures.map((failure) => failure.message).join("; "));
-      return getLoanSummary(debt.id, { today, offsetHistories: offsets?.ok ? offsets.snapshots : undefined });
-    }),
+    queryFn: () => readLoanStanding(connection, debt, today),
     enabled: usable,
     staleTime: 5 * 60_000,
   };
@@ -128,12 +113,7 @@ function balanceQuery(debt: DebtSummary, connection: Connection, today: string) 
   const usable = !debt.blocked && debt.openingPrincipalMinor !== null && !!debt.openingDate;
   return {
     queryKey: ["assets-debt", "card-balance", connection?.id, debt.liabilityAccountId, today, debt.signConvention],
-    queryFn: async () => {
-      const balances = await allBalances(connection!);
-      const whole = balances.get(debt.liabilityAccountId!);
-      if (typeof whole !== "number") return toDebtMagnitude(0, "negative-is-debt");
-      return toDebtMagnitude(actualUnitsToMinor(whole), debt.signConvention === "positive-is-debt" ? "positive-is-debt" : "negative-is-debt");
-    },
+    queryFn: async () => owedInActual(await allBalances(connection!), debt),
     enabled: usable && !!connection && (!debt.budgetSyncId || connection.budgetSyncId === debt.budgetSyncId) && !!debt.liabilityAccountId && debt.status !== "archived",
     staleTime: 60_000,
   };

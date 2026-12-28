@@ -23,6 +23,8 @@ import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useIsHydrated } from "@/hooks/useIsHydrated";
 import { GlobalSearchModal } from "@/features/global-search/components/GlobalSearchModal";
 import { QuickCreateDialog } from "@/features/quick-create/components/QuickCreateDialog";
+import { AssistantDock } from "@/features/ai-assistant/components/AssistantDock";
+import { isAssistantPage } from "@/features/ai-assistant/store";
 import { useConnectionHealth, ConnectionHealthContext } from "@/hooks/useConnectionHealth";
 import { useVersionCheck, VersionCheckContext } from "@/hooks/useVersionCheck";
 import { useBudgetPreferences } from "@/hooks/useBudgetPreferences";
@@ -178,7 +180,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const feature = getFeatureForPath(pathname);
   const { blocked, usesBudgetActions } = getFeatureEntryState(feature, hasEntities, hasBudget);
-  const pendingPanel = pathname === "/overview" ? "none" : blocked ? (usesBudgetActions ? "budget" : "entities") : feature?.pendingChangesPanel ?? "entities";
+  const pendingPanel = pathname === "/overview" || isAssistantPage(pathname) ? "none" : blocked ? (usesBudgetActions ? "budget" : "entities") : feature?.pendingChangesPanel ?? "entities";
 
   return (
     <PendingPanelProvider forceExpanded={blocked}>
@@ -198,6 +200,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <FeatureEntryGuard key={`${activeInstance.id}:${pathname}`} feature={feature}>{children}</FeatureEntryGuard>
           </main>
           {pendingPanel === "none" ? null : pendingPanel === "budget" ? <BudgetDraftPanel /> : <DraftPanel />}
+          <AssistantDock connection={activeInstance} />
         </div>
       </div>
     </VersionCheckContext.Provider>

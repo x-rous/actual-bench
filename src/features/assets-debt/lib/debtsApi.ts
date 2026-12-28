@@ -44,8 +44,9 @@ export const getDebt = (id: string) => request<{ debt: DebtDetail }>(`/api/asset
 export const createDebt = (debt: DebtSaveInput, accountDirectory: AccountDirectory) =>
   request<{ debt: DebtDetail }>("/api/assets-debt/debts", { method: "POST", body: JSON.stringify({ debt, accountDirectory }) }).then((r) => r.debt);
 
-export const updateDebt = (id: string, debt: DebtSaveInput, accountDirectory: AccountDirectory) =>
-  request<{ debt: DebtDetail }>(`/api/assets-debt/debts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ debt, accountDirectory }) }).then((r) => r.debt);
+/** `savedAt`: refused when it was saved again since. */
+export const updateDebt = (id: string, debt: DebtSaveInput, accountDirectory: AccountDirectory, savedAt?: string) =>
+  request<{ debt: DebtDetail }>(`/api/assets-debt/debts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ debt, accountDirectory, savedAt }) }).then((r) => r.debt);
 
 /** Delete an archived loan permanently, with everything Bench stored for it; Actual is not touched. */
 export const deleteDebtPermanently = (id: string) => request<undefined>(`/api/assets-debt/debts/${encodeURIComponent(id)}?permanent=yes`, { method: "DELETE" });

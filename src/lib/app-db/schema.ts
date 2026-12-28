@@ -1463,3 +1463,81 @@ export const ASSET_REGISTRY_SQL = [
   `CREATE INDEX IF NOT EXISTS idx_asset_tx_account ON asset_transaction_metadata(budget_sync_id,actual_account_id,role)`,
   `CREATE INDEX IF NOT EXISTS idx_asset_tx_asset_role ON asset_transaction_metadata(asset_id,role)`,
 ] as const;
+
+/*
+ * AI providers and AI Assistant conversations (migration v73). A provider's key is not here: it is a row in `credentials`.
+ * A conversation holds what was asked, answered and looked up, so it does contain budget data; it belongs to one budget.
+ */
+export const AI_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS ai_providers (
+    id text PRIMARY KEY,
+    kind text NOT NULL,
+    label text NOT NULL,
+    base_url text NOT NULL,
+    model text NOT NULL DEFAULT '',
+    privacy text NOT NULL DEFAULT 'no-collection',
+    is_default integer NOT NULL DEFAULT 0,
+    created_at text NOT NULL,
+    updated_at text NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS ai_conversations (
+    budget_sync_id text NOT NULL,
+    id text NOT NULL,
+    title text NOT NULL,
+    provider_id text,
+    model text NOT NULL DEFAULT '',
+    messages text NOT NULL,
+    created_at text NOT NULL,
+    updated_at text NOT NULL,
+    PRIMARY KEY (budget_sync_id, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_conversations_recent ON ai_conversations(budget_sync_id, updated_at)`,
+] as const;
+
+/*
+ * AI apps allowed to use one budget through Bench's MCP server (migration v76). Only the hash of an app's token is kept.
+ * `connection_fingerprint` names the unattended enrolment the budget is opened with.
+ */
+/** Changes an AI prepared, with what became of them; and the ids of deleted conversations, so a late save does not bring one back. */
+export const AI_CHANGE_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS ai_changes (
+    id text PRIMARY KEY,
+    budget_sync_id text NOT NULL,
+    client_id text,
+    app text,
+    state text NOT NULL,
+    plan text NOT NULL,
+    outcome text,
+    created_at text NOT NULL,
+    decided_at text
+  )`,
+  "CREATE INDEX IF NOT EXISTS ai_changes_budget ON ai_changes (budget_sync_id, created_at)",
+  `CREATE TABLE IF NOT EXISTS ai_conversation_deletions (
+    budget_sync_id text NOT NULL,
+    id text NOT NULL,
+    deleted_at text NOT NULL,
+    PRIMARY KEY (budget_sync_id, id)
+  )`,
+] as const;
+
+export const AI_MEMORY_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS ai_memory (
+    budget_sync_id text PRIMARY KEY,
+    facts text NOT NULL DEFAULT '[]',
+    questions text NOT NULL DEFAULT '[]',
+    updated_at text NOT NULL
+  )`,
+] as const;
+
+export const MCP_CLIENT_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS mcp_clients (
+    id text PRIMARY KEY,
+    label text NOT NULL,
+    token_hash text NOT NULL UNIQUE,
+    connection_fingerprint text NOT NULL,
+    access text NOT NULL DEFAULT 'read',
+    time_zone text NOT NULL DEFAULT '',
+    created_at text NOT NULL,
+    last_used_at text
+  )`,
+] as const;

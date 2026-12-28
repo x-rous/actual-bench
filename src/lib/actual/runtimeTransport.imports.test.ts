@@ -56,6 +56,9 @@ describe("code that runs in a worker", () => {
     "lib/actual/runtime/nodeHost.ts",
     "lib/actual/serverTransport.ts",
     "lib/actual/verifyConnection.ts",
+    "features/ai-assistant/lib/budgetSource.ts",
+    "lib/mcp/worker.ts",
+    "lib/mcp/localApi.ts",
   ])(
     "%s loads nothing marked \"use client\"",
     (entry) => {
@@ -64,6 +67,6 @@ describe("code that runs in a worker", () => {
   );
 
   it("would notice if it did", () => {
-    expect(clientModules(join(SRC, "lib/actual/browserApiTransport.ts"))).toContain("lib/actual/browser/browserHost.ts");
+    expect(clientModules(join(SRC, "features/backups/lib/safetyPoint.ts"))).toContain("lib/actual/browser/runtime.ts");
   });
 });

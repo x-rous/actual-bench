@@ -2,7 +2,6 @@ import {
   isHttpApiConnection,
   type ConnectionInstance,
 } from "@/store/connection";
-import { ensureBrowserApiBudgetOpen } from "./browser/runtime";
 import { createBrowserApiTransport } from "./browserApiTransport";
 import { createHttpApiTransport } from "./httpApiTransport";
 import type { ActualBenchTransport } from "./transport";
@@ -21,6 +20,7 @@ export async function ensureTransportReady(
   options: { fresh?: boolean } = {}
 ): Promise<void> {
   if (isHttpApiConnection(connection)) return;
+  const { ensureBrowserApiBudgetOpen } = await import("./browser/runtime");
   await ensureBrowserApiBudgetOpen(connection, options);
 }
 

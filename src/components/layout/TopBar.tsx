@@ -61,6 +61,7 @@ import { clearBudgetQueries } from "@/lib/queryClient";
 import { hasUnsavedDrafts } from "@/lib/unsavedDrafts";
 import { getFeatureForPath } from "@/lib/features/catalogue";
 import { getFeatureEntryState } from "@/lib/features/pendingChanges";
+import { AssistantButton } from "@/features/ai-assistant/components/AssistantDock";
 import { HelpMenu } from "./HelpMenu";
 import { ThemeToggle } from "./ThemeToggle";
 import { FeatureInformation } from "./FeatureInformation";
@@ -523,6 +524,7 @@ export function TopBar() {
               </kbd>
             </Button>
           )}
+          {activeInstance && <AssistantButton budgetSyncId={activeInstance.budgetSyncId} />}
           <Button
             variant="ghost"
             size="icon"

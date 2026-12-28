@@ -1,4 +1,4 @@
-import { OutboundBlockedError, assertAllowedOutbound, guardedFetch, isBlockedAddress } from "./outboundGuard";
+import { OutboundBlockedError, assertAllowedOutbound, guardedFetch, isBlockedAddress, isLocalHost } from "./outboundGuard";
 
 
 describe("isBlockedAddress (F-194)", () => {
@@ -39,6 +39,11 @@ describe("assertAllowedOutbound", () => {
   });
 });
 
+it("knows a server at home from a public one", () => {
+  for (const host of ["localhost", "ollama", "192.168.1.5", "172.20.0.2", "100.100.1.1", "nas.local", "[fd12::1]"]) expect(isLocalHost(host)).toBe(true);
+  for (const host of ["models.example", "8.8.8.8", "172.32.0.1", "[2001:db8::1]"]) expect(isLocalHost(host)).toBe(false);
+});
+
 describe("guardedFetch", () => {
   afterEach(() => jest.restoreAllMocks());
 
@@ -66,6 +71,15 @@ describe("guardedFetch", () => {
       .spyOn(global, "fetch")
       .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "https://elsewhere.example/v1/" } }));
     const response = await guardedFetch("https://actual.example/v1/", { headers: { "x-api-key": "key" } });
+    expect(response.status).toBe(302);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands back a redirect to another port when asked to", async () => {
+    const fetchSpy = jest
+      .spyOn(global, "fetch")
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "https://models.example:9443/v1/" } }));
+    const response = await guardedFetch("https://models.example:8443/v1/", {}, { samePort: true });
     expect(response.status).toBe(302);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });

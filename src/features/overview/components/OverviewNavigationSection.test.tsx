@@ -2,6 +2,18 @@ import { render, screen, within } from "@testing-library/react";
 import { OverviewNavigationSection } from "./OverviewNavigationSection";
 import { FEATURES } from "@/lib/features/catalogue";
 
+let aiAvailable = false;
+jest.mock("@/features/ai-assistant/api", () => ({ useAiProviders: () => ({ data: { available: aiAvailable, providers: [] } }) }));
+
+it("shows the AI Assistant only where AI is available", () => {
+  const { rerender } = render(<OverviewNavigationSection />);
+  expect(screen.queryByRole("link", { name: "AI Assistant" })).not.toBeInTheDocument();
+  aiAvailable = true;
+  rerender(<OverviewNavigationSection />);
+  expect(screen.getByRole("link", { name: "AI Assistant" })).toHaveAttribute("href", "/assistant");
+  aiAvailable = false;
+});
+
 it("shows every feature's purpose, navigation and direct resources without search or information controls", () => {
   render(<OverviewNavigationSection />);
   expect(screen.getAllByRole("article")).toHaveLength(22);

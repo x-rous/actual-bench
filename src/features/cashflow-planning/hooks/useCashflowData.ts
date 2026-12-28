@@ -3,14 +3,11 @@
 import { useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { selectActiveInstance, useConnectionStore } from "@/store/connection";
-import { resolveAccountClass } from "@/lib/account-class";
-import { accessOf } from "@/lib/account-class/access";
-import { accessOverrides, isExcluded } from "@/lib/account-class/flags";
 import { useAccountClasses } from "@/features/accounts/hooks/useAccountClasses";
 import { useAccountFlags } from "@/features/accounts/hooks/useAccountFlags";
 import { useLocalToday } from "@/features/assets-debt/lib/useLocalToday";
 import type { OptionalRead, SnapAccount, Snapshot } from "@/lib/cashflow-planning/actuals";
-import { readBudget, readLedger, readLoanForecasts, readShifts, scheduleSnapshots } from "../lib/reads";
+import { readBudget, readLedger, readLoanForecasts, readShifts, scheduleSnapshots, snapAccounts } from "../lib/reads";
 import type { Month } from "@/lib/cashflow-planning/types";
 
 const EMPTY_COSTS: Snapshot["loanCosts"] = [];
@@ -60,17 +57,7 @@ export function useCashflowData(options: {
   const metaReady = classes.available && flags.available;
   const accounts = useMemo((): SnapAccount[] | null => {
     if (!ledger.data || !metaReady) return null;
-    const groupNames = new Map((ledger.data.accountGroups ?? []).map((g) => [g.id, g.name]));
-    return ledger.data.accounts.map((a) => {
-      const groupId = a.groupId && groupNames.has(a.groupId) ? a.groupId : null;
-      const resolved = resolveAccountClass(a.id, groupId, classes.maps);
-      return {
-        id: a.id, name: a.name, offBudget: a.offBudget, closed: a.closed, accountClass: resolved.accountClass,
-        access: accessOf(resolved.accountClass, a.offBudget, accessOverrides(a.id, resolved.accountClass, a.offBudget, flags.maps)),
-        excluded: isExcluded(a.id, groupId, flags.maps, resolved.source === "group"),
-        groupName: groupId ? groupNames.get(groupId) ?? null : null,
-      };
-    });
+    return snapAccounts(ledger.data, classes.maps, flags.maps);
   }, [ledger.data, metaReady, classes.maps, flags.maps]);
 
   const loanIds = useMemo(() => (accounts ?? []).filter((a) => a.accountClass === "loan" && !a.closed).map((a) => a.id).sort(), [accounts]);

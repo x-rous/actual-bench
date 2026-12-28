@@ -40,6 +40,8 @@ export type SecretKind =
   | "budget-encryption-password"
   | "s3"
   | "backup-passphrase"
+  /** The API key of an AI provider. */
+  | "ai-provider"
   /** An unattended secret from before v35, not yet split into server + budget parts. */
   | "legacy-http-connection";
 
@@ -70,6 +72,7 @@ export const secretRefs = {
   budgetLoginsOfServer: (serverFingerprint: string) => `budget-login:${serverFingerprint}:`,
   /** Every budget secret under one server, for cascades. */
   budgetsOfServer: (serverFingerprint: string) => `budget:${serverFingerprint}:`,
+  aiProvider: (providerId: string) => `ai-provider:${providerId}`,
   legacyConnection: (connectionFingerprint: string) => `legacy:${connectionFingerprint}`,
 } as const;
 
