@@ -44,6 +44,7 @@ Fields
 - payees: id, name, transfer_acct. schedules: id, name, next_date, completed, posts_transaction
 - rules: id, stage, conditions_op, conditions, actions. notes: id, note (id is a category or account id, or account-<id>)
 Joins use a dot: payee.name, category.name, category.group.name, account.name, account.offbudget, payee.transfer_acct.
+Ids: select id, or payee.id, category.id or account.id beside a name. Two fields are not available here: raw_synced_data and account_id, the bank's own record of an entry and its number for the account.
 Filters: {"field":value}, or with $eq $ne $gt $gte $lt $lte $oneof (a list) $like $notlike (% is any text, case ignored) $regexp. Combine with {"$and":[...]} and {"$or":[...]}. Two limits on one field: {"date":[{"$gte":"2026-01-01"},{"$lte":"2026-03-31"}]}.
 By month or year: {"date":{"$transform":"$month","$eq":"2026-03"}} (also $year).
 Select: "field", or {"alias":{"$sum":"$amount"}}. Functions: $sum $count $abs $neg $month (such as 2026-03) $year $day (the whole date) $substr $lower $idiv. There is no average, minimum or maximum: select the sum and the count and divide, or sort and take one row. Every selected field that is not added up goes in group_by.

@@ -11,6 +11,7 @@ import { ArithmeticError, calculate } from "./arithmetic";
 import type { AiToolInput, ToolCell } from "./definitions";
 import { daysPeriod } from "./periods";
 import { categoryScope, fits, pickCategory } from "./names";
+import { safeFilter, safeParts, safeRows, type Expression } from "./querySafety";
 import { cut, fold, isUncategorized, pickAccounts, shorten, type Runner } from "./shared";
 import { ToolError, type ToolSource } from "./source";
 
@@ -237,7 +238,6 @@ function holdsCents(expression: unknown): boolean {
   return holdsCents(a) && !holdsCents(b) && Math.abs(Number(b)) !== 100;
 }
 
-type Expression = string | Record<string, unknown>;
 const AGGREGATES = ["$sum", "$count"];
 const isFunction = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value)[0]?.startsWith("$") === true;
 const addsUp = (value: unknown): boolean => Array.isArray(value) ? value.some(addsUp) : isFunction(value) && Object.entries(value).some(([k, v]) => AGGREGATES.includes(k) || addsUp(v));
@@ -283,8 +283,8 @@ export function readyQuery({ table, select, group_by, order_by }: { table: strin
     const group = typeof part === "string" ? part.replace(/^\$/, "") : (part as Record<string, unknown>);
     if (!addsUp(group) && !groups.some((g) => JSON.stringify(g) === JSON.stringify(group))) groups.push(group);
   }
-  // Grouped by the entry itself, shown by its name: an id means nothing to a person.
-  const link = (item: Expression) => table === "transactions" && (item === "account" || item === "category" || item === "payee");
+  // Grouped by the entry itself, shown by its name: an id means nothing to a person. Asked for beside the name, it is the id that is wanted.
+  const link = (item: Expression) => table === "transactions" && (item === "account" || item === "category" || item === "payee") && !ready.includes(`${item}.name`);
   const shown = ready.map((item) => (link(item) ? `${item as string}.name` : item)).filter((item, i, all) => typeof item !== "string" || all.indexOf(item) === i);
   if (groups.length) for (const item of shown) if (typeof item === "string" && !groups.includes(item)) groups.push(item);
   const orders = (order_by ?? []).map((item): Expression => {
@@ -335,7 +335,7 @@ export function readyFilter(filter: Record<string, unknown>, today: string): Rec
 }
 
 export const runQuery: Runner<"run_query"> = async (source, input) => {
-  const { select, groupBy, orderBy } = readyQuery(input);
+  const { select, groupBy, orderBy } = readyQuery(input), safe = safeParts({ select, groupBy, orderBy });
   const amounts = new Set<string>();
   for (const item of select) {
     if (typeof item === "string") { if (isAmountColumn(item)) amounts.add(item); }
@@ -348,19 +348,21 @@ export const runQuery: Runner<"run_query"> = async (source, input) => {
   if (typed && typed.length === 0) throw new ToolError(`No account has the type ${input.account_types!.join(" or ")}. list_accounts shows the types in use.`);
   if (input.period?.trim() && !isTransactions) throw new ToolError("period works with the transactions table only.");
   const days = input.period?.trim() ? daysPeriod(input.period, source.today) : null;
-  const filter = input.filter ? readyFilter(input.filter, source.today) : {};
+  const filter = input.filter ? safeFilter(readyFilter(input.filter, source.today)) : {};
   const conditions = [...(Object.keys(filter).length ? [filter] : []), ...(days ? [{ date: [{ $gte: days.from }, { $lte: days.to }] }] : []), ...(typed ? [{ account: { $oneof: typed.map((a) => a.id) } }] : [])];
   let rows: Record<string, unknown>[];
   try {
-    rows = await source.query<Record<string, unknown>>({
-      table: input.table, ...(isTransactions ? { options: { splits: "inline" } } : {}), ...(conditions.length ? { filter: conditions.length === 1 ? conditions[0] : { $and: conditions } } : {}), select,
-      ...(groupBy.length ? { groupBy } : {}), ...(orderBy.length ? { orderBy } : {}), limit: input.limit + 1,
-    });
+    rows = safeRows(await source.query<Record<string, unknown>>({
+      table: input.table, ...(isTransactions ? { options: { splits: "inline" } } : {}), ...(conditions.length ? { filter: conditions.length === 1 ? conditions[0] : { $and: conditions } } : {}), select: safe.select,
+      ...(safe.groupBy.length ? { groupBy: safe.groupBy } : {}), ...(safe.orderBy.length ? { orderBy: safe.orderBy } : {}), limit: input.limit + 1,
+    }), safe.names);
   } catch (error) {
     throw new ToolError(`Actual could not run this query: ${shorten(error instanceof Error ? error.message.replace(/^Direct ActualQL query failed: /, "").replace(/\.$/, "") : "unknown error", 300)}. This is not a limit of Bench: correct the query and call again now, do not give up. Counting looks like this: {"table":"transactions","select":["account.name",{"count":{"$count":"$id"}}],"group_by":["account.name"]}. The actualql guide lists every field.`);
   }
   const shown = rows.slice(0, input.limit);
   const read = shown.length ? Object.keys(shown[0]) : [];
+  const starred = select.filter((item): item is string => typeof item === "string" && item.endsWith("*")).map((item) => item.slice(0, -1));
+  for (const column of read) if (isAmountColumn(column) && starred.some((path) => column.startsWith(path))) amounts.add(column);
   // Actual adds the id to every row that is not grouped; it is only listed when it was asked for.
   const columns = select.includes("id") ? read : read.filter((c) => c !== "id");
   const cell = (column: string, value: unknown): ToolCell => {
