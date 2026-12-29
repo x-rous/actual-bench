@@ -15,6 +15,7 @@ import { accountFacts, type AccountFlagRecordLike, type InsightsSnapshot, type T
 import { classMapsFromRecords, type AccountClassRecordLike } from "@/lib/account-class";
 import { flagMapsFromRecords } from "@/lib/account-class/flags";
 import { readBook } from "@/lib/asset-registry/ledger";
+import { lastValuedOn } from "@/lib/asset-registry/valueBridge";
 import { DEFAULT_BUFFER_SETTINGS, parseBufferSettings } from "@/lib/financial-insights/bufferScenario";
 import { buildLedger, cashBuffer, summarize, type LoanScheduleInput } from "@/lib/financial-insights/measures";
 import { readPayeeRows } from "@/lib/financial-insights/reads";
@@ -112,7 +113,8 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
       const held = new Set(assets.map((a) => a.id)), linked = [...new Set(raw.debtLinks.filter((l) => held.has(l.assetId)).map((l) => l.debtId))];
       const loans = linked.length ? loanRefs(await listDebts(connection.budgetSyncId, true), linked) : [];
       const rows = assetValues({ ledger, period, assets, books, links: raw.debtLinks, loans, unreadable, registryRead: raw.registryRead });
-      return { rows, equity: homeEquity(rows) };
+      const valuedOn = new Map(assets.flatMap((a) => { const on = lastValuedOn(books.get(a.actualAccountId)?.rows.filter((r) => r.assetId === a.id) ?? [], period.endDate); return on ? [[a.id, on] as const] : []; }));
+      return { rows, equity: homeEquity(rows), valuedOn };
     }),
     cashBuffer: () => once("buffer", async () => {
       const { raw, snapshot } = await insights();

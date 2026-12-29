@@ -155,8 +155,8 @@ export const AI_TOOLS = {
     input: z.strictObject({ look_for: z.enum(["repeated", "double", "unusual", "missing"]), period: period.describe("Not for repeated; default the last 90 days"), show }),
   },
   check_upkeep: {
-    description: "What needs tidying or has failed. rules: broken or double ones. payees: one shop under several names, unused ones. automations: also backups, syncs, open reconciliations. budget: entries with no category or not cleared for long, bank links.",
-    input: z.strictObject({ of: z.enum(["rules", "payees", "automations", "budget"]) }),
+    description: "What needs tidying or has failed. rules: broken or double ones. payees: one shop under several names, unused ones. automations: also backups, syncs, open reconciliations. budget: entries with no category or not cleared for long, bank links. figures: where Bench, Actual and a bank disagree about a card, loan or asset, accounts never reconciled.",
+    input: z.strictObject({ of: z.enum(["rules", "payees", "automations", "budget", "figures"]) }),
   },
   check_statement: {
     description: "Compare a bank statement with an account: missing in Actual, not in the file, or not sure. The attached file or pasted rows.",
