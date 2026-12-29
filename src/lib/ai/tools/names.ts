@@ -119,6 +119,8 @@ export function isWholeName(all: readonly Named[], text: string): boolean {
 export const EACH_GROUP = " >> all";
 /** Between a group and names that were asked for in it, where these can be one name or several. */
 export const IN_GROUP = " >> ";
+/** Between those groups, when several were given: a name is looked for in all of them together. */
+export const GROUP_MARK = "\u001e";
 /** Several names in one text, or one that is written like that: which it is, the names in the budget tell. */
 export const groupsApart = (all: readonly Named[], text: string): string => text.split(LIST_MARK).flatMap((part) => {
   const at = part.indexOf(IN_GROUP);
@@ -126,8 +128,15 @@ export const groupsApart = (all: readonly Named[], text: string): string => text
   const first = part.slice(0, at).trim(), rest = part.slice(at + IN_GROUP.length).trim(), groupNames = [...new Set(all.map((c) => c.groupName))];
   const apart = (names: string, near: boolean) => (/[;\n]/.test(names) ? partsOf(names, /[;\n]/) : names.includes(",") && !near ? partsOf(names, ",") : [names]);
   if (part.endsWith(EACH_GROUP)) return apart(first, all.some((c) => fits(c.groupName, first) || fits(c.name, first))).map((n) => (n.includes(">") || fold(n) === "uncategorized" ? n : `${n}${EACH_GROUP}`));
-  const groups = matching(groupNames, first, (g) => g).found, own = all.filter((c) => groups.includes(c.groupName)), exact = own.filter((c) => fold(c.name) === fold(rest) || fold(fullName(c)) === fold(rest));
-  return exact.length ? exact.map(fullName) : apart(rest, own.some((c) => fits(c.name, rest))).map((n) => (n.includes(">") ? n : `${first} > ${n}`));
+  const asked = first.split(GROUP_MARK).flatMap((g) => (groupNames.some((n) => fold(n) === fold(g)) ? g : apart(g, groupNames.some((n) => fits(n, g))))), strict = asked.length > 1 || /[;,\n]/.test(asked[0]);
+  const groups = asked.flatMap((g) => { const { found } = matching(groupNames, g, (n) => n); if (strict && !found.length) throw notFound("category group", g, groupNames); return found; });
+  const own = all.filter((c) => groups.includes(c.groupName)), exact = own.filter((c) => fold(c.name) === fold(rest) || fold(fullName(c)) === fold(rest));
+  return exact.length ? exact.map(fullName) : apart(rest, own.some((c) => fits(c.name, rest))).flatMap((n) => {
+    if (n.includes(">") || !strict) return n.includes(">") ? n : `${asked[0]} > ${n}`;
+    const { found } = matching(own, n, (c) => c.name);
+    if (!found.length) throw notFound("category in those groups", n, own.map((c) => c.name));
+    return found.map(fullName);
+  });
 }).join(LIST_MARK);
 
 /**
@@ -171,7 +180,7 @@ function told<T extends Named>(found: T[], name: string): CategoryScope<T> {
 export function categoryScope<T extends Named>(all: readonly T[], text: string | undefined): CategoryScope<T> | null {
   if (!text?.trim()) return null;
   const read = eachName(groupsApart(all, text), (n) => isWholeName(all, n), (n) => oneName(all, n));
-  return { items: [...new Set(read.flatMap((r) => r.items))], label: listed(read.map((r) => r.label)), notes: read.flatMap((r) => r.notes) };
+  return { items: [...new Set(read.flatMap((r) => r.items))], label: listed([...new Set(read.map((r) => r.label))]), notes: read.flatMap((r) => r.notes) };
 }
 
 /** Names in a title: a few of them, then how many more. */
