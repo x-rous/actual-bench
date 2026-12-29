@@ -87,11 +87,15 @@ export type CategoryScope<T extends Named> = { items: T[]; label: string; /** Wh
 
 const quoted = (names: readonly string[], max: number) => `${names.slice(0, max).join("; ")}${names.length > max ? "; and more" : ""}`;
 
+/** Between the names of a list that was sent as one. No name has a line break in it, so ["Fuel", "Oil"] is never taken for the one name "Fuel; Oil". */
+export const LIST_MARK = "\n";
+
 /**
  * The names in one option: "Rent; Fuel" is two. A name that is written with a semicolon itself is tried first. Commas are only looked
  * at when the whole text fits nothing, because names have them too ("Food, Drinks").
  */
 export function eachName<R>(text: string, known: (name: string) => boolean, read: (name: string) => R): R[] {
+  if (text.includes(LIST_MARK)) return [...new Set(text.split(LIST_MARK).map((n) => n.trim()).filter(Boolean))].flatMap((n) => eachName(n, known, read));
   const cutAt = (mark: string) => [...new Set(text.split(mark).map((n) => n.trim()).filter(Boolean))];
   if (text.includes(";") && !known(text)) return cutAt(";").map(read);
   if (!text.includes(",")) return [read(text.trim())];
@@ -101,6 +105,21 @@ export function eachName<R>(text: string, known: (name: string) => boolean, read
     return names.map(read);
   }
 }
+
+/** Whether a text is the whole name of a category or group, also as "Living > Fuel". Such a name is never taken apart at its semicolons. */
+export function isWholeName(all: readonly Named[], text: string): boolean {
+  const asked = [fold(text), fold(text.replace(/\s*>\s*/, " > "))];
+  return all.some((c) => [c.name, c.groupName, fullName(c), `${c.groupName} > all`].some((name) => asked.includes(fold(name))));
+}
+
+/** What `group` was turned into when it holds semicolons: each of these is a whole group, or it is one group with that name. */
+export const EACH_GROUP = " >> all";
+export const groupsApart = (all: readonly Named[], text: string): string => text.split(LIST_MARK).flatMap((part) => {
+  if (!part.endsWith(EACH_GROUP)) return part;
+  const names = part.slice(0, 0 - EACH_GROUP.length).trim();
+  if (all.some((c) => fold(c.groupName) === fold(names))) return `${names} > all`;
+  return names.split(";").map((n) => n.trim()).filter(Boolean).map((n) => (n.includes(">") || fold(n) === "uncategorized" ? n : `${n} > all`));
+}).join(LIST_MARK);
 
 /**
  * The categories meant by one name, for reading. Money is budgeted for categories and people also think in groups, and a model does not
@@ -117,8 +136,10 @@ function oneName<T extends Named>(all: readonly T[], name: string): CategoryScop
   if (at > 0 && !all.some((c) => fold(c.name) === fold(name))) {
     const first = name.slice(0, at).trim(), rest = name.slice(at + 1).trim(), groups = matching(groupNames, first, (g) => g).found;
     const own = all.filter((c) => groups.includes(c.groupName)), found = matching(own, rest, (c) => c.name).found;
-    if (rest && found.length) return told(found, rest);
-    if (!rest || fold(rest) === "all") {
+    // "all" is the whole group before it is a part of "Allowance", unless a category is called just that.
+    const whole = !rest || (fold(rest) === "all" && !own.some((c) => fold(c.name) === "all"));
+    if (!whole && found.length) return told(found, rest);
+    if (whole) {
       if (groups.length) return inGroups(groups, first, []);
       // A model can call a category a group.
       return { ...oneName(all, first) };
@@ -140,7 +161,7 @@ function told<T extends Named>(found: T[], name: string): CategoryScope<T> {
 /** The same for one name or several. */
 export function categoryScope<T extends Named>(all: readonly T[], text: string | undefined): CategoryScope<T> | null {
   if (!text?.trim()) return null;
-  const read = eachName(text, (n) => all.some((c) => fold(c.name) === fold(n) || fold(c.groupName) === fold(n)), (n) => oneName(all, n));
+  const read = eachName(groupsApart(all, text), (n) => isWholeName(all, n), (n) => oneName(all, n));
   return { items: [...new Set(read.flatMap((r) => r.items))], label: listed(read.map((r) => r.label)), notes: read.flatMap((r) => r.notes) };
 }
 

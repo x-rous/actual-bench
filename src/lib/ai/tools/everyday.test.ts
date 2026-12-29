@@ -49,6 +49,18 @@ describe("get_upcoming with balances", () => {
     const doubt = await upcoming([due("Car bill", "2026-06-20", -8_000)], {}, loans);
     expect(doubt.totals!.balance_at_end).toBe("90.00"); expect(doubt.said).toContain("Car bill may be a loan or card payment that is counted twice; without it the balances after it are 80.00 higher");
   });
+  it("counts a loan payment beside a transfer that is not for it, and a card bill less what goes to the card", async () => {
+    const loan = { name: "Car", state: "active", lent: false, accountId: "loan", schedule: { next: { date: "2026-06-20", amountMinor: 8_000 } } }, loans = { loans: async () => [loan] as never };
+    const end = async (over: Partial<ToolSource>, ...schedules: unknown[]) => { const r = await upcoming(schedules, {}, over); return [r.totals!.balance_at_end, r.said.includes("Counted once")]; };
+    expect(await end(loans, due("Extra", "2026-06-25", -1_000, "to-loan"))).toEqual(["160.00", false]);
+    expect(await end(loans, due("Car payment", "2026-06-19", -8_050, "to-loan"))).toEqual(["169.50", true]);
+    expect(await end(loans, due("Later", "2026-07-08", -8_000, "to-loan"))).toEqual(["90.00", false]);
+    // Money that comes back from the loan pays nothing.
+    expect(await end(loans, due("Back", "2026-06-20", 8_000, "to-loan"))).toEqual(["250.00", false]);
+    const cards = { cards: async () => ({ cards: [{ name: "Visa", accountId: "card", owedMinor: 9_000, bill: { dueDate: "2026-06-25", leftToPayMinor: 9_000 } }], unreadable: 0 }) as never, payees: async () => [...PAYEES, { id: "to-card", name: "Visa", transferAccountId: "card" }] as never };
+    expect(await end(cards, due("Card payment", "2026-06-24", -3_000, "to-card"))).toEqual(["160.00", true]);
+    expect(await end(cards, due("Card payment", "2026-06-24", -9_000, "to-card"))).toEqual(["160.00", true]);
+  });
   it("of one account, leaves out and names what cannot be placed", async () => {
     const loan = { name: "Car", state: "active", lent: false, accountId: "loan", schedule: { next: { date: "2026-06-21", amountMinor: 8_000 } } };
     const r = await upcoming([due("Pocket money", "2026-06-19", -4_000, "to-wallet"), due("Loose", "2026-06-20", -1_000, "shop", null)], { balances: "Main" }, { loans: async () => [loan] as never });
@@ -92,6 +104,9 @@ describe("check_payments missing", () => {
     const r = await missing([...each("boss", 300_000, [1, 2, 3, 4, 5]), today], {}, { schedules });
     expect(r.rows!.map((x) => [x[0], x[3], x[5], x[6]])).toEqual([["Salary", "2026-06-01", "2026-05-01", "schedule"]]);
     expect((await missing([today], { period: "2026-04" }, { schedules })).rows).toEqual([]);
+    // An earlier gap of the same payee is still shown, without the day the schedule already stands for.
+    const gap = await missing([entry("boss", "2025-12-01", 300_000), ...each("boss", 300_000, [1, 2, 3, 5]), today], {}, { schedules });
+    expect(gap.rows!.map((x) => [x[0], x[3]])).toEqual([["Salary", "2026-06-01"], ["Employer", expect.stringMatching(/^2026-0(3-31|4-01)$/)]]);
   });
 });
 
@@ -146,6 +161,17 @@ describe("get_loans over time", () => {
     expect(r.totals).toEqual({ paid_so_far: "251.00", principal_so_far: "232.10", interest_so_far: "17.90", fees_so_far: "1.00" });
     expect(r.rows).toEqual([["2026-05", "150.00", "136.00", "14.00", "0.00", "5,804.00", "yes"], ["2026-06", "101.00", "96.10", "3.90", "1.00", "5,707.90", "yes"]]);
     expect(r.said).toContain("Car 7.90 interest"); expect(r.said).toContain("not from recorded payments: Home");
+  });
+  it("owes the whole loan from the day it began, and nothing before", async () => {
+    const over = { loans: async () => [fact("car", "Car"), fact("home", "Home")] as never, loanRows: async (id: string) => ({ tracked: true, openedOn: id === "home" ? "2026-04-10" : "2025-11-01", rows: rows[id] as never }) };
+    const r = await run("get_loans", { period: "2025-12 to 2026-05", by: "month" }, over);
+    expect(r.rows!.map((x) => [x[0], x[4]])).toEqual([["2025-12", "900.00"], ["2026-05", "5,804.00"]]);
+    const early = { ...over, loanRows: async (id: string) => ({ ...(await over.loanRows(id)), openedOn: "2025-10-01" }) };
+    expect((await run("get_loans", { period: "2025-12 to 2026-05", by: "month" }, early)).rows![0][4]).toBe("5,940.00");
+  });
+  it("adds up fractions of a hundredth before it rounds", async () => {
+    const thirds = [1, 2, 3, 4].map((n) => row(`2026-0${n}-01`, 18.794, 0.206, 100)), r = await run("get_loans", { period: "2026", by: "year" }, { loans: async () => [fact("x", "Boat")] as never, loanRows: async () => ({ tracked: true, rows: thirds as never }) });
+    expect(r.totals).toMatchObject({ paid_so_far: "0.76", interest_so_far: "0.75", principal_so_far: "0.01" });
   });
   it("tells what is planned from what happened, by year", async () => {
     const r = await loans({ loan: "Car", by: "year" });
@@ -207,6 +233,7 @@ describe("get_cash_buffer: if less was spent", () => {
     expect(r.rows).toEqual([["Leisure", "200.00", "0.00"], ["Car Loan", "200.00", "0.00"], ["Food", "400.00", "300.00"]]); expect(r.said).toContain("No income is counted");
   });
   it("gives a whole group one amount, and a loan another payment", async () => { expect((await cash({ amounts: { Leisure: "99.99", "Car Loan": "100" } })).totals!.a_month_would_need).toBe("799.99"); });
+  it("refuses an empty name", async () => { for (const name of ["", " "]) await expect(cash({ amounts: { [name]: "100" } })).rejects.toThrow("names is empty"); });
   it("refuses a name twice and one that is not there, and says when nothing is left", async () => {
     await expect(cash({ leave_out: "Leisure", amounts: { Fun: "10" } })).rejects.toThrow("named twice"); await expect(cash({ leave_out: "Boats" })).rejects.toThrow(/not in a typical month.*Living > Food.*Car Loan/);
     expect((await cash({ leave_out: "Living; Leisure; Car Loan" })).said).toContain("Nothing is left to spend");

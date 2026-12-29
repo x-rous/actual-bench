@@ -102,13 +102,13 @@ export async function readAssetEntries(connection: ConnectionInstance, accountId
 const ID_CHUNK = 400;
 
 /** Rows by id up to today, a few hundred ids per query so a long list never makes one oversized filter. */
-async function readByIds<T>(connection: ConnectionInstance, transactionIds: readonly string[], today: string, select: string[]): Promise<T[]> {
+async function readByIds<T>(connection: ConnectionInstance, transactionIds: readonly string[], today: string, select: string[], where: readonly EntryCondition[] = []): Promise<T[]> {
   const ids = [...new Set(transactionIds)];
   const rows: T[] = [];
   for (let i = 0; i < ids.length; i += ID_CHUNK) {
     const response = await runQuery<Response<T>>(connection, {
       ActualQLquery: { table: "transactions", // A row Actual has since turned into a transfer is in transit, not a sale or a cost: it is left out so it is not taken out twice.
-      filter: { $and: [{ id: { $oneof: ids.slice(i, i + ID_CHUNK) } }, upToToday(today), notStarting, { "payee.transfer_acct": null }] }, select },
+      filter: { $and: [{ id: { $oneof: ids.slice(i, i + ID_CHUNK) } }, upToToday(today), notStarting, { "payee.transfer_acct": null }, ...where] }, select },
     });
     rows.push(...response.data);
   }
@@ -128,8 +128,8 @@ export async function readFitting(connection: ConnectionInstance, transactionIds
 type LinkedResult = { id: string; date: string; amount: number; account: string; category: string | null; payee: string | null };
 
 /** The rows the Asset Registry links to an asset sale, so they can be taken out of income and spending. */
-export async function readLinkedSales(connection: ConnectionInstance, transactionIds: readonly string[], today: string): Promise<ReclassifiedRow[]> {
-  const data = await readByIds<LinkedResult>(connection, transactionIds, today, ["id", "date", "amount", "account", "category", "payee"]);
+export async function readLinkedSales(connection: ConnectionInstance, transactionIds: readonly string[], today: string, where: readonly EntryCondition[] = []): Promise<ReclassifiedRow[]> {
+  const data = await readByIds<LinkedResult>(connection, transactionIds, today, ["id", "date", "amount", "account", "category", "payee"], where);
   return data.map((r) => ({ id: r.id, payeeId: r.payee, date: r.date, month: r.date.slice(0, 7), accountId: r.account, categoryId: r.category, amountMinor: r.amount, to: "assetSale" as const }));
 }
 

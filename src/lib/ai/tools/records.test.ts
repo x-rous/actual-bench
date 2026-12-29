@@ -145,11 +145,14 @@ describe("one account or name", () => {
     const twice = await run("get_account_balance", { account: "main", bank_says: "100.00" }, bank(7_500, 0, [entry("a", "2026-06-14", -2_500), entry("b", "2026-06-13", -2_500)]));
     expect(twice.rows?.map((r) => r[0])).toEqual(["possibly entered twice", "possibly entered twice"]);
   });
-  it("adds up weeks from Monday, and tells own transfers apart", async () => {
+  it("adds up weeks from the first day set in Actual, and tells own transfers apart", async () => {
     const query = (async (q: { filter: object; groupBy?: unknown }) => { const text = JSON.stringify(q.filter); return text.includes("transfer_acct") ? [{ total: text.includes("$lt") ? -500 : 0, count: 1 }] : q.groupBy ? (text.includes('"amount":{"$lt"') ? [{ at: "2026-06-07", total: -100 }, { at: "2026-06-08", total: -200 }, { at: "2026-06-14", total: -500 }] : []) : [{ total: 10_000, count: 3 }]; }) as never;
-    const r = await run("get_account_balance", { account: "main", period: "2026-06-01 to 2026-06-14", by: "week" }, { query });
+    const r = await run("get_account_balance", { account: "main", period: "2026-06-01 to 2026-06-14", by: "week" }, { query, firstDayOfWeek: async () => 1 });
     expect(r.rows).toEqual([["2026-06-01", "99.00", "0.00", "1.00"], ["2026-06-08", "92.00", "0.00", "7.00"]]);
     expect(r.totals).toMatchObject({ balance_before: "100.00", of_that_to_own_accounts: "5.00", change: "-8.00", balance_at_end: "92.00" });
+    // From Sunday the 7th begins the second week, and the 14th a third.
+    const sunday = await run("get_account_balance", { account: "main", period: "2026-06-01 to 2026-06-14", by: "week" }, { query, firstDayOfWeek: async () => 0 });
+    expect(sunday.rows!.map((x) => [x[0], x[3]])).toEqual([["2026-06-07", "3.00"], ["2026-06-14", "5.00"]]);
   });
   it("gives the note and the settings, and finds notes by their text", async () => {
     const r = await run("get_details", { kind: "group", name: "fuel" });

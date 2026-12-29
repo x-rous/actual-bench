@@ -72,6 +72,8 @@ export function calculate(expression: string): { value: string; rounded: boolean
   const peek = () => tokens[at];
   /** Where a value that is only a percentage ends: 200 + 3% is 206 to some and 200.03 to others, so it is asked for in another form. */
   let percentAt = -1;
+  /** Where the numbers of a call inside another one stand: it has said itself what its commas mean. */
+  const settled = new Set<number>();
 
   const call = (name: string): Fraction => {
     const work = Object.hasOwn(FUNCTIONS, name.toLowerCase()) ? FUNCTIONS[name.toLowerCase()] : null;
@@ -81,8 +83,9 @@ export function calculate(expression: string): { value: string; rounded: boolean
     let commas = false, others = false;
     while (peek() === ";" || peek() === ",") { if (tokens[at++] === ";") others = true; else commas = true; values.push(sum()); }
     // max(100,200) can be two numbers or one: only a semicolon tells.
-    if ((commas || !others) && tokens.slice(start, at).some((t) => t.length > 1 && t.includes(","))) throw new ArithmeticError(`Separate the numbers in ${name} with a semicolon, such as ${name}(1,200; 800)`);
+    if ((commas || !others) && tokens.slice(start, at).some((t, i) => t.length > 1 && t.includes(",") && !settled.has(start + i))) throw new ArithmeticError(`Separate the numbers in ${name} with a semicolon, such as ${name}(1,200; 800)`);
     if (tokens[at++] !== ")") throw new ArithmeticError("A bracket is not closed");
+    for (let i = start; i < at; i += 1) settled.add(i);
     depth--;
     return work(values);
   };

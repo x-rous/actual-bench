@@ -19,6 +19,8 @@ type Fn = (typeof STATS)[keyof typeof STATS];
 /** "entries": from the entries of a group. "rows": one figure over all rows. "beside": a figure for each row that depends on the others. */
 export type Stat = { name: string; fn: Fn; of: unknown; over: "entries" | "rows" | "beside" };
 type Row = Record<string, unknown>;
+/** The statistics the rows are sorted by, the first one first. */
+export type SortBy = { name: string; desc: boolean };
 
 const statNamed = (name: string): Fn | null => (Object.hasOwn(STATS, name.toLowerCase()) ? STATS[name.toLowerCase() as keyof typeof STATS] : null);
 const holdsStat = (value: unknown): boolean => (Array.isArray(value) ? value.some(holdsStat) : isFunction(value) && Object.entries(value).some(([k, v]) => !!statNamed(k.slice(1)) || holdsStat(v)));
@@ -43,7 +45,7 @@ function readStat(value: unknown): { fn: Fn; of: unknown } | null {
 
 type Asked = { table: string; select: Expression[]; group_by?: Expression[]; order_by?: Expression[] };
 /** Takes the statistics out of a query and leaves in their place what they are worked out from, which Actual can give. */
-export function takeStats({ table, select, group_by, order_by }: Asked): Asked & { select: Expression[]; stats: Stat[]; sortBy: { name: string; desc: boolean } | null; said: string[] } {
+export function takeStats({ table, select, group_by, order_by }: Asked): Asked & { select: Expression[]; stats: Stat[]; sortBy: SortBy[]; said: string[] } {
   const stats: Stat[] = [], said: string[] = [], used = new Set<string>();
   const totalled = !!group_by?.length || select.some((item) => (typeof item === "string" ? !!writtenFunction(item) : !holdsStat(Object.values(item)) && addsUp(Object.values(item))));
   const put = (name: string, { fn, of }: { fn: Fn; of: unknown }): Expression => {
@@ -66,7 +68,7 @@ export function takeStats({ table, select, group_by, order_by }: Asked): Asked &
     if (isFunction(item)) { const stat = readStat(item); return [stat ? put(stat.fn, stat) : item]; }
     return Object.entries(item).map(([name, value]) => { const stat = readStat(value); return stat ? put(name, stat) : { [name]: value }; });
   });
-  if (!stats.length) return { table, select, group_by, order_by, stats, sortBy: null, said };
+  if (!stats.length) return { table, select, group_by, order_by, stats, sortBy: [], said };
   const named = (item: Expression): { name: string; desc: boolean } | null => {
     if (typeof item === "string") { const [name, dir] = item.trim().split(/\s+/); const direct = stats.some((s) => s.name === name) ? name : readName(item); return direct ? { name: direct, desc: dir?.toLowerCase() === "desc" } : null; }
     if (isFunction(item)) { const { $dir, ...fn } = item, name = readName(fn); return name ? { name, desc: String($dir).toLowerCase() === "desc" } : null; }
@@ -75,9 +77,10 @@ export function takeStats({ table, select, group_by, order_by }: Asked): Asked &
   };
   const readName = (value: unknown): string | null => { const stat = readStat(value); if (!stat) return null; const found = stats.find((s) => s.fn === stat.fn && JSON.stringify(s.of) === JSON.stringify(stat.of)); if (!found) throw new ToolError(`To sort by $${stat.fn}, select it under a name and sort by that name.`); return found.name; };
   if (group_by?.some((item) => named(item))) throw new ToolError("A statistic cannot be grouped by. Group by a field or by {\"$month\":\"$date\"}.");
-  const orders = (order_by ?? []).map((item) => ({ item, by: named(item) })), sortBy = orders.find((o) => o.by)?.by ?? null;
-  if (sortBy && !orders[0].by) throw new ToolError("Sort by the statistic first, or by the other fields only.");
-  if (sortBy && stats.find((s) => s.name === sortBy.name)!.over === "rows") throw new ToolError(`${sortBy.name} is one figure for all rows, so nothing can be sorted by it.`);
+  const orders = (order_by ?? []).map((item) => ({ item, by: named(item) })), sortBy = orders.flatMap((o) => o.by ?? []);
+  if (orders.slice(0, sortBy.length).some((o) => !o.by)) throw new ToolError("Sort by the statistics first, or by the other fields only.");
+  const single = sortBy.find((by) => stats.find((s) => s.name === by.name)!.over === "rows");
+  if (single) throw new ToolError(`${single.name} is one figure for all rows, so nothing can be sorted by it.`);
   return { table, select: left, group_by, order_by: orders.filter((o) => !o.by).map((o) => o.item), stats, sortBy, said };
 }
 
@@ -102,7 +105,7 @@ function summary(fn: Fn, name: string, given: readonly unknown[]): number | stri
 }
 
 /** What holds the groups of a row while the statistics are worked out. */
-export const GROUP = "bench_group_", VALUE = "bench_value_";
+export const GROUP = "bench_group_", VALUE = "bench_value_", SUMMED = "bench_summed_";
 const keyOf = (row: Row, names: readonly string[]) => JSON.stringify(names.map((n) => row[n] ?? null));
 
 /** What each statistic is written as. */
@@ -111,7 +114,7 @@ export function statKinds(table: string, stats: readonly Stat[]): Map<string, Qu
 }
 
 /** `rows`: all rows of the query, in its order. `entries`: all it was made from, where a statistic needs them. */
-export function workOut({ table, rows, entries, stats, groupBy, backwards, sortBy }: { table: string; rows: Row[]; entries: Row[] | null; stats: readonly Stat[]; groupBy: readonly Expression[]; /** The newest row comes first. */ backwards: boolean; sortBy: { name: string; desc: boolean } | null }): { rows: Row[]; overall: Map<string, number | string | null> } {
+export function workOut({ table, rows, entries, stats, groupBy, backwards, sortBy, sums = [] }: { table: string; rows: Row[]; entries: Row[] | null; stats: readonly Stat[]; groupBy: readonly Expression[]; /** The newest row comes first. */ backwards: boolean; sortBy: readonly SortBy[]; /** Totals of Actual beside the statistics, and where the entries hold what they add up. */ sums?: readonly { name: string; value: string }[] }): { rows: Row[]; overall: Map<string, number | string | null> } {
   const kinds = statKinds(table, stats), groups = groupBy.map((_, i) => `${GROUP}${i}`), times = groups.filter((_, i) => isTime(table, groupBy[i])), others = groups.filter((g) => !times.includes(g));
   // An average of cents is rounded when it is written; that of anything else to two decimals here.
   const rounded = (name: string, value: number | string | null) => (typeof value === "number" && kinds.get(name) !== "amount" ? Math.round(value * 100) / 100 : value);
@@ -123,6 +126,8 @@ export function workOut({ table, rows, entries, stats, groupBy, backwards, sortB
     for (const entry of entries ?? []) { const key = keyOf(entry, groups), list = of.get(key); if (list) list.push(entry); else of.set(key, [entry]); }
     for (const row of out) {
       const mine = of.get(keyOf(row, groups)) ?? [];
+      // The entries are read after the totals: an amount changed in between would give a total and an average that do not belong together.
+      for (const { name, value } of sums) if (Math.abs(Number(row[name] ?? 0) - mine.reduce((n, e) => n + Number(e[value] ?? 0), 0)) > 0.005) throw new ToolError("The budget changed while it was read. Call again.");
       for (const s of own) {
         // The count stands where the statistic comes: Actual's and that of the entries read are the same, unless something changed in between.
         if (Number(row[s.name] ?? 0) !== mine.length) throw new ToolError("The budget changed while it was read. Call again.");
@@ -146,10 +151,10 @@ export function workOut({ table, rows, entries, stats, groupBy, backwards, sortB
       else { row[s.name] = value === null || last === null || last === undefined ? null : value - last; before.set(key, value); }
     }
   }
-  if (sortBy) {
-    const way = sortBy.desc ? -1 : 1;
-    out.sort((a, b) => { const [x, y] = [a[sortBy.name], b[sortBy.name]] as (number | null)[]; return x === y ? 0 : x === null ? 1 : y === null ? -1 : x < y ? -way : way; });
-  }
+  if (sortBy.length) out.sort((a, b) => {
+    for (const { name, desc } of sortBy) { const way = desc ? -1 : 1, [x, y] = [a[name], b[name]] as (number | null)[]; if (x !== y) return x === null ? 1 : y === null ? -1 : x < y ? -way : way; }
+    return 0;
+  });
   return { rows: out, overall };
 }
 

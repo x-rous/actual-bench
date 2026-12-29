@@ -28,6 +28,8 @@ const ratePercent = (value: number | null) => (value === null ? null : `${Number
 const loanStatus = (l: LoanFact) => [l.state === "active" ? (l.tracked ? "tracked in Actual" : l.trackingUnread ? "calculated, its payments could not be read" : "calculated, not tracked") : l.state, l.schedule?.overdue ? `${l.schedule.overdue.count} overdue` : null].filter(Boolean).join(", ");
 
 const MAX_LOAN_ROWS = 60;
+/** Whole hundredths, without what adding up fractions leaves behind. */
+const whole = (minor: number) => Math.round(Number(minor.toFixed(6)));
 
 /** What loans cost over time: the lines of their schedules, as the Loans page has them, added up by month or year. */
 async function loansOver(source: ToolSource, all: readonly LoanFact[], input: { loan?: string; period?: string; by?: "month" | "year" }): Promise<ToolResult> {
@@ -40,8 +42,13 @@ async function loansOver(source: ToolSource, all: readonly LoanFact[], input: { 
   const dates = rows.map((r) => r.date).sort(), monthsLong = (Number(dates.at(-1)!.slice(0, 4)) - Number(dates[0].slice(0, 4))) * 12 + Number(dates.at(-1)!.slice(5, 7)) - Number(dates[0].slice(5, 7)) + 1;
   const by = input.by ?? (monthsLong > 24 ? "year" : "month"), length = by === "year" ? 4 : 7, spots = [...new Set(dates.map((d) => d.slice(0, length)))];
   // At the end of a month or year, or of the period where it ends in the middle of one. A loan that had not begun owes nothing yet.
-  const owedAt = (spot: string) => sum(loans.map((l) => l.rows.filter((r) => r.date.slice(0, length) <= spot && (!days || r.date <= days.to)).at(-1)?.balanceMinor ?? 0));
-  const add = (of: typeof rows) => ({ paid: sum(of.map((r) => r.paidMinor)), interest: sum(of.map((r) => r.interestMinor)), fees: sum(of.map((r) => r.feesMinor)), principal: sum(of.map((r) => r.principalMinor)) });
+  const owedAt = (spot: string) => whole(sum(loans.map((l) => {
+    const by = (date: string) => date.slice(0, length) <= spot && (!days || date <= days.to), last = l.rows.filter((r) => by(r.date)).at(-1), [first] = l.rows;
+    // Before its first payment a loan that has begun owes what that payment found.
+    return last ? last.balanceMinor : l.openedOn && by(l.openedOn) ? first.balanceMinor + first.principalMinor : 0;
+  })));
+  // Loans can be kept in thousandths, so nothing is rounded before it is added up.
+  const add = (of: typeof rows) => ({ paid: whole(sum(of.map((r) => r.paidMinor))), interest: whole(sum(of.map((r) => r.interestMinor))), fees: whole(sum(of.map((r) => r.feesMinor))), principal: whole(sum(of.map((r) => r.principalMinor))) });
   const been = add(rows.filter((r) => !r.ahead)), ahead = add(rows.filter((r) => r.ahead)), hasFees = rows.some((r) => r.feesMinor), some = { been: rows.some((r) => !r.ahead), ahead: rows.some((r) => r.ahead) };
   const told = (t: typeof been, end: string): Record<string, ToolCell> => ({ [`paid${end}`]: money(t.paid), [`principal${end}`]: money(t.principal), [`interest${end}`]: money(t.interest), ...(hasFees ? { [`fees${end}`]: money(t.fees) } : {}) });
   const shown = cut(spots, MAX_LOAN_ROWS), calculated = loans.filter((l) => !l.tracked).map((l) => l.loan.name);
@@ -298,6 +305,19 @@ export async function readDue(source: ToolSource, days: number) {
   return { until, items, notes, unclear, twice, cards, cardsRead };
 }
 
+/** Days a scheduled transfer can be away from the payment it is for. */
+const PAYS_WITHIN = 10;
+/**
+ * How much of a loan or card payment the scheduled transfers in the list pay. A loan takes one transfer of about the same amount: an extra
+ * repayment does not replace it. A card bill is less by whatever goes to the card until it is due. One with no known amount pays all.
+ */
+function paidBy(items: readonly DueItem[], debt: DueItem): number {
+  const due = debt.minor ?? 0, apart = (t: DueItem) => (Date.parse(t.date) - Date.parse(debt.date)) / 86_400_000;
+  const to = items.filter((t) => t.kind === "transfer" && debt.otherId && t.otherId === debt.otherId && (t.signed ?? -1) < 0);
+  if (debt.kind === "card") return Math.min(due, sum(to.filter((t) => apart(t) <= 3).map((t) => t.minor ?? due)));
+  return to.some((t) => Math.abs(apart(t)) <= PAYS_WITHIN && (t.minor === null || Math.abs(t.minor - due) * 10 <= due)) ? due : 0;
+}
+
 type Ahead = { /** The balance at the end of the day of each item. */ after: Map<DueItem, number>; totals: Record<string, ToolCell>; notes: string[] };
 
 /**
@@ -311,12 +331,13 @@ async function balancesAhead(source: ToolSource, wanted: string, items: readonly
   const read = all ? null : await readLedger(source, wanted), mine = new Set(read ? read.ledger.account.keys() : cashIds), whole = cashIds.length > 0 && cashIds.every((id) => mine.has(id));
   const due = items.filter((i) => i.date >= today), notes: string[] = [], unplaced: DueItem[] = [], open: DueItem[] = [], linked = new Set<DueItem>();
   const moved = (i: DueItem): number => {
-    const debt = i.kind === "loan" || i.kind === "card";
+    const debt = i.kind === "loan" || i.kind === "card", paid = debt ? paidBy(due, i) : 0;
     // The transfer that pays it is in the list by itself.
-    if (debt && i.otherId && due.some((t) => t.kind === "transfer" && t.otherId === i.otherId)) { linked.add(i); return 0; }
+    if (paid) linked.add(i);
+    if (i.minor !== null && paid >= i.minor && paid) return 0;
     const known = debt ? null : i.accountId ?? null, touches = (known !== null && mine.has(known)) || (!!i.otherId && mine.has(i.otherId)) || (known === null && whole);
     if (i.minor === null) { if (touches) open.push(i); return 0; }
-    const amount = i.signed ?? -i.minor, own = known === null ? whole : mine.has(known);
+    const amount = i.signed ?? paid - i.minor, own = known === null ? whole : mine.has(known);
     if (known === null && !whole) unplaced.push(i);
     return (own ? amount : 0) - (i.otherId && mine.has(i.otherId) ? amount : 0);
   };

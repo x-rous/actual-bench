@@ -1,7 +1,7 @@
 import { money } from "@/features/financial-insights/format";
 import { SPECIAL_ROW, SPECIAL_ROW_ID, type CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import { isUncategorized } from "./shared";
-import { categoryScope, eachName, fold, listed, notFound, payeesNamed } from "./names";
+import { categoryScope, eachName, fold, groupsApart, isWholeName, listed, notFound, payeesNamed } from "./names";
 import { ToolError, type EntryCondition, type ToolSource } from "./source";
 
 /**
@@ -35,29 +35,35 @@ export type Narrowing = {
 // ─── Notes and tags ──────────────────────────────────────────────────────────
 
 /** A tag in a note, whole: #trip is not #tripod. The pattern is the one Actual itself uses. */
-export const tagPattern = (tag: string) => `(?<!#)#${tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([\\s#]|$)`;
+export const tagPattern = (tag: string, written = (pattern: string) => pattern) => `(?<!#)#${written(tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))}([\\s#]|$)`;
 const ANY_TAG = "(?<!#)#[^#\\s]+";
 export const tagsIn = (notes: string | null): string[] => [...new Set([...(notes ?? "").matchAll(/(?<!#)#([^#\s]+)/g)].map((m) => m[1]))];
 /** % and ? are wildcards in Actual's text match. */
 export const likeText = (text: string) => `%${text.replace(/[%?]/g, " ").trim()}%`;
 
-/** A tag as the budget writes it. One that is not in Actual's list of tags can still be in a note. */
-async function tagsNamed(source: ToolSource, name: string): Promise<string[]> {
-  const typed = name.replace(/^#/, "").trim(), tags = (await source.tags()).map((t) => t.name);
-  const found = tags.filter((t) => fold(t) === fold(typed));
-  if (found.length) return found;
-  if (typed) {
-    const rows = await source.query<{ notes: string | null }>({ table: "transactions", options: { splits: "all" }, filter: { notes: { $like: likeText(`#${typed}`) } }, select: ["notes"], limit: 500 });
-    const used = new Set(rows.flatMap((r) => tagsIn(r.notes)).filter((t) => fold(t) === fold(typed)));
-    if (used.size) return [...used];
+/** The same tag in large and small letters, which Actual's pattern tells apart. */
+const anyCase = (pattern: string) => pattern.replace(/\p{L}/gu, (c) => { const both = [...new Set([c, c.toLowerCase(), c.toUpperCase()])].filter((l) => l.length === c.length); return both.length > 1 ? `[${both.join("")}]` : c; });
+
+const typedTag = (name: string) => name.trim().replace(/^#/, "");
+/** Tags as the budget writes them, for each way the text can be read. One that is not in Actual's list of tags can still be in a note. */
+async function tagsNamed(source: ToolSource, text: string): Promise<string[]> {
+  const listedTags = (await source.tags()).map((t) => t.name), found = new Map<string, string[]>();
+  for (const typed of new Set([text, ...text.split(/[;\n]/), ...text.split(/[;,\n]/)].map(typedTag))) {
+    let same = listedTags.filter((t) => fold(t) === fold(typed));
+    // A tag ends at a space or at the next #, so what has one inside is no tag.
+    if (!same.length && typed && !/[\s#]/.test(typed)) {
+      const rows = await source.query<{ notes: string | null }>({ table: "transactions", options: { splits: "all" }, filter: { notes: { $regexp: tagPattern(typed, anyCase) } }, select: ["notes"] });
+      same = [...new Set(rows.flatMap((r) => tagsIn(r.notes)).filter((t) => fold(t) === fold(typed)))];
+    }
+    if (same.length) found.set(typed, same);
   }
-  throw notFound("tag", name, tags.map((t) => `#${t}`));
+  return [...new Set(eachName(text, (n) => found.has(typedTag(n)), (n) => { const tags = found.get(typedTag(n)); if (!tags) throw notFound("tag", n, listedTags.map((t) => `#${t}`)); return tags; }).flat())];
 }
 
 async function tagMark(source: ToolSource, text: string, wanted: boolean): Promise<Mark> {
   const plain = fold(text);
   if (plain === "any" || plain === "none") return { has: { notes: { $regexp: ANY_TAG } }, lacks: { notes: { $notregexp: ANY_TAG } }, wanted: plain === "any" ? wanted : !wanted, words: "a tag" };
-  const tags = [...new Set((await Promise.all(eachName(text, () => false, (n) => tagsNamed(source, n)))).flat())];
+  const tags = await tagsNamed(source, text);
   return {
     has: { $or: tags.map((t) => ({ notes: { $regexp: tagPattern(t) } })) }, lacks: { $and: tags.map((t) => ({ notes: { $notregexp: tagPattern(t) } })) }, wanted,
     words: tags.map((t) => `#${t}`).join(" or "), tags,
@@ -181,7 +187,7 @@ export function chooseCategories(categories: ReadonlyMap<string, CategoryInfo>, 
   if (!text?.trim()) return null;
   const all = [...categories.values()], fits = (c: CategoryInfo) => kind === null || c.isIncome === (kind === "income");
   const special = withSpecial ? SPECIAL.filter((s) => kind === null || s.kind === kind) : [];
-  const read = eachName(text, (n) => all.some((c) => fold(c.name) === fold(n) || fold(c.groupName) === fold(n)), (name): { ids: (string | null)[]; label: string; notes: string[] } => {
+  const read = eachName(groupsApart(all, text), (n) => isWholeName(all, n), (name): { ids: (string | null)[]; label: string; notes: string[] } => {
     if (isUncategorized(name)) return { ids: [null], label: "no category", notes: [] };
     const group = fold(name.replace(/\s*>\s*all\s*$/i, "")), asked = fold(name.replace(/\s*>\s*/, " > "));
     // What Bench adds itself, such as loan interest, is no category of the budget. A group of the same name can hold both.

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { handOverQuery, waitingQuery } from "../lib/queryHandover";
 import { QueryWorkspace, shouldOfferUndo } from "./QueryWorkspace";
@@ -69,6 +69,13 @@ describe("QueryWorkspace", () => {
     cleanup();
     renderWorkspace();
     expect(screen.queryByDisplayValue(/"table": "payees"/)).not.toBeInTheDocument();
+  });
+
+  it("shows a query that is handed over while it is open, and leaves nothing waiting", () => {
+    renderWorkspace();
+    act(() => handOverQuery({ table: "payees", select: ["name"] }));
+    expect(screen.getByDisplayValue(/"table": "payees"/)).toBeInTheDocument();
+    expect(waitingQuery()).toBeNull();
   });
 
   it("opens the ActualQL workspace for Direct connections", () => {

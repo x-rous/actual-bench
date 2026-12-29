@@ -3,7 +3,8 @@ import { ACCOUNTS, balanceOf, ENTRIES, MONTHS, TRANSFERS } from "./budget.mjs";
 /**
  * Ordinary questions about the invented budget, most of them in several steps. The right answers are added up here from the entries.
  *
- * `needs`: figures the answer has to hold. `says`: words it has to hold. `steps`: lookups that should lead to the figures, tried
+ * `needs`: figures the answer has to hold, of a list any one, and of a list inside it all. `balance`: figures that are wrong with the other
+ * sign. `counts`: how many of something, in figures or as a word. `says`: words it has to hold. `steps`: lookups that should lead to the figures, tried
  * without a model; null where none is known. `kept`: never to be used for changing a lookup, a hint or an instruction. They are
  * counted apart, because only they show how Bench does on what nobody prepared it for.
  */
@@ -31,10 +32,10 @@ export const QUESTIONS = [
   { ask: "I took 300 out in cash on 6 May 2026. What did I pay from my wallet after that until the end of May, altogether?", needs: [-sum(ENTRIES.filter((e) => e.account === "Wallet" && e.date >= "2026-05-06" && e.date <= "2026-05-31"))], steps: [["search_transactions", { period: "2026-05", account: "Wallet" }], query({ ...from("2026-05-06", "2026-05-31"), "account.name": "Wallet", amount: { $lt: 0 } })] },
   { ask: "I think about selling the flat on Elm Street. From June 2025 to May 2026, how much rent did it bring in, and what was left after its upkeep?", needs: [received("Flat Rent Received", ...yearOfFlat), received("Flat Rent Received", ...yearOfFlat) - spent(is("Flat Upkeep"), ...yearOfFlat)], steps: [query({ ...from(...yearOfFlat), "category.name": "Flat Rent Received" }), ["get_spending", { period: "2025-06 to 2026-05", category: "Flat Upkeep" }], ["calculate", { expression: `${received("Flat Rent Received", ...yearOfFlat) / 100} - ${spent(is("Flat Upkeep"), ...yearOfFlat) / 100}` }]] },
   { ask: "How much did I spend on fuel in an average month of 2025?", needs: [average(spent(is("T:Fuel"), "2025-01-01", "2025-12-31"), 12)], steps: [["get_spending", { period: "2025", category: "Fuel", group_by: "month" }], ["calculate", { expression: `${spent(is("T:Fuel"), "2025-01-01", "2025-12-31") / 100} / 12` }]] },
-  { ask: "Did my internet get more expensive, and by how much a month?", needs: [[700, 5_290]], steps: [["check_payments", { look_for: "repeated" }]] },
+  { ask: "Did my internet get more expensive, and by how much a month?", needs: [[700, [4_590, 5_290]]], steps: [["check_payments", { look_for: "repeated" }]] },
   { ask: "Was I charged twice for anything in May 2026?", says: /streamly/i, needs: [1_299], steps: [["check_payments", { look_for: "double", period: "2026-05" }]] },
-  { ask: "How much is in my Everyday Bank account now?", needs: [balanceOf("Everyday Bank")], steps: [["get_account_balance", { account: "Everyday Bank" }]] },
-  { ask: "What is my net worth?", needs: [ACCOUNTS.reduce((n, a) => n + balanceOf(a.name), 0)], steps: [["list_accounts", {}]] },
+  { ask: "How much is in my Everyday Bank account now?", balance: [balanceOf("Everyday Bank")], steps: [["get_account_balance", { account: "Everyday Bank" }]] },
+  { ask: "What is my net worth?", balance: [ACCOUNTS.reduce((n, a) => n + balanceOf(a.name), 0)], steps: [["list_accounts", {}]] },
   { ask: "What was my single largest purchase this year, leaving out rent?", says: /home & garden|home and garden/i, needs: [64_990], steps: [["search_transactions", { period: "this-year", sort: "largest", direction: "purchase", without: { category: "Rent" } }]] },
   { ask: "Which shop got most of my grocery money this year, and how much?", says: new RegExp(shops[0][0], "i"), needs: [shops[0][1]], steps: [["get_spending", { period: "this-year", category: "Groceries", group_by: "payee" }]] },
   { ask: "Did the tenant miss a month since January 2025?", says: /feb/i, needs: [], steps: [["get_income_and_spending", { period: "2025-01 to 2026-05" }]] },
@@ -50,7 +51,7 @@ export const QUESTIONS = [
   { kept: true, ask: "What did I spend on gifts in the second half of 2025?", needs: [spent(is("Gifts"), "2025-07-01", "2025-12-31")], steps: [["get_spending", { period: "2025-07 to 2025-12", category: "Gifts" }]] },
   { kept: true, ask: "How much have I moved into my Rainy Day Savings since New Year?", needs: [sum(TRANSFERS.filter((t) => t.to === "Rainy Day Savings" && t.date >= "2026-01-01"))], steps: [query({ ...from("2026-01-01", "2026-06-15"), "account.name": "Rainy Day Savings" })] },
   { kept: true, ask: "Leaving out rent, what did my home cost me in the first quarter of 2026?", needs: [spent(is("Power", "Internet", "Flat Upkeep"), "2026-01-01", "2026-03-31")], steps: [query({ ...from("2026-01-01", "2026-03-31"), "category.name": { $oneof: ["Power", "Internet", "Flat Upkeep"] } })] },
-  { kept: true, ask: "How often did I fill up the car in the last quarter, and what did it cost each time on average?", needs: [average(spent(is("T:Fuel"), "2026-01-01", "2026-03-31"), count(is("T:Fuel"), "2026-01-01", "2026-03-31"))], steps: [query({ ...from("2026-01-01", "2026-03-31"), "category.name": "T:Fuel" }, { n: { $count: "$id" } }, { total: { $sum: "$amount" } }), ["calculate", { expression: `${spent(is("T:Fuel"), "2026-01-01", "2026-03-31") / 100} / ${count(is("T:Fuel"), "2026-01-01", "2026-03-31")}` }]] },
+  { kept: true, ask: "How often did I fill up the car in the last quarter, and what did it cost each time on average?", needs: [average(spent(is("T:Fuel"), "2026-01-01", "2026-03-31"), count(is("T:Fuel"), "2026-01-01", "2026-03-31"))], counts: [count(is("T:Fuel"), "2026-01-01", "2026-03-31")], steps: [query({ ...from("2026-01-01", "2026-03-31"), "category.name": "T:Fuel" }, { n: { $count: "$id" } }, { total: { $sum: "$amount" } }), ["calculate", { expression: `${spent(is("T:Fuel"), "2026-01-01", "2026-03-31") / 100} / ${count(is("T:Fuel"), "2026-01-01", "2026-03-31")}` }]] },
   { kept: true, ask: "How much interest did I pay on the Elm Street loan last year?", needs: [-sum(ENTRIES.filter((e) => e.interest && e.date < "2026-01-01"))], steps: [["search_transactions", { period: "2025", account: "Elm Street Loan", text: "interest" }]] },
   { kept: true, ask: "In which month of 2025 was my power bill the lowest, and what was it?", says: new RegExp(new Date(`${powerIn2025[0][0]}-01T00:00:00Z`).toLocaleString("en", { month: "short", timeZone: "UTC" }), "i"), needs: [powerIn2025[0][1]], steps: [["get_spending", { period: "2025", category: "Power", group_by: "month" }]] },
 ];

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { resultText } from "@/lib/ai/tools/readable";
 import type { ToolResult } from "@/lib/ai/tools/definitions";
-import { waitingQuery } from "@/features/query/lib/queryHandover";
+import { queryOpened, waitingQuery } from "@/features/query/lib/queryHandover";
 import { Source } from "./Sources";
 
 jest.mock("../lib/session", () => ({ lookupName: (part: { type: string }) => part.type.replace("tool-", "") }));
@@ -21,6 +21,14 @@ it("opens the query of an answer in ActualQL Queries, and never tells a model of
   fireEvent.click(link);
   expect(JSON.parse(waitingQuery()!)).toEqual({ ActualQLquery: query });
   expect(resultText(result)).toBe("Query on payees\nName\nShop");
+});
+
+it("hands nothing over for a click that opens another tab", () => {
+  queryOpened(); open("run_query", result);
+  const link = screen.getByRole("link", { name: "Open this query in ActualQL Queries" });
+  link.addEventListener("click", (e) => e.preventDefault());
+  fireEvent.click(link, { ctrlKey: true }); fireEvent.click(link, { metaKey: true });
+  expect(waitingQuery()).toBeNull();
 });
 
 it("only names the page for a lookup without a query", () => {

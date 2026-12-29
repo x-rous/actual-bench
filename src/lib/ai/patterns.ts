@@ -108,9 +108,9 @@ export type Missed = Repeated & { /** About when it should have come. */ dates: 
 
 /**
  * What came in a rhythm and then did not, between two days. `upTo` is the last day that is known about: a day after it, or one so
- * short before it that the payment may only be late, is not missed.
+ * short before it that the payment may only be late, is not missed. `known` are days that are accounted for in another way.
  */
-export function missedPayments(payments: readonly Payment[], from: string, to: string, upTo: string): Missed[] {
+export function missedPayments(payments: readonly Payment[], from: string, to: string, upTo: string, known: (payeeId: string, date: string) => boolean = () => false): Missed[] {
   const now = dayOf(upTo);
   return withRhythm(payments, now).flatMap(({ found, stream }): Missed[] => {
     const rhythm = RHYTHMS.find((r) => r.every === found.every)!, late = lateOf(rhythm), dates: string[] = [];
@@ -119,7 +119,7 @@ export function missedPayments(payments: readonly Payment[], from: string, to: s
       const times = next === null ? Infinity : next - last > rhythm.to ? Math.round((next - last) / rhythm.days) - 1 : 0;
       for (let n = 1; n <= times; n++) { const day = Math.round(last + n * rhythm.days); if (now - day <= late) break; dates.push(dateOf(day)); }
     });
-    const missed = dates.filter((d) => d >= from && d <= to), own = new Set(stream.map((p) => p.id));
+    const missed = dates.filter((d) => d >= from && d <= to && !known(found.payeeId, d)), own = new Set(stream.map((p) => p.id));
     return missed.length ? [{ ...found, dates: missed, instead: nearest(payments.filter((p) => p.payeeId === found.payeeId && !own.has(p.id)), missed[0], Math.ceil(late) + 3) }] : [];
   }).sort((a, b) => b.lastMinor - a.lastMinor || a.payee.localeCompare(b.payee));
 }

@@ -63,20 +63,28 @@ async function lookUp(name, input) {
 }
 
 const amount = (cents) => (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-/** 1,234.50 as it is written in a text, also as 1234.5 and, when it is round, as 1,234. */
-function holds(text, cents) {
+/** 1,234.50 as it is written in a text, also as 1234.5 and, when it is round, as 1,234. Spending is written with or without a minus; `signed` is for a balance, where it matters. */
+function holds(text, cents, signed = false) {
   const whole = String(Math.floor(Math.abs(cents) / 100)), rest = String(Math.abs(cents) % 100).padStart(2, "0"), ends = rest === "00" ? "(?:\\.00?)?" : rest.endsWith("0") ? `\\.${rest[0]}0?` : `\\.${rest}`;
-  return new RegExp(`(?<![\\d.])${whole}${ends}(?![\\d]|\\.\\d)`).test(text.replace(/(\d)[,\u00a0\u202f ](?=\d{3}(?!\d))/g, "$1"));
+  const before = !signed ? "" : cents < 0 ? "(?<=[-\u2212][$\u20ac\u00a3]?)" : "(?<![-\u2212][$\u20ac\u00a3]?)";
+  return new RegExp(`(?<![\\d.])${before}${whole}${ends}(?![\\d]|\\.\\d)`).test(text.replace(/(\d)[,\u00a0\u202f ](?=\d{3}(?!\d))/g, "$1"));
 }
-/** Null when the text holds everything the answer needs; a figure given as a list is right with any of them. */
+const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+/** A count by itself: not a part of an amount or a date. */
+const counted = (text, n) => new RegExp(`(?<![\\d.,-])${n}(?![.,]?\\d|-\\d|%| (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))${WORDS[n] ? `|\\b${WORDS[n]}\\b` : ""}`, "i").test(text);
+/** Null when the text holds everything the answer needs; a figure given as a list is right with any of them, and a list inside it with all of it. */
 function lacks(question, text) {
-  const figures = question.needs.filter((need) => ![need].flat().some((cents) => holds(text, cents))).map((need) => [need].flat().map(amount).join(" or "));
+  const { needs = [], balance = [], counts = [] } = question, all = (one) => [one].flat();
+  const figures = [
+    ...needs.filter((need) => !all(need).some((one) => all(one).every((cents) => holds(text, cents)))).map((need) => (Array.isArray(need) ? need : [need]).map((one) => all(one).map(amount).join(" with ")).join(" or ")),
+    ...balance.filter((cents) => !holds(text, cents, true)).map((cents) => `a balance of ${amount(cents)}`), ...counts.filter((n) => !counted(text, n)).map((n) => `the count ${n}`),
+  ];
   const words = question.says && !question.says.test(text) ? [String(question.says)] : [], id = question.id && !text.includes(payees[question.id]) ? ["the id"] : [];
   const missing = [...figures, ...words, ...id];
   return missing.length ? missing.join(", ") : null;
 }
 const CANNOT = /\b(?:can(?:no|['’])t|cannot|could(?: not|n['’]t)|unable|not (?:able|possible|available)|no (?:lookup|way))\b/i;
-const MARKS = { right: "right ", wrong: "WRONG ", missed: "missed", own: "answer" };
+const MARKS = { right: "right ", wrong: "WRONG ", missed: "missed", own: "answer", none: "none  " };
 
 /** A model that does not say it cannot tell, and gives figures without the right one, is wrong. That is worse than no answer. */
 const verdict = (question, text) => (question.own ? "own" : !lacks(question, text) ? "right" : CANNOT.test(text) || !/\d/.test(text) ? "missed" : "wrong");
@@ -162,12 +170,14 @@ async function askModel() {
   fs.mkdirSync(path.dirname(report), { recursive: true });
   fs.writeFileSync(report, `# ${options.model}, through ${options.through}\n`);
   let failedInARow = 0;
-  for (const question of questions) for (let time = 0; time < Number(options.times); time += 1) {
+  asking: for (const question of questions) for (let time = 0; time < Number(options.times); time += 1) {
     const start = RealDate.now();
     let answer;
     try { answer = await ask(question.ask); failedInARow = 0; } catch (error) {
       say(`no answer  ${question.ask}\n      ${error.message}`);
-      if ((failedInARow += 1) === 3) { say("Three in a row got no answer, so it ends here."); process.exitCode = 1; break; }
+      all.push({ question, verdict: "none", calls: [], tokens: 0, cost: null });
+      fs.appendFileSync(report, `\n## no answer: ${question.ask}\n\n${error.message}\n`);
+      if ((failedInARow += 1) === 3) { say("Three in a row got no answer, so it ends here."); process.exitCode = 1; break asking; }
       continue;
     }
     const outcome = { ...answer, question, verdict: verdict(question, answer.text), seconds: Math.round((RealDate.now() - start) / 1000) };
@@ -175,9 +185,8 @@ async function askModel() {
     const failed = answer.calls.filter((c) => c.failed).length, right = outcome.verdict === "right" || question.own ? "" : `\n      lacks ${lacks(question, answer.text)}`;
     say(`${MARKS[outcome.verdict]} ${question.kept ? "kept " : "     "}${question.ask}  [${answer.calls.length} lookups${failed ? `, ${failed} failed` : ""}, ${answer.tokens} tokens, ${outcome.seconds} s]${right}`);
     fs.appendFileSync(report, `\n## ${MARKS[outcome.verdict].trim()}: ${question.ask}\n${right.trim() ? `\n${right.trim()}\n` : ""}\n${answer.text}\n\n${answer.calls.map((c) => `- ${c.call}${c.failed ? ` FAILED: ${c.text.slice(0, 300)}` : ""}`).join("\n")}\n`);
-    if (failedInARow === 3) break;
   }
-  const line = (name, some) => { const n = (v) => some.filter((o) => o.verdict === v).length; return `${name}: ${n("right")} of ${some.length} right, ${n("wrong")} wrong, ${n("missed")} missed`; };
+  const line = (name, some) => { const n = (v) => some.filter((o) => o.verdict === v).length; return `${name}: ${n("right")} of ${some.length} right, ${n("wrong")} wrong, ${n("missed")} missed${n("none") ? `, ${n("none")} without an answer` : ""}`; };
   const cost = all.some((o) => o.cost !== null) ? `, $${all.reduce((n, o) => n + (o.cost ?? 0), 0).toFixed(4)}` : "", calls = all.flatMap((o) => o.calls);
   const summary = [...(own ? [] : [line("Questions used for tuning", all.filter((o) => !o.question.kept)), line("Questions kept back", all.filter((o) => o.question.kept))]), `${calls.length} lookups, ${calls.filter((c) => c.failed).length} failed; ${all.reduce((n, o) => n + o.tokens, 0).toLocaleString("en-US")} tokens${cost}`].join("\n");
   say(`\n${summary}\nEvery answer: ${report}`);

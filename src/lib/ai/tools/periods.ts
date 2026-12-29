@@ -8,7 +8,7 @@ import { ToolError } from "./source";
 
 export const PERIOD_HELP = "this-month, last-month, last-week, last-quarter, last-6 or last-12 (complete months), this-year, last-year, all, 2026, 2026-03, since 2026-03, or a range such as 2026-01 to 2026-06 or 2026-03-05 to 2026-03-20";
 
-type Asked = { kind: "preset"; id: PeriodPresetId } | { kind: "days"; from: string; to: string };
+type Asked = { kind: "preset"; id: PeriodPresetId } | { kind: "days"; from: string; to: string; /** Asked for as days or weeks, so never read as a month, whatever day they begin on. */ exact?: boolean };
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const PRESETS = new Set<string>(PERIOD_PRESETS.map((p) => p.id));
@@ -65,18 +65,18 @@ function read(text: string, today: string, firstDayOfWeek = 0): Asked {
   let m = /^last-(\d{1,3})$/.exec(name);
   if (m && Number(m[1]) > 0) return { kind: "days", from: `${addMonths(current, -Number(m[1]))}-01`, to: lastDayOf(addMonths(current, -1)) };
   m = /^(?:last|past)-(\d{1,4})-days?$/.exec(name);
-  if (m && Number(m[1]) > 0) return { kind: "days", from: shiftDay(today, 1 - Number(m[1])), to: today };
-  if (name === "today") return { kind: "days", from: today, to: today };
-  if (name === "yesterday") return { kind: "days", from: dayBefore(today), to: dayBefore(today) };
+  if (m && Number(m[1]) > 0) return { kind: "days", from: shiftDay(today, 1 - Number(m[1])), to: today, exact: true };
+  if (name === "today") return { kind: "days", from: today, to: today, exact: true };
+  if (name === "yesterday") return { kind: "days", from: dayBefore(today), to: dayBefore(today), exact: true };
   if (name === "next-month") return { kind: "days", ...monthDays(addMonths(current, 1)) };
   const span = weekOrQuarter(name, today, firstDayOfWeek);
-  if (span) return { kind: "days", ...span };
+  if (span) return { kind: "days", ...span, exact: /week/.test(name) };
   m = /^(?:since|from) (.+?)(?: (?:on|onwards?))?$/.exec(plain);
   const start = m && since(m[1], today, firstDayOfWeek);
   if (start && start > today) throw new ToolError(`The period "${text}" starts in the future; today is ${today}.`);
   if (start) return { kind: "days", from: start, to: today };
   const one = point(plain);
-  if (one) return { kind: "days", ...one };
+  if (one) return { kind: "days", ...one, exact: one.from === one.to };
   const parts = plain.replace(/^(?:from|between) /, "").split(/\s*(?:\.\.+|–|—|\/)\s*|\s+(?:to|until|through|-)\s+/);
   if (parts.length === 2) {
     const start = point(parts[0]), end = parts[1] === "today" || parts[1] === "now" ? { from: today, to: today } : point(parts[1]);
@@ -102,7 +102,7 @@ export function anyPeriod(text: string | undefined, today: string, firstMonth: s
   if (asked.kind === "preset") return resolvePeriod(asked, today, firstMonth);
   const { from } = asked, to = asked.to > today ? today : asked.to;
   if (from > today) throw inFuture(today);
-  if (!from.endsWith("-01") || (to < today && to !== lastDayOf(monthOf(to)))) return exactDays(from, to, today);
+  if (asked.exact || !from.endsWith("-01") || (to < today && to !== lastDayOf(monthOf(to)))) return exactDays(from, to, today);
   return resolvePeriod({ kind: "custom", startMonth: monthOf(from), endMonth: monthOf(to) }, today, firstMonth);
 }
 
