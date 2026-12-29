@@ -150,10 +150,10 @@ export const AI_TOOLS = {
     input: z.strictObject({ text: upTo(100).optional().describe("Such as a payee or category"), limit: limit(100, 30) }),
   },
   run_query: {
-    description: "A read-only ActualQL query, for questions no other tool answers. Read the actualql guide first, once.",
+    description: "A read-only ActualQL query, for questions no other tool answers. With only a table: its fields. Read the actualql guide first, once.",
     input: z.strictObject({
-      table: z.enum(["transactions", "accounts", "categories", "category_groups", "payees", "schedules", "rules", "notes"]),
-      period: period.describe("Transactions only"), filter: z.record(z.string(), z.unknown()).optional(), select: expressions.min(1).max(15), group_by: expressions.max(5).optional(), order_by: expressions.max(3).optional(),
+      table: upTo(40, 1).describe("transactions, accounts, payees, zero_budgets, ..."),
+      period, filter: z.record(z.string(), z.unknown()).optional(), select: expressions.max(15).optional(), group_by: expressions.max(5).optional(), order_by: expressions.max(3).optional(),
       account_types: z.array(accountType).max(13).optional().describe("Transactions only"), limit: limit(200, 50), show,
     }),
   },

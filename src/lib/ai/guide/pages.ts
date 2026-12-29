@@ -37,13 +37,9 @@ Overspent in the budget means a negative balance. With rollover (carryover) on, 
 
   actualql: `ActualQL is a JSON query language. Read-only.
 Shape: {"table":"transactions","filter":{...},"select":[...],"group_by":[...],"order_by":[...],"limit":50}
-Amounts are whole cents in filters (12.50 is 1250; money out is negative) and come back written out. Dates are "YYYY-MM-DD"; the period option ("this-year", "2026-03") saves writing them for transactions.
-Fields
-- transactions: id, date, amount, notes, account, category, payee, imported_payee, cleared, reconciled, transfer_id, is_parent, is_child, parent_id, schedule, starting_balance_flag
-- accounts: id, name, offbudget, closed, account_group_id, last_reconciled
-- categories: id, name, is_income, hidden, group. category_groups: id, name, is_income, hidden
-- payees: id, name, transfer_acct. schedules: id, name, next_date, completed, posts_transaction
-- rules: id, stage, conditions_op, conditions, actions. notes: id, note (id is a category or account id, or account-<id>)
+Amounts are whole cents in filters (12.50 is 1250; money out is negative) and come back written out. Dates are "YYYY-MM-DD"; the period option ("this-year", "2026-03") saves writing them for transactions and budgets.
+Tables: transactions, accounts, account_groups, categories, category_groups, payees, schedules, rules, notes, zero_budgets (envelope budgets) and reflect_budgets (tracking budgets), transaction_filters, custom_reports, dashboard_pages, dashboard, cleanup_groups. A query with only a table gives all its fields and examples.
+Most used of transactions: id, date, amount, notes, account, category, payee, imported_payee, cleared, reconciled, is_child, schedule. Of the budget tables: month (such as 2026-05), category, amount.
 Joins use a dot: payee.name, category.name, category.group.name, account.name, account.offbudget, payee.transfer_acct.
 Ids: select id, or payee.id, category.id or account.id beside a name. Two fields are not available here: raw_synced_data and account_id, the bank's own record of an entry and its number for the account.
 Filters: {"field":value}, or with $eq $ne $gt $gte $lt $lte $oneof (a list) $like $notlike (% is any text, case ignored) $regexp. Combine with {"$and":[...]} and {"$or":[...]}. Two limits on one field: {"date":[{"$gte":"2026-01-01"},{"$lte":"2026-03-31"}]}.

@@ -10,9 +10,11 @@ import type { StagedMap } from "@/types/staged";
 import { ArithmeticError, calculate } from "./arithmetic";
 import type { AiToolInput, ToolCell } from "./definitions";
 import { daysPeriod } from "./periods";
+import { lastDayOf } from "@/lib/financial-insights/period";
 import { failureOf } from "../failure";
 import { fits, listed, pickCategory } from "./names";
 import { amountBetween, chooseCategories, idIn, likeText, narrowEntries, splitNotes, type Narrowing } from "./narrow";
+import { BUDGET_TABLES, checkFields, checkFilter, describedTable, isMoneyField, tableNamed, TABLES } from "./queryFields";
 import { safeFilter, safeParts, safeRows, type Expression } from "./querySafety";
 import { accountsNamed, cut, fold, isUncategorized, pickAccounts, shorten, weekStart, type Runner } from "./shared";
 import { ToolError, type EntryCondition, type ToolSource } from "./source";
@@ -242,20 +244,20 @@ export const calculateTool: Runner<"calculate"> = async (_source, input) => {
 };
 
 /** Whether a selected column holds money in cents: the amount itself, a sum of it, or either divided by a count. Not a count, and not an amount the query itself turned into whole units. */
-function isAmountColumn(expression: unknown): boolean {
-  if (typeof expression === "string") return /(^|\.)_?amount$/.test(expression);
-  return holdsCents(expression);
+function isAmountColumn(table: string, expression: unknown): boolean {
+  if (typeof expression === "string") return isMoneyField(table, expression);
+  return holdsCents(table, expression);
 }
-function holdsCents(expression: unknown): boolean {
-  if (typeof expression === "string") return /^\$(?:[a-z_]+\.)*_?amount$/.test(expression);
-  if (Array.isArray(expression)) return expression.some(holdsCents);
+function holdsCents(table: string, expression: unknown): boolean {
+  if (typeof expression === "string") return expression.startsWith("$") && isMoneyField(table, expression.slice(1));
+  if (Array.isArray(expression)) return expression.some((e) => holdsCents(table, e));
   if (!expression || typeof expression !== "object") return false;
   const [[fn, given] = ["", null]] = Object.entries(expression);
   if (fn === "$count") return false;
-  if (fn !== "$idiv" && fn !== "$div" && fn !== "$mul") return holdsCents(given);
+  if (fn !== "$idiv" && fn !== "$div" && fn !== "$mul") return holdsCents(table, given);
   const [a, b] = Array.isArray(given) ? given : [];
-  if (fn === "$mul") return holdsCents(a) !== holdsCents(b);
-  return holdsCents(a) && !holdsCents(b) && Math.abs(Number(b)) !== 100;
+  if (fn === "$mul") return holdsCents(table, a) !== holdsCents(table, b);
+  return holdsCents(table, a) && !holdsCents(table, b) && Math.abs(Number(b)) !== 100;
 }
 
 const AGGREGATES = ["$sum", "$count"];
@@ -277,7 +279,7 @@ const repaired = (value: Record<string, unknown>) => Object.fromEntries(Object.e
  * gave a column, which Actual does not know, leave a field out of the grouping, which Actual answers with a wrong single row, or forget the count.
  */
 export function readyQuery({ table, select, group_by, order_by }: { table: string; select: Expression[]; group_by?: Expression[]; order_by?: Expression[] }) {
-  const named = new Map<string, Record<string, unknown>>();
+  const named = new Map<string, Record<string, unknown>>(), /** Fields that got another name, which Actual cannot group or sort by. */ aliases = new Map<string, string>();
   const ready = select.flatMap((item): Expression[] => {
     if (typeof item === "string") {
       const [, text, alias] = /^(.*?)(?:\s+as\s+(\w+))?$/i.exec(item.trim())!, fn = writtenFunction(text);
@@ -287,7 +289,10 @@ export function readyQuery({ table, select, group_by, order_by }: { table: strin
       return [{ [name]: fn }];
     }
     if (isFunction(item)) { const name = Object.keys(item)[0].slice(1), fn = repaired(item); named.set(name, fn); return [{ [name]: fn }]; }
-    return Object.entries(item).map(([name, value]) => {
+    return Object.entries(item).map(([name, given]) => {
+      // A field under another name is written without the sign that it has inside a function.
+      const value = typeof given === "string" && /^\$[a-z_][\w.]*$/i.test(given) && !writtenFunction(given) ? given.slice(1) : given;
+      if (typeof value === "string" && !writtenFunction(value)) aliases.set(name, value);
       const fn = typeof value === "string" ? writtenFunction(value) : isFunction(value) ? repaired(value) : null;
       if (fn) named.set(name, fn);
       return { [name]: fn ?? value };
@@ -296,7 +301,7 @@ export function readyQuery({ table, select, group_by, order_by }: { table: strin
   // Grouped with nothing added up is a count that was forgotten; without it, a model makes the numbers up.
   if (group_by?.length && ![...named.values()].some(addsUp)) { named.set("count", { $count: "$id" }); ready.push({ count: { $count: "$id" } }); }
   const adds = [...named.values()].some(addsUp);
-  const known = (item: Expression): Expression => (typeof item === "string" ? named.get(item) ?? item : isFunction(item) ? repaired(item) : item);
+  const known = (item: Expression): Expression => (typeof item === "string" ? named.get(item) ?? aliases.get(item) ?? item : isFunction(item) ? repaired(item) : item);
   const groups = (group_by ?? []).map(known).filter((g) => !addsUp(g));
   if (adds) for (const item of ready) {
     const part = typeof item === "string" ? item : Object.values(item)[0];
@@ -311,7 +316,7 @@ export function readyQuery({ table, select, group_by, order_by }: { table: strin
     if (typeof item !== "string" && isFunction(item)) return repaired(item);
     const [name, dir] = typeof item === "string" ? item.trim().split(/\s+/) : (Object.entries(item)[0] as [string, unknown]);
     const fn = named.get(name) ?? writtenFunction(name), way = typeof dir === "string" ? dir.toLowerCase() : undefined;
-    return fn ? { ...fn, ...(way ? { $dir: way } : {}) } : way ? { [name]: way } : name;
+    return fn ? { ...fn, ...(way ? { $dir: way } : {}) } : way ? { [aliases.get(name) ?? name]: way } : aliases.get(name) ?? name;
   });
   return { select: shown, groupBy: groups, orderBy: orders };
 }
@@ -354,52 +359,106 @@ export function readyFilter(filter: Record<string, unknown>, today: string, firs
   return lists.length ? { $and: [...(Object.keys(rest).length ? [rest] : []), ...lists] } : rest;
 }
 
+/** In Actual's budget tables a month is a number: 2026-05 is 202605. */
+const monthNumber = (day: string) => Number(day.slice(0, 7).replace("-", ""));
+/** Conditions on a month as people write them: "2026-05", "this-year" or 202605. What cannot be read is refused: left out, it would count every month. */
+function budgetMonths(filter: unknown, today: string): Record<string, unknown> {
+  const refused = (given: unknown) => new ToolError(`${JSON.stringify(given)} is not a month condition. Write {"month":"2026-05"}, {"month":{"$gte":"2026-01","$lte":"2026-06"}} or {"month":{"$oneof":["2026-05","2026-06"]}}, or use period.`);
+  const monthsOf = (given: unknown): { from: number; to: number } => {
+    const text = String(given).trim().replace(/[-%]+$/, "").replace(/^(\d{4})(\d{2})$/, "$1-$2");
+    const days = text && ["string", "number"].includes(typeof given) ? daysPeriod(text, today) : null;
+    if (!days) throw refused(given);
+    return { from: monthNumber(days.from), to: monthNumber(days.to) };
+  };
+  const eachMonth = (given: unknown): number[] => {
+    const { from, to } = monthsOf(given), all: number[] = [];
+    for (let month = from; month <= to; month += month % 100 === 12 ? 89 : 1) all.push(month);
+    return all;
+  };
+  const conditions = (value: unknown): Record<string, unknown>[] => {
+    if (Array.isArray(value)) return value.flatMap(conditions);
+    if (value === null) throw refused(value);
+    return Object.entries(typeof value === "object" ? value as Record<string, unknown> : { $eq: value }).flatMap(([operator, given]): Record<string, unknown>[] => {
+      if (operator === "$oneof" && Array.isArray(given)) return [{ $oneof: given.flatMap(eachMonth) }];
+      if (!["$eq", "$like", "$ne", "$gt", "$gte", "$lt", "$lte"].includes(operator)) throw refused(value);
+      const { from, to } = monthsOf(given);
+      if (operator === "$gte" || operator === "$lt") return [{ [operator]: from }];
+      if (operator === "$gt" || operator === "$lte") return [{ [operator]: to }];
+      if (operator === "$ne") { if (from !== to) throw refused(value); return [{ $ne: from }]; }
+      return from === to ? [{ $eq: from }] : [{ $gte: from }, { $lte: to }];
+    });
+  };
+  return Object.fromEntries(Object.entries(filter as Record<string, unknown>).map(([key, value]): [string, unknown] => {
+    if (key === "$and" || key === "$or") return [key, Array.isArray(value) ? value.map((v) => budgetMonths(v, today)) : budgetMonths(value, today)];
+    return [key, key === "month" ? conditions(value) : value];
+  }));
+}
+/** The columns of a result that show one field, whatever they are called. */
+const columnsOf = (select: readonly Expression[], field: string): string[] => select.flatMap((item) => (typeof item === "string" ? (item === field || item === "*" ? [field] : []) : Object.entries(item).filter(([, v]) => v === field).map(([name]) => name)));
+
 export const runQuery: Runner<"run_query"> = async (source, input) => {
-  const { select, groupBy, orderBy } = readyQuery(input), safe = safeParts({ select, groupBy, orderBy });
+  const table = tableNamed(input.table);
+  if (!input.select?.length) {
+    if (input.filter || input.group_by || input.order_by || input.period?.trim() || input.account_types) throw new ToolError(`Say in select what to show, such as ${TABLES[table].examples[0]}. With only a table, its fields are given.`);
+    return { title: `Fields of ${table}`, text: describedTable(table) };
+  }
+  const { select, groupBy, orderBy } = readyQuery({ ...input, table, select: input.select }), safe = safeParts({ select, groupBy, orderBy });
   const amounts = new Set<string>();
   for (const item of select) {
-    if (typeof item === "string") { if (isAmountColumn(item)) amounts.add(item); }
-    else for (const [alias, expression] of Object.entries(item)) if (isAmountColumn(typeof expression === "string" ? expression.replace(/^\$/, "") : expression)) amounts.add(alias);
+    if (typeof item === "string") { if (isAmountColumn(table, item)) amounts.add(item); }
+    else for (const [alias, expression] of Object.entries(item)) if (isAmountColumn(table, typeof expression === "string" ? expression.replace(/^\$/, "") : expression)) amounts.add(alias);
   }
-  const isTransactions = input.table === "transactions";
+  const isTransactions = table === "transactions", isBudget = BUDGET_TABLES.has(table);
   if (input.account_types && !isTransactions) throw new ToolError("account_types works with the transactions table only. list_accounts lists accounts by type.");
   // Account types are Bench's own, so Actual cannot filter on them: they become the accounts that have them.
   const typed = input.account_types ? (await source.insights()).facts.accounts.filter((a) => input.account_types!.includes(a.accountClass)) : null;
   if (typed && typed.length === 0) throw new ToolError(`No account has the type ${input.account_types!.join(" or ")}. list_accounts shows the types in use.`);
-  if (input.period?.trim() && !isTransactions) throw new ToolError("period works with the transactions table only.");
-  const days = input.period?.trim() ? daysPeriod(input.period, source.today, await weekStart(source, input.period)) : null;
-  const filter = input.filter ? safeFilter(readyFilter(input.filter, source.today, await weekStart(source, JSON.stringify(input.filter)))) : {};
-  const conditions = [...(Object.keys(filter).length ? [filter] : []), ...(days ? [{ date: [{ $gte: days.from }, { $lte: days.to }] }] : []), ...(typed ? [{ account: { $oneof: typed.map((a) => a.id) } }] : [])];
+  if (input.period?.trim() && !isTransactions && !isBudget) throw new ToolError("period works with transactions and the two budget tables only.");
+  const asked = input.period?.trim() ? daysPeriod(input.period, source.today, await weekStart(source, input.period)) : null;
+  // A budget is for whole months, and the period shown says so.
+  const days = asked && isBudget ? { from: `${asked.from.slice(0, 7)}-01`, to: lastDayOf(asked.to.slice(0, 7)) } : asked;
+  const filter = input.filter ? safeFilter(readyFilter(isBudget ? budgetMonths(input.filter, source.today) : input.filter, source.today, await weekStart(source, JSON.stringify(input.filter)))) : {};
+  checkFilter(table, filter); checkFields(table, { select, groupBy, orderBy });
+  const conditions = [...(Object.keys(filter).length ? [filter] : []), ...(days ? [isBudget ? { month: [{ $gte: monthNumber(days.from) }, { $lte: monthNumber(days.to) }] } : { date: [{ $gte: days.from }, { $lte: days.to }] }] : []), ...(typed ? [{ account: { $oneof: typed.map((a) => a.id) } }] : []),
+    // Actual keeps the lines of deleted categories, which its budget page does not count.
+    ...(isBudget ? [{ category: { $oneof: (await source.categories()).categories.map((c) => c.id) } }] : [])];
   let rows: Record<string, unknown>[];
   try {
     rows = safeRows(await source.query<Record<string, unknown>>({
-      table: input.table, ...(isTransactions ? { options: { splits: "inline" } } : {}), ...(conditions.length ? { filter: conditions.length === 1 ? conditions[0] : { $and: conditions } } : {}), select: safe.select,
+      table, ...(isTransactions ? { options: { splits: "inline" } } : {}), ...(conditions.length ? { filter: conditions.length === 1 ? conditions[0] : { $and: conditions } } : {}), select: safe.select,
       ...(safe.groupBy.length ? { groupBy: safe.groupBy } : {}), ...(safe.orderBy.length ? { orderBy: safe.orderBy } : {}), limit: input.limit + 1,
     }), safe.names);
   } catch (error) {
     // Not the query's fault, so nothing about it is there to correct.
     if (failureOf(error).kind === "connection") throw error;
-    throw new ToolError(`Actual could not run this query: ${shorten(error instanceof Error ? error.message.replace(/^Direct ActualQL query failed: /, "").replace(/\.$/, "") : "unknown error", 300)}. This is not a limit of Bench: correct the query and call again now, do not give up. Counting looks like this: {"table":"transactions","select":["account.name",{"count":{"$count":"$id"}}],"group_by":["account.name"]}. The actualql guide lists every field.`);
+    throw new ToolError(`Actual could not run this query: ${shorten(error instanceof Error ? error.message.replace(/^Direct ActualQL query failed: /, "").replace(/\.$/, "") : "unknown error", 300)}. This is not a limit of Bench: correct the query and call again now, do not give up. Counting looks like this: {"table":"transactions","select":["account.name",{"count":{"$count":"$id"}}],"group_by":["account.name"]}. A query with only a table gives its fields.`);
   }
   const shown = rows.slice(0, input.limit);
   const read = shown.length ? Object.keys(shown[0]) : [];
   const starred = select.filter((item): item is string => typeof item === "string" && item.endsWith("*")).map((item) => item.slice(0, -1));
-  for (const column of read) if (isAmountColumn(column) && starred.some((path) => column.startsWith(path))) amounts.add(column);
+  for (const column of read) if (isAmountColumn(table, column) && starred.some((path) => column.startsWith(path))) amounts.add(column);
   // Actual adds the id to every row that is not grouped; it is only listed when it was asked for.
   const columns = select.includes("id") ? read : read.filter((c) => c !== "id");
+  const months = new Set(isBudget ? columnsOf(select, "month") : []), byId = new Set(table === "reflect_budgets" ? columnsOf(select, "category") : []);
+  const categories = byId.size ? (await source.insights()).categories : null;
   const cell = (column: string, value: unknown): ToolCell => {
     if (value === null || value === undefined) return null;
+    if (months.has(column) && typeof value === "number") return `${Math.floor(value / 100)}-${String(value % 100).padStart(2, "0")}`;
+    if (byId.has(column)) return categories?.get(String(value))?.name ?? String(value);
+    // A schedule can have a range instead of one amount.
+    if (amounts.has(column) && typeof value === "object" && "num1" in value && "num2" in value) return `${money(Number(value.num1))} to ${money(Number(value.num2))}`;
     if (typeof value === "number") return amounts.has(column) ? money(Math.round(value)) : value;
     return typeof value === "string" ? shorten(value) : shorten(JSON.stringify(value));
   };
   // Listed accounts get their type beside them, by id where there is one: two accounts can share a name.
-  const accountColumn = isTransactions ? columns.find((c) => c === "account") ?? columns.find((c) => c === "account.name") : input.table === "accounts" ? read.find((c) => c === "id") ?? read.find((c) => c === "name") : undefined;
+  const accountColumn = isTransactions ? columns.find((c) => c === "account") ?? columns.find((c) => c === "account.name") : table === "accounts" ? read.find((c) => c === "id") ?? read.find((c) => c === "name") : undefined;
   const types = accountColumn ? new Map((await source.insights()).facts.accounts.map((a) => [accountColumn === "account" || accountColumn === "id" ? a.id : a.name, accountClassLabel(a.accountClass)])) : null;
   return {
-    title: `Query on ${input.table}${input.account_types ? ` in ${input.account_types.join(", ")} accounts` : ""}`, ...(days ? { period: days } : {}), columns: types ? [...columns, "account type"] : columns,
+    title: `Query on ${table}${input.account_types ? ` in ${input.account_types.join(", ")} accounts` : ""}`, ...(days ? { period: days } : {}), columns: types ? [...columns, "account type"] : columns,
     rows: shown.map((r) => [...columns.map((c) => cell(c, r[c])), ...(types ? [types.get(String(r[accountColumn!])) ?? null] : [])]),
     notes: [
       ...(rows.length > shown.length ? [`Only the first ${shown.length} rows are listed; there are more, so they do not add up to a total.`] : []),
+      ...(isBudget && (await source.budgetType() === "envelope") !== (table === "zero_budgets") ? [`This budget is ${table === "zero_budgets" ? "a tracking" : "an envelope"} budget, and this table belongs to the other kind: what is here is not in use. The one in use is ${table === "zero_budgets" ? "reflect_budgets" : "zero_budgets"}.`] : []),
       ...(isTransactions ? ["Includes transfers, off-budget accounts and starting balances unless the filter leaves them out. Money out is negative."] : []),
     ],
   };
