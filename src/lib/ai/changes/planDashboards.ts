@@ -12,6 +12,16 @@ const SIZES = { small: 3, medium: 4, half: 6, wide: 8, full: 12 } as const;
 const SHOWS = { sum: "sum", "per-month": "avgPerMonth", "per-year": "avgPerYear", "per-entry": "avgPerTransact" } as const;
 const NEW = "new:dashboard";
 
+/** The filters of a card there is with those asked for in place of its own for the same thing; the rest stay. */
+function merged(had: CardMeta | null, asked: CardCondition[], title: string): CardCondition[] {
+  const now = Array.isArray(had?.conditions) ? (had.conditions as CardCondition[]) : [], about = (c: CardCondition) => (c.field === "category_group" ? "category" : c.field);
+  if (now.length > 1 && had?.conditionsOp === "or") throw new ToolError(`The filters of "${title}" are joined with "or", which only Actual can change. Remove the card and add a new one, or leave its filters.`);
+  // That a total counts accounts on budget is only a start: it gives way to nothing the card already says about accounts or categories.
+  const fields = new Set(asked.map(about)), kept = now.filter((c) => !fields.has(about(c)) || (about(c) === "account" && asked.every((a) => a.field !== "account" || a.op === "onBudget")));
+  const start = kept.some((c) => about(c) === "account" || about(c) === "category");
+  return [...kept, ...asked.filter((c) => !(c.op === "onBudget" && start))];
+}
+
 /** What a card is narrowed to. A name of a category group stands for all that is in it, also later on. */
 function conditionsOf(dir: Directory, line: Line, type: string): CardCondition[] {
   const some = (field: string, ids: string[]): CardCondition => (ids.length === 1 ? { field, op: "is", value: ids[0] } : { field, op: "oneOf", value: ids });
@@ -41,6 +51,7 @@ async function metaOf(reader: ChangeReader, dir: Directory, kind: CardKind, line
   if ((line.show || line.direction) && kind !== "total") throw wrong("show and direction are", "only for the kind total");
   if (!narrows && (line.accounts || line.categories || line.payees)) throw wrong(`a card of the kind ${kind}`, "cannot be narrowed");
   if (!period && line.period) throw wrong(`a card of the kind ${kind}`, kind === "spending" ? "always shows this month. Use compare" : "has no period");
+  if (had && line.rename && (kind === "text" || kind === "report")) throw wrong("it cannot be renamed", kind === "text" ? "because a text card has no title. Change its text" : "here, because it has the name of its report");
   if (kind === "text") {
     if (!line.text?.trim()) { if (had) return had; throw wrong("a text card needs", "text"); }
     return { ...had, content: line.text.trim() };
@@ -52,7 +63,7 @@ async function metaOf(reader: ChangeReader, dir: Directory, kind: CardKind, line
     return { id: pick(reports, line.report ?? line.card, (r) => r.name, "custom report").id };
   }
   const meta: CardMeta = { ...had, name: title }, conditions = conditionsOf(dir, line, type);
-  if (conditions.length) Object.assign(meta, { conditions, conditionsOp: "and" });
+  if (conditions.length) Object.assign(meta, { conditions: merged(had, conditions, title), conditionsOp: "and" });
   if (kind === "total" && (!had || line.show)) meta.content = JSON.stringify({ type: SHOWS[line.show ?? "sum"], fontSize: 32 });
   if (kind === "spending" && (!had || line.compare)) {
     for (const key of ["compare", "compareTo", "averageRange"]) delete meta[key];
@@ -92,7 +103,7 @@ export async function planDashboards(reader: ChangeReader, input: ChangeInput<"d
     return { title: `Delete the dashboard ${name}`, items: [item(`Dashboard "${name}"`, plural(existing.cards.length, "card"), "deleted", step)], warnings: [] };
   }
   if (input.create) { if (!name) throw new ToolError("A new dashboard needs a name."); free(name); if (!lines.length) throw new ToolError("Give the cards of the new dashboard too."); }
-  if (input.rename) { if (!existing) throw new ToolError("rename goes with a dashboard there is."); free(input.rename); }
+  if (input.rename && input.rename.trim() !== name) { if (!existing) throw new ToolError("rename goes with a dashboard there is."); free(input.rename); }
 
   const dir = await readDirectory(reader), reports = new Map((await state.reports()).map((r) => [r.id, r.name]));
   const names = new Map([...dir.accounts, ...dir.groups, ...dir.categories, ...dir.payees].map((e) => [e.id, e.name]));
@@ -127,7 +138,7 @@ export async function planDashboards(reader: ChangeReader, input: ChangeInput<"d
   }
 
   if (!existing) items.push(item(`Dashboard "${name}"`, null, `new, with ${plural(added.length, "card")}`, { do: "create", kind: "dashboard", ref: NEW, values: { name } }));
-  if (input.rename && existing) items.push(item(`Dashboard "${name}"`, name, input.rename.trim(), { do: "update", kind: "dashboard", id: existing.id, before: { name }, after: { name: input.rename.trim() } }));
+  if (input.rename && existing && input.rename.trim() !== name) items.push(item(`Dashboard "${name}"`, name, input.rename.trim(), { do: "update", kind: "dashboard", id: existing.id, before: { name }, after: { name: input.rename.trim() } }));
   const kept = (existing?.cards ?? []).filter((c) => !gone.has(c.id));
   for (const c of existing?.cards ?? []) if (gone.has(c.id)) { const { id, ...before } = c; items.push(item(`Card "${called(c)}"`, cardText(c, names), "removed", { do: "delete", kind: "dashboardCard", id, before: before as unknown as Record<string, unknown> })); }
 

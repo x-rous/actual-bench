@@ -104,6 +104,18 @@ it("deletes a dashboard and makes it again with its cards, but never the last on
   expect(withoutIds(b.page("Money").cards)).toEqual(withoutIds(was.cards));
 });
 
+it("keeps the filters of a card that were not asked about", async () => {
+  const b = reports(), conditions = () => b.page("Main").cards.at(-1)!.meta!.conditions as { field: string; value: unknown }[];
+  await b.apply({ cards: [{ card: "Food out", kind: "total", direction: "out", categories: ["Food"] }] });
+  expect(conditions().map((c) => c.field)).toEqual(["category", "transfer", "amount"]);
+  await b.apply({ cards: [{ do: "change", card: "Food out", accounts: ["Card"] }] });
+  expect(conditions().map((c) => c.field)).toEqual(["category", "transfer", "amount", "account"]);
+  await b.apply({ cards: [{ do: "change", card: "Food out", direction: "in", categories: ["Living"] }] });
+  expect(conditions().map((c) => [c.field, c.value])).toEqual([["account", "card"], ["category_group", "living"], ["transfer", false], ["amount", 0]]);
+  Object.assign(b.db.cards.at(-1)!.meta!, { conditionsOp: "or" });
+  expect(await b.prepare({ cards: [{ do: "change", card: "Food out", accounts: ["Bank"] }] })).toMatchObject({ ok: false, error: expect.stringContaining('joined with "or"') });
+});
+
 it("says what cannot be done, and why", async () => {
   const b = reports(), refused = async (input: unknown, why: string, on = b) => expect(await on.prepare(input)).toMatchObject({ ok: false, error: expect.stringContaining(why) });
   await refused({ cards: [{ card: "X", kind: "text", text: "x" }] }, "Direct connection", reports({ writes: false }));
@@ -114,6 +126,7 @@ it("says what cannot be done, and why", async () => {
   await refused({ cards: [{ card: "X", kind: "net-worth", compare: "budget" }] }, "only for the kind spending");
   await refused({ cards: [{ card: "X", kind: "report", report: "Nothing" }] }, "Fun by month");
   await refused({ cards: [{ do: "change", card: "Freedom", period: "all" }] }, "only Actual can change");
+  await refused({ cards: [{ do: "change", card: "Hello", rename: "Hi" }] }, "Change its text");
   await refused({ dashboard: "main", create: true, cards: [{ card: "X", kind: "text", text: "x" }] }, "already a dashboard");
   await refused({ dashboard: "Empty", create: true }, "Give the cards");
 });
