@@ -19,12 +19,12 @@ import { ToolError, type InsightsSnapshot, type ToolSource } from "./source";
 
 type Row = SpendingRow & { groupName: string };
 
-/** The rows of a breakdown, of all categories or of the ones that `wants` takes. */
-function rowsOf(ledger: Ledger, period: ResolvedPeriod, snapshot: InsightsSnapshot, today: string, kind: Kind, wants: Wants | null): Row[] {
+/** The rows of a breakdown, of all categories or of the ones that `wants` takes. `settled`: also those that came to nothing, to count their entries. */
+function rowsOf(ledger: Ledger, period: ResolvedPeriod, snapshot: InsightsSnapshot, today: string, kind: Kind, wants: Wants | null, settled = false): Row[] {
   const monthly = monthlyFlows(ledger, period, today, true);
   const breakdown = (kind === "income" ? incomeBreakdown : spendingBreakdown)(ledger, period, snapshot.categories, monthly);
   // Income rows carry their own name as the group, for the charts; here the budget's group is wanted.
-  return breakdown.rows.filter((r) => !wants || wants(r.id)).map((r) => ({ ...r, counts: r.id === null ? looseCounts(ledger, period, kind) : r.counts, groupName: (r.id !== null && snapshot.categories.get(r.id)?.groupName) || r.group }));
+  return [...breakdown.rows, ...(settled ? breakdown.settled ?? [] : [])].filter((r) => !wants || wants(r.id)).map((r) => ({ ...r, counts: r.id === null ? looseCounts(ledger, period, kind) : r.counts, groupName: (r.id !== null && snapshot.categories.get(r.id)?.groupName) || r.group }));
 }
 
 /** How many entries without a category there are by month: the breakdowns know only their amount. */
@@ -129,7 +129,7 @@ const countOf = (rows: readonly SpendingRow[]) => sum(rows.flatMap((r) => r.coun
 function byAccount(ledger: Ledger, period: ResolvedPeriod, snapshot: InsightsSnapshot, today: string, kind: Kind, rows: readonly SpendingRow[]): { name: string; type: string | null; totalMinor: number; byMonth: number[]; count: number }[] {
   const wanted = new Set(rows.map((r) => r.id));
   const list = [...ledger.account.values()].flatMap((a) => {
-    const own = rowsOf(buildLedger({ ...ledger.facts, accounts: [a] }), period, snapshot, today, kind, (id) => wanted.has(id));
+    const own = rowsOf(buildLedger({ ...ledger.facts, accounts: [a] }), period, snapshot, today, kind, (id) => wanted.has(id), true);
     const byMonth = period.months.map((_, i) => sum(own.map((r) => r.byMonth[i])));
     return byMonth.some((v) => v !== 0) ? [{ name: a.name, type: accountClassLabel(a.accountClass) as string | null, totalMinor: sum(byMonth), byMonth, count: countOf(own) }] : [];
   }).sort((a, b) => b.totalMinor - a.totalMinor);
@@ -237,6 +237,7 @@ export const getSpending: Runner<"get_spending"> = async (source, input): Promis
   const { kind } = input, part = await readPart(source, input, kind), { snapshot, wants, accountLabel, narrowed, without } = part;
   const period = anyPeriod(input.period, source.today, part.ledger.firstMonth, undefined, await weekStart(source, input.period)), { ledger, before } = await part.ledgers(period);
   const rows = rowsOf(ledger, period, snapshot, source.today, kind, wants), total = totalOf(rows);
+  const everyRow = narrowed ? rowsOf(ledger, period, snapshot, source.today, kind, wants, true) : rows;
   const title = `${kind === "income" ? "Income" : "Spending"}${part.label} by ${input.group_by}, ${periodLabel(period)}`;
   const head = { title, period: range(period), totals: { total: money(total) } as Record<string, ToolCell> };
   const usual = usualMonth(ledger, period, source.today, rows);
@@ -254,7 +255,7 @@ export const getSpending: Runner<"get_spending"> = async (source, input): Promis
     head.totals.left_out = money(left);
     allNotes.unshift(`Left out: ${listed(without, 8)}, ${money(left)} together. With it the total would be ${money(total + left)}.`);
   }
-  if (narrowed) head.totals.transactions = countOf(rows);
+  if (narrowed) head.totals.transactions = countOf(everyRow);
   allNotes.push(...await part.splits(period, kind, input.group_by === "tag" && !part.entries.marks.length ? [anyTag] : undefined));
   const payees = part.entries.payees, perPayee = payees && (payees.size > 1 || input.group_by === "payee") ? await byPayee(source, part, ledger, period, kind) : null;
   if (payees && perPayee) {
@@ -262,7 +263,7 @@ export const getSpending: Runner<"get_spending"> = async (source, input): Promis
     allNotes.unshift(...payeeNote(payees, perPayee));
   }
   if (input.group_by === "tag") {
-    const { tags, tagged, count, several } = await byTag(source, part, ledger, period, kind), line = (name: string, amount: number, n: number) => [name, money(amount), percent(amount, total), n], untagged = countOf(rows) - count;
+    const { tags, tagged, count, several } = await byTag(source, part, ledger, period, kind), line = (name: string, amount: number, n: number) => [name, money(amount), percent(amount, total), n], untagged = countOf(everyRow) - count;
     if (several) allNotes.unshift(`${several} ${several === 1 ? "entry has" : "entries have"} more than one tag and ${several === 1 ? "is" : "are"} under each of them, so the rows add up to more than the total, which counts every entry once.`);
     if (!tags.length) allNotes.unshift("No entry here has a tag.");
     return { ...head, columns: ["tag", "amount", "share", "transactions"], rows: [...withOthers(tags, input.limit, (r) => line(r.name, r.amount, r.count), (left, name) => line(name, sum(left.map((r) => r.amount)), sum(left.map((r) => r.count)))), ...(untagged || total !== tagged ? [line("No tag", total - tagged, untagged)] : [])], notes: allNotes };
@@ -294,7 +295,7 @@ export const getSpending: Runner<"get_spending"> = async (source, input): Promis
   const each = input.group_by === "account" || (input.group_by === "month" && ledger.account.size > 1 && !!accountLabel && !narrowed);
   if (each || (input.monthly && input.group_by !== "month")) {
     const what = each ? "account" : input.group_by;
-    const accounts = each ? byAccount(ledger, period, snapshot, source.today, kind, rows) : [];
+    const accounts = each ? byAccount(ledger, period, snapshot, source.today, kind, everyRow) : [];
     const groupTotals = [...byGroup(rows).keys()].map((name) => { const own = rows.filter((r) => r.groupName === name); return { name, totalMinor: sum(own.map((r) => r.totalMinor)), byMonth: period.months.map((_, i) => sum(own.map((r) => r.byMonth[i]))) }; });
     const parts = each ? accounts : input.group_by === "group" ? groupTotals.sort((a, b) => b.totalMinor - a.totalMinor) : rows;
     if (each) hints.push("An account's figure is what was paid from it. A card counts on the day of purchase.", ...(accountLabel ? [] : ["This is every account. If only cards or another type were asked about, call again with account, such as credit-card."]));
@@ -304,7 +305,7 @@ export const getSpending: Runner<"get_spending"> = async (source, input): Promis
   }
   if (input.group_by === "month") {
     const spent = period.months.map((_, i) => sum(rows.map((r) => r.byMonth[i])));
-    if (!out?.debts.length) return { ...head, columns: ["month", "amount", ...counted], rows: period.months.map((m, i) => [m, money(spent[i]), ...many(sum(rows.map((r) => r.counts[i])))]), notes: allNotes, hints };
+    if (!out?.debts.length) return { ...head, columns: ["month", "amount", ...counted], rows: period.months.map((m, i) => [m, money(spent[i]), ...many(sum(everyRow.map((r) => r.counts[i])))]), notes: allNotes, hints };
     const debt = period.months.map((_, i) => sum(out.debts.map((d) => d.byMonth[i])));
     return { ...head, title: `Spent and money out by month, ${periodLabel(period)}`, columns: ["month", "spent", out.label, "money out"], rows: period.months.map((m, i) => [m, money(spent[i]), money(debt[i]), money(spent[i] + debt[i])]), notes: allNotes, hints };
   }

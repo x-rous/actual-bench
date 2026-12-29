@@ -55,7 +55,7 @@ beforeAll(async () => {
   const facts: FinancialFacts = {
     accounts: [{ id: id.bank, name: "Bank", accountClass: "bank", offBudget: false }, { id: id.card, name: "Card", accountClass: "credit-card", offBudget: false }, { id: id.loan, name: "Loan", accountClass: "loan", offBudget: true }],
     excluded: new Set(), incomeCategories: new Set([id.pay]), movement: await readMovement(none, TODAY), startingBalances: await readStartingBalances(none, TODAY), uncategorizedIn: await readUncategorizedIn(none, TODAY), transfersIn: await readTransfersIn(none, TODAY), loanCosts: [],
-    reclassified: [{ id: "fee", payeeId: null, date: "2026-05-12", month: "2026-05", accountId: id.card, categoryId: id.fun, amountMinor: -9_999, to: "assetSale" }],
+    reclassified: [{ id: ((await mockRun({ table: "transactions", filter: { amount: -9_999 }, select: ["id"] })) as { data: { id: string }[] }).data[0].id, payeeId: null, date: "2026-05-12", month: "2026-05", accountId: id.card, categoryId: id.fun, amountMinor: -9_999, to: "assetSale" }],
   };
   const payees = (await api.getPayees()).map((p) => ({ id: p.id, name: p.name, transferAccountId: p.transfer_acct ?? null }));
   source = {
@@ -129,6 +129,10 @@ it("compares days with as many days before them", () => {
   expect(compared("2026-05-11 to 2026-05-20")).toEqual(["2026-05-01", "2026-05-10"]);
   // Monday so far beside the Monday before.
   expect(compared("this-week")).toEqual(["2026-06-08", "2026-06-08"]);
+  // A week that begins on the first of a month is still a week, and so are single days.
+  const first = comparedPeriods(undefined, anyPeriod("this-week", "2026-06-03", null, undefined, 1), "2026-06-03", null, "this-week", 1);
+  expect([first.later.startDate, first.later.endDate, first.earlier.startDate, first.earlier.endDate]).toEqual(["2026-06-01", "2026-06-03", "2026-05-25", "2026-05-27"]);
+  expect(anyPeriod("today", "2026-06-01", null)).toMatchObject({ days: true, startDate: "2026-06-01", endDate: "2026-06-01" }); expect(anyPeriod("this-quarter", TODAY, null).days).toBeUndefined();
   expect(compared("2026-05-11 to 2026-05-20", "year-ago")).toEqual(["2025-05-11", "2025-05-20"]);
   expect(compared("2026-05-11 to 2026-05-20", "2026-04")).toEqual(["2026-04-01", "2026-04-30"]);
 });

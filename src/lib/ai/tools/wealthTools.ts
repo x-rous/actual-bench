@@ -43,6 +43,7 @@ export function bufferIf(b: CashBuffer, rows: readonly BufferCategoryRow[], sett
   const loansFor = (name: string) => b.loans.filter((l) => fold(l.name) === fold(name));
   /** A loan by its exact name, else categories or a group, else a loan that the name fits. */
   const meant = (name: string): { rows: BufferCategoryRow[]; loans: CashBuffer["loans"] } => {
+    if (!name.trim()) throw new ToolError("One of the names is empty. Name a category, a group or a loan.");
     const exact = loansFor(name);
     if (exact.length && !items.some((i) => fold(i.name) === fold(name) || fold(i.groupName) === fold(name))) return { rows: [], loans: exact };
     try { const found = categoryScope(items, name)!; notes.push(...found.notes); return { rows: found.items.map((i) => i.row), loans: [] }; }

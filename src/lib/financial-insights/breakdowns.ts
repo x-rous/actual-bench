@@ -69,7 +69,7 @@ export type SpendingRow = {
   averageMinor: number | null;
 };
 
-export type SpendingBreakdown = { months: string[]; rows: SpendingRow[]; totalMinor: number; hasHidden: boolean };
+export type SpendingBreakdown = { months: string[]; rows: SpendingRow[]; /** Categories whose entries came to nothing in every month, such as a purchase and its refund. They are not listed, but were there. */ settled?: SpendingRow[]; totalMinor: number; hasHidden: boolean };
 
 /** Reserved ids of the rows that are not categories (see `SpendingRow.special`). */
 export const SPECIAL_ROW_ID = { loanInterest: "__loan-interest", loanFees: "__loan-fees", offBudgetIncome: "__offbudget-income" } as const;
@@ -127,7 +127,7 @@ export function spendingBreakdown(ledger: Ledger, period: ResolvedPeriod, catego
     if (charged[key].some((v) => v !== 0)) rows.push({ id: SPECIAL_ROW_ID[key], special: key, ...SPECIAL_ROW[key], hidden: false, ...finish(charged[key], chargedCount[key]) });
   }
   const kept = rows.filter((r) => r.totalMinor !== 0 || r.byMonth.some((v) => v !== 0)).sort((a, b) => b.totalMinor - a.totalMinor);
-  return { months: [...period.months], rows: kept, totalMinor: kept.reduce((a, r) => a + r.totalMinor, 0), hasHidden: kept.some((r) => r.hidden) };
+  return { months: [...period.months], rows: kept, settled: rows.filter((r) => !kept.includes(r)), totalMinor: kept.reduce((a, r) => a + r.totalMinor, 0), hasHidden: kept.some((r) => r.hidden) };
 }
 
 /**
@@ -183,7 +183,7 @@ export function incomeBreakdown(ledger: Ledger, period: ResolvedPeriod, categori
   if (offBudget.some((v) => v !== 0)) rows.push({ id: SPECIAL_ROW_ID.offBudgetIncome, special: "offBudgetIncome", ...SPECIAL_ROW.offBudgetIncome, hidden: false, ...finish(offBudget, offBudget.map(() => 0)) });
   if (uncategorized.some((v) => v !== 0)) rows.push({ id: null, name: "Uncategorized", group: "Uncategorized", hidden: false, ...finish(uncategorized, uncategorized.map(() => 0)) });
   const kept = rows.filter((r) => r.totalMinor !== 0 || r.byMonth.some((v) => v !== 0)).sort((a, b) => b.totalMinor - a.totalMinor);
-  return { months: [...period.months], rows: kept, totalMinor: kept.reduce((a, r) => a + r.totalMinor, 0), hasHidden: kept.some((r) => r.hidden) };
+  return { months: [...period.months], rows: kept, settled: rows.filter((r) => !kept.includes(r)), totalMinor: kept.reduce((a, r) => a + r.totalMinor, 0), hasHidden: kept.some((r) => r.hidden) };
 }
 
 export type SpendingFacts = {

@@ -3,7 +3,7 @@ import { ACCOUNT_CLASSES, accountClassLabel, type AccountClass } from "@/lib/acc
 import { buildLedger, type Ledger } from "@/lib/financial-insights/measures";
 import { formatDay, monthLabel, type ResolvedPeriod } from "@/lib/financial-insights/period";
 import type { AiToolInput, AiToolName, ToolCell, ToolResult } from "./definitions";
-import { eachName, fold, fullName, listed, matching, pick, pickCategory } from "./names";
+import { eachName, fold, fullName, LIST_MARK, listed, matching, pick, pickCategory } from "./names";
 import { ToolError, type EntryCondition, type InsightsSnapshot, type ToolSource } from "./source";
 
 /** What the tools have in common: finding things by name, and writing results out. */
@@ -34,7 +34,7 @@ export function pickAccounts<T extends { id: string; name: string }>(accounts: r
 }
 
 function noAccount<T extends { name: string }>(accounts: readonly T[], text: string, classOf: (account: T) => AccountClass | undefined): ToolError {
-  return new ToolError(`There is no account called "${text}". The accounts are: ${accounts.slice(0, 40).map((a) => `${a.name} (${accountClassLabel(classOf(a) ?? "other-asset")})`).join("; ")}. Call again with one of them, or with a type such as credit-card.`);
+  return new ToolError(`There is no account called "${text.replaceAll(LIST_MARK, "; ")}". The accounts are: ${accounts.slice(0, 40).map((a) => `${a.name} (${accountClassLabel(classOf(a) ?? "other-asset")})`).join("; ")}. Call again with one of them, or with a type such as credit-card.`);
 }
 
 /** The same for what is only read: several names, account groups as Actual has them, and a name that fits several accounts means all of them. */
@@ -78,14 +78,17 @@ export async function ledgerFor(source: ToolSource, ledger: Ledger, period: Reso
 export async function readLedger(source: ToolSource, accountName?: string, without?: string): Promise<{ snapshot: InsightsSnapshot; ledger: Ledger; whole: Ledger; notes: string[]; accountLabel: string | null; withoutLabel: string | null }> {
   const snapshot = await source.insights(), all = snapshot.facts.accounts;
   const isHidden = (name: string) => snapshot.excluded.some((a) => fold(a.name) === fold(name));
-  const named = (text: string) => accountsNamed(all, text, (a) => a.accountClass, (a) => a.groupName);
-  const hidden = accountName ? eachName(accountName, () => false, (n) => n).find(isHidden) : undefined;
+  type Named = ReturnType<typeof accountsNamed<(typeof all)[number]>>;
+  const isName = (text: string) => isHidden(text) || all.some((a) => fold(a.name) === fold(text) || (!!a.groupName && fold(a.groupName) === fold(text)));
+  /** Each name on its own: the accounts it means, or the text itself where the settings leave that account out. */
+  const readNames = (text: string) => eachName(text, isName, (n): Named | string => (isHidden(n) ? n : accountsNamed(all, n, (a) => a.accountClass, (a) => a.groupName)));
+  const together = (read: (Named | string)[]): Named | null => { const own = read.filter((r) => typeof r !== "string"); return own.length ? { accounts: [...new Set(own.flatMap((r) => r.accounts))], label: listed(own.map((r) => r.label)) } : null; };
+  const wanted = accountName ? readNames(accountName) : [], hidden = wanted.find((r) => typeof r === "string");
   if (hidden) throw new ToolError(`"${hidden}" is left out of Financial Insights by your settings. Searching transactions can still read it.`);
-  const chosen = accountName ? named(accountName) : null;
   // One that the settings leave out already is not there to be left out again; a note says so.
-  const leave = without ? eachName(without, isHidden, (n) => n).filter((n) => !isHidden(n)).join("; ") : "", left = leave ? named(leave) : null;
+  const chosen = together(wanted), left = without ? together(readNames(without)) : null;
   const asked = chosen?.accounts ?? all, accounts = left ? asked.filter((a) => !left.accounts.includes(a)) : asked;
-  if (!accounts.length) throw new ToolError("Nothing is left to count: every account asked for is also one to leave out.");
+  if (left && !accounts.length) throw new ToolError("Nothing is left to count: every account asked for is also one to leave out.");
   const whole = buildLedger(chosen ? { ...snapshot.facts, accounts: asked } : snapshot.facts);
   return {
     snapshot, whole, ledger: left ? buildLedger({ ...snapshot.facts, accounts }) : whole, accountLabel: chosen?.label ?? null, withoutLabel: left?.label ?? null,

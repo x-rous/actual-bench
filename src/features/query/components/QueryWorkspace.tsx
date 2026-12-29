@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useRef, useMemo } from "react";
+import { useState, useCallback, useEffect, useEffectEvent, useRef, useMemo } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -22,7 +22,7 @@ import dynamic from "next/dynamic";
 import { parseQuery, lintQuery } from "../lib/queryValidation";
 import { formatJson } from "../lib/queryFormatting";
 import { explainQuery } from "../lib/queryExplain";
-import { queryOpened, waitingQuery } from "../lib/queryHandover";
+import { queryOpened, takeQueries, waitingQuery } from "../lib/queryHandover";
 import { getHistory, addToHistory, clearHistory } from "../lib/queryStorage";
 import { useSavedQueries } from "../hooks/useSavedQueries";
 import type { SavedQuery, QueryHistoryEntry, LintWarning, LastExecutedRequest } from "../types";
@@ -483,6 +483,10 @@ export function QueryWorkspace() {
     setEditorValue(query);
     setShowExplanation(false);
   }
+
+  // One that is handed over while the page is open, from the Assistant beside it.
+  const takeQuery = useEffectEvent(loadQuery);
+  useEffect(() => takeQueries((query) => takeQuery(query)), []);
 
   function handleLoad(query: string) {
     loadQuery(query);

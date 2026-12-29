@@ -140,4 +140,14 @@ it("takes names with an apostrophe, and any name for a column", async () => {
   expect(await amounts({ "payee.name": { $oneof: ["Joe's Diner"] } })).toEqual(["-5.00"]);
   expect(await amounts({ "payee.name": { $like: "%joe's%" } })).toEqual(["-5.00"]);
   expect(await rows({ select: [{ "total spent": { $sum: "$amount" } }] })).toMatchObject({ columns: ["total spent"], rows: [["-17.50"]] });
+  // Two names that would end up the same, a bank field's name for something else, and the column Actual adds by itself.
+  expect(await rows({ select: [{ "a b": "notes" }, { column_1: "date" }], filter: { notes: "one" } })).toMatchObject({ columns: ["a b", "column_1"], rows: [["one", "2026-06-01"]] });
+  const shop = (await rows({ table: "payees", select: ["id"], filter: { name: "Shop" } })).rows![0][0], account = (await rows({ table: "accounts", select: ["id"] })).rows![0][0];
+  const own = await rows({ select: [{ id: "payee" }, { account_id: "account" }], filter: { notes: "one" } });
+  expect(own.columns).toEqual(["id", "id_name", "account_id", "account_id_name"]); expect(own.rows).toEqual([[shop, "Shop", account, "Checking"]]);
+});
+
+it("takes an empty list of conditions as none, as Actual does", async () => {
+  for (const filter of [{ $and: [] }, { $or: [] }, { $and: [], notes: { $ne: "x" } }]) expect(await amounts(filter)).toEqual(["-12.50", "-5.00"]);
+  expect(await ask({ select: ["amount"], filter: { $and: "x" } })).toMatchObject({ ok: false });
 });

@@ -84,8 +84,10 @@ it("draws each result once and the two totals once, and suggests what was not as
 
 it("asks on about several names in words", () => {
   const next = (input: object) => followUps([{ id: "n", role: "assistant", parts: [{ type: "tool-get_spending", toolCallId: "n", state: "output-available", input, output: { title: "T" } }] } as unknown as AssistantMessage])[0];
-  expect(next({ category: "Groceries; Living > all" })).toContain("on Groceries and Living by month");
-  expect(next({ group: "Living" })).toContain("on Living by month"); expect(next({ payee: ["Shop", "Cafe"] })).toContain("at Shop and Cafe by month");
+  // A semicolon can be part of a name, and a category can be called as its group is, so neither is written away.
+  expect(next({ category: ["Groceries", "Living > all"] })).toContain("on Groceries and the Living group by month"); expect(next({ category: "Groceries; Living > all" })).toContain("on Groceries; Living > all by month");
+  expect(next({ payee: "Fuel; Oil Shop" })).toContain("at Fuel; Oil Shop by month");
+  expect(next({ group: "Living" })).toContain("on the Living group by month"); expect(next({ payee: ["Shop", "Cafe"] })).toContain("at Shop and Cafe by month");
 });
 
 it("asks on about the same days, not about their whole month", () => {

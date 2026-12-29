@@ -38,10 +38,10 @@ export async function loanFacts(connection: ConnectionInstance, today: string): 
   });
 }
 
-/** The payments of one loan in hundredths. */
+/** The payments of one loan in hundredths, not rounded: a loan with three decimals has fractions of them, and only their sum may be rounded. */
 export async function loanRowFacts(connection: ConnectionInstance, id: string, today: string): Promise<LoanRows> {
-  const { rows, digits, tracked } = await readLoanRows(connection, id, today), cents = (minor: number) => Math.round(minor * 10 ** (2 - digits));
-  return { tracked, rows: rows.map((r) => ({ ...r, paidMinor: cents(r.paidMinor), interestMinor: cents(r.interestMinor), feesMinor: cents(r.feesMinor), principalMinor: cents(r.principalMinor), balanceMinor: cents(r.balanceMinor) })) };
+  const { rows, digits, tracked, openedOn } = await readLoanRows(connection, id, today), cents = (minor: number) => minor / 10 ** (digits - 2);
+  return { tracked, openedOn, rows: rows.map((r) => ({ ...r, paidMinor: cents(r.paidMinor), interestMinor: cents(r.interestMinor), feesMinor: cents(r.feesMinor), principalMinor: cents(r.principalMinor), balanceMinor: cents(r.balanceMinor) })) };
 }
 
 export async function cardFacts(connection: ConnectionInstance): Promise<{ cards: CardFact[]; unreadable: number }> {

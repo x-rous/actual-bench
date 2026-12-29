@@ -53,12 +53,13 @@ export const getAccountBalance: Runner<"get_account_balance"> = async (source, i
 
   if (input.by && !input.period) throw new ToolError("by goes with period.");
   if (input.period) {
-    const days = daysPeriod(input.period, source.today, await weekStart(source, input.period)), end = days?.to ?? source.today;
+    const firstDay = await weekStart(source, input.period, input.by);
+    const days = daysPeriod(input.period, source.today, firstDay), end = days?.to ?? source.today;
     // A few weeks are told by day, longer times by month.
     const by = input.by ?? (days && Date.parse(days.to) - Date.parse(days.from) <= 45 * 86_400_000 ? "day" : "month"), unit = by === "month" ? { $month: "$date" } : { $day: "$date" };
     const within = [mine, { date: { $lte: end } }, ...(days ? [{ date: { $gte: days.from } }] : [])];
     const flow = (sign: Record<string, number>) => source.query<{ at: string; total: number }>({ ...ENTRIES, filter: { $and: [...within, { amount: sign }] }, select: [{ at: unit }, { total: { $sum: "$amount" } }], groupBy: [unit], orderBy: [unit] });
-    const spot = (day: string) => (by === "week" ? shiftDate(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7)) : day);
+    const spot = (day: string) => (by === "week" ? shiftDate(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() - firstDay + 7) % 7)) : day);
     const added = (rows: { at: string; total: number }[]) => { const sums = new Map<string, number>(); for (const r of rows) sums.set(spot(r.at), (sums.get(spot(r.at)) ?? 0) + r.total); return sums; };
     const before = days ? (await read([{ date: { $lt: days.from } }]))[0]?.total ?? 0 : 0, came = added(await flow({ $gt: 0 })), went = added(await flow({ $lt: 0 }));
     // Money that only moved between own accounts is told apart, or a card payment would look like a cost.

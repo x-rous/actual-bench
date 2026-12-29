@@ -85,11 +85,13 @@ export async function transactionFilters(source: ToolSource, input: EntryFilter,
     }
     said.push(...narrowing.said);
   }
+  // As Actual counts them: money moved to an off-budget account needs a category too, between own budget accounts it does not.
+  const needsCategory: EntryCondition[] = [{ category: null }, { "account.offbudget": false }, { $or: [{ "payee.transfer_acct": null }, { "payee.transfer_acct.offbudget": true }] }];
+  const needsNone: EntryCondition = { $or: [{ category: { $ne: null } }, { "account.offbudget": true }, { $and: [{ "payee.transfer_acct": { $ne: null } }, { "payee.transfer_acct.offbudget": false }] }] };
   if (input.category) {
     if (isUncategorized(input.category)) {
-      // As Actual counts them: money moved to an off-budget account needs a category too, between own budget accounts it does not.
-      filters.push({ category: null }, { "account.offbudget": false }); said.push("uncategorized, in on-budget accounts");
-      if (transfers === "exclude" && !forChange) { transfers = "include"; filters.push({ $or: [{ "payee.transfer_acct": null }, { "payee.transfer_acct.offbudget": true }] }); }
+      filters.push(...(forChange ? needsCategory.slice(0, 2) : needsCategory)); said.push("uncategorized, in on-budget accounts");
+      if (transfers === "exclude" && !forChange) transfers = "include";
     }
     else {
       const one = forChange ? pickCategory([...categories.values()], input.category) : null, choice = one ? { ids: new Set<string | null>([one.id]), label: one.name, notes: [] } : chooseCategories(categories, input.category, null, false)!;
@@ -97,7 +99,7 @@ export async function transactionFilters(source: ToolSource, input: EntryFilter,
       // A transfer to an off-budget account can carry a category, and then belongs in the list.
       if (transfers === "exclude") transfers = "include";
       const ids = [...choice.ids].flatMap((id) => id ?? []), named = idIn("category", ids);
-      filters.push(choice.ids.has(null) ? { $or: [named, { $and: [{ category: null }, { "account.offbudget": false }, { "payee.transfer_acct": null }] }] } : named); said.push(`in ${choice.label}`);
+      filters.push(choice.ids.has(null) ? { $or: [named, { $and: needsCategory }] } : named); said.push(`in ${choice.label}`);
     }
   }
   const types = new Map(facts.accounts.map((a) => [a.id, a.accountClass]));
@@ -118,7 +120,7 @@ export async function transactionFilters(source: ToolSource, input: EntryFilter,
   }
   if (input.without?.category) {
     const left = chooseCategories(categories, input.without.category, null, false)!;
-    leavingOut.push(...[...left.ids].map((id) => (id === null ? { $or: [{ category: { $ne: null } }, { "account.offbudget": true }, { "payee.transfer_acct": { $ne: null } }] } : { category: { $ne: id } })));
+    leavingOut.push(...[...left.ids].map((id) => (id === null ? needsNone : { category: { $ne: id } })));
     without.push(isUncategorized(input.without.category) ? "entries with no category" : left.label); readAs.push(...left.notes.map((n) => n.replace("counted", "left out")));
   }
   const days = input.period?.trim() ? daysPeriod(input.period, source.today, await weekStart(source, input.period)) : null;

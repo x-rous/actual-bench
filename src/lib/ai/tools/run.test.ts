@@ -398,10 +398,10 @@ describe("calculate", () => {
   });
   it.each([
     ["1000 * 1.03^10", "1,343.92"], ["1000 * (1 + 4.25%/12)^360", "3,570.65"], ["200 * (1 + 3%)", "206.00"], ["200 + 200 * 3%", "206.00"], ["5% + 3%", "0.08"], ["-2^2", "-4.00"], ["2^-2", "0.25"],
-    ["max(1,200; 800)", "1,200.00"], ["max(100, 200)", "200.00"], ["min(3; -1; 2)", "-1.00"], ["avg(1; 2; 6)", "3.00"], ["round(2.345; 2)", "2.35"], ["round(-2.5)", "-3.00"], ["max(round(1.5); avg(3; 5))", "4.00"],
+    ["max(1,200; 800)", "1,200.00"], ["max(100, 200)", "200.00"], ["min(3; -1; 2)", "-1.00"], ["avg(1; 2; 6)", "3.00"], ["round(2.345; 2)", "2.35"], ["round(-2.5)", "-3.00"], ["max(round(1.5); avg(3; 5))", "4.00"], ["round(max(1,200; 800))", "1,200.00"],
   ])("%s", (expression, value) => { expect(calculate(expression).value).toBe(value); });
   // One that can be read in two ways is refused: a wrong figure is worse than none.
-  it.each(["200 + 3%", "max(100,200)", "max(1,234.56, 5)", "2^0.5", "10^9999", "9999999.99^400", "sqrt(4)", "max()", "round(3; 2; 1)", "constructor(1)"])("refuses %s", (expression) => { expect(() => calculate(expression)).toThrow(); });
+  it.each(["200 + 3%", "max(100,200)", "max(1,234.56, 5)", "max(round(1,200; 0), 1,300)", "2^0.5", "10^9999", "9999999.99^400", "sqrt(4)", "max()", "round(3; 2; 1)", "constructor(1)"])("refuses %s", (expression) => { expect(() => calculate(expression)).toThrow(); });
   it.each(["1 / 0", "2 +", "(1 + 2", "alert(1)", "1 2"])("refuses %s", (expression) => {
     expect(() => calculate(expression)).toThrow();
   });

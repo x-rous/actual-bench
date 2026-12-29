@@ -6,7 +6,9 @@ import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import type { FinancialFacts } from "@/lib/financial-insights/measures";
 import { readMovement, readPayeeRows, readStartingBalances, readTransfersIn, readUncategorizedIn } from "@/lib/financial-insights/reads";
 import type { ConnectionInstance } from "@/store/connection";
+import { tidied } from "./definitions";
 import { transactionFilters } from "./detailTools";
+import { categoryScope } from "./names";
 import { runAiTool } from "./run";
 import type { ToolSource } from "./source";
 
@@ -20,7 +22,7 @@ jest.mock("@/lib/api/query", () => ({ runQuery: (_connection: unknown, body: { A
 
 type Query = { [method: string]: (value: unknown) => Query };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const api = require("@actual-app/api") as { init(o: object): Promise<unknown>; shutdown(): Promise<void>; runImport(name: string, run: () => Promise<void>): Promise<void>; createAccount(a: object, balance: number): Promise<string>; createCategoryGroup(g: object): Promise<string>; createCategory(c: object): Promise<string>; getCategoryGroups(): Promise<{ id: string; is_income: boolean }[]>; getPayees(): Promise<{ id: string; name: string; transfer_acct?: string }[]>; addTransactions(account: string, rows: object[], options?: object): Promise<unknown>; q(table: string): Query; aqlQuery(q: Query): Promise<{ data: unknown[] }> };
+const api = require("@actual-app/api") as { init(o: object): Promise<unknown>; shutdown(): Promise<void>; deleteTransaction(id: string): Promise<unknown>; runImport(name: string, run: () => Promise<void>): Promise<void>; createAccount(a: object, balance: number): Promise<string>; createCategoryGroup(g: object): Promise<string>; createCategory(c: object): Promise<string>; getCategoryGroups(): Promise<{ id: string; is_income: boolean }[]>; getPayees(): Promise<{ id: string; name: string; transfer_acct?: string }[]>; addTransactions(account: string, rows: object[], options?: object): Promise<unknown>; q(table: string): Query; aqlQuery(q: Query): Promise<{ data: unknown[] }> };
 
 const TODAY = "2026-06-15", none = {} as ConnectionInstance, dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "narrow-"));
 
@@ -186,11 +188,11 @@ describe("what is left out", () => {
   it.each(WITHOUT)("%s", async (_what, without, test) => {
     for (const [more, only] of [[{}, () => true], [{ category: "Living; Extras; Rent" }, (e: Entry) => e.category !== null], [{ account: "credit-card; Wallet" }, (e: Entry) => e.account !== "Bank"]] as [object, (e: Entry) => boolean][]) {
       const kept = sumOf((e) => only(e) && !test(e)), left = sumOf((e) => only(e) && test(e)), input = { ...MAY, ...more, without };
-      const result = await runAiTool(source, "get_spending", input);
-      if (!result.ok) { expect(result.error).toContain("Nothing is left to count"); continue; }
-      expect(minor(result.result.totals!.total)).toBe(kept.total);
-      expect(minor(result.result.totals!.left_out)).toBe(left.total);
-      expect(result.result.notes!.join(" ")).toMatch(/Left out: .+ together\. With it the total would be/);
+      // Something is always left here, so a refusal is a failure.
+      const result = await ask("get_spending", input);
+      expect(minor(result.totals!.total)).toBe(kept.total);
+      expect(minor(result.totals!.left_out)).toBe(left.total);
+      expect(result.notes!.join(" ")).toMatch(/Left out: .+ together\. With it the total would be/);
       const beside = await ask("get_income_and_spending", input), compared = await ask("compare_periods", input);
       expect(minor(beside.totals!.spent)).toBe(kept.total);
       expect(minor(Object.values(compared.totals!)[0])).toBe(kept.total);
@@ -245,6 +247,70 @@ describe("split receipts", () => {
     expect((await ask("search_transactions", { ...MAY, tag: "trip" })).notes!.join(" ")).toContain("Not counted: 2 parts of split transactions, -35.00 together.");
     expect((await ask("get_spending", { period: "2026-04", without: { tag: "trip" } })).notes!.join(" ")).not.toContain("split");
   });
+});
+
+describe("names with a mark in them", () => {
+  const list = (...names: [string, string][]) => names.map(([name, groupName]) => ({ name, groupName }));
+  const read = (all: { name: string; groupName: string }[], input: object) => categoryScope(all, (tidied("get_spending", input) as { category: string }).category)!.items.map((c) => c.name);
+  it("never takes a list for one name, nor one name for a list", () => {
+    const all = list(["Fuel", "Car"], ["Oil", "Car"], ["Fuel; Oil", "Car"], ["Food; Drinks", "Living"], ["Food", "Living"], ["Drinks", "Living"], ["a", "Food"], ["b", "Drinks"], ["c", "Food; Drinks"]);
+    expect(read(all, { category: ["Fuel", "Oil"] })).toEqual(["Fuel", "Oil"]); expect(read(all, { category: "Fuel; Oil" })).toEqual(["Fuel; Oil"]);
+    expect(read(all, { category: "Living > Food; Drinks" })).toEqual(["Food; Drinks"]);
+    expect(read(all, { group: "Food; Drinks" })).toEqual(["c"]); expect(read(all, { group: ["Food", "Drinks"] })).toEqual(["a", "b"]); expect(read(all, { group: "Food; Car" })).toEqual(["a", "Fuel", "Oil", "Fuel; Oil"]);
+  });
+  it("takes the whole group for all, also beside a category like Allowance", () => {
+    const all = list(["Allowance", "Children"], ["School", "Children"]);
+    expect(read(all, { category: "Children > all" })).toEqual(["Allowance", "School"]); expect(read(all, { group: "Children" })).toEqual(["Allowance", "School"]);
+    expect(read([...all, ...list(["All", "Children"])], { category: "Children > all" })).toEqual(["All"]);
+  });
+  it("reads tags with commas, with a semicolon, and among many like it", async () => {
+    const spent = async (tag: unknown, over: Partial<ToolSource> = {}) => { const answer = await runAiTool({ ...source, ...over }, "get_spending", { ...MAY, tag }); if (!answer.ok) throw new Error(answer.error); return [minor(answer.result.totals!.total), answer.result.title]; };
+    const both = sumOf((e) => has("#trip")(e) || has("#Garden")(e)).total;
+    expect((await spent("trip, garden"))[0]).toBe(both); expect((await spent(["trip", "garden"]))[0]).toBe(both);
+    expect((await spent("food;fun", { tags: async () => [{ id: "a", name: "food;fun" }, { id: "b", name: "food" }] as never }))[1]).toContain("#food;fun");
+    // Found by the whole tag, so notes with #tripod do not stand in its way.
+    asked = []; await spent("TRIPOD"); expect(asked.filter((q) => JSON.stringify(q.select) === '["notes"]').every((q) => q.limit === undefined && JSON.stringify(q.filter).includes("$regexp"))).toBe(true);
+  });
+  it("reads accounts that the settings leave out beside others", async () => {
+    const wallet = sumOf(from("Wallet")).total, rest = sumOf((e) => e.account !== "Bank").total;
+    for (const account of ["Old Shares; Bank", "Old Shares, Bank", ["Old Shares", "Bank"]]) expect(minor((await ask("get_spending", { ...MAY, without: { account } })).totals!.total)).toBe(rest);
+    expect(await refusal("get_spending", { ...MAY, account: "Bank, Old Shares" })).toContain("left out of Financial Insights");
+    const snapshot = await source.insights(), renamed = { ...source, insights: async () => ({ ...snapshot, excluded: [{ id: "old", name: "Hidden" }], facts: { ...snapshot.facts, accounts: snapshot.facts.accounts.map((a) => (a.name === "Wallet" ? { ...a, name: "Hidden; Wallet" } : a)) } }) } as ToolSource;
+    const one = await runAiTool(renamed, "get_spending", { ...MAY, account: "Hidden; Wallet" }); expect(one.ok && minor(one.result.totals!.total)).toBe(wallet);
+  });
+  it("answers for a budget that has no account to count", async () => {
+    const snapshot = await source.insights(), empty = { ...source, insights: async () => ({ ...snapshot, facts: { ...snapshot.facts, accounts: [], movement: [], startingBalances: [], reclassified: [] } }) } as ToolSource;
+    expect(await runAiTool(empty, "get_spending", MAY)).toMatchObject({ ok: true });
+  });
+});
+
+it("counts entries of a category that came to nothing", async () => {
+  const snapshot = await source.insights(), [visa] = snapshot.facts.accounts.filter((a) => a.name === "Visa"), fuel = [...snapshot.categories.values()].find((c) => c.name === "Fuel")!;
+  const row = { month: "2026-05", accountId: visa.id, categoryId: fuel.id, transferAccountId: null, count: 1 };
+  const even = { ...source, factsBetween: async () => ({ ...snapshot.facts, reclassified: [], uncategorizedIn: [], movement: [{ ...row, amountMinor: -10_000 }, { ...row, amountMinor: 10_000 }] }), query: async (q: { select: unknown[] }) => (q.select.includes("notes") && q.select.includes("id") ? [{ id: "x", category: fuel.id, account: visa.id, amount: -10_000, "payee.transfer_acct": null, notes: "#trip" }] : []) } as unknown as ToolSource;
+  const answer = await runAiTool(even, "get_spending", { ...MAY, category: "Fuel", state: "not-cleared", group_by: "tag" });
+  expect(answer.ok && answer.result.totals).toMatchObject({ total: "0.00", transactions: 2 });
+  expect(answer.ok && answer.result.rows).toEqual([["#trip", "100.00", null, 1], ["No tag", "-100.00", null, 1]]);
+});
+
+it("takes out what Assets records as it is now, not as it was read before", async () => {
+  const { facts } = await source.insights(), older = { ...facts, reclassified: facts.reclassified.map((r) => ({ ...r, amountMinor: r.amountMinor + 1_000 })) };
+  const now = await readFactsBetween(none, older, "2026-05-01", "2026-05-31");
+  expect(now.reclassified.map((r) => [r.id, r.amountMinor, r.to])).toEqual(expect.arrayContaining(facts.reclassified.map((r) => [r.id, r.amountMinor, r.to]))); expect(now.reclassified).toHaveLength(2);
+});
+
+it("lists what needs a category the same way alone, beside others and left out", async () => {
+  const { facts, categories } = await source.insights(), byName = (name: string) => facts.accounts.find((a) => a.name === name)!.id;
+  const count = async (input: object) => { const { filters, leavingOut } = await transactionFilters(source, input); return (await source.query<{ id: string }>({ table: "transactions", options: { splits: "inline" }, select: ["id"], filter: { $and: [...filters, ...leavingOut] } })).map((r) => r.id); };
+  const into = (await api.getPayees()).find((p) => p.transfer_acct === byName("Loan"))!.id, before = await count({ category: "Uncategorized" });
+  await api.addTransactions(byName("Bank"), [{ date: "2026-05-27", amount: -1_234, payee: into }], { runTransfers: true });
+  const alone = await count({ category: "Uncategorized" }), fuel = await count({ category: "Fuel" }), every = await count({ transfers: "include" });
+  expect(alone).toHaveLength(before.length + 1); expect(categories.size).toBeGreaterThan(0);
+  expect(new Set(await count({ category: "Uncategorized; Fuel" }))).toEqual(new Set([...alone, ...fuel]));
+  expect(new Set([...(await count({ transfers: "include", without: { category: "Uncategorized" } })), ...alone])).toEqual(new Set(every));
+  expect((await count({ transfers: "include", without: { category: "Uncategorized" } })).filter((id) => alone.includes(id))).toEqual([]);
+  // The other tests know nothing of it.
+  await api.deleteTransaction(alone.find((id) => !before.includes(id))!);
 });
 
 describe("names that fit nothing", () => {

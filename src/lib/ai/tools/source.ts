@@ -93,7 +93,7 @@ export type LoanFact = {
   problem: string | null;
 };
 
-export type LoanRows = { /** From what was recorded in Actual; otherwise all of it is calculated from the terms. */ tracked: boolean; rows: LoanRow[] };
+export type LoanRows = { /** From what was recorded in Actual; otherwise all of it is calculated from the terms. */ tracked: boolean; /** The day the loan began. */ openedOn?: string; /** In hundredths that can have a fraction: round what they add up to. */ rows: LoanRow[] };
 
 /** One card of the Credit Cards page. Hundredths; positive when owed. */
 export type CardFact = {

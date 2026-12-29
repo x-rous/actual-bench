@@ -91,8 +91,9 @@ export function safeFilter(filter: unknown): Json {
 
 function safeGroup(kind: "$and" | "$or", given: unknown): Json[] {
   // The short form {"$or":{"a":1,"b":2}} means a or b.
-  const parts = Array.isArray(given) ? given : isObject(given) ? Object.entries(given).map(([k, v]) => ({ [k]: v })) : [];
-  if (!parts.length) throw new ToolError(`${kind} takes a list of conditions.`);
+  if (!Array.isArray(given) && !isObject(given)) throw new ToolError(`${kind} takes a list of conditions.`);
+  // An empty list filters nothing, as in Actual.
+  const parts = Array.isArray(given) ? given : Object.entries(given).map(([k, v]) => ({ [k]: v }));
   return parts.map((part) => {
     const safe = safeFilter(part);
     // Of {"$or":[{"a":1,"b":2}, ...]} Actual makes "a or b", where "a and b" is written.
@@ -113,14 +114,16 @@ const PLAIN_NAME = /^[\p{L}_][\p{L}\p{N}_]*$/u;
 
 /**
  * Selected fields, grouping and order. A column may have any name, but Actual pastes names into its SQL as they are, so one that is not
- * plain ("total spent") goes out under another: `names` turns the columns of the result back.
+ * plain ("total spent") goes out under another: `names` turns the columns of the result back. So does one called like a bank field, which
+ * `safeRows` would take out, and "id", which Actual puts the id of the entry in.
  */
 export function safeParts({ select, groupBy, orderBy }: { select: Expression[]; groupBy: Expression[]; orderBy: Expression[] }) {
-  const names = new Map<string, string>();
+  const names = new Map<string, string>(), taken = new Set(select.flatMap((item) => (typeof item === "string" ? [item] : Object.keys(item))));
+  const another = (n: number): string => { let name = `column_${n}`; while (taken.has(name)) name = `${name}_`; taken.add(name); return name; };
   const columns = select.map((item, i): Expression => {
     if (typeof item === "string") return checkedPath(item);
     return Object.fromEntries(Object.entries(item).map(([name, value]) => {
-      const sent = PLAIN_NAME.test(name) || name.startsWith("$") ? name : `column_${i + 1}`;
+      const sent = name.startsWith("$") || (PLAIN_NAME.test(name) && !isBankField(name) && (name !== "id" || value === "id")) ? name : another(i + 1);
       if (sent !== name) names.set(sent, name);
       return [sent, typeof value === "string" ? checkedPath(value) : safeValue(value)];
     }));
@@ -130,5 +133,7 @@ export function safeParts({ select, groupBy, orderBy }: { select: Expression[]; 
 
 /** The rows with the columns named as they were asked for, and without the two bank fields, which `*` brings along. */
 export function safeRows(rows: Json[], names: ReadonlyMap<string, string>): Json[] {
-  return rows.map((row) => Object.fromEntries(Object.entries(row).filter(([column]) => !isBankField(column) || names.has(column)).map(([column, value]) => [names.get(column) ?? column, value])));
+  // What Actual adds by itself gives way to a column that was asked for under the same name.
+  const asked = new Set(names.values());
+  return rows.map((row) => Object.fromEntries(Object.entries(row).filter(([column]) => names.has(column) || (!isBankField(column) && !asked.has(column))).map(([column, value]) => [names.get(column) ?? column, value])));
 }

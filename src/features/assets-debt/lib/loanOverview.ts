@@ -32,15 +32,15 @@ async function offsetsOf(connection: ConnectionInstance | null | undefined, debt
 }
 
 /** Every payment and charge of one loan, from the same place as its figures in `readLoanStanding`: they add up to the same interest. */
-export async function readLoanRows(connection: ConnectionInstance, debtId: string, today: string): Promise<{ rows: LoanRow[]; digits: number; tracked: boolean }> {
+export async function readLoanRows(connection: ConnectionInstance, debtId: string, today: string): Promise<{ rows: LoanRow[]; digits: number; tracked: boolean; openedOn: string }> {
   const debt = (await listDebts(connection.budgetSyncId)).find((d) => d.id === debtId);
   if (!debt || debt.blocked || debt.openingPrincipalMinor === null || !debt.openingDate) throw new Error("This loan has no schedule");
-  const digits = debt.currencyMinorDigits;
+  const digits = debt.currencyMinorDigits, openedOn = debt.openingDate;
   if (debt.trackingStartDueDate && debt.status === "active") {
-    const read = await readTrackedLoan(connection, await getDebt(debt.id), today).catch(() => null), events = read?.state === "ready" ? trackedLoanEvents(read.loan, today) : null;
-    if (read?.state === "ready" && events?.ok) return { rows: loanRows(events.events, { today, paidOffOn: debt.paidOffOn ?? read.loan.plan.figures.paidOffOn ?? null }), digits, tracked: true };
+    const read = await getDebt(debt.id).then((full) => readTrackedLoan(connection, full, today)).catch(() => null), events = read?.state === "ready" ? trackedLoanEvents(read.loan, today) : null;
+    if (read?.state === "ready" && events?.ok) return { rows: loanRows(events.events, { today, paidOffOn: debt.paidOffOn ?? read.loan.plan.figures.paidOffOn ?? null }), digits, tracked: true, openedOn };
   }
-  return { rows: (await getLoanSummary(debt.id, { today, offsetHistories: await offsetsOf(connection, debt, today), rows: true })).rows ?? [], digits, tracked: false };
+  return { rows: (await getLoanSummary(debt.id, { today, offsetHistories: await offsetsOf(connection, debt, today), rows: true })).rows ?? [], digits, tracked: false, openedOn };
 }
 
 /** The loan account's balance in Actual as a debt magnitude, from the one read of all balances. */

@@ -76,6 +76,17 @@ describe("statistics of the entries of each group", () => {
     expect((await ask({ ...input, order_by: ["a"] })).rows).toEqual([[all[0][0], money(all[0][1])]]);
     expect((await ask({ ...input, order_by: [{ a: "desc" }], skip: 1 })).rows).toEqual([[all.at(-2)![0], money(all.at(-2)![1])]]);
   });
+  it("can be sorted by several, in the order given", async () => {
+    const input = { ...year, select: ["payee.name", { n: { $max: "$account.name" } }, { low: { $min: "$amount" } }], group_by: ["payee.name"] }, low = [...groups((e) => e.payee)].map(([n, v]) => [n, Math.min(...v)] as const).sort((a, b) => a[1] - b[1]).map(([n]) => n);
+    const names = async (way: string) => (await ask({ ...input, order_by: ["n", { low: way }] })).rows!.map((r) => r[0]);
+    expect(await names("asc")).toEqual(low); expect(await names("desc")).toEqual([...low].reverse());
+    expect(await refusal({ ...input, order_by: ["n", "payee.name", "low"] })).toContain("statistics first");
+  });
+  it("are refused when an amount changed between the total and the entries", async () => {
+    let calls = 0; const moving = { ...source, query: async (query: Row) => { const rows = await actual(query); calls += 1; return calls === 2 ? rows.map((r, i) => (i ? r : Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === "number" ? v - 1 : v])))) : rows; } } as ToolSource;
+    const input = { ...year, select: ["payee.name", { t: { $sum: "$amount" } }, { a: { $avg: "$amount" } }], group_by: ["payee.name"] };
+    expect(await refusal(input, moving)).toContain("The budget changed while it was read"); expect(await refusal(input)).toBeNull();
+  });
   it("keep a group without a name apart", async () => { expect((await ask({ ...year, select: ["category.name", { a: { $avg: "$amount" } }], group_by: ["category.name"] })).rows).toContainEqual([null, "-0.77"]); });
 });
 
@@ -159,6 +170,10 @@ describe("saved filters", () => {
     const { rows } = await ask({ saved: "all" });
     expect(rows).toEqual([[expect.any(String), "filter in Actual", expect.any(String)], [expect.any(String), "filter in Actual", expect.any(String)], ["Top shops", "query in Bench", null]]);
     const words = JSON.stringify(rows); expect(words).toContain("Cinema"); expect(words).toContain('\\"2\\"'); expect(words).not.toContain(id.Cinema);
+  });
+  it("are refused when a filter and a query have the same name", async () => {
+    saved = [{ name: "either", query: "{}" }];
+    expect(await refusal({ saved: "Either" })).toContain('More than one is called "Either": a filter in Actual and a query in Bench.');
   });
   it("have names inside their conditions in a query", async () => { expect(JSON.stringify((await ask({ table: "transaction_filters", select: ["name", "conditions"] })).rows)).toContain(`Cinema [${id.Cinema}]`); });
   it("say which condition only Actual can use", () => { expect(() => savedFilter([c("date", "is", { frequency: "monthly", start: "2026-01-01" })] as never, "and")).toThrow("only Actual can use"); });

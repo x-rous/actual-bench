@@ -8,7 +8,7 @@ import { daysPeriod } from "./periods";
 import { BUDGET_TABLES, checkFields, checkFilter, describedTable, fieldAt, tableNamed, TABLES, TABLE_NAMES } from "./queryFields";
 import { addsUp, budgetMonths, monthNumber, readyFilter, readyQuery } from "./queryForm";
 import { openSaved, type SavedAsked } from "./querySaved";
-import { GROUP, isTime, statKinds, statNotes, takeStats, VALUE, workOut, type Stat } from "./queryStats";
+import { GROUP, isTime, statKinds, statNotes, SUMMED, takeStats, VALUE, workOut, type Stat } from "./queryStats";
 import { queryTable, hasIdsInside, withLookedUp, withNamesInside, writtenCell, writtenTable } from "./queryTable";
 import { safeFilter, safeParts, safeRows, type Expression } from "./querySafety";
 import { shorten, weekStart, type Runner } from "./shared";
@@ -36,6 +36,8 @@ async function run(source: ToolSource, input: Asked): Promise<ToolResult> {
   // The groups of each row, to put it beside its entries and to tell its months from its names.
   const groups = stats.length ? groupBy.map((g, i): Expression => ({ [`${GROUP}${i}`]: g })) : [];
   const safe = safeParts({ select: [...select, ...groups], groupBy, orderBy }), operands = ownEntries.map((s, i): Expression => ({ [`${VALUE}${i}`]: typeof s.of === "string" ? s.of.replace(/^\$/, "") : s.of }));
+  // A plain total beside statistics of the same entries is checked against them.
+  const summed = ownEntries.length ? select.flatMap((item) => (typeof item === "string" ? [] : Object.entries(item).flatMap(([name, value]) => { const of = value && typeof value === "object" && Object.keys(value).length === 1 ? (value as Record<string, unknown>).$sum : null; return typeof of === "string" && of.startsWith("$") ? [{ name, of: of.slice(1) }] : []; }))) : [];
   const isTransactions = table === "transactions", isBudget = BUDGET_TABLES.has(table), whole = !!input.whole_splits;
   if (input.account_types && !isTransactions) throw new ToolError("account_types works with the transactions table only. list_accounts lists accounts by type.");
   if (whole && !isTransactions) throw new ToolError("whole_splits works with the transactions table only.");
@@ -62,7 +64,7 @@ async function run(source: ToolSource, input: Asked): Promise<ToolResult> {
     read = safeRows(await source.query<Record<string, unknown>>({
       ...from, select: safe.select, ...parts, limit: grouped || everything ? most + 1 : input.limit + 1, ...(skip && !grouped && !everything ? { offset: skip } : {}),
     }), safe.names);
-    if (ownEntries.length) entries = await source.query({ ...from, select: safeParts({ select: [...groups, ...operands], groupBy: [], orderBy: [] }).select, limit: MOST_ENTRIES + 1 });
+    if (ownEntries.length) entries = await source.query({ ...from, select: safeParts({ select: [...groups, ...operands, ...summed.map((s, i): Expression => ({ [`${SUMMED}${i}`]: s.of }))], groupBy: [], orderBy: [] }).select, limit: MOST_ENTRIES + 1 });
     if (grouped || everything || (!skip && read.length <= input.limit)) count = read.length;
     else count = (await source.query<{ count: number }>({ ...from, select: [{ count: { $count: "$id" } }] }))[0]?.count ?? 0;
   } catch (error) {
@@ -72,7 +74,7 @@ async function run(source: ToolSource, input: Asked): Promise<ToolResult> {
   }
   if (count > MOST_GROUPS && grouped) throw new ToolError(`This gives more than ${MOST_GROUPS.toLocaleString("en-US")} groups. Filter it, take a shorter period, or group by less.`);
   if ((entries?.length ?? 0) > MOST_ENTRIES || (everything && count > MOST_ENTRIES)) throw new ToolError(`This would need more than ${MOST_ENTRIES.toLocaleString("en-US")} entries. Take a shorter period or filter it.`);
-  const kinds = statKinds(table, stats), done = stats.length ? workOut({ table, rows: read, entries, stats, groupBy, backwards, sortBy }) : { rows: read, overall: new Map() };
+  const kinds = statKinds(table, stats), done = stats.length ? workOut({ table, rows: read, entries, stats, groupBy, backwards, sortBy, sums: summed.map((s, i) => ({ name: s.name, value: `${SUMMED}${i}` })) }) : { rows: read, overall: new Map() };
   const shown = (grouped || everything ? done.rows.slice(skip, skip + input.limit) : done.rows.slice(0, input.limit)).map((row) => (stats.length ? Object.fromEntries(Object.entries(row).filter(([name]) => !name.startsWith(GROUP))) : row));
   let result = queryTable(table, select, shown, kinds);
   if (table === "reflect_budgets") { const names = new Map(categories.map((c) => [c.id, c.name])); result = withLookedUp(result, "category", (c) => (c === "category" ? "category.name" : `${c}_name`), (id) => names.get(id) ?? null); }

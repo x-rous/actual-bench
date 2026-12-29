@@ -114,11 +114,14 @@ export function factsFromInsightsData(raw: InsightsData, accounts: readonly Acco
  */
 export async function readFactsBetween(connection: ConnectionInstance, facts: FinancialFacts, from: string, to: string, where: readonly EntryCondition[] = []): Promise<FinancialFacts> {
   const within = (r: { date?: string }) => !!r.date && r.date >= from && r.date <= to;
-  let loanCosts = facts.loanCosts.filter(within), reclassified = facts.reclassified.filter(within);
+  let loanCosts = facts.loanCosts.filter(within);
   if (where.length) {
-    const fitting = await readFitting(connection, [...loanCosts, ...reclassified].flatMap((r) => r.id ?? []), where), fits = (r: { id?: string }) => !!r.id && fitting.has(r.id);
-    loanCosts = loanCosts.filter(fits); reclassified = reclassified.filter(fits);
+    const fitting = await readFitting(connection, loanCosts.flatMap((r) => r.id ?? []), where);
+    loanCosts = loanCosts.filter((r) => !!r.id && fitting.has(r.id));
   }
+  // Taken out of the movement below, so read with it: `facts` can be older, and an amount changed since would be taken out as it was.
+  const kinds = new Map(facts.reclassified.filter(within).map((r) => [r.id, r.to]));
+  const reclassified = kinds.size ? (await readLinkedSales(connection, [...kinds.keys()], to, where)).filter(within).map((r) => ({ ...r, to: kinds.get(r.id)! })) : [];
   return {
     ...facts,
     movement: await readMovement(connection, to, from, where), startingBalances: await readStartingBalances(connection, to, from, where),

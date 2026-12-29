@@ -151,7 +151,7 @@ function fromFilter({ name, conditions, conditions_op }: Filter, input: QueryInp
 export async function openSaved(source: ToolSource, input: QueryInput): Promise<ToolResult | SavedAsked> {
   const wanted = input.saved!.trim();
   const [filters, queries] = await Promise.all([source.query<Filter>({ table: "transaction_filters", select: ["name", "conditions", "conditions_op"] }), source.savedQueries?.() ?? []]);
-  const all = [...filters.map((f) => ({ name: f.name, open: () => fromFilter(f, input) })), ...queries.map((q) => ({ name: q.name, open: () => {
+  const all = [...filters.map((f) => ({ name: f.name, what: "a filter in Actual", open: () => fromFilter(f, input) })), ...queries.map((q) => ({ name: q.name, what: "a query in Bench", open: () => {
     if (input.table || input.filter || input.select?.length || input.group_by?.length || input.order_by?.length || input.whole_splits) throw new ToolError(`"${q.name}" is a whole query: beside its name only period, account_types, limit and skip can be given.`);
     return fromQuery(q.name, q.query, input);
   } }))];
@@ -169,6 +169,7 @@ export async function openSaved(source: ToolSource, input: QueryInput): Promise<
   }
   const found = same.length ? same : all.filter((s) => fits(s.name, wanted));
   if (!found.length) throw notFound(source.savedQueries ? "saved filter or query" : "saved filter", wanted, all.map((s) => s.name));
-  if (found.length > 1 && !same.length) throw new ToolError(`More than one fits "${wanted}": ${found.slice(0, 10).map((s) => s.name).join("; ")}. Give the whole name.`);
+  if (same.length > 1) throw new ToolError(`More than one is called "${wanted}": ${same.map((s) => s.what).join(" and ")}. One of them has to be renamed before it can be opened by name.`);
+  if (found.length > 1) throw new ToolError(`More than one fits "${wanted}": ${found.slice(0, 10).map((s) => s.name).join("; ")}. Give the whole name.`);
   return found[0].open();
 }

@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import type { ConnectionInstance } from "@/store/connection";
-import { getLoanSummary, listDebts } from "./debtsApi";
+import { getDebt, getLoanSummary, listDebts } from "./debtsApi";
 import { readLoanRows } from "./loanOverview";
 import { readTrackedLoan, trackedLoanEvents } from "./trackedLoan";
 
@@ -21,13 +21,15 @@ beforeEach(() => {
 });
 
 it("takes what was recorded for a loan that follows its payments, with what is still to come", async () => {
-  expect(await readLoanRows(connection, "d", today)).toEqual({ tracked: true, digits: 2, rows: [{ date: "2026-06-01", paidMinor: 10_500, interestMinor: 500, feesMinor: 0, principalMinor: 10_000, balanceMinor: 90_000, ahead: false }, expect.objectContaining({ date: "2026-07-01", ahead: true })] });
+  expect(await readLoanRows(connection, "d", today)).toEqual({ tracked: true, digits: 2, openedOn: "2026-01-01", rows: [{ date: "2026-06-01", paidMinor: 10_500, interestMinor: 500, feesMinor: 0, principalMinor: 10_000, balanceMinor: 90_000, ahead: false }, expect.objectContaining({ date: "2026-07-01", ahead: true })] });
   expect(getLoanSummary).not.toHaveBeenCalled();
 });
 
 it("falls back to the stored schedule and says that it is calculated, as the list of loans does", async () => {
   jest.mocked(readTrackedLoan).mockResolvedValue({ state: "unavailable", reason: "x" });
-  expect(await readLoanRows(connection, "d", today)).toEqual({ tracked: false, digits: 2, rows: stored });
+  expect(await readLoanRows(connection, "d", today)).toEqual({ tracked: false, digits: 2, openedOn: "2026-01-01", rows: stored });
+  jest.mocked(getDebt).mockRejectedValueOnce(new Error("away"));
+  expect((await readLoanRows(connection, "d", today)).rows).toEqual(stored);
   given({ trackingStartDueDate: null });
   expect((await readLoanRows(connection, "d", today)).tracked).toBe(false); expect(readTrackedLoan).toHaveBeenCalledTimes(1);
   expect(getLoanSummary).toHaveBeenCalledWith("d", { today, offsetHistories: undefined, rows: true });
