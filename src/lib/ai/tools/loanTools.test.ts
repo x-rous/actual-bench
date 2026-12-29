@@ -74,6 +74,18 @@ describe("a loan on the Loans page", () => {
     const whole = await run({ loan: "Car", versions: [{ name: "both", changes: [{ do: "rate", rate_percent: "5", date: on }, { do: "repayment", amount: "2000", date: on }] }] }, { ...real, profile: { ...real.profile, accrual: "per-period" } });
     expect(whole.totals!["both: repayment"]).toContain("then 2,000.00 from 01 Jan 2027");
   });
+  it("refuses a chosen repayment that the loan's own terms replace before it is paid", async () => {
+    const choose = (date: string) => ({ loan: "Car", versions: [{ name: "more", changes: [{ do: "repayment", amount: "2000", date }] }] });
+    const yearly = { ...real, profile: { ...real.profile, recast: "annual" as const } }, dated = { ...real, profile: { ...real.profile, recast: "on-contract-date" as const }, paymentRecasts: [{ key: "r", date: "2027-01-01", note: null }] };
+    for (const sim of [yearly, dated]) for (const accrual of [real.profile.accrual, "per-period" as const]) {
+      const day = sim === yearly ? "2027-02-01" : "2027-01-01", loan = { ...sim, profile: { ...sim.profile, accrual } } as SimulationState;
+      expect(await refused(choose(day), loan)).toContain("before the chosen one is ever paid");
+      // The day after it holds.
+      const held = await run(choose(day.replace(/01$/, "02")), loan);
+      if (sim === dated) expect(held.totals!["more: repayment"]).toContain("then 2,000.00 from 01 Feb 2027");
+      else expect(held.said).toContain("paid only until then");
+    }
+  });
   it("counts a fee that is paid by itself, and not one that is added to the loan", async () => {
     const fee = (feeTreatment: "cash-paid" | "capitalized") => ({ ...terms(), assumptions: [{ key: "f", kind: "fee" as const, effectiveFrom: "2026-08-10", recurrence: null, amountMinor: 5_000, feeTreatment, offsetAccountId: null, note: null }] });
     expect((await run({ loan: "Car" }, fee("cash-paid"))).totals).toMatchObject({ "still to pay in all": "7,050.00", "fees in it": "50.00" });
