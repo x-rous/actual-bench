@@ -1,0 +1,211 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Copy, Download, Loader2, Pencil, Play, Plus, Sparkles, Trash2, Upload } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog, type ConfirmState } from "@/components/ui/confirm-dialog";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { SearchInput } from "@/components/ui/search-input";
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { readSkillFile, SKILL_FILE_MAX_BYTES, skillFile } from "@/lib/ai/skills/file";
+import { SKILL_GROUPS } from "@/lib/ai/skills/builtIn";
+import { PREPARE_TOOL } from "@/lib/ai/changes/tools";
+import { isAiToolName } from "@/lib/ai/tools/definitions";
+import { TOOL_TITLES } from "@/lib/ai/tools/titles";
+import { commandFrom, INPUT_MARK, inputOfSkill, MAX_SKILL_INPUT, MAX_SKILL_TEXT, MAX_SKILLS, type Skill, type SkillInput } from "@/lib/ai/skills/skill";
+import { cn } from "@/lib/utils";
+import type { ConnectionInstance } from "@/store/connection";
+import { useAiSkills, useChangeAiSkills } from "../api";
+import { downloadText } from "../lib/exports";
+import { ASSISTANT_HREF, useAssistantStore } from "../store";
+import { Answer } from "./Answer";
+import { changeTime } from "./ChangeCard";
+import { SplitHandle, useSplit } from "./SplitHandle";
+
+/** What is open in the drawer: a skill to change, or one that is not saved yet, such as a copy or what a file says. */
+type Open = { skill: SkillInput; was?: string; from?: "file" };
+
+const EMPTY: SkillInput = { name: "", title: "", description: "", text: "", changes: false, auto: true };
+
+/** A name for a copy that is still free. */
+function copyOf(skill: Skill, all: readonly Skill[]): SkillInput {
+  for (let n = 1; ; n += 1) {
+    const end = n === 1 ? "" : ` ${n}`, name = commandFrom(`my-${skill.name}`.slice(0, 60) + end);
+    if (!all.some((s) => s.name === name)) return { ...inputOfSkill(skill), name, title: `${skill.title} (my version${end})` };
+  }
+}
+
+function SkillEditor({ open, pending, error, onSave, onClose }: { open: Open; pending: boolean; error: string | null; onSave: (skill: SkillInput, was?: string) => void; onClose: () => void }) {
+  const [draft, setDraft] = useState(open.skill);
+  // The command follows the name until one is there.
+  const [ownCommand, setOwnCommand] = useState(!!open.skill.name);
+  const [leaving, setLeaving] = useState<ConfirmState | null>(null);
+  const { was } = open;
+  const change = (patch: Partial<SkillInput>) => setDraft((now) => ({ ...now, ...patch }));
+  const setInput = (label: string, needed: boolean) => setDraft((now) => ({ ...now, input: label ? { label, needed } : undefined }));
+  const changed = JSON.stringify(inputOfSkill(draft)) !== JSON.stringify(inputOfSkill(open.skill));
+  const ready = !!(draft.title.trim() && draft.name.trim() && draft.description.trim() && draft.text.trim()) && draft.text.trim().length <= MAX_SKILL_TEXT;
+  const close = () => {
+    if (!changed && open.from !== "file") { onClose(); return; }
+    setLeaving({ title: "Close without saving?", message: "What you wrote here is lost.", destructiveLabel: "Close without saving", cancelLabel: "Go on editing", onConfirm: onClose });
+  };
+  return (
+    <Sheet open onOpenChange={(next) => { if (!next) close(); }}>
+      <SheetContent side="right" className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
+        <SheetHeader className="border-b border-border">
+          <SheetTitle>{was ? "Edit skill" : open.from === "file" ? "Check this skill" : "New skill"}</SheetTitle>
+          <SheetDescription className="text-xs">{open.from === "file" ? "Read the instructions before you save: the assistant follows them. Only this text is used. Scripts and other files that came with it are never run." : "A request the assistant and connected apps can run again."}</SheetDescription>
+        </SheetHeader>
+        <form id="skill" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4" onSubmit={(e) => { e.preventDefault(); if (ready && !pending) onSave(draft, was); }}>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormField label="Name" htmlFor="skill-title" required><Input id="skill-title" value={draft.title} maxLength={80} placeholder="Check my groceries" onChange={(e) => change({ title: e.target.value, ...(ownCommand ? {} : { name: commandFrom(e.target.value) }) })} /></FormField>
+            <FormField label="Command" htmlFor="skill-name" required help="Typed after / in the question box. Connected apps list the skill by this name. Small letters a to z, digits and hyphens.">
+              <div className="flex items-center gap-1.5"><span className="text-muted-foreground" aria-hidden>/</span><Input id="skill-name" value={draft.name} maxLength={64} placeholder="check-my-groceries" onChange={(e) => { setOwnCommand(!!e.target.value); change({ name: e.target.value.toLowerCase().replace(/[\s_]+/g, "-") }); }} /></div>
+            </FormField>
+          </div>
+          <FormField label="What it does" htmlFor="skill-about" required help="Shown in the list of skills, and what the assistant goes by when it chooses one itself."><Input id="skill-about" value={draft.description} maxLength={1024} placeholder="Groceries of the last month beside a usual month, by shop" onChange={(e) => change({ description: e.target.value })} /></FormField>
+          <FormField label="Instructions" htmlFor="skill-text" required className="min-h-64 flex-1" help="What to look up, what to compare and how to answer, as you would ask it yourself." note={`${draft.text.trim().length.toLocaleString("en-US")} of ${MAX_SKILL_TEXT.toLocaleString("en-US")} characters. They are sent each time the skill runs, so a short text costs less.`}>
+            <Textarea id="skill-text" className="min-h-56 flex-1 resize-none text-[13px]" value={draft.text} placeholder="Compare what I spent on groceries last month with a usual month. Name the three shops that changed most, and say whether it was more visits or larger ones." onChange={(e) => change({ text: e.target.value })} />
+          </FormField>
+          <FormField label="Ask for something first" htmlFor="skill-input" help={`Shown in the question box when the skill is chosen, such as "Which month". What is typed goes where ${INPUT_MARK} stands in the instructions, or at their end.`}>
+            <div className="flex flex-wrap items-center gap-3">
+              <Input id="skill-input" className="min-w-0 flex-1" value={draft.input?.label ?? ""} maxLength={120} placeholder="Leave empty to ask for nothing" onChange={(e) => setInput(e.target.value, draft.input?.needed ?? false)} />
+              <label className="flex items-center gap-2 text-xs"><Switch checked={!!draft.input?.needed} disabled={!draft.input} onCheckedChange={(needed) => setInput(draft.input?.label ?? "", needed)} />Needed to run it</label>
+            </div>
+          </FormField>
+          <label className="flex items-start gap-3 text-xs">
+            <Switch checked={draft.changes} onCheckedChange={(changes) => change({ changes })} />
+            <span><span className="block text-[13px] font-medium">May prepare changes</span><span className="text-muted-foreground">Nothing is written until you press Apply. Off, the assistant prepares no change while this skill runs, and a connected app is asked not to.</span></span>
+          </label>
+          <label className="flex items-start gap-3 text-xs">
+            <Switch checked={draft.auto} onCheckedChange={(auto) => change({ auto })} />
+            <span><span className="block text-[13px] font-medium">The assistant may use it by itself</span><span className="text-muted-foreground">When your question asks for what it does. Its name and what it does go with every question, so the assistant knows of it. Off, it runs only when you choose it.</span></span>
+          </label>
+          {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+        </form>
+        <SheetFooter className="flex-row justify-end border-t border-border">
+          <Button type="button" variant="outline" onClick={close}>Cancel</Button>
+          <Button type="submit" form="skill" disabled={!ready || pending}>{pending && <Loader2 className="animate-spin" />}Save</Button>
+        </SheetFooter>
+        <ConfirmDialog open={!!leaving} onOpenChange={(next) => { if (!next) setLeaving(null); }} state={leaving} />
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/** What a skill looks at, by the names people know. */
+const looksAt = (skill: Skill) => [...new Set([...skill.text.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].flatMap(([name]) => (isAiToolName(name) && !BY_THE_WAY.has(name) ? [TOOL_TITLES[name]] : [])))];
+const BY_THE_WAY = new Set<string>(["calculate", "read_guide", "find"]);
+
+function Fact({ name, children }: { name: string; children: React.ReactNode }) {
+  return <div className="min-w-0 space-y-0.5"><dt className="text-xs font-medium text-muted-foreground">{name}</dt><dd className="text-[13px]">{children}</dd></div>;
+}
+
+/** One skill: run it, what it does and looks at, and the instructions as they are read. */
+function SkillDetails({ skill, onRun, onSwitch, switching, actions }: { skill: Skill; onRun: (added: string) => void; onSwitch: (on: boolean) => void; switching: boolean; actions: React.ReactNode }) {
+  const [added, setAdded] = useState("");
+  const looks = looksAt(skill), missing = !!skill.input?.needed && !added.trim();
+  return (
+    <article aria-label={skill.title} className="@container min-h-0 flex-1 overflow-y-auto px-4 py-4 lg:px-6">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h2 className="min-w-0 flex-1 text-lg leading-tight font-semibold">{skill.title}</h2>
+        <label className="flex items-center gap-2 text-xs"><Switch checked={skill.on} disabled={switching} aria-label={`Use ${skill.title}`} onCheckedChange={onSwitch} />{skill.on ? "On" : "Off"}</label>
+        <div className="flex flex-wrap items-center gap-0.5">{actions}</div>
+      </div>
+      <p className="max-w-[76ch] pt-1.5 text-[13px] text-muted-foreground">{skill.description}</p>
+      <form className="mt-4 flex max-w-3xl flex-wrap items-end gap-2 rounded-xl border border-border bg-muted/40 p-3" onSubmit={(e) => { e.preventDefault(); if (skill.on && !missing) onRun(added); }}>
+        {skill.input && <FormField label={skill.input.label} htmlFor="skill-run" required={skill.input.needed} className="flex-[1_1_18rem]"><Input id="skill-run" className="bg-background" value={added} maxLength={MAX_SKILL_INPUT} placeholder={skill.input.needed ? undefined : "Optional"} onChange={(e) => setAdded(e.target.value)} /></FormField>}
+        {!skill.input && <p className="flex-[1_1_18rem] self-center text-xs text-muted-foreground">{skill.on ? "Starts in a new conversation." : "Switch it on to run it."}</p>}
+        <Button type="submit" disabled={!skill.on || missing}><Play />Run</Button>
+      </form>
+      <div className="grid gap-x-10 gap-y-6 pt-6 @3xl:grid-cols-[minmax(0,1fr)_16rem]">
+        <section aria-labelledby="skill-told" className="min-w-0"><h3 id="skill-told" className="pb-2 text-sm font-semibold">What the assistant is told</h3><Answer text={skill.text} names={NAMES} /></section>
+        <dl className="order-first grid content-start gap-4 @lg:grid-cols-2 @3xl:order-none @3xl:grid-cols-1 @3xl:border-l @3xl:border-border @3xl:pl-6">
+          {looks.length > 0 && <Fact name="Looks at"><ul className="space-y-0.5">{looks.map((l) => <li key={l}>{l}</li>)}</ul></Fact>}
+          <Fact name="Changes">{skill.changes ? "May prepare some. You check them and press Apply." : "None. It only looks things up."}</Fact>
+          <Fact name="Runs">{skill.auto ? "When you choose it, or by itself when your question asks for it." : "Only when you choose it."}</Fact>
+          <Fact name="Command"><code className="font-mono text-xs">/{skill.name}</code></Fact>
+          <Fact name="Written by">{skill.builtIn ? "Bench" : `You${skill.updatedAt ? `, last changed ${changeTime(skill.updatedAt)}` : ""}`}</Fact>
+        </dl>
+      </div>
+    </article>
+  );
+}
+
+const NAMES: Readonly<Record<string, string>> = { ...TOOL_TITLES, [PREPARE_TOOL]: "Prepare a change" };
+
+/** The skills of this budget: Bench's own and the user's, to run, switch, write, copy and exchange as files. */
+export function Skills({ connection }: { connection: ConnectionInstance }) {
+  const router = useRouter(), picker = useRef<HTMLInputElement>(null);
+  const { data, error } = useAiSkills(connection.budgetSyncId), save = useChangeAiSkills(connection.budgetSyncId), flip = useChangeAiSkills(connection.budgetSyncId);
+  const [open, setOpen] = useState<Open | null>(null), [search, setSearch] = useState(""), [confirm, setConfirm] = useState<ConfirmState | null>(null), [picked, setPicked] = useState<string | null>(null);
+  const split = useSplit("skills", 36, 24, 60);
+  const skills = data?.skills ?? [], wanted = search.trim().toLowerCase();
+  const list = skills.filter((s) => !wanted || [s.title, s.name, s.description].some((t) => t.toLowerCase().includes(wanted)));
+  const groups = [{ id: "own", label: "Your own", skills: list.filter((s) => !s.builtIn) }, ...Object.entries(SKILL_GROUPS).map(([id, label]) => ({ id, label, skills: list.filter((s) => s.builtIn && s.group === id) }))];
+  const shown = list.find((s) => s.name === picked) ?? groups.flatMap((g) => g.skills)[0];
+  const full = skills.filter((s) => !s.builtIn).length >= MAX_SKILLS, fullText = full ? `Bench keeps up to ${MAX_SKILLS} of your own skills for a budget` : undefined;
+  const show = (next: Open | null) => { save.reset(); setOpen(next); };
+  const failed = (problem: Error) => toast.error(problem.message);
+  const run = (skill: Skill, added: string) => {
+    const typed = `/${skill.name} ${added.trim()}`, { session, setDraft, setToRun } = useAssistantStore.getState();
+    // An answer still being worked on stays on the page, so there the skill waits in the question box.
+    if (session?.isWorking()) { setDraft(typed); toast.info("The assistant is still answering. Your skill is in the question box."); } else setToRun(typed);
+    router.push(ASSISTANT_HREF);
+  };
+  async function read(file: File) {
+    if (file.size > SKILL_FILE_MAX_BYTES) { toast.error("This file is too large for a skill."); return; }
+    try { show({ skill: readSkillFile(await file.text()), from: "file" }); } catch { toast.error("This file could not be read."); }
+  }
+  if (error) return <p role="alert" className="p-4 text-xs text-destructive">{error.message}</p>;
+  if (!data) return <p className="p-4 text-xs text-muted-foreground">Loading…</p>;
+  const creator = skills.find((s) => s.on && s.name === "skill-creator");
+  return (
+    <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      <div className="flex max-h-[45%] min-h-0 shrink-0 flex-col border-b border-border lg:max-h-none lg:w-(--list) lg:border-r lg:border-b-0 xl:min-w-[27.5rem]" style={{ "--list": `${split.value}%` } as React.CSSProperties}>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+          <SearchInput size="default" className="min-w-40 flex-1" aria-label="Search skills" placeholder="Search skills" value={search} onValueChange={setSearch} />
+          <Button variant="outline" disabled={full} title={fullText ?? "Read a SKILL.md file. You see its text before it is saved."} onClick={() => picker.current?.click()}><Upload />Import</Button>
+          <input ref={picker} type="file" hidden aria-hidden tabIndex={-1} accept=".md,.markdown,.txt" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void read(file); }} />
+          <Button disabled={full} title={fullText} onClick={() => show({ skill: EMPTY })}><Plus />New skill</Button>
+        </div>
+        <div className="@container min-h-0 flex-1 overflow-y-auto pb-3">
+          {groups.map((g) => (g.skills.length > 0 || (g.id === "own" && !wanted)) && (
+            <section key={g.id} aria-label={g.label}>
+              <h2 className="px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground">{g.label}</h2>
+              {g.skills.length ? <ul>{g.skills.map((s) => (
+                <li key={s.name}>
+                  <button type="button" aria-current={s === shown ? "true" : undefined} onClick={() => setPicked(s.name)} className={cn("flex h-9 w-full items-center gap-3 border-l-3 pr-3 pl-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", s === shown ? "border-l-blue-600 bg-accent dark:border-l-blue-400" : "border-l-transparent hover:bg-accent/50")}>
+                    <span className={cn("min-w-0 flex-1 truncate text-[13px] @xl:w-60 @xl:flex-none", s === shown && "font-medium", !s.on && "text-muted-foreground")} title={s.title}>{s.title}</span>
+                    <span className="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground @xl:block" title={s.description}>{s.description}</span>
+                    {!s.on && <span className="shrink-0 text-xs text-muted-foreground">Off</span>}
+                  </button>
+                </li>
+              ))}</ul> : (
+                <div className="mx-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+                  <p className="min-w-0 flex-[1_1_14rem]">None yet. Copy one of the skills below, or tell the assistant what you want and it writes one with you.</p>
+                  {creator && <Button variant="outline" size="sm" onClick={() => run(creator, "")}><Sparkles />Let the assistant write one</Button>}
+                </div>
+              )}
+            </section>
+          ))}
+          {!list.length && <p className="p-4 text-xs text-muted-foreground">No skill matches. Clear the search to see all.</p>}
+        </div>
+      </div>
+      <SplitHandle split={split} sizes="left" label="Resize the list" className="hidden lg:block" />
+      {shown && <SkillDetails key={shown.name} skill={shown} onRun={(added) => run(shown, added)} switching={flip.isPending} onSwitch={(on) => { setPicked(shown.name); flip.mutate({ do: "switch", name: shown.name, on }, { onError: failed }); }} actions={<>
+        {!shown.builtIn && <Button variant="ghost" size="sm" onClick={() => show({ skill: inputOfSkill(shown), was: shown.name })}><Pencil />Edit</Button>}
+        <Button variant="ghost" size="sm" disabled={full} title={fullText ?? "Copy it, to make a version of your own"} onClick={() => show({ skill: copyOf(shown, skills) })}><Copy />{shown.builtIn ? "Copy and edit" : "Copy"}</Button>
+        <Button variant="ghost" size="sm" title="Save it as a SKILL.md file, which other AI apps read too" onClick={() => downloadText(`${shown.name}.SKILL.md`, skillFile(shown))}><Download />Export</Button>
+        {!shown.builtIn && <Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => setConfirm({ title: `Delete ${shown.title}?`, message: "Conversations in which it ran stay as they are. Connected apps no longer list it.", onConfirm: () => save.mutate({ do: "remove", name: shown.name }, { onSuccess: () => setPicked(null), onError: failed }) })}><Trash2 />Delete</Button>}
+      </>} />}
+      {open && <SkillEditor key={open.was ?? `new ${open.skill.name}`} open={open} pending={save.isPending} error={save.error?.message ?? null} onClose={() => show(null)} onSave={(skill, was) => save.mutate({ do: "save", skill, ...(was === undefined ? {} : { was }) }, { onSuccess: () => { setOpen(null); setSearch(""); setPicked(skill.name); toast.success(`${skill.title.trim()} is saved`); } })} />}
+      <ConfirmDialog open={!!confirm} onOpenChange={(next) => { if (!next) setConfirm(null); }} state={confirm} />
+    </div>
+  );
+}

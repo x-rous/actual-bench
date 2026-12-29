@@ -188,7 +188,7 @@ export const AI_TOOLS = {
   },
   read_guide: {
     description: "How Bench and Actual work: what a page does, where to do something, how a figure is worked out.",
-    input: z.strictObject({ topic: z.enum(GUIDE_TOPICS) }),
+    input: z.strictObject({ topic: z.union([z.enum(GUIDE_TOPICS), z.string().regex(/^skill:/)]) }),
   },
 } as const satisfies Record<string, { description: string; input: z.ZodType }>;
 

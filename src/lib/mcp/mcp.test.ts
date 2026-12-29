@@ -6,6 +6,7 @@ import { proxy } from "@/proxy";
 import { NextRequest } from "next/server";
 import { AI_TOOLS } from "@/lib/ai/tools/definitions";
 import { claimAiChange, endAiChange, finishAiChange, getAiChange, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
+import { changeAiSkills } from "@/lib/app-db/aiSkillRepository";
 import { getAppDb, resetAppDbForTests } from "@/lib/app-db/connection";
 import { repointConnectionReferences } from "@/lib/app-db/connectionReferences";
 import { runMigrations } from "@/lib/app-db/migrations";
@@ -21,7 +22,7 @@ import { mcpTaskHandlers } from "./worker";
 
 jest.mock("@/lib/workers/keptWorkers", () => ({ runKeptTask: jest.fn() }));
 let enrolled = true;
-jest.mock("@/lib/credentials/unattendedCredentials", () => ({ ...jest.requireActual("@/lib/credentials/unattendedCredentials"), hasSyncCredential: () => enrolled }));
+jest.mock("@/lib/credentials/unattendedCredentials", () => ({ ...jest.requireActual("@/lib/credentials/unattendedCredentials"), hasSyncCredential: () => enrolled, listSyncCredentialMeta: () => [{ connectionFingerprint: "budget-a", budgetSyncId: "b1" }] }));
 jest.mock("@/lib/actual/runtime/nodeHost", () => ({ ...jest.requireActual("@/lib/actual/runtime/nodeHost"), closeNodeRuntime: jest.fn(async () => undefined) }));
 let transport: Record<string, unknown> = {};
 jest.mock("@/lib/actual/serverTransport", () => ({ resolveServerConnection: () => ({ id: "c", mode: "browser-api", budgetSyncId: "b1" }), openServerTransport: () => transport }));
@@ -235,9 +236,20 @@ it("gives up its copy of the budget when the server did not confirm a change, so
   expect(closeNodeRuntime).toHaveBeenCalledTimes(1);
 }, 15_000);
 
-it("offers to prepare changes in a ready-made request only to an app that may", async () => {
-  const text = async (access: McpAccess) => JSON.stringify(await resultOf(await send(connect("budget-a", access).token, "prompts/get", { name: "tidy_up" })));
-  expect(await text("read")).not.toContain("prepare"); expect(await text("suggest")).toContain("prepare_change");
+it("lists the skills of its budget that are on, and tells an app that may only read to prepare nothing", async () => {
+  const db = getAppDb(), skill = { name: "groceries", title: "Check my groceries", description: "Groceries", text: "Look at {input} for $& and $1.", input: { label: "Which shop", needed: true }, changes: false, auto: true };
+  changeAiSkills(db, "b1", { do: "save", skill }); changeAiSkills(db, "b1", { do: "switch", name: "debt-check", on: false });
+  changeAiSkills(db, "another-budget", { do: "save", skill: { ...skill, name: "not-mine" } });
+  const names = async (budget: string) => ((await resultOf(await send(connect(budget, "read").token, "prompts/list"))) as { prompts: { name: string }[] }).prompts.map((p) => p.name);
+  const all = await names("budget-a");
+  // A budget that is not known here still has the ones Bench brings.
+  expect(await names("budget-c")).toContain("debt-check");
+  expect(all).toEqual(expect.arrayContaining(["groceries", "monthly-review", "tidy-up"])); expect(all).not.toContain("debt-check"); expect(all).not.toContain("not-mine");
+  const said = async (access: McpAccess, name: string, args = {}) => ((await resultOf(await send(connect("budget-a", access).token, "prompts/get", { name, arguments: args }))) as { messages: { content: { text: string } }[] }).messages[0].content.text;
+  expect(await said("change", "groceries", { input: "the $& market" })).toMatch(/^Look at the \$& market for \$& and \$1\.\n\nThis request only looks things up/);
+  expect(await said("read", "tidy-up")).toContain("No change can be prepared here"); expect(await said("suggest", "tidy-up")).not.toContain("No change can be prepared here");
+  // What may be added can be left out.
+  expect(await said("read", "monthly-review")).not.toContain("The user adds"); expect(await said("read", "monthly-review", { input: "March 2026" })).toContain("The user adds: March 2026");
 });
 
 it("records what was done again when that fails, without doing it twice, and says so when it cannot", async () => {

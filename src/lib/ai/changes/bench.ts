@@ -19,6 +19,7 @@ import { BANK_SYNC_JOB_TYPE } from "@/lib/automation/jobs/bankSyncType";
 import { inverseChanges, type ChangeSet } from "@/lib/credit-cards/changes";
 import type { BufferSettings } from "@/lib/financial-insights/bufferScenario";
 import type { AiMemory, MemoryInput } from "../memory";
+import { inputOfSkill, type Skill, type SkillAction, type SkillInput } from "../skills/skill";
 import type { BenchStatus, Timing } from "../status";
 import { same } from "./state";
 import type { BenchStep } from "./types";
@@ -131,6 +132,7 @@ export function createBench(budgetSyncId: string) {
   const buffer = async () => (await call<{ settings: BufferSettings }>(`/api/cash-buffer-settings?${query}`)).settings;
   const queries = async () => (await call<{ savedQueries: (QueryValue & { id: string })[] }>("/api/saved-queries")).savedQueries;
   const facts = async () => (await call<AiMemory>(`/api/ai/memory?${query}`)).facts;
+  const skills = async () => (await call<{ skills: Skill[] }>(`/api/ai/skills?${query}`)).skills;
   const status = () => call<BenchStatus>(`/api/ai/status?${query}`);
   const automations = async () => (await status()).automations;
   /** One automation as it is saved, also when Bench's access to the budget was withdrawn: taking a change back needs none. */
@@ -181,6 +183,7 @@ export function createBench(budgetSyncId: string) {
       case "accountFlag": { const [scope, flag, ...rest] = id.split(":"), key = rest.join(":"); return (await flags()).some((f) => f.scope === scope && f.flag === flag && f.targetId === key); }
       case "buffer": return buffer();
       case "query": { const found = id ? (await queries()).find((q) => q.id === id) : null; return found ? { name: found.name, query: found.query } : null; }
+      case "skill": { const own = (await skills()).find((s) => !s.builtIn && s.name === id); return own ? inputOfSkill(own) : null; }
       case "fact": return (await facts()).includes(id) ? id : null;
       case "automation": case "automationRun": { const found = (await automations()).find((a) => a.id === id); if (!found) throw new BenchError("The automation is not there any more."); return kind === "automation" ? found.on : null; }
       case "automationTiming": { const found = await automation(id); return found && timingOf(found); }
@@ -212,6 +215,10 @@ export function createBench(budgetSyncId: string) {
       case "accountFlag": { const [scope, flag, ...rest] = id.split(":"); await call("/api/account-flags", "PUT", { budgetSyncId, changes: [{ scope, id: rest.join(":"), flag, on: after }] }); return back(); }
       case "buffer": await call("/api/cash-buffer-settings", "PUT", { budgetSyncId, settings: after }); return back();
       case "fact": await call(`/api/ai/memory?${query}`, "PATCH", { do: after === null ? "remove" : "add", list: "facts", text: id } satisfies MemoryInput); return back();
+      case "skill": {
+        const action: SkillAction = after === null ? { do: "remove", name: id } : { do: "save", skill: after as SkillInput, ...(step.before === null ? {} : { was: id }) };
+        await call(`/api/ai/skills?${query}`, "PATCH", action); return back();
+      }
       // Turning it on again also forgets that it was paused after failures, as the page does.
       case "automation": await call(`/api/automations/${encodeURIComponent(id)}`, "PATCH", after ? { resume: true } : { enabled: false }); return back();
       case "automationRun": await call(`/api/automations/${encodeURIComponent(id)}/run`, "POST"); return null;
@@ -289,6 +296,6 @@ export function createBench(budgetSyncId: string) {
     }
   }
 
-  return { budgetSyncId, classes, flags, buffer, queries, facts, status, automations, cards, plans, allPlans, registry, debts, loan, loanBlocked, monthBlocked, paymentRules, current, write };
+  return { budgetSyncId, classes, flags, buffer, queries, facts, skills, status, automations, cards, plans, allPlans, registry, debts, loan, loanBlocked, monthBlocked, paymentRules, current, write };
 }
 export type Bench = ReturnType<typeof createBench>;

@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import * as accountClasses from "@/app/api/account-classes/route";
 import * as accountFlags from "@/app/api/account-flags/route";
 import * as aiMemory from "@/app/api/ai/memory/route";
+import * as aiSkills from "@/app/api/ai/skills/route";
 import * as aiStatus from "@/app/api/ai/status/route";
 import * as assets from "@/app/api/assets-debt/assets/route";
 import * as debts from "@/app/api/assets-debt/debts/route";
@@ -32,7 +33,7 @@ const ROUTES: [pattern: string, route: Routes, writes: string, /** Asks with a b
   ["/api/assets-debt/debts", debts, "POST"], ["/api/assets-debt/debts/:id", debt, "PATCH DELETE"], ["/api/assets-debt/debts/:id/tracking", debtTracking, ""], ["/api/assets-debt/debts/:id/summary", debtSummary, "", "POST"],
   ["/api/cash-buffer-settings", cashBufferSettings, "PUT"], ["/api/cashflow-plans", cashflowPlans, "PUT DELETE"], ["/api/credit-cards", creditCards, "POST"],
   ["/api/ai/status", aiStatus, ""], ["/api/payee-cleanup-suppressions", payeeSuppressions, ""], ["/api/rule-diagnostics-dismissals", ruleDismissals, ""],
-  ["/api/ai/memory", aiMemory, "PATCH"], ["/api/saved-queries", savedQueries, "POST"], ["/api/saved-queries/:id", savedQuery, "DELETE"],
+  ["/api/ai/memory", aiMemory, "PATCH"], ["/api/ai/skills", aiSkills, "PATCH"], ["/api/saved-queries", savedQueries, "POST"], ["/api/saved-queries/:id", savedQuery, "DELETE"],
 ];
 
 let writing = false;

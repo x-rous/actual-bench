@@ -7,6 +7,7 @@ import type { ChangeState } from "@/lib/ai/changes/types";
 import { AI_TOOLS, type ToolResult } from "@/lib/ai/tools/definitions";
 import { runAiTool, type ToolAnswer } from "@/lib/ai/tools/run";
 import type { ToolSource } from "@/lib/ai/tools/source";
+import { SKILL_PART, type SkillRun } from "@/lib/ai/skills/skill";
 import { STATEMENT_PART, type StatementFile } from "@/lib/ai/statement";
 import { messagesToSend } from "@/lib/ai/window";
 
@@ -71,6 +72,9 @@ export function createSession(options: SessionOptions) {
     today = options.today(); source = options.source(today);
   };
 
+  /** Whether changes may be prepared for the question that is open: not when it runs a skill that only looks things up. */
+  const mayChange = (messages: AssistantMessage[]) => { const question = messages.findLast((m) => m.role === "user"); return !!options.settings().changes && ((question && skillOf(question))?.changes ?? true); };
+
   /** What is wrong with a finished answer, while there is still a try left to write it again: figures that no result has, and names only the model knows. */
   const faults = (messages: AssistantMessage[]): { unfounded?: string[]; named?: string[]; unprepared?: true; claimed?: true } | null => {
     const last = messages[messages.length - 1];
@@ -86,7 +90,7 @@ export function createSession(options: SessionOptions) {
 
   const chat = new Chat<AssistantMessage>({
     id: options.id, messages: options.messages ?? [],
-    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => { if (fresh) { fresh = false; options.onAsked?.(messages, asked); } const again = faults(messages); if (again) sentBack = true; return { body: { ...body, ...again, prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages.map(withoutReplaced)) } }; }, ...(options.fetch ? { fetch: options.fetch } : {}) }),
+    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => { if (fresh) { fresh = false; options.onAsked?.(messages, asked); } const again = faults(messages); if (again) sentBack = true; const question = messages.findLast((m) => m.role === "user"); return { body: { ...body, changes: mayChange(messages), ...(question && skillOf(question) ? { runsSkill: true, ableTo: !!options.settings().changes } : {}), ...again, prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages.map(withoutReplaced)) } }; }, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     sendAutomaticallyWhen: ({ messages }) => goesOn(messages),
     onToolCall: ({ toolCall }) => {
       if (toolCall.dynamic) return;
@@ -95,7 +99,7 @@ export function createSession(options: SessionOptions) {
         if (mine !== turn) return;
         const change = isChangeTool(toolCall.toolName);
         // Switched off while the model was still answering.
-        const answer = change && !options.settings().changes ? { ok: false as const, error: "The user has switched off preparing changes." } : options.prepare && change ? await options.prepare(toolCall.toolName, toolCall.input, reader, today) : await runAiTool(reader, toolCall.toolName, toolCall.input);
+        const answer = change && !mayChange(chat.messages) ? { ok: false as const, error: options.settings().changes ? "This skill only looks things up, so no change can be prepared now." : "The user has switched off preparing changes." } : options.prepare && change ? await options.prepare(toolCall.toolName, toolCall.input, reader, today) : await runAiTool(reader, toolCall.toolName, toolCall.input);
         if (mine !== turn) return;
         const call = { tool: toolCall.toolName as never, toolCallId: toolCall.toolCallId };
         void chat.addToolOutput(answer.ok ? { ...call, output: answer.result as never } : { ...call, state: "output-error", errorText: answer.error });
@@ -121,15 +125,16 @@ export function createSession(options: SessionOptions) {
     isWorking: () => working,
     /** False for an answer loaded from history: nothing is running for it. */
     isRunning: (messageId: string) => !stopped && !opened.has(messageId),
-    ask(text: string, file?: StatementFile | null) {
+    /** `skill`: the skill the question runs, as it is now. */
+    ask(text: string, file?: StatementFile | null, skill?: SkillRun) {
       begin(); fresh = true;
-      return chat.sendMessage(file ? { role: "user", parts: [{ type: "text", text }, { type: STATEMENT_PART, data: file }] } : { text });
+      return chat.sendMessage(file || skill ? { role: "user", parts: [{ type: "text", text }, ...(skill ? [{ type: SKILL_PART, data: skill } as const] : []), ...(file ? [{ type: STATEMENT_PART, data: file } as const] : [])] } : { text });
     },
     /** Asks a question again in other words. What was answered to it goes, and so does everything after it. */
-    edit(messageId: string, text: string) {
+    edit(messageId: string, text: string, skill?: SkillRun) {
       begin(); fresh = true;
       const file = chat.messages.find((m) => m.id === messageId)?.parts.find((p) => p.type === STATEMENT_PART);
-      return chat.sendMessage(file ? { role: "user", messageId, parts: [{ type: "text", text }, file] } : { text, messageId });
+      return chat.sendMessage(file || skill ? { role: "user", messageId, parts: [{ type: "text", text }, ...(skill ? [{ type: SKILL_PART, data: skill } as const] : []), ...(file ? [file] : [])] } : { text, messageId });
     },
     /** Asks the last question again, after a failure or for another answer: with another model, for example. */
     retry() {
@@ -173,6 +178,10 @@ const changesOf = (messages: readonly AssistantMessage[]): string[] => messages.
 /** The statement files that came with a message. */
 export const filesOf = (message: AssistantMessage): StatementFile[] => message.parts.flatMap((p) => (p.type === STATEMENT_PART ? [(p as unknown as { data: StatementFile }).data] : []));
 
+const skillIn = (part: { type: string }): SkillRun | undefined => (part.type === SKILL_PART ? (part as unknown as { data: SkillRun }).data : undefined);
+/** The skill a question ran. */
+export const skillOf = (message: AssistantMessage): SkillRun | undefined => message.parts.map(skillIn).find(Boolean);
+
 /** The words of a message. What a model says beside a lookup that failed is about its own trouble, so it goes once there are later words. */
 export function textOf(message: AssistantMessage): string {
   const steps: { words: string[]; failed: boolean }[] = [{ words: [], failed: false }];
@@ -212,7 +221,7 @@ export function checkFigures(messages: readonly AssistantMessage[]): Map<string,
   // Today may always be named.
   figures.question(new Date().toDateString());
   for (const message of messages) {
-    if (message.role === "user") { figures.question(textOf(message)); continue; }
+    if (message.role === "user") { figures.question([textOf(message), skillOf(message)?.request ?? ""].join("\n")); continue; }
     for (const part of message.parts) if (isLookup(part) && part.state === "output-available") figures.lookup({ name: lookupName(part), input: part.input, result: part.output as ToolResult });
     const missing = figures.unmatched(textOf(message));
     if (missing.length) found.set(message.id, missing);

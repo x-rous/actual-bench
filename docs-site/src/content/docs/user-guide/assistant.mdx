@@ -260,6 +260,43 @@ them in **Assistant Settings**, under **Answers**, at **What the assistant knows
 Each is one short sentence, for this budget only, and goes with every question. [Connected apps](../mcp-server/) get them
 too. An app can suggest one, but only you can accept it. Remove one in the same place at any time.
 
+## Skills
+
+A skill is a request worth running again, with the steps to take, the form of the answer and what is easily got wrong.
+Bench brings sixteen of them:
+
+| For | Skills |
+|---|---|
+| Looking back | How does my month look?, Review my week, Review my month, Look back at my year |
+| Deciding and planning | Can I afford it?, Plan next month's budget, Find what I could spend less on, Check my subscriptions, Check my debts, How long would my money last?, Get ready for a loan application |
+| Keeping it in order | Close the month, Why does the bank show another balance?, Work through a bank statement, Tidy up my budget |
+| Making your own | Write a skill with me |
+
+**To run one,** type `/` in the question box and choose it, with the arrow keys and **Enter** or with the mouse. Add what it
+should know after the command, such as `/can-i-afford a laptop for 1500` or `/monthly-review March`. You can also open
+**Assistant Skills** below the list of conversations and press **Run**. Under your question, **What this skill asks** shows
+exactly what was sent.
+
+**The assistant can also choose one itself.** Ask "what should I do about my debts?" and it can read the skill first; the skill is
+then listed among the sources of the answer. For this, the names and descriptions of the skills go with every question, about 700
+tokens. A skill that is switched off is left out, and so is one of your own that may not be chosen by the assistant.
+
+### Write your own
+
+- **Let the assistant write it.** After an answer you would like again, press **Make a skill** under it. Or choose **Write a skill
+  with me** and say what you want. The assistant prepares the skill as a change: read it, then press **Apply**.
+- **Copy one of Bench's.** Open it in **Assistant Skills** and choose **Copy and edit**.
+- **Write it yourself** with **New skill**. Put `{input}` where something changes each time, and say what to ask for.
+
+For each of your skills you decide whether it **may prepare changes**. If not, the assistant prepares none while the skill runs. Either way
+nothing is written until you press **Apply**, and a skill can never do more than the assistant can.
+
+**Export** saves a skill as a `SKILL.md` file, the format other AI apps use, and **Import** reads one. You see the whole text
+before it is saved. Read it: the assistant follows it. Only the text is used, and scripts that belong to a skill are never run.
+
+Your skills belong to one budget, up to 50 of them. To use one in another budget, export it, open that budget and import it. [Connected apps](../mcp-server/) list
+the same skills. An app can suggest a skill, but only you can accept it.
+
 ## Saved questions
 
 **Save** beside your last question keeps it for next time. Saved questions come first when you start a conversation. Add or

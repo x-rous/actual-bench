@@ -2,6 +2,7 @@ import { accountClassLabel, classMapsFromRecords, isAccountClassAllowedForSet, r
 import { ACCESS_LABEL, accessChoosable, accessFlagChanges, accessOf } from "@/lib/account-class/access";
 import { accessOverrides, flagMapsFromRecords, type AccountFlag } from "@/lib/account-class/flags";
 import { MAX_FACTS } from "@/lib/ai/memory";
+import { freeCommand, INPUT_MARK, inputOfSkill, MAX_SKILLS, skillInput, type SkillInput } from "@/lib/ai/skills/skill";
 import type { Timing } from "@/lib/ai/status";
 import { describeSchedule } from "@/lib/automation/schedule";
 import { pick } from "@/lib/ai/tools/shared";
@@ -87,6 +88,15 @@ export async function planSettings(reader: ChangeReader, input: ChangeInput<"set
     for (const text of input.forget ?? []) { const fact = pick(known, text, (f) => f, "kept fact"); if (left.delete(fact)) items.push(item("What the assistant knows", fact, "forgotten", bench("fact", fact, fact, null))); }
     for (const fact of new Set(input.remember ?? [])) if (!left.has(fact)) { left.add(fact); items.push(item("What the assistant knows", null, fact, bench("fact", fact, null, fact))); }
     if (left.size > MAX_FACTS) throw new ToolError(`Bench keeps up to ${MAX_FACTS} facts for a budget. Forget some first.`);
+  }
+  if (input.save_skill) {
+    const { title, description, text, ask_for, changes, replace } = input.save_skill, all = await store.skills(), own = all.filter((s) => !s.builtIn);
+    const wanted = replace?.replace(/^(\/|skill:)/, ""), old = wanted === undefined ? null : own.find((s) => s.name === wanted) ?? pick(own, wanted, (s) => s.title, "own skill");
+    const parsed = skillInput.safeParse({ name: old?.name ?? freeCommand(title, all), title, description, text, ...(ask_for ? { input: { label: ask_for, needed: text.includes(INPUT_MARK) } } : {}), changes: changes ?? false, auto: old?.auto ?? true });
+    if (!parsed.success) throw new ToolError(parsed.error.issues[0].message);
+    if (!old && own.length >= MAX_SKILLS) throw new ToolError(`Bench keeps up to ${MAX_SKILLS} own skills for a budget. Replace one, or let the user delete some on the Assistant Skills page.`);
+    const skill = parsed.data, say = (s: SkillInput) => `/${s.name}: ${s.description}${s.input ? `\nAsks for: ${s.input.label}` : ""}${s.changes ? "\nMay prepare changes" : ""}\n\n${s.text}`, before = old && inputOfSkill(old);
+    if (JSON.stringify(before) !== JSON.stringify(skill)) items.push(item(`Skill ${skill.title}`, before ? say(before) : null, say(skill), bench("skill", skill.name, before, skill)));
   }
   if (input.automations) {
     const list = await store.automations();

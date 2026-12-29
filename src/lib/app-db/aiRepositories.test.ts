@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { getAiProviderKey } from "@/lib/credentials/aiProviderSecrets";
 import { conversationOfChange, deleteAiConversation, deleteAllAiConversations, getAiConversation, listAiConversations, saveAiConversation, searchAiConversations, updateAiConversation } from "./aiConversationRepository";
 import { claimAiChange, clearAiChanges, countPendingChanges, countWaitingChanges, endAiChange, finishAiChange as finishRun, getAiChange, getAppChange, isAiChangeRunning, listAiChanges, reportAiChange, saveAiChange } from "./aiChangeRepository";
+import { changeAiSkills, listAiSkills } from "./aiSkillRepository";
 import { createAiProvider, deleteAiProvider, listAiProviders, updateAiProvider } from "./aiProviderRepository";
 import { getAppDb, resetAppDbForTests } from "./connection";
 import type { SqliteDatabase } from "./types";
@@ -17,6 +18,34 @@ beforeEach(() => {
 afterEach(() => {
   resetAppDbForTests();
   if (saved === undefined) delete process.env.ACTUAL_BENCH_VAULT_KEY; else process.env.ACTUAL_BENCH_VAULT_KEY = saved;
+});
+
+describe("skills", () => {
+  const skill = { name: "groceries", title: "Check my groceries", description: "By shop", text: "Look at groceries.", input: { label: "Which month", needed: false }, changes: false, auto: true };
+  const own = (budget = "b1") => listAiSkills(db, budget).filter((s) => !s.builtIn).map((s) => { const kept = { ...s }; delete kept.updatedAt; return kept; });
+
+  it("keeps the user's own for one budget, and a renamed one stays switched off", () => {
+    changeAiSkills(db, "b1", { do: "save", skill });
+    expect(own()).toEqual([{ ...skill, builtIn: false, on: true }]); expect(own("b2")).toEqual([]);
+    changeAiSkills(db, "b1", { do: "switch", name: "groceries", on: false });
+    changeAiSkills(db, "b1", { do: "save", skill: { ...skill, name: "food", input: undefined }, was: "groceries" });
+    expect(own()).toEqual([{ name: "food", title: skill.title, description: skill.description, text: skill.text, changes: false, auto: true, builtIn: false, on: false }]);
+    // Deleted and written again, it is on.
+    changeAiSkills(db, "b1", { do: "remove", name: "food" }); expect(own()).toEqual([]);
+    changeAiSkills(db, "b1", { do: "save", skill: { ...skill, name: "food" } }); expect(own()[0].on).toBe(true);
+  });
+
+  it("never writes one skill over another, and cannot delete one of Bench's", () => {
+    changeAiSkills(db, "b1", { do: "save", skill }); changeAiSkills(db, "b1", { do: "save", skill: { ...skill, name: "other" } });
+    expect(() => changeAiSkills(db, "b1", { do: "save", skill })).toThrow("/groceries already");
+    expect(() => changeAiSkills(db, "b1", { do: "save", skill, was: "other" })).toThrow("/groceries already");
+    expect(() => changeAiSkills(db, "b1", { do: "save", skill: { ...skill, name: "debt-check" } })).toThrow("/debt-check already");
+    expect(() => changeAiSkills(db, "b1", { do: "save", skill, was: "gone" })).toThrow("deleted in another tab");
+    expect(() => changeAiSkills(db, "b1", { do: "save", skill: { ...skill, name: "Not This" } })).toThrow("Command");
+    const all = listAiSkills(db, "b1").length;
+    expect(changeAiSkills(db, "b1", { do: "remove", name: "debt-check" })).toHaveLength(all);
+    expect(changeAiSkills(db, "b1", { do: "switch", name: "debt-check", on: false }).find((s) => s.name === "debt-check")).toMatchObject({ builtIn: true, on: false });
+  });
 });
 
 describe("AI providers", () => {

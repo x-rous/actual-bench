@@ -90,6 +90,20 @@ it("changes a loan and what an asset is worth, and puts both back", async () => 
   expect(await everything()).toEqual(before);
 });
 
+it("writes a skill of the user's own, replaces it, and leaves both to a person", async () => {
+  const own = async () => (await bench.skills()).filter((s) => !s.builtIn), text = "Compare {input} with last-month.";
+  const first = { save_skill: { title: "Check my debts", description: "Mine", text, ask_for: "Which card" } };
+  expect(waitsForPerson({ title: "", warnings: [], items: await plan("settings", first) })).toBe(true);
+  await applied("settings", first);
+  // Bench has one with that command, so it gets another.
+  expect(await own()).toMatchObject([{ name: "check-my-debts", text, input: { label: "Which card", needed: true }, changes: false, auto: true, on: true }]);
+  await applied("settings", { save_skill: { title: "Check my debts", description: "Mine", text: "Shorter", replace: "check-my-debts" } });
+  expect(await own()).toMatchObject([{ name: "check-my-debts", text: "Shorter" }]); expect((await own())[0].input).toBeUndefined();
+  await applied("settings", { save_skill: { title: "Debt check", description: "Mine", text } });
+  expect((await own()).map((s) => s.name)).toEqual(["check-my-debts", "debt-check-2"]);
+  await expect(plan("settings", { save_skill: { title: "X", description: "Y", text: "Z", replace: "tidy-up" } })).rejects.toThrow("own skill");
+});
+
 it("remembers and forgets facts, and puts them back in place", async () => {
   await applied("settings", { remember: ["School fees come three times a year", " The  car is\nleased "] });
   expect(await bench.facts()).toEqual(["School fees come three times a year", "The car is leased"]);

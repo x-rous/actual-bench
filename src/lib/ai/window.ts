@@ -1,5 +1,6 @@
 import { money } from "@/features/financial-insights/format";
 import { isChangeTool } from "./changes/tools";
+import { MAX_SKILL_TEXT, SKILL_PART, type SkillRun } from "./skills/skill";
 import { spanOf, STATEMENT_PART, type StatementFile } from "./statement";
 import { AI_TOOLS, type ToolResult } from "./tools/definitions";
 
@@ -20,8 +21,10 @@ type Message = { role: string; parts: Part[] };
 /** What may be sent on: text, lookups and the model's own reasoning. A file part would make the server fetch whatever address it names. */
 const isKnownPart = (type: string) => type === "text" || type === "reasoning" || type === "step-start" || /* a call the model got wrong, with its error */ type === "dynamic-tool" || (type.startsWith("tool-") && (Object.hasOwn(AI_TOOLS, type.slice(5)) || isChangeTool(type.slice(5))));
 
-/** An attached file as the model hears of it: that it is there, and what it covers. Its entries only travel when a lookup lists them. */
+/** An attached file as the model hears of it: that it is there, and what it covers. Its entries only travel when a lookup lists them. A skill is told in full. */
 function heardOf(part: Part): Part {
+  // The skill itself, after its name and what the user added. Twice its longest text leaves room for what was filled in.
+  if (part.type === SKILL_PART) return { type: "text", text: String((part as unknown as { data?: Partial<SkillRun> }).data?.request ?? "").slice(0, 2 * MAX_SKILL_TEXT) } as Part;
   if (part.type !== STATEMENT_PART) return part;
   const { name, entries } = (part as unknown as { data: StatementFile }).data, { from, to } = spanOf(entries), side = (sign: number) => money(entries.reduce((n, e) => n + (Math.sign(e.minor) === sign ? e.minor : 0), 0));
   return { type: "text", text: `[The user attached a bank statement: "${name.replace(/["\]\r\n]/g, " ")}", ${entries.length} entries from ${from} to ${to}, negative ${side(-1)}, positive ${side(1)}. Compare it with an account with check_statement; if the account is not clear from the file's name or the question, ask which one.]` } as Part;

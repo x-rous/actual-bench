@@ -16,6 +16,9 @@ import { changeFigures } from "../lib/changeFigures";
 import { CHANGES_HREF } from "../store";
 import { carryOut, NoRecoveryPoint, NotRecorded } from "../lib/changes";
 
+/** A figure or a word with its dates made readable. A text of several lines, such as a skill, stays as it will be kept. */
+const said = (value: string) => (value.includes("\n") ? value : readableDates(value));
+
 export const STATE_LABELS: Record<ChangeState, string> = { waiting: "Pending review", applying: "Being applied", applied: "Applied", partly: "Partly applied", failed: "Not applied", declined: "Declined", undoing: "Being undone", undone: "Undone" };
 const TONES: Partial<Record<ChangeState, "status-active" | "status-warning" | "status-error">> = { waiting: "status-warning", applied: "status-active", partly: "status-warning", failed: "status-error", applying: "status-warning", undoing: "status-warning" };
 export const StateBadge = ({ state }: { state: ChangeState }) => <Badge variant={TONES[state] ?? "outline"} className="h-5 shrink-0 px-1.5 text-[10px]">{STATE_LABELS[state]}</Badge>;
@@ -79,8 +82,8 @@ export function ChangeDetails({ record, connection, tall, link }: { record: Chan
                     {result?.ok && <Check className="mr-1.5 inline h-3.5 w-3.5 align-[-0.2em] text-emerald-600 dark:text-emerald-400" aria-label="Done" />}{readableDates(item.what)}
                     {result && !result.ok && <span className="mt-0.5 block text-destructive">Not done: {result.reason}</span>}
                   </td>
-                  <td className={cn("px-3 py-1.5 break-words text-muted-foreground", cell)}>{item.now === null ? "-" : readableDates(item.now)}</td>
-                  <td className={cn("px-3 py-1.5 break-words", left ? "text-muted-foreground" : "font-medium", cell)}>{left ? "Not completed" : item.next === null ? "-" : readableDates(item.next)}</td>
+                  <td className={cn("px-3 py-1.5 break-words whitespace-pre-line text-muted-foreground", cell)}>{item.now === null ? "-" : said(item.now)}</td>
+                  <td className={cn("px-3 py-1.5 break-words whitespace-pre-line", left ? "text-muted-foreground" : "font-medium", cell)}>{left ? "Not completed" : item.next === null ? "-" : said(item.next)}</td>
                   {differences && <td className={cn("px-3 py-1.5", cell)}>{left ? "" : differences[i] ?? "-"}</td>}
                 </tr>
               );

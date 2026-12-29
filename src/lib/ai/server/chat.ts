@@ -2,6 +2,7 @@ import { convertToModelMessages, jsonSchema, createUIMessageStreamResponse, Inva
 import { z } from "zod";
 import { CHANGE_TOOLS, isChangeTool, PREPARE, PREPARE_TOOL, subjectOfTool, subjectsIn } from "../changes/tools";
 import { CHANGE_STATES } from "../changes/types";
+import type { Skill } from "../skills/skill";
 import { AI_TOOLS, isAiToolName, optionsOf, tidied, type AiToolName, type ToolResult } from "../tools/definitions";
 import { resultText } from "../tools/readable";
 import { MAX_STEPS, SPENDING_LEADS, type AssistantMetadata } from "../chatTypes";
@@ -39,6 +40,10 @@ export const chatRequest = z.object({
   named: z.array(z.string().max(60)).min(1).max(20).optional(),
   /** It asked how to prepare a change and then prepared none. */
   unprepared: z.literal(true).optional(),
+  /** The question runs a skill already, so none has to be chosen. */
+  runsSkill: z.literal(true).optional(),
+  /** Changes are switched on, though this question may prepare none. */
+  ableTo: z.boolean().optional(),
   /** It said that a change is made, which it only prepared. */
   claimed: z.literal(true).optional(),
   prepared: z.array(z.object({ title: z.string().max(500), state: z.enum(CHANGE_STATES) })).max(20).default([]),
@@ -113,7 +118,7 @@ function toolMistake(error: unknown): string | null {
   return `The input was not valid.${options}`;
 }
 
-export async function chatResponse(input: ChatRequest & { /** What the user wants known about this budget. */ facts?: readonly string[] }, provider: AiProvider, model: LanguageModel, signal: AbortSignal, timeout: { totalMs: number; chunkMs?: number } = TIME_LIMITS): Promise<Response> {
+export async function chatResponse(input: ChatRequest & { /** What the user wants known about this budget. */ facts?: readonly string[]; skills?: readonly Skill[] }, provider: AiProvider, model: LanguageModel, signal: AbortSignal, timeout: { totalMs: number; chunkMs?: number } = TIME_LIMITS): Promise<Response> {
   const messages = messagesToSend(input.messages) as unknown as UIMessage[], tools = toolsFor({ changes: input.changes, messages: messages as unknown as ChatRequest["messages"] });
   const lastStep = stepsTaken(input.messages) >= MAX_STEPS - 1;
   const before = usageSoFar(input.messages);

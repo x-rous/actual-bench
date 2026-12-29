@@ -1,5 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AiMemory, MemoryInput } from "@/lib/ai/memory";
+import type { Skill, SkillAction } from "@/lib/ai/skills/skill";
 import type { AiModel, AiProvider, AiProviderInput, AiProviderPatch } from "@/lib/ai/providers";
 import type { ChangeOutcome, ChangePlan, ChangeProgress, ChangeRecord } from "@/lib/ai/changes/types";
 import type { McpCall, McpClient, McpClientInput } from "@/lib/mcp/clients";
@@ -27,6 +28,8 @@ export const ASSISTANT_KEYS: readonly unknown[] = ["aiProviders", "aiModels", "a
 export const conversationsKey = (budget: string) => ["aiConversations", budget];
 
 const memory = (budget: string) => `/api/ai/memory?budgetSyncId=${encodeURIComponent(budget)}`;
+const skills = (budget: string) => `/api/ai/skills?budgetSyncId=${encodeURIComponent(budget)}`;
+const skillsKey = (budget: string) => ["aiSkills", budget];
 export const memoryKey = (budget: string) => ["aiMemory", budget];
 
 export const aiApi = {
@@ -57,6 +60,8 @@ export const aiApi = {
   clearChanges: (budget: string) => call<{ deleted: number }>(change(budget), "DELETE"),
   memory: (budget: string) => call<AiMemory>(memory(budget)),
   saveMemory: (budget: string, change: MemoryInput) => call<AiMemory>(memory(budget), "PATCH", change),
+  skills: (budget: string) => call<{ skills: Skill[] }>(skills(budget)),
+  changeSkills: (budget: string, action: SkillAction) => call<{ skills: Skill[] }>(skills(budget), "PATCH", action),
   /** `budget` is null when the budget is no longer enrolled. */
   apps: () => call<{ clients: (McpClient & { budget: string | null })[] }>("/api/mcp-clients"),
   appCalls: (id: string) => call<{ calls: McpCall[] }>(`/api/mcp-clients/${encodeURIComponent(id)}/calls`),
@@ -71,6 +76,14 @@ export function useSaveAiMemory(budget: string) {
   const queryClient = useQueryClient();
   // One after the other, so an earlier answer never replaces a later one on the screen.
   return useMutation({ scope: { id: `aiMemory:${budget}` }, mutationFn: (change: MemoryInput) => aiApi.saveMemory(budget, change), onSuccess: (saved) => queryClient.setQueryData(memoryKey(budget), saved) });
+}
+
+/** The skills of a budget: Bench's own and the user's. */
+export const useAiSkills = (budget: string | null | undefined) => useQuery({ queryKey: skillsKey(budget ?? ""), queryFn: () => aiApi.skills(budget!), enabled: !!budget, staleTime: 5 * 60_000 });
+export function useChangeAiSkills(budget: string) {
+  const queryClient = useQueryClient();
+  // One after the other, as with what the assistant knows.
+  return useMutation({ scope: { id: `aiSkills:${budget}` }, mutationFn: (action: SkillAction) => aiApi.changeSkills(budget, action), onSuccess: (saved) => queryClient.setQueryData(skillsKey(budget), saved) });
 }
 
 export const useAiProviders = () => useQuery({ queryKey: PROVIDERS_KEY, queryFn: aiApi.providers, staleTime: 5 * 60_000 });

@@ -1,5 +1,5 @@
 import type { ToolSource } from "@/lib/ai/tools/source";
-import { checkFigures, claimsDone, createSession, textOf, toSave, type AssistantMessage } from "./session";
+import { checkFigures, claimsDone, createSession, skillOf, textOf, toSave, type AssistantMessage } from "./session";
 import { conversationText, fileName, resultCsv } from "./exports";
 import { blocksOf, spansOf } from "./answerBlocks";
 
@@ -54,6 +54,20 @@ it("sends an answer with a figure from nowhere back once, and shows only the new
   void second.session.ask("What is it?");
   await until(() => second.settled.length === 1);
   expect(second.bodies).toHaveLength(3); expect([...checkFigures(second.settled[0]).values()]).toEqual([["999.50"]]);
+});
+
+it("prepares no change while a skill runs that only looks things up, and does again for the next question", async () => {
+  const call = { type: "tool-input-available", toolCallId: "a", toolName: "change_budget", input: {} }, prepare = jest.fn(async () => ({ ok: true as const, result: { title: "Change", change: "x" } as never }));
+  const { session, bodies, settled } = start([step(call), step(...text("Nothing to prepare, 50.00 was the target.")), step(...text("Yes."))], [], undefined, prepare);
+  void session.ask("Check", null, { name: "check", title: "Check", request: "Look, with 50.00 as the target.", changes: false });
+  await until(() => settled.length === 1);
+  expect(prepare).not.toHaveBeenCalled(); expect(bodies.map((b) => (b as { changes?: boolean }).changes)).toEqual([false, false]);
+  expect(JSON.stringify(bodies[0].messages)).toContain("with 50.00 as the target");
+  // A figure of the skill is known, as one of a question is.
+  expect(checkFigures(settled[0]).size).toBe(0);
+  void session.ask("And now?");
+  await until(() => settled.length === 2);
+  expect((bodies[2] as { changes?: boolean }).changes).toBe(true);
 });
 
 it("sends an answer that names a tool back once, but not when the user named it", async () => {
@@ -167,6 +181,16 @@ it("replaces a question and its answer when it is edited", async () => {
   await until(() => settled.length === 2);
   expect(settled[1].map(textOf)).toEqual(["First", "New"]);
   expect(bodies[1].messages).toHaveLength(1);
+});
+
+it("runs a skill when a question is edited into one", async () => {
+  const { session, bodies, settled } = start([step(...text("Old")), step(...text("New"))]), skill = { name: "debt-check", title: "Check my debts", request: "Look at my debts.", changes: false };
+  void session.ask("Debts?");
+  await until(() => settled.length === 1);
+  void session.edit(settled[0][0].id, skill.title, skill);
+  await until(() => settled.length === 2);
+  expect(skillOf(settled[1][0])).toEqual(skill);
+  expect(bodies[1]).toMatchObject({ runsSkill: true });
 });
 
 it("does not save a conversation that was deleted while it was being answered", async () => {

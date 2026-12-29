@@ -18,6 +18,7 @@ import type { AssetValueRow, HomeEquity } from "@/lib/financial-insights/wealth"
 import type { PayeeCleanupMetadata } from "@/features/payee-cleanup/types";
 import type { PayeeCleanupSuppressionRecord, RuleDiagnosticsDismissalRecord } from "@/lib/app-db/types";
 import type { ActualTransactionSnapshot } from "@/lib/reconciliation/types";
+import type { Skill } from "../skills/skill";
 import type { StatementFile } from "../statement";
 import type { BenchStatus } from "../status";
 import type { Account, AccountGroup, Category, CategoryGroup, Payee, Rule, Schedule, Tag } from "@/types/entities";
@@ -54,6 +55,8 @@ export type ToolSource = {
   payeeRows(startDate: string, endDate: string, where?: readonly EntryCondition[]): Promise<PayeeRow[]>;
   query<T>(actualQL: Record<string, unknown>): Promise<T[]>;
   /** Queries saved under ActualQL Queries. All budgets of this Bench share them and a name can tell of another budget, so a connected app has none. */
+  /** The skills of this budget. */
+  skills?(): Promise<Skill[]>;
   savedQueries?(): Promise<{ name: string; query: string }[]>;
   /** What the Loans, Credit Cards, Assets, Financial Insights and Cashflow Planning pages work out, by their own calculators. */
   loans(): Promise<LoanFact[]>;

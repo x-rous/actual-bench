@@ -20,7 +20,7 @@ export type SplitState = { parent: TransactionPreflight; children: TransactionPr
 export type Turns = [month: string, on: boolean][];
 
 /** What Bench itself keeps about a budget, by the page it belongs to. */
-export const BENCH_KINDS = ["accountType", "accountFlag", "buffer", "query", "cards", "plan", "planPart", "asset", "assetEntry", "loan", "fact", "automation", "automationRun", "automationTiming", "bankSyncRule"] as const;
+export const BENCH_KINDS = ["accountType", "accountFlag", "buffer", "query", "cards", "plan", "planPart", "asset", "assetEntry", "loan", "fact", "skill", "automation", "automationRun", "automationTiming", "bankSyncRule"] as const;
 export type BenchKind = (typeof BENCH_KINDS)[number];
 /**
  * One record of Bench's own, as a whole, before and after; null is a record that is not there. Its shape is the owner's (see
@@ -127,7 +127,7 @@ export type ChangeRecord = {
 export const isReversible = (plan: Pick<ChangePlan, "items">): boolean => plan.items.every((i) => i.steps.every((s) =>
   s.do === "delete" ? s.kind === "tag" || s.kind === "rule" || s.kind === "schedule" : s.do === "merge" || s.do === "mergeEntries" || s.do === "bankSync" || s.do === "unsplit" ? false : s.do === "close" ? !s.moveTo : s.do === "deleteEntry" ? s.again : s.do !== "bench" || s.kind !== "automationRun"));
 
-const PERSONAL: readonly BenchKind[] = ["fact", "automation", "automationTiming", "bankSyncRule"];
+const PERSONAL: readonly BenchKind[] = ["fact", "skill", "automation", "automationTiming", "bankSyncRule"];
 /** Lines of a change that an app is shown. */
 export const SHOWN_TO_APPS = 40;
 /** A statement's rows went through the app, so somebody has to be able to compare all of them. */

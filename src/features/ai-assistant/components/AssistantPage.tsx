@@ -3,7 +3,7 @@
 import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useChat } from "@ai-sdk/react";
-import { ArrowLeft, Download, History as HistoryIcon, ListChecks, Loader2, Plus, Settings } from "lucide-react";
+import { ArrowLeft, Download, History as HistoryIcon, ListChecks, Loader2, Plus, Settings, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { PageLayout } from "@/components/layout/PageLayout";
@@ -15,11 +15,12 @@ import { useAiProviders, usePendingChanges } from "../api";
 import { conversationText, downloadText, fileName } from "../lib/exports";
 import { isLookup, titleOf, type AssistantSession } from "../lib/session";
 import { useAddressedAssistant } from "../lib/useAssistant";
-import { CHANGES_HREF, conversationHref, SETTINGS_HREF, useAssistantStore } from "../store";
+import { CHANGES_HREF, conversationHref, SETTINGS_HREF, SKILLS_HREF, useAssistantStore } from "../store";
 import { AssistantChat } from "./AssistantChat";
 import { AssistantSettings } from "./AssistantSettings";
 import { Changes } from "./Changes";
 import { History, useConversations } from "./History";
+import { Skills } from "./Skills";
 import { SourceDetails } from "./Sources";
 import { SplitHandle, useSplit } from "./SplitHandle";
 
@@ -92,6 +93,7 @@ function Chat({ connection, providers }: { connection: ConnectionInstance; provi
         </div>
         <History budgetSyncId={connection.budgetSyncId} currentId={session?.savedId()} onOpen={(id) => { setListOpen(false); open(id); }} onDeleted={deleted} />
         <div className="flex shrink-0 flex-col gap-0.5 border-t border-border p-2">
+          <Link href={SKILLS_HREF} className={footLink} title="Requests you can run again, for the assistant and connected apps"><Sparkles className="h-4 w-4 shrink-0" aria-hidden />Assistant Skills</Link>
           <Link href={CHANGES_HREF} className={footLink} title="What the assistant and connected apps prepared for this budget"><ListChecks className="h-4 w-4 shrink-0" aria-hidden />Assistant Changes{pending > 0 && <Badge variant="status-warning" className="ml-auto h-4 px-1.5 text-[10px]">{pending} pending</Badge>}</Link>
           <Link href={SETTINGS_HREF} className={footLink}><Settings className="h-4 w-4 shrink-0" aria-hidden />Assistant Settings</Link>
         </div>
@@ -109,9 +111,9 @@ function Chat({ connection, providers }: { connection: ConnectionInstance; provi
   );
 }
 
-const HEADINGS = { settings: "Assistant Settings", changes: "Assistant Changes" };
+const HEADINGS = { settings: "Assistant Settings", changes: "Assistant Changes", skills: "Assistant Skills" };
 
-export function AssistantPage({ view }: { /** Its settings or the prepared changes, in place of the conversation. */ view?: keyof typeof HEADINGS }) {
+export function AssistantPage({ view }: { /** Its settings, its skills or the prepared changes, in place of the conversation. */ view?: keyof typeof HEADINGS }) {
   const { data, error, refetch } = useAiProviders();
   const connection = useConnectionStore(selectActiveInstance);
   // From the settings, back to the conversation that was open.
@@ -131,6 +133,7 @@ export function AssistantPage({ view }: { /** Its settings or the prepared chang
         : !data.available ? say("The AI Assistant is switched off on this Bench server.")
         : !connection.budgetSyncId ? say("Open a budget to use the AI Assistant.")
         : view === "changes" ? <Changes key={connection.id} connection={connection} />
+        : view === "skills" ? <Skills key={connection.id} connection={connection} />
         : view === "settings" ? <AssistantSettings connection={connection} providers={data.providers} />
         : <Chat key={connection.id} connection={connection} providers={data.providers} />}
     </PageLayout>
