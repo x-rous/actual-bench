@@ -15,7 +15,7 @@ import { ToolError, type LoanFact } from "./source";
 type Input = AiToolInput<"simulate_loan">;
 type Version = NonNullable<Input["versions"]>[number];
 type Change = NonNullable<Version["changes"]>[number];
-type Outcome = { label: string; interest: number; paid: number; fees: number; payoff: string | null; left: number; repayment: string | null; last: { date: string; amount: number } | null; run: Extract<TrialResult, { ok: true }> };
+type Outcome = { label: string; interest: number; paid: number; fees: number; payoff: string | null; left: number; repayment: string | null; last: { date: string; amount: number } | null; /** What the loan makes of a repayment chosen here later on. */ held: string[]; run: Extract<TrialResult, { ok: true }> };
 
 const EVERY = { week: "weekly", "two-weeks": "fortnightly", month: "monthly", quarter: "quarterly", year: "annual" } as const;
 const AS_IS = "as it is", MONTH_DAYS = 30.4375, TRIED = "trial";
@@ -73,10 +73,27 @@ function chosenRepaymentStays(sim: SimulationState): SimulationState {
   return { ...sim, rates: sim.rates.map((r, i) => (i && days.has(r.paymentEffectiveFrom ?? r.accrualEffectiveFrom) ? { ...r, paymentRecalcPolicy: "never" as const } : r)) };
 }
 
+/**
+ * Refuses a chosen repayment that the loan works out again before it is ever paid: on a day its contract names, each year, or when an
+ * interest-only time ends. The figures would be those of another repayment than the one asked about. One that is paid for a while and
+ * then worked out again is told.
+ */
+function mustBePaid(label: string, sim: SimulationState, events: Outcome["run"]["events"]): string[] {
+  const held: string[] = [];
+  for (const chosen of sim.assumptions.filter((a) => a.kind === "payment-change" && a.key.startsWith(TRIED))) {
+    const again = events.find((e) => e.eventType === "recast" && e.date >= chosen.effectiveFrom && e.diagnostics?.previousPaymentMinor === chosen.amountMinor && e.diagnostics?.paymentMinor !== chosen.amountMinor);
+    if (!again) continue;
+    if (events.some((e) => e.eventType === "repayment" && e.date >= chosen.effectiveFrom && e.date < again.date && e.diagnostics?.overdueCollection !== true)) { held.push(`${label}: the loan's own terms work the repayment out again on ${formatDay(again.date)}, so the chosen one is paid only until then.`); continue; }
+    throw new ToolError(`"${label}": the loan's own terms work the repayment out again on ${formatDay(again.date)}, before the chosen one is ever paid. Give the repayment a date after that.`);
+  }
+  return held;
+}
+
 /** Counted from `since` on: only what is still to come of a loan there is, all of a new one. */
 function outcome(label: string, sim: SimulationState, trial: LoanTrial, since: string | null): Outcome {
   const run = trial.run(sim);
   if (!run.ok) throw new ToolError(`${label === AS_IS ? "This loan" : `"${label}"`} cannot be calculated: ${run.reason.replace(/\.$/, "")}.`);
+  const held = mustBePaid(label, sim, run.events);
   const cents = (minor: number) => Math.round(minor * 10 ** (2 - sim.minorDigits)), today = since ?? "0001-01-01";
   const summary = summarizeLoanEvents(run.events, { today, forecastFrom: sim.startDate, paidOffOn: null, startingPrincipalMinor: sim.principalMinor ?? 0 });
   // A payment assumed for what is overdue is still to come, whatever its date.
@@ -85,7 +102,7 @@ function outcome(label: string, sim: SimulationState, trial: LoanTrial, since: s
   const steps = regular.filter((r, i) => i === 0 || r.amount !== regular[i - 1].amount), end = out.filter((e) => e.eventType === "final-payment" || e.eventType === "balloon").at(-1), usual = regular.at(-1)?.amount ?? 0;
   const repayment = !steps.length ? null : steps.length > 4 ? `${money(steps[0].amount)} at first, ${money(usual)} at the end` : steps.map((s, i) => (i ? `${money(s.amount)} from ${formatDay(s.date)}` : money(s.amount))).join(", then ");
   return {
-    label, run, repayment, interest: cents(summary.totalInterestMinor - summary.interestToDateMinor), paid: cents(out.reduce((s, e) => s - e.cashMovementMinor, 0)), fees: cents(ahead.reduce((s, e) => s + e.feesMinor, 0)),
+    label, run, held, repayment, interest: cents(summary.totalInterestMinor - summary.interestToDateMinor), paid: cents(out.reduce((s, e) => s - e.cashMovementMinor, 0)), fees: cents(ahead.reduce((s, e) => s + e.feesMinor, 0)),
     payoff: summary.payoffDate, left: cents(run.events.at(-1)?.balanceAfterMinor ?? 0), last: end && cents(-end.cashMovementMinor) > usual * 1.5 ? { date: end.date, amount: cents(-end.cashMovementMinor) } : null,
   };
 }
@@ -154,6 +171,7 @@ export const simulateLoan: Runner<"simulate_loan"> = async (source, input): Prom
       ...(daily ? ["Something falls inside a repayment period, so all versions count interest by the day. The Loans page counts this loan by whole periods, so its own figures can differ a little."] : []),
       ...(differs ? [`The list of loans shows ${money(s!.interestLeftMinor)} of interest still to come${s!.payoffDate ? ` and ${s!.payoffDate} as payoff date` : ""}, because it goes on from another starting point.`] : []),
       ...all.flatMap((o) => (o.last ? [`${single ? "The" : `${o.label}: the`} last payment is ${money(o.last.amount)} on ${formatDay(o.last.date)}, far above the usual one.`] : [])),
+      ...all.flatMap((o) => o.held),
       ...(early.length ? [`${early.join(", ")}: an extra payment up to the day of the first repayment lowers the regular repayment instead of ending the loan sooner, as on the Loans page.`] : []),
       ...(did("offset") ? ["Money in an offset lowers the interest and still belongs to the user; an extra repayment is gone from their cash."] : []), ...(did("extra") || did("repayment") ? ["Some lenders charge for paying early, which is not counted."] : []),
       ...(did("rate") ? ["A new rate changes the repayment as the loan's settings say. Costs of changing the loan or the lender are not counted."] : []),
