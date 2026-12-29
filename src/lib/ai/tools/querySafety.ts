@@ -64,8 +64,11 @@ function safeConditions(field: string, given: unknown): Json[] {
   const transform = $transform === undefined ? {} : { $transform: safeValue($transform) };
   return Object.entries(operators).map(([operator, value]): Json => {
     const comparison = safeComparison(operator, value);
-    // Actual does not escape what is in a list, so one with an apostrophe is written as one condition for each.
-    if (operator === "$oneof" && (value as unknown[]).some(hasQuote)) return { $or: (value as unknown[]).map((v) => ({ [field]: { ...transform, ...safeComparison("$eq", v) } })) };
+    // Actual does not escape what is in a list, so what has an apostrophe gets a condition of its own.
+    if (operator === "$oneof" && (value as unknown[]).some(hasQuote)) {
+      const plain = (value as unknown[]).filter((v) => !hasQuote(v)), quoted = (value as unknown[]).filter(hasQuote);
+      return { $or: [...(plain.length ? [{ [field]: { ...transform, $oneof: plain } }] : []), ...quoted.map((v) => ({ [field]: { ...transform, ...safeComparison("$eq", v) } }))] };
+    }
     return { [field]: { ...transform, ...comparison } };
   });
 }

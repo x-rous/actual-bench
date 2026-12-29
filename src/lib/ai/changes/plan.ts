@@ -1,4 +1,4 @@
-import { ToolError } from "@/lib/ai/tools/source";
+import { failureOf, logFailure } from "../failure";
 import type { ToolResult } from "@/lib/ai/tools/definitions";
 import type { ChangeReader } from "./directory";
 import { planAssets } from "./planAssets";
@@ -26,19 +26,29 @@ function tidy(value: unknown): unknown {
 
 export type Prepared = { ok: true; plan: ChangePlan } | { ok: false; error: string };
 
-/** Prepares a change, without writing. Never throws: a problem comes back in words the model can act on. */
-export async function planChange(reader: ChangeReader, subject: ChangeSubject, input: unknown, explain?: (error: unknown) => string | null): Promise<Prepared> {
+/** What was sent for a change, repaired and checked, or why it cannot be used. */
+export function readChange(subject: ChangeSubject, input: unknown): { ok: true; data: unknown } | { ok: false; error: string } {
   const given = tidy(input ?? {}) as Record<string, unknown>;
   // "fill": "draft" says all there is to say.
   const parsed = CHANGE_TOOLS[subject].input.safeParse(subject === "budget" && typeof given.fill === "string" ? { ...given, fill: { from: given.fill } } : given);
   if (!parsed.success) return { ok: false, error: `Invalid input. ${parsed.error.issues.slice(0, 4).map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ")}. ${CHANGE_TOOLS[subject].guidance}` };
+  return { ok: true, data: parsed.data };
+}
+
+/** Prepares a change, without writing. Never throws: a problem comes back in words the model can act on. */
+export async function planChange(reader: ChangeReader, subject: ChangeSubject, input: unknown): Promise<Prepared> {
+  const given = readChange(subject, input);
+  if (!given.ok) return given;
   try {
-    const plan = await (PLANNERS[subject] as (r: ChangeReader, i: unknown) => Promise<ChangePlan>)(reader, parsed.data);
+    const plan = await (PLANNERS[subject] as (r: ChangeReader, i: unknown) => Promise<ChangePlan>)(reader, given.data);
     if (!plan.items.length) return { ok: false, error: `Nothing would change: it is like this already.${plan.warnings.length ? ` ${plan.warnings.join(" ")}` : ""}` };
     if (plan.items.length > MAX_ITEMS) return { ok: false, error: `That is ${plan.items.length} changes. Up to ${MAX_ITEMS} go in one, so prepare it in parts.` };
     return { ok: true, plan };
   } catch (error) {
-    return { ok: false, error: error instanceof ToolError ? error.message : explain?.(error) ?? "The budget could not be read, so nothing was prepared. Tell the user; do not guess." };
+    const failure = failureOf(error);
+    logFailure(`preparing ${subject}`, error, failure);
+    if (failure.kind === "asked") return { ok: false, error: failure.text! };
+    return { ok: false, error: `${failure.text ?? "The budget could not be read."} Nothing was prepared. Tell the user; do not guess.` };
   }
 }
 

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CHANGE_SUBJECTS, type ChangeItem, type ChangeOutcome, type ChangePlan, type ChangeProgress } from "@/lib/ai/changes/types";
 import type { ToolSource } from "@/lib/ai/tools/source";
-import { classifyActualError, actualErrorMessage } from "@/lib/actual/runtime/errors";
+import { failureOf } from "@/lib/ai/failure";
 import { getAppDb } from "@/lib/app-db/connection";
 import type { ConnectionInstance } from "@/store/connection";
 
@@ -19,7 +19,7 @@ export const MCP_APPLY_TASK = "mcp.apply";
 /** After these the budget stays open for the next one: closing it means signing in and downloading it again. */
 export const MCP_OPEN_TASKS: ReadonlySet<string> = new Set([MCP_KEPT_TASK, MCP_PREPARE_TASK, MCP_APPLY_TASK]);
 
-export const mcpLookupInput = z.object({ connectionFingerprint: z.string().min(1), today: z.string(), tool: z.string(), input: z.unknown() });
+export const mcpLookupInput = z.object({ connectionFingerprint: z.string().min(1), today: z.string(), tool: z.string(), input: z.unknown(), /** The tools the app has, so that no other is recommended to it. */ tools: z.array(z.string()).default([]) });
 export type McpAnswer = { ok: boolean; text: string };
 
 /** How long what was read is used again. Long enough for one line of questions, short enough that a change in Actual shows. */
@@ -41,7 +41,8 @@ async function sourceFor(connection: ConnectionInstance, today: string, now = Da
   return kept.source;
 }
 
-const reasonOf = (error: unknown) => { const code = classifyActualError(error); return code && actualErrorMessage(code); };
+/** In words where the budget could not be reached; null for anything else. */
+const reasonOf = (error: unknown) => { const { kind, text } = failureOf(error); return kind === "connection" ? text : null; };
 
 const GONE = "Bench can no longer open this budget for apps. The owner can allow it again in the AI Assistant's settings.";
 
@@ -58,7 +59,7 @@ async function prepare(raw: unknown): Promise<McpPrepared> {
     // Not from what was kept: what is shown before a change has to be what is there now.
     kept = null;
     const source = await sourceFor(connection, today);
-    const answer = await planChange({ today, timeZone, source, state: createState(openServerTransport(connection)), bench: createBench(connection.budgetSyncId) }, subject, input, reasonOf);
+    const answer = await planChange({ today, timeZone, source, state: createState(openServerTransport(connection)), bench: createBench(connection.budgetSyncId) }, subject, input);
     return answer.ok ? { ok: true, budgetSyncId: connection.budgetSyncId, plan: answer.plan } : { ok: false, text: answer.error };
   } catch (error) {
     kept = null;
@@ -101,16 +102,16 @@ async function apply(raw: unknown): Promise<ChangeOutcome> {
 }
 
 async function lookup(raw: unknown): Promise<McpAnswer> {
-  const { connectionFingerprint, today, tool, input } = mcpLookupInput.parse(raw);
+  const { connectionFingerprint, today, tool, input, tools } = mcpLookupInput.parse(raw);
   const { resolveServerConnection } = await import("@/lib/actual/serverTransport");
   const connection = resolveServerConnection(getAppDb(), connectionFingerprint);
   if (!connection) return { ok: false, text: GONE };
   try {
-    const [{ runAiTool }, { resultText }] = await Promise.all([import("@/lib/ai/tools/run"), import("@/lib/ai/tools/readable")]);
-    const answer = await runAiTool(await sourceFor(connection, today), tool, input, { drawn: false, explain: reasonOf });
-    // Read again next time: what failed may be over by then.
-    if (!answer.ok) kept = null;
-    return answer.ok ? { ok: true, text: resultText(answer.result) } : { ok: false, text: answer.error };
+    const [{ runAiTool }, { resultText }, { resultFor, wordsFor }] = await Promise.all([import("@/lib/ai/tools/run"), import("@/lib/ai/tools/readable"), import("./wording")]);
+    const answer = await runAiTool(await sourceFor(connection, today), tool, input, { place: "app" });
+    // Read again next time: what failed may be over by then. A question that was wrong says nothing about what was read.
+    if (!answer.ok && answer.kind !== "asked") kept = null;
+    return answer.ok ? { ok: true, text: resultText(resultFor(answer.result, tools)) } : { ok: false, text: wordsFor(answer.error, tools) || answer.error };
   } catch (error) {
     kept = null;
     const reason = reasonOf(error);

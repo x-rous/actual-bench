@@ -85,7 +85,7 @@ describe.each(["raw_synced_data", "account.account_id"])("the bank field %s", (f
     ["in the order", { select: ["amount"], order_by: [{ [field]: "desc" }] }],
     ["in a function in the order", { select: ["amount"], order_by: [{ $lower: `$${field}`, $dir: "desc" }] }],
   ])("is refused %s, with what to use instead", async (_where, input) => {
-    expect(await ask(input)).toEqual({ ok: false, error: expect.stringContaining("imported_payee") });
+    expect(await ask(input)).toMatchObject({ ok: false, error: expect.stringContaining("imported_payee") });
   });
 });
 
@@ -137,6 +137,7 @@ it("reads filters as they are written", async () => {
 it("takes names with an apostrophe, and any name for a column", async () => {
   expect(await amounts({ "payee.name": "Joe's Diner" })).toEqual(["-5.00"]);
   expect(await amounts({ "payee.name": { $oneof: ["Joe's Diner", "Shop"] } })).toEqual(["-12.50", "-5.00"]);
+  expect(await amounts({ "payee.name": { $oneof: ["Joe's Diner"] } })).toEqual(["-5.00"]);
   expect(await amounts({ "payee.name": { $like: "%joe's%" } })).toEqual(["-5.00"]);
   expect(await rows({ select: [{ "total spent": { $sum: "$amount" } }] })).toMatchObject({ columns: ["total spent"], rows: [["-17.50"]] });
 });

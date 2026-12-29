@@ -92,8 +92,8 @@ it("stays small, and gives the longer forms when they are asked for", async () =
   expect(runKeptTask).not.toHaveBeenCalled();
   // An object written as text is what some models send.
   task({ "mcp.prepare": { ok: true, budgetSyncId: "b1", plan: plan(amount) } });
-  await call(token, "prepare_change", { subject: "names", change: '{"items":[]}' });
-  expect(runKeptTask).toHaveBeenCalledWith("budget-a", "mcp.prepare", expect.objectContaining({ subject: "names", input: { items: [] } }));
+  await call(token, "prepare_change", { subject: "names", change: '{"items":[{"do":"delete","kind":"payee","name":"B"}]}' });
+  expect(runKeptTask).toHaveBeenCalledWith("budget-a", "mcp.prepare", expect.objectContaining({ subject: "names", input: { items: [{ do: "delete", kind: "payee", name: "B" }] } }));
 });
 
 it("names only the tools an app has", async () => {

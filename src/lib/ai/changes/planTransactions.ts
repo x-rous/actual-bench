@@ -4,6 +4,7 @@ import { fold, isUncategorized, shorten } from "@/lib/ai/tools/shared";
 import { DAYS_APART, tooManyUnsure } from "@/lib/ai/statement";
 import { ToolError } from "@/lib/ai/tools/source";
 import { shiftDate } from "@/lib/reconciliation/match/matcher";
+import { safeFilter } from "@/lib/ai/tools/querySafety";
 import { comparedStatement, readingNotes } from "@/lib/ai/tools/statementTools";
 import { isDay, item, payeeOrNew, plural, readDirectory, signed, type ChangeReader, type Directory } from "./directory";
 import { entryOf, linesToKeep, rowStateOf, type EntryNow } from "./state";
@@ -135,7 +136,7 @@ async function planMissing(reader: ChangeReader, dir: Directory, rules: Rules, a
   if (open.length) warnings.push(`${plural(open.length, "entry", "entries")} of the file may be in the account already, with another date or amount, and ${open.length === 1 ? "is" : "are"} left out. Bank Reconciliation lets you decide.`);
   const named = open.map(({ entry: u }) => `row ${u.n}: ${u.date} ${money(u.minor)} ${shorten(u.text || u.notes, 60) ?? ""}`.trim());
   for (let i = 0; i < named.length; i += IN_ONE) warnings.push(`${i ? "Also left out" : "Left out"}: ${named.slice(i, i + IN_ONE).join("; ")}.`);
-  if (typed) warnings.push("These rows were passed on as text, not read from an attached file. Compare the dates and amounts with your statement.");
+  if (typed) warnings.push("These rows were passed on as text, not read from a file by Bench. Compare the dates and amounts with your statement.");
   warnings.push(...readingNotes(file, found));
   return { items, from: typed ? "the statement" : `${shorten(file.name, 80)} (${plural(file.entries.length, "entry", "entries")}, ${found.from} to ${found.to})` };
 }
@@ -144,7 +145,7 @@ async function planMissing(reader: ChangeReader, dir: Directory, rules: Rules, a
 async function knownTexts(source: ChangeReader["source"], texts: string[]): Promise<Map<string, { payeeId: string | null; categoryId: string | null }>> {
   const known = new Map<string, { payeeId: string | null; categoryId: string | null }>();
   if (!texts.length) return known;
-  const rows = await source.query<{ imported_payee: string; payee: string | null; category: string | null }>({ table: "transactions", options: { splits: "all" }, filter: { $and: [{ imported_payee: { $oneof: texts } }, { is_child: false }, { is_parent: false }, { "payee.transfer_acct": null }] }, select: ["imported_payee", "payee", "category"], orderBy: [{ date: "desc" }], limit: 2_000 });
+  const rows = await source.query<{ imported_payee: string; payee: string | null; category: string | null }>({ table: "transactions", options: { splits: "all" }, filter: { $and: [safeFilter({ imported_payee: { $oneof: texts } }), { is_child: false }, { is_parent: false }, { "payee.transfer_acct": null }] }, select: ["imported_payee", "payee", "category"], orderBy: [{ date: "desc" }], limit: 2_000 });
   for (const r of rows) if (r.payee && !known.has(fold(r.imported_payee))) known.set(fold(r.imported_payee), { payeeId: r.payee, categoryId: r.category });
   return known;
 }

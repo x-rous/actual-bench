@@ -10,6 +10,7 @@ import type { StagedMap } from "@/types/staged";
 import { ArithmeticError, calculate } from "./arithmetic";
 import type { AiToolInput, ToolCell } from "./definitions";
 import { daysPeriod } from "./periods";
+import { failureOf } from "../failure";
 import { categoryScope, fits, pickCategory } from "./names";
 import { safeFilter, safeParts, safeRows, type Expression } from "./querySafety";
 import { cut, fold, isUncategorized, pickAccounts, shorten, type Runner } from "./shared";
@@ -357,6 +358,8 @@ export const runQuery: Runner<"run_query"> = async (source, input) => {
       ...(safe.groupBy.length ? { groupBy: safe.groupBy } : {}), ...(safe.orderBy.length ? { orderBy: safe.orderBy } : {}), limit: input.limit + 1,
     }), safe.names);
   } catch (error) {
+    // Not the query's fault, so nothing about it is there to correct.
+    if (failureOf(error).kind === "connection") throw error;
     throw new ToolError(`Actual could not run this query: ${shorten(error instanceof Error ? error.message.replace(/^Direct ActualQL query failed: /, "").replace(/\.$/, "") : "unknown error", 300)}. This is not a limit of Bench: correct the query and call again now, do not give up. Counting looks like this: {"table":"transactions","select":["account.name",{"count":{"$count":"$id"}}],"group_by":["account.name"]}. The actualql guide lists every field.`);
   }
   const shown = rows.slice(0, input.limit);

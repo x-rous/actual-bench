@@ -176,8 +176,35 @@ export function tidied(name: AiToolName, input: unknown): unknown {
   return typeof one === "string" ? { ...rest, account: one } : given;
 }
 
+/** Where a lookup is asked for: in Bench, which draws results and takes files, or in a connected app, which has neither. */
+export type Place = "assistant" | "app";
+
+/** What concerns only drawing and attached files. */
+const NOT_FOR_APPS: Partial<Record<AiToolName, readonly string[]>> = { check_statement: ["file"] };
+const APP_DESCRIPTIONS: Partial<Record<AiToolName, string>> = {
+  check_statement: "Compare a bank statement with an account: missing in Actual, not in the statement, or not sure. Give the statement's rows as text.",
+};
+const APP_OPTIONS: Partial<Record<AiToolName, Record<string, string>>> = { check_statement: { text: "The rows as CSV, OFX or QIF, unchanged" } };
+
+export const descriptionOf = (name: AiToolName, place: Place): string => (place === "app" ? APP_DESCRIPTIONS[name] : undefined) ?? AI_TOOLS[name].description;
+
+/** The options of a lookup in one place. */
+export function inputFor(name: AiToolName, place: Place): z.ZodObject {
+  if (place === "assistant") return AI_TOOLS[name].input;
+  const shape = Object.entries(AI_TOOLS[name].input.shape as Record<string, z.ZodType>).filter(([option]) => option !== "show" && !NOT_FOR_APPS[name]?.includes(option));
+  return z.strictObject(Object.fromEntries(shape.map(([option, schema]) => { const words = APP_OPTIONS[name]?.[option]; return [option, words ? schema.describe(words) : schema]; })));
+}
+
+/** What was sent, repaired and checked, or why it cannot be used. The same in both places: only the options named differ. */
+export function readInput(name: AiToolName, input: unknown, place: Place = "assistant"): { ok: true; data: Record<string, unknown> } | { ok: false; error: string } {
+  const parsed = inputFor(name, place).safeParse(tidied(name, input));
+  if (parsed.success) return { ok: true, data: parsed.data };
+  const issues = parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "input"}: ${i.message}`);
+  return { ok: false, error: `Invalid input. ${issues.join("; ")}. ${optionsOf(name, place)}` };
+}
+
 /** Added to a refusal: what the tool does accept, so the next try is not another guess. */
-export const optionsOf = (name: AiToolName): string => { const keys = Object.keys(AI_TOOLS[name].input.shape); return `${name} takes ${keys.length ? keys.join(", ") : "no options"}.${keys.includes("account") ? " account is one name or one type, such as credit-card." : ""} This is not a limit of Bench: correct it and call again now, or use another tool.`; };
+export const optionsOf = (name: AiToolName, place: Place = "assistant"): string => { const keys = Object.keys(inputFor(name, place).shape); return `${name} takes ${keys.length ? keys.join(", ") : "no options"}.${keys.includes("account") ? " account is one name or one type, such as credit-card." : ""} This is not a limit of Bench: correct it and call again now, or use another tool.`; };
 
 export type AiToolName = keyof typeof AI_TOOLS;
 export type AiToolInput<N extends AiToolName> = z.output<(typeof AI_TOOLS)[N]["input"]>;

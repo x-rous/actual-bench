@@ -26,7 +26,7 @@ const START_LIMIT_MS = 2 * 60_000;
 export type KeptOutcome = { status: "done"; output: unknown } | { status: "failed"; message: string } | { status: "busy" };
 
 type Waiting = { resolve: (outcome: KeptOutcome) => void; timer: ReturnType<typeof setTimeout> };
-type Kept = { key: string; worker: SupervisedWorker; threadId: number | undefined; ready: Promise<boolean>; tasks: Map<string, Waiting>; queue: Promise<unknown>; working: number; lastUsed: number; idle: ReturnType<typeof setTimeout> | null; ended: boolean; gone: Promise<void>; left: () => void };
+type Kept = { key: string; worker: SupervisedWorker; threadId: number | undefined; ready: Promise<boolean>; tasks: Map<string, Waiting>; queue: Promise<unknown>; working: number; /** A task has ended in it, so its budget is open. */ used: boolean; lastUsed: number; idle: ReturnType<typeof setTimeout> | null; ended: boolean; gone: Promise<void>; left: () => void };
 type State = { kept: Map<string, Kept>; /** Closing, and still using memory. */ leaving: Set<Kept>; heapMb: number; idleMs: number; startMs: number; spawn?: (options: { heapMb: number }) => SupervisedWorker };
 
 const STATE_KEY = Symbol.for("actual-bench.keptWorkers");
@@ -59,7 +59,7 @@ function start(key: string): Kept {
   const worker = (spawn ?? spawnBenchWorker)({ heapMb });
   let up: (ready: boolean) => void = () => {}, left = () => {};
   const gone = new Promise<void>((resolve) => { left = resolve; });
-  const one: Kept = { key, worker, threadId: worker.threadId, ready: new Promise((resolve) => { up = resolve; }), tasks: new Map(), queue: Promise.resolve(), working: 0, lastUsed: Date.now(), idle: null, ended: false, gone, left };
+  const one: Kept = { key, worker, threadId: worker.threadId, ready: new Promise((resolve) => { up = resolve; }), tasks: new Map(), queue: Promise.resolve(), working: 0, used: false, lastUsed: Date.now(), idle: null, ended: false, gone, left };
   const late = setTimeout(() => { up(false); end(key, one, "The budget's worker could not start."); }, startMs);
   late.unref?.();
   const announce = (ready: boolean) => { clearTimeout(late); up(ready); };
@@ -134,10 +134,14 @@ export async function runKeptTask(key: string, kind: string, input: unknown): Pr
   mine.queue = run;
   const outcome = await run;
   mine.working -= 1;
+  if (outcome.status === "done") mine.used = true;
   mine.lastUsed = Date.now();
   if (mine.working === 0 && !mine.ended) { mine.idle = setTimeout(() => void retire(key, mine), idleMs); mine.idle.unref?.(); }
   return outcome;
 }
+
+/** Whether the thread kept for `key` has done something already. Until then a wait is for the budget to open. */
+export const keptWorkerInUse = (key: string): boolean => state().kept.get(key)?.used ?? false;
 
 /** Ends the thread kept for a budget that apps may no longer use. */
 export async function retireKeptWorker(key: string): Promise<void> {

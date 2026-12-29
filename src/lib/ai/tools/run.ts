@@ -1,5 +1,6 @@
 import { getBriefing } from "../briefing";
-import { AI_TOOLS, isAiToolName, optionsOf, tidied, type AiToolName, type ToolResult } from "./definitions";
+import { failureOf, logFailure, type FailureKind } from "../failure";
+import { isAiToolName, readInput, type AiToolName, type Place, type ToolResult } from "./definitions";
 import { getBudget } from "./budgetTools";
 import { calculateTool, find, listRules, listSchedules, readGuide, runQuery, searchTransactions } from "./detailTools";
 import { getAssets, getCashflowPlan, getCreditCards, getLoans, getUpcoming } from "./featureTools";
@@ -10,7 +11,7 @@ import { getAccountBalance, getDetails } from "./recordTools";
 import { planDebts } from "./debtTools";
 import { getMonthForecast } from "./forecastTools";
 import type { Runner } from "./shared";
-import { ToolError, type ToolSource } from "./source";
+import type { ToolSource } from "./source";
 import { checkStatement } from "./statementTools";
 import { checkUpkeep } from "./upkeepTools";
 
@@ -24,23 +25,23 @@ const RUNNERS: { [N in AiToolName]: Runner<N> } = {
 
 export const TOOL_FAILED = "The budget could not be read. Tell the user this lookup failed; do not guess the figures.";
 
-export type RunOptions = {
-  /** False where nothing is drawn under the answer, so the model has to write the figures itself. */
-  drawn?: boolean;
-  /** Puts a failure of the connection in words, where the reader cannot see it otherwise. */
-  explain?: (error: unknown) => string | null;
-};
+export type RunOptions = { /** In an app nothing is drawn under the answer, so the model has to write the figures itself. */ place?: Place };
+export type ToolAnswer = { ok: true; result: ToolResult } | { ok: false; error: string };
+/** `kind`: whether the question or something else was at fault. */
+export type LookupAnswer = { ok: true; result: ToolResult } | { ok: false; error: string; kind: FailureKind };
 
 /** Runs one tool. Never throws: a problem comes back as text the model can act on, written here or taken from a `ToolError`. */
-export async function runAiTool(source: ToolSource, name: string, input: unknown, { drawn = true, explain }: RunOptions = {}): Promise<{ ok: true; result: ToolResult } | { ok: false; error: string }> {
-  if (!isAiToolName(name)) return { ok: false, error: `There is no tool called ${name}` };
-  const parsed = AI_TOOLS[name].input.safeParse(tidied(name, input));
-  if (!parsed.success) return { ok: false, error: `Invalid input. ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ")}. ${optionsOf(name)}` };
+export async function runAiTool(source: ToolSource, name: string, input: unknown, { place = "assistant" }: RunOptions = {}): Promise<LookupAnswer> {
+  if (!isAiToolName(name)) return { ok: false, kind: "asked", error: `There is no tool called ${name}` };
+  const given = readInput(name, input, place);
+  if (!given.ok) return { ok: false, kind: "asked", error: given.error };
   try {
-    const result = await (RUNNERS[name] as Runner<AiToolName>)(source, parsed.data as never);
-    return { ok: true, result: !drawn ? result : presented(name, (parsed.data as { show?: unknown }).show, result) };
+    const result = await (RUNNERS[name] as Runner<AiToolName>)(source, given.data as never);
+    return { ok: true, result: place === "app" ? result : presented(name, given.data.show, result) };
   } catch (error) {
-    return { ok: false, error: error instanceof ToolError ? error.message : explain?.(error) ?? TOOL_FAILED };
+    const failure = failureOf(error);
+    logFailure(name, error, failure);
+    if (failure.kind === "asked") return { ok: false, kind: failure.kind, error: failure.text! };
+    return { ok: false, kind: failure.kind, error: failure.text ? `${failure.text} Tell the user this lookup failed; do not guess the figures.` : TOOL_FAILED };
   }
 }
-

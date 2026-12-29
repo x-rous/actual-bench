@@ -57,7 +57,7 @@ export const CHANGE_TOOLS = {
         account: name, file: upTo(200).optional(), text: upTo(200_000).optional().describe("Or the rows"), cleared: z.boolean().optional(),
         settle: z.strictObject({ closing_balance: amount.optional(), closing_date: upTo(10).optional().describe("If after the last entry"), correct_amounts: z.boolean().optional().describe("Where only that differs"), book_rest: name.optional().describe("Category, or 'none'") }).optional().describe("Also mark what matches as cleared"),
         as: z.array(z.strictObject({ text: upTo(200, 1).describe("Part of the bank's text"), payee: name.optional(), category: name.optional(), skip: z.boolean().optional() })).max(200).optional().describe("For new texts, or to skip"),
-      }).optional().describe("From check_statement"),
+      }).optional().describe("What a statement has more"),
       correct_balance: z.strictObject({ account: name, balance: amount.describe("Really there"), category: name.optional(), payee: name.optional(), notes: note.optional(), date: day.optional() }).optional(),
       bank_sync: name.optional().describe("An account, or 'all'"),
     }),

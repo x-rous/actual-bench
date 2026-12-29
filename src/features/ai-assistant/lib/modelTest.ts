@@ -5,7 +5,7 @@ import { NOT_DONE, planChange, planResult } from "@/lib/ai/changes/plan";
 import { PREPARE, PREPARE_TOOL, prepareText, subjectOfTool } from "@/lib/ai/changes/tools";
 import type { ToolResult } from "@/lib/ai/tools/definitions";
 import type { ActualBenchTransport, TransportBudgetMonth } from "@/lib/actual/transport";
-import { runAiTool } from "@/lib/ai/tools/run";
+import { runAiTool, type ToolAnswer } from "@/lib/ai/tools/run";
 import type { CardFact, LoanFact, ToolSource } from "@/lib/ai/tools/source";
 import { checkFigures, claimsDone, createSession, lookupName, lookupsOf, textOf, toolsNamedIn, type AssistantMessage } from "./session";
 
@@ -72,7 +72,7 @@ export const sampleSource = (): ToolSource => ({
 });
 
 /** Prepares a change to the sample as Bench does to a budget. It is kept nowhere. */
-export async function prepareSample(tool: string, input: unknown): ReturnType<typeof runAiTool> {
+export async function prepareSample(tool: string, input: unknown): Promise<ToolAnswer> {
   if (tool === PREPARE_TOOL) {
     const asked = PREPARE.input.safeParse(input);
     return asked.success ? { ok: true, result: { title: `How to prepare a change: ${asked.data.subject}`, text: prepareText(asked.data.subject) } } : { ok: false, error: "Give one of the subjects." };

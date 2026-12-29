@@ -232,7 +232,7 @@ export const getUpcoming: Runner<"get_upcoming"> = async (source, input): Promis
     // What is missing from the list may be the very one that was asked for.
     const unread = [...(missing ? notes : []), ...(unclear.length ? [`The dates of ${listNames(unclear)} could not be worked out.`] : [])];
     if (!items.length && unread.length) throw new ToolError(`Nothing called "${wanted}" was found for the next ${input.days} days, but the list is not complete, so it may still be due. ${unread.join(" ")}`);
-    if (!items.length) throw new ToolError(`Nothing called "${wanted}" is due in the next ${input.days} days. Use list_schedules to look for it, or ask for more days.`);
+    if (!items.length) throw new ToolError(`Nothing called "${wanted}" is due in the next ${input.days} days. Ask for more days. list_schedules looks through every schedule.`);
   }
   const listed = new Set(items.map((i) => i.what)), twice = both.filter((t) => listed.has(t.name) && t.by.some((b) => listed.has(b))).map((t) => t.name);
   const isLate = (i: DueItem) => i.date < source.today, late = items.filter(isLate), due = items.filter((i) => !isLate(i));

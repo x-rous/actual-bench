@@ -40,7 +40,7 @@ async function explained(source: ToolSource, accountId: string, on: string, diff
   add("not cleared yet", until.filter((e) => !e.cleared));
   return { rows, notes: [
     ...(uncleared !== 0 && uncleared === -difference ? ["The entries that are not cleared add up to exactly the difference: the bank has not booked them yet."] : []),
-    `Looked at ${LOOK_BACK_DAYS} days before. An entry that is missing in Actual cannot be seen from here: a statement file, compared in Bank Reconciliation or attached here, finds it.`,
+    `Looked at ${LOOK_BACK_DAYS} days before. An entry that is missing in Actual cannot be seen from here: comparing the bank statement finds it, here or in Bank Reconciliation.`,
   ] };
 }
 
