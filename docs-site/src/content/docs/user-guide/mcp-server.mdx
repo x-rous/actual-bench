@@ -23,6 +23,7 @@ It is off until you connect an app.
 | Claude Code | A command to run in a terminal |
 | Claude Desktop | Settings, Developer, Edit Config. It needs Node.js on that computer |
 | Claude on the web | A custom connector in Claude's settings. See [Claude on the web](#claude-on-the-web) |
+| ChatGPT on the web | A custom MCP server in ChatGPT. It signs in instead of using a token. See [ChatGPT on the web](#chatgpt-on-the-web) |
 | VS Code | The command **MCP: Open User Configuration** |
 | Cursor | The file `~/.cursor/mcp.json` |
 | Other apps | Any app that supports MCP over Streamable HTTP and lets you set a header |
@@ -44,7 +45,28 @@ address on the usual port (443). Then:
 If a login page of a reverse proxy stands in front of Bench, it has to let `/mcp` through. The token protects that
 address: nothing is answered without it. Since anybody can reach the address, connect with **Read** or **Read and suggest**.
 
-This way is new and has not been tried with every plan of Claude. ChatGPT may need a sign-in method Bench does not have yet.
+This way is new and has not been tried with every plan of Claude.
+
+### ChatGPT on the web
+
+ChatGPT cannot keep a token you paste. Instead it signs in: it opens a page of Bench, and you allow it there. OpenAI's
+servers connect to Bench, so Bench has to be reachable from the internet at an `https` address, and it needs its own password.
+
+1. In Bench, choose **Connect an app**, then **ChatGPT on the web**. Check the address of your Bench, give the app a name, and
+   choose what it may do.
+2. On chatgpt.com, open Plugins and add a custom MCP server with the **Server URL** Bench shows.
+3. Choose **OAuth** as the authentication. In the advanced OAuth settings, enter the **Client ID** and **Client secret** from Bench.
+   The secret is shown only once.
+4. ChatGPT opens Bench. Sign in if you are asked to, check the budget and what the app may do, and press **Allow**.
+
+OpenAI decides which ChatGPT plans can add a custom server and make changes with it, and it works on the web only. ChatGPT
+normally asks you before each change; that is up to ChatGPT.
+
+If a login page of a reverse proxy stands in front of Bench, it has to let `/mcp`, `/oauth/token` and the addresses that begin with
+`/.well-known/oauth-` through. Keep `/oauth/authorize` behind it if you like: only your own browser opens that page.
+
+What ChatGPT gets works for an hour and is then renewed by itself. If it is not used for 60 days, sign in again from ChatGPT.
+This way is new and has not been tried with every plan of ChatGPT.
 
 ## What an app can do
 
@@ -90,10 +112,12 @@ for about five minutes. What was read is reused for up to 30 seconds, so a chang
   conversation there.
 - A token works like a password for that budget. Keep it out of files you share. Bench stores only a hash
   of it, so a copy of Bench's database does not open anything.
+- An app that signs in can only be answered at ChatGPT's own address, and no app can register itself. Press **Allow** only if you
+  started it yourself. Without a password on Bench (`ACTUAL_BENCH_AUTH=none`) there is no sign-in for apps.
 - Use an `https` address unless Bench runs on the same computer. Over plain `http` others on the network can read the token.
 - Text in your budget, such as a payee or a note from a bank, is read by the app's model and could try to mislead it.
   With **Read and suggest** you see everything before it is written, so choose **Read and change** only for an app you watch.
-- **Disconnect** stops a token at once. If the app is in the middle of a change, the line being written is finished and no
+- **Disconnect** ends the access of an app at once. If the app is in the middle of a change, the line being written is finished and no
   other is begun. **Assistant Changes** shows which were done, and you can undo them there. The list shows when each app was last used.
 - Give an app a **Last day** when you connect it, if you only want to try it. It works through the end of that day in your
   time zone. To use it after that, connect it again.
@@ -108,6 +132,8 @@ for about five minutes. What was read is reused for up to 30 seconds, so a chang
 |---|---|
 | Connect with the access token of an app set up in Actual Bench | The token is missing, mistyped or was disconnected. Connect the app again |
 | The access of this app ended with a date | Its last day is over. Connect the app again and give it the new token |
+| The app could not sign in | The page says why. Usually the app was disconnected in Bench: connect it again and give ChatGPT the new client ID and secret |
+| ChatGPT says it cannot find how to sign in | Open `/.well-known/oauth-protected-resource/mcp` at your Bench address. It should show text with your address. If not, a reverse proxy is holding it back, or Bench has no password |
 | The budget is still being opened | Ask again in a little while. A large budget can take a few minutes the first time |
 | Bench is still working on this, or on something that was asked before it | One thing at a time is done for a budget, and a long change holds up the rest. Ask again in a little while |
 | This lookup failed | Bench's log names the lookup and the kind of error, never your question, names or amounts |

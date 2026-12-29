@@ -1555,3 +1555,18 @@ export const MCP_CALL_STATEMENTS = [
   )`,
   "CREATE INDEX IF NOT EXISTS mcp_calls_client ON mcp_calls (client_id, id)",
 ] as const;
+
+/** What a connected app that signs in (OAuth) was given: codes, access tokens and refresh tokens, as hashes. One `grant_id` for each time the user allowed it. */
+export const MCP_SIGN_IN_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS mcp_sign_ins (
+    hash text PRIMARY KEY,
+    client_id text NOT NULL REFERENCES mcp_clients(id) ON DELETE CASCADE,
+    grant_id text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('code', 'access', 'refresh')),
+    redirect_uri text,
+    challenge text,
+    expires_at text NOT NULL,
+    used_at text
+  )`,
+  "CREATE INDEX IF NOT EXISTS mcp_sign_ins_grant ON mcp_sign_ins (client_id, grant_id)",
+] as const;

@@ -13,10 +13,11 @@ import { Input } from "@/components/ui/input";
 import { PillGroup } from "@/components/ui/pill-group";
 import { EnrolConnection, useEnrolledFingerprints } from "@/features/automations/components/EnrolConnection";
 import { connectionFingerprint } from "@/lib/sync/connectionRef";
-import { isExpired, MCP_CALLS_KEPT, type McpAccess, type McpClient } from "@/lib/mcp/clients";
+import { benchAddress, isExpired, MCP_CALLS_KEPT, type McpAccess, type McpClient } from "@/lib/mcp/clients";
 import type { ConnectionInstance } from "@/store/connection";
 import { aiApi, MCP_CLIENTS_KEY } from "../api";
 import { SettingsHead } from "./SettingsParts";
+import { ACCESS } from "../lib/access";
 import { appSetup, SETUP_APPS, type SetupApp } from "../lib/appSetup";
 
 function CopyBlock({ label, text }: { label: string; text: string }) {
@@ -48,21 +49,32 @@ function Setup({ token }: { token: string }) {
   );
 }
 
-const ACCESS: { value: McpAccess; label: string; about: string; short: string }[] = [
-  { value: "read", label: "Read", short: "Reads", about: "It can look things up, and nothing else." },
-  { value: "suggest", label: "Read and suggest", short: "Reads and suggests changes to", about: "It can also prepare changes. They wait here in Bench, under Changes, until you apply or decline them." },
-  { value: "change", label: "Read and change", short: "Reads and changes", about: "It can also apply the changes it prepared, and undo them. What cannot be undone still waits for you. Whether you are asked before each one is up to that app." },
-];
+/** What ChatGPT asks for when Bench is added there. */
+function ChatGptSetup({ client, secret }: { client: McpClient; secret: string }) {
+  return (
+    <div className="min-w-0 space-y-3 text-xs">
+      <p role="status">Copy the secret now. It is shown only once; if you lose it, disconnect the app and connect it again.</p>
+      <p className="text-muted-foreground">On chatgpt.com, open Plugins and add a custom MCP server. Choose Server URL and give this address:</p>
+      <CopyBlock label="Server URL" text={`${client.address}/mcp`} />
+      <p className="text-muted-foreground">Choose OAuth, open the advanced OAuth settings, and give these two:</p>
+      <CopyBlock label="Client ID" text={client.id} />
+      <CopyBlock label="Client secret" text={secret} />
+      <p className="text-muted-foreground">ChatGPT then opens a page of Bench where you press Allow. OpenAI decides which ChatGPT plans can add a custom server.</p>
+    </div>
+  );
+}
 
 function ConnectDialog({ connection, onClose }: { connection: ConnectionInstance; onClose: () => void }) {
   const queryClient = useQueryClient();
   const [label, setLabel] = useState("");
   const [access, setAccess] = useState<McpAccess>("suggest"), chosen = ACCESS.find((a) => a.value === access)!;
   const [expiresOn, setExpiresOn] = useState(""), [dateValid, setDateValid] = useState(true);
+  const [signsIn, setSignsIn] = useState(false), [address, setAddress] = useState(() => benchAddress(window.location.origin) ?? "");
+  const reachable = !signsIn || benchAddress(address) !== null;
   const enrolled = useEnrolledFingerprints(), fingerprint = connectionFingerprint(connection);
   const ready = enrolled.data?.fingerprints.has(fingerprint) ?? false;
   const create = useMutation({
-    mutationFn: () => aiApi.connectApp({ label: label.trim(), connectionFingerprint: fingerprint, access, expiresOn: expiresOn || null, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+    mutationFn: () => aiApi.connectApp({ label: label.trim(), connectionFingerprint: fingerprint, access, expiresOn: expiresOn || null, address: signsIn ? address : null, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: MCP_CLIENTS_KEY }),
   });
   return (
@@ -72,8 +84,10 @@ function ConnectDialog({ connection, onClose }: { connection: ConnectionInstance
           <DialogTitle>{create.data ? `Set up ${create.data.client.label}` : "Connect an AI app"}</DialogTitle>
           <DialogDescription>{create.data ? `${ACCESS.find((a) => a.value === create.data.client.access)?.short ?? "Reads"} ${connection.label}.` : `The app gets access to ${connection.label} only. What it reads goes to the AI provider behind that app.`}</DialogDescription>
         </DialogHeader>
-        {create.data ? <Setup token={create.data.token} /> : (
-          <form id="connect-app" className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (label.trim() && ready && dateValid) create.mutate(); }}>
+        {create.data ? (create.data.client.address ? <ChatGptSetup client={create.data.client} secret={create.data.token} /> : <Setup token={create.data.token} />) : (
+          <form id="connect-app" className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (label.trim() && ready && dateValid && reachable) create.mutate(); }}>
+            <div className="space-y-1.5"><p id="app-kind" className="text-xs font-medium">App</p><fieldset disabled={create.isPending} aria-labelledby="app-kind" className="flex"><PillGroup value={signsIn ? "chatgpt" : "token"} onChange={(kind) => setSignsIn(kind === "chatgpt")} options={[{ value: "token", label: "Claude, VS Code and others" }, { value: "chatgpt", label: "ChatGPT on the web" }]} /></fieldset><p className="text-xs text-muted-foreground">{signsIn ? "ChatGPT signs in: it opens a page of Bench, and you allow it there." : "The app gets an access token to keep."}</p></div>
+            {signsIn && <FormField label="Address of this Bench" htmlFor="app-address" note="ChatGPT's servers have to reach it from the internet over https, such as https://bench.example.com."><Input id="app-address" value={address} maxLength={300} onChange={(e) => setAddress(e.target.value)} /></FormField>}
             <FormField label="Name" htmlFor="app-label" note="So you can tell your apps apart, such as Claude on my laptop."><Input id="app-label" value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} /></FormField>
             <div className="space-y-1.5"><p id="app-access" className="text-xs font-medium">What it may do</p><fieldset disabled={create.isPending} aria-labelledby="app-access" className="flex"><PillGroup value={access} onChange={setAccess} options={ACCESS.map(({ value, label }) => ({ value, label }))} /></fieldset><p className="text-xs text-muted-foreground">{chosen.about}</p></div>
             <FormField label="Last day (optional)" htmlFor="app-expires" note="It works through the end of that day. Leave it empty to let it work until you disconnect it."><DateInput id="app-expires" className="w-44" value={expiresOn} onValueChange={setExpiresOn} onValidityChange={setDateValid} disabled={create.isPending} /></FormField>
@@ -83,7 +97,7 @@ function ConnectDialog({ connection, onClose }: { connection: ConnectionInstance
         )}
         <DialogFooter>
           <Button variant={create.data ? "default" : "outline"} disabled={create.isPending} onClick={onClose}>{create.data ? "Done" : "Cancel"}</Button>
-          {!create.data && <Button type="submit" form="connect-app" disabled={!label.trim() || !ready || !dateValid || create.isPending}>{create.isPending ? <Loader2 className="animate-spin" /> : <Plug />}Connect</Button>}
+          {!create.data && <Button type="submit" form="connect-app" disabled={!label.trim() || !ready || !dateValid || !reachable || create.isPending}>{create.isPending ? <Loader2 className="animate-spin" /> : <Plug />}Connect</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -153,7 +167,7 @@ export function ConnectedApps({ connection }: { connection: ConnectionInstance }
             <Badge variant="outline">{ACCESS.find((a) => a.value === c.access)?.label ?? "Read"}</Badge>
             <Button variant="ghost" size="sm" className="text-muted-foreground" aria-label={`Calls of ${c.label}`} onClick={() => setCallsOf(c)}><List aria-hidden />Calls</Button>
             <Button variant="ghost" size="sm" className="text-muted-foreground" aria-label={`Disconnect ${c.label}`} title="Disconnect" disabled={remove.isPending}
-              onClick={() => setConfirm({ title: `Disconnect ${c.label}?`, message: "Its token stops working at once. What it already read stays with that app and its AI provider.", destructiveLabel: "Disconnect", onConfirm: () => remove.mutate(c.id) })}><Trash2 aria-hidden />Disconnect</Button>
+              onClick={() => setConfirm({ title: `Disconnect ${c.label}?`, message: "It loses its access at once. What it already read stays with that app and its AI provider.", destructiveLabel: "Disconnect", onConfirm: () => remove.mutate(c.id) })}><Trash2 aria-hidden />Disconnect</Button>
           </li>
         ))}
       </ul>}

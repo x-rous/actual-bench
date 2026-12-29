@@ -11,7 +11,7 @@ jest.mock("@/features/automations/components/EnrolConnection", () => ({ EnrolCon
 jest.mock("@/lib/sync/connectionRef", () => ({ connectionFingerprint: () => "f" }));
 jest.mock("@/hooks/useBudgetDateFormat", () => ({ useBudgetDateFormat: () => "yyyy-MM-dd" }));
 
-const app = (id: string, expiresOn: string | null) => ({ id, label: `App ${id}`, connectionFingerprint: "f", access: "read", timeZone: "UTC", createdAt: "2026-01-01T00:00:00Z", lastUsedAt: null, expiresOn, budget: "Home" });
+const app = (id: string, expiresOn: string | null) => ({ id, label: `App ${id}`, connectionFingerprint: "f", access: "read", timeZone: "UTC", createdAt: "2026-01-01T00:00:00Z", lastUsedAt: null, expiresOn, address: null, budget: "Home" });
 const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ConnectedApps connection={{ label: "Home" } as ConnectionInstance} /></QueryClientProvider>);
 beforeEach(() => { jest.mocked(aiApi.apps).mockResolvedValue({ clients: [app("one", null), app("two", "2020-01-31"), app("three", "2099-01-31")] } as never); });
 
@@ -41,4 +41,17 @@ it("connects an app with a last day, or with none", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   await waitFor(() => expect(aiApi.connectApp).toHaveBeenCalled());
   expect(jest.mocked(aiApi.connectApp).mock.calls[0][0]).toMatchObject({ label: "Trial", expiresOn: "2099-03-31" });
+});
+
+it("connects ChatGPT with an https address, and shows what it asks for", async () => {
+  jest.mocked(aiApi.connectApp).mockReset().mockResolvedValue({ client: { ...app("gpt", null), access: "suggest", address: "https://bench.example.com" }, token: "abmcs_made-up" } as never);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Connect an app" }));
+  expect(screen.queryByLabelText("Address of this Bench")).toBeNull();
+  fireEvent.click(screen.getByText("ChatGPT on the web")); fireEvent.change(screen.getByLabelText("Name"), { target: { value: "ChatGPT" } });
+  const address = screen.getByLabelText("Address of this Bench"), button = screen.getByRole("button", { name: "Connect" });
+  fireEvent.change(address, { target: { value: "http://192.168.1.5:3000" } }); expect(button).toBeDisabled();
+  fireEvent.change(address, { target: { value: "https://bench.example.com" } }); fireEvent.click(button);
+  expect(await screen.findByLabelText("Client secret")).toHaveTextContent("abmcs_made-up"); expect(screen.getByLabelText("Client ID")).toHaveTextContent("gpt"); expect(screen.getByLabelText("Server URL")).toHaveTextContent("https://bench.example.com/mcp");
+  expect(jest.mocked(aiApi.connectApp).mock.calls[0][0]).toMatchObject({ address: "https://bench.example.com" });
 });

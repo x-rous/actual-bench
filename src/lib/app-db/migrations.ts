@@ -73,6 +73,7 @@ import {
   AI_CHANGE_STATEMENTS,
   AI_MEMORY_STATEMENTS,
   MCP_CALL_STATEMENTS,
+  MCP_SIGN_IN_STATEMENTS,
   MCP_CLIENT_STATEMENTS,
   CASHFLOW_PLANS_TABLE_SQL,
   RECONCILIATION_TRANSFORMS_TABLE_SQL,
@@ -84,7 +85,7 @@ import {
 import { KDF_VERSION_META_KEY, SALT_META_KEY, VERIFIER_META_KEY } from "./vaultMetaKeys";
 import { AppDbUnavailableError } from "./errors";
 
-export const LATEST_SCHEMA_VERSION = 79;
+export const LATEST_SCHEMA_VERSION = 80;
 
 type Migration = {
   version: number;
@@ -756,6 +757,8 @@ const MIGRATIONS: readonly Migration[] = [
   { version: 78, statements: AI_MEMORY_STATEMENTS },
   // Connected AI apps: a last day, and what each one called. Additive; the apps there are have no last day.
   { version: 79, apply: (db) => { if (tableExists(db, "mcp_clients")) { addColumnIfMissing(db, "mcp_clients", "expires_on", "text"); for (const sql of MCP_CALL_STATEMENTS) db.exec(sql); } } },
+  // Connected AI apps that sign in instead of carrying a token: the address they use, and what they were given. Additive.
+  { version: 80, apply: (db) => { if (tableExists(db, "mcp_clients")) { addColumnIfMissing(db, "mcp_clients", "address", "text"); for (const sql of MCP_SIGN_IN_STATEMENTS) db.exec(sql); } } },
 ];
 
 const CLOSING_DAYS_BEFORE_DUE_COLUMN =

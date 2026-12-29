@@ -61,6 +61,7 @@ export const aiApi = {
   apps: () => call<{ clients: (McpClient & { budget: string | null })[] }>("/api/mcp-clients"),
   appCalls: (id: string) => call<{ calls: McpCall[] }>(`/api/mcp-clients/${encodeURIComponent(id)}/calls`),
   connectApp: (input: McpClientInput) => call<{ client: McpClient; token: string }>("/api/mcp-clients", "POST", input),
+  answerSignIn: (input: { query: string; allow: boolean }) => call<{ url: string }>("/api/mcp-sign-in", "POST", input),
   disconnectApp: (id: string) => call(`/api/mcp-clients/${encodeURIComponent(id)}`, "DELETE"),
 };
 

@@ -21,6 +21,8 @@ export type McpClient = {
   lastUsedAt: string | null;
   /** The last day it works, YYYY-MM-DD, through the end of that day in its time zone. Null: until it is disconnected. */
   expiresOn: string | null;
+  /** For an app that signs in (ChatGPT): the https address of this Bench it was set up with. Null: it carries a token. */
+  address: string | null;
 };
 
 /** One call of an app, for the user to see what it does. Nothing of what was asked or answered is kept. */
@@ -33,11 +35,24 @@ export const isTimeZone = (zone: string): boolean => {
   try { new Intl.DateTimeFormat("en", { timeZone: zone }); return true; } catch { return false; }
 };
 
+/** The origin of an https address, which is what an app that signs in is tied to; null when it is not one. A pasted `/mcp` is let through. */
+export function benchAddress(text: string): string | null {
+  try {
+    const url = new URL(text.trim());
+    return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash && ["", "/", "/mcp", "/mcp/"].includes(url.pathname) ? url.origin : null;
+  } catch { return null; }
+}
+
 export const mcpClientInput = z.object({
   label: z.string().trim().min(1, "Give the app a name").max(60, "Use a shorter name"),
   connectionFingerprint: z.string().min(1).max(200),
   access: z.enum(MCP_ACCESS).default("suggest"),
   expiresOn: z.string().refine((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d), "Choose a date that exists").nullable().default(null),
+  address: z.string().max(300).nullable().default(null).transform((text, ctx) => {
+    const address = text === null ? null : benchAddress(text);
+    if (text !== null && !address) { ctx.addIssue({ code: "custom", message: "Give the https address of this Bench, such as https://bench.example.com" }); return z.NEVER; }
+    return address;
+  }),
   timeZone: z.string().max(60).default("").refine((zone) => zone === "" || isTimeZone(zone), "Unknown time zone"),
 });
 export type McpClientInput = z.input<typeof mcpClientInput>;

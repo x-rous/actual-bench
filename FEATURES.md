@@ -152,16 +152,17 @@ Ask for a change in your own words and the assistant prepares it: a card lists e
 
 ### Connected apps (MCP server)
 
-Bench has its own MCP server at `/mcp`, so Claude Code, Claude Desktop, Claude on the web, VS Code, Cursor and other apps can use the AI Assistant's lookups and prepare changes. Off until an app is connected in the AI Assistant's settings, and not available on the public demo or Vercel.
+Bench has its own MCP server at `/mcp`, so Claude Code, Claude Desktop, Claude on the web, ChatGPT on the web, VS Code, Cursor and other apps can use the AI Assistant's lookups and prepare changes. Off until an app is connected in the AI Assistant's settings, and not available on the public demo or Vercel.
 
 - **One app, one budget:** each app gets a token for a single enrolled budget. The token decides the budget; an app cannot name another.
 - **Small:** all tools take about 30 KiB of what a model is sent, and a set of everyday tools about 16 KiB, chosen by the address. The forms of less common changes are given when an app asks for one.
 - **Same lookups,** figures and guide as the AI Assistant, in Direct and HTTP API modes.
 - **Three levels, chosen for each app:** read only; suggest changes (the default), which wait on the Assistant Changes page until you apply or decline them; or make changes, where the app may apply and undo its own changes. A change that cannot be undone, or that changes what the assistant knows, always waits for you, and only you can take the latter back. An app sees only the changes it prepared, and may have 25 waiting.
 - **Setup text** for each app, ready to copy. The token is shown once; Bench keeps only its hash. The list shows when each app was last used, and disconnecting stops its token at once. An app can be given a last day when it is connected; it works through the end of that day in your time zone, and the list shows it.
+- **Sign-in for ChatGPT:** ChatGPT cannot keep a token, so it signs in (OAuth). Bench makes a client ID and secret for it; ChatGPT then opens a page behind Bench's own password that shows the app, the budget and what it may do, and nothing is given before **Allow**. No app can register itself, the answer goes only to ChatGPT's own address, access lasts an hour and is renewed by itself, and it ends at once when the app is disconnected. Needs an `https` address that OpenAI's servers can reach, and a password on Bench.
 - **Calls:** for each app, its latest 500 calls with the time, the tool, whether it worked, the size of the answer and how long it took, and the failed ones on their own. What was asked and answered is not kept, and the list goes when the app is disconnected.
 - **Ready-made requests:** How does my month look?, Review my month, Look back at my year, Find what I could spend less on, Tidy up my budget, Check my debts, Can I afford it?, Get ready for a loan application (income, living costs, debts, card limits and balances, each with where it comes from)
-- **Separate from the sign-in:** the address accepts only an app's token, never a browser session, and refuses requests from web pages.
+- **Separate from the sign-in:** the address accepts only an app's token, or what an app got by signing in, never a browser session, and refuses requests from web pages.
 - **Budget kept open:** lookups run in a worker thread that stays for about five minutes, at most two budgets at a time, apart from the limit for automations. What was read is reused for up to 30 seconds.
 
 ## Cashflow Planning

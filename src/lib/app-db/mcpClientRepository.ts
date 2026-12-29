@@ -9,20 +9,24 @@ import type { SqliteDatabase } from "./types";
  * 256 random bits, so a plain hash cannot be guessed back, and a copy of the database opens nothing.
  */
 
-type Row = { id: string; label: string; connection_fingerprint: string; access: string; time_zone: string; created_at: string; last_used_at: string | null; expires_on: string | null };
+type Row = { id: string; label: string; connection_fingerprint: string; access: string; time_zone: string; created_at: string; last_used_at: string | null; expires_on: string | null; address: string | null };
 
 export const MCP_TOKEN_PREFIX = "abmcp_";
+/** The secret of an app that signs in. It is kept where a token would be, and its prefix keeps it from being used as one. */
+export const MCP_SECRET_PREFIX = "abmcs_";
+/** An access token such an app got by signing in (`mcpSignInRepository`). */
+export const MCP_ACCESS_PREFIX = "abmca_";
 const MAX_CLIENTS = 20;
 /** Writing the time of every call would be a write for each lookup. */
 const LAST_USED_STEP_MS = 60_000;
 
-const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
+export const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
 
 const toClient = (row: Row): McpClient => ({
   id: row.id, label: row.label, connectionFingerprint: row.connection_fingerprint,
   // A level this version does not know is read as the lowest one.
   access: (MCP_ACCESS as readonly string[]).includes(row.access) ? (row.access as McpAccess) : "read",
-  timeZone: row.time_zone, createdAt: row.created_at, lastUsedAt: row.last_used_at, expiresOn: row.expires_on,
+  timeZone: row.time_zone, createdAt: row.created_at, lastUsedAt: row.last_used_at, expiresOn: row.expires_on, address: row.address,
 });
 
 export function listMcpClients(db: SqliteDatabase): McpClient[] {
@@ -32,19 +36,19 @@ export function listMcpClients(db: SqliteDatabase): McpClient[] {
 export function createMcpClient(db: SqliteDatabase, input: unknown): { client: McpClient; token: string } {
   const parsed = mcpClientInput.safeParse(input);
   if (!parsed.success) throw new AppDbValidationError(parsed.error.issues[0]?.message ?? "Invalid app");
-  const { label, connectionFingerprint, access, timeZone, expiresOn } = parsed.data;
+  const { label, connectionFingerprint, access, timeZone, expiresOn, address } = parsed.data;
   if (expiresOn && expiresOn < dayIn(timeZone)) throw new AppDbValidationError("The last day is in the past");
   if ((db.prepare("SELECT COUNT(*) AS n FROM mcp_clients").get<{ n: number }>()?.n ?? 0) >= MAX_CLIENTS) throw new AppDbValidationError(`Bench keeps up to ${MAX_CLIENTS} connected apps`);
-  const token = `${MCP_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`, id = generateId();
-  db.prepare("INSERT INTO mcp_clients (id, label, token_hash, connection_fingerprint, access, time_zone, created_at, expires_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(id, label, hashOf(token), connectionFingerprint, access, timeZone, new Date().toISOString(), expiresOn);
+  const token = `${address ? MCP_SECRET_PREFIX : MCP_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`, id = generateId();
+  db.prepare("INSERT INTO mcp_clients (id, label, token_hash, connection_fingerprint, access, time_zone, created_at, expires_on, address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(id, label, hashOf(token), connectionFingerprint, access, timeZone, new Date().toISOString(), expiresOn, address);
   return { client: toClient(db.prepare("SELECT * FROM mcp_clients WHERE id = ?").get<Row>(id)!), token };
 }
 
 /** The app a token belongs to, or null; whether its last day is over is for the caller to check (`isExpired`). Notes that it was used. */
 export function clientOfToken(db: SqliteDatabase, token: string, now = new Date()): McpClient | null {
-  if (!token.startsWith(MCP_TOKEN_PREFIX)) return null;
-  const row = db.prepare("SELECT * FROM mcp_clients WHERE token_hash = ?").get<Row>(hashOf(token));
+  const row = token.startsWith(MCP_TOKEN_PREFIX) ? db.prepare("SELECT * FROM mcp_clients WHERE token_hash = ?").get<Row>(hashOf(token))
+    : token.startsWith(MCP_ACCESS_PREFIX) ? db.prepare("SELECT c.* FROM mcp_sign_ins s JOIN mcp_clients c ON c.id = s.client_id WHERE s.hash = ? AND s.kind = 'access' AND s.expires_at > ?").get<Row>(hashOf(token), now.toISOString()) : null;
   if (!row) return null;
   if (!row.last_used_at || now.getTime() - Date.parse(row.last_used_at) > LAST_USED_STEP_MS) db.prepare("UPDATE mcp_clients SET last_used_at = ? WHERE id = ?").run(now.toISOString(), row.id);
   return toClient(row);
