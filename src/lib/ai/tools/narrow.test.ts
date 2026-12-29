@@ -258,10 +258,24 @@ describe("names with a mark in them", () => {
     expect(read(all, { category: "Living > Food; Drinks" })).toEqual(["Food; Drinks"]);
     expect(read(all, { group: "Food; Drinks" })).toEqual(["c"]); expect(read(all, { group: ["Food", "Drinks"] })).toEqual(["a", "b"]); expect(read(all, { group: "Food; Car" })).toEqual(["a", "Fuel", "Oil", "Fuel; Oil"]);
   });
+  it("keeps a group with a name that is written like a list, and with every name of a list", () => {
+    const all = list(["Fuel; Oil", "Living"], ["Fuel", "Living"], ["Oil", "Living"], ["Oil", "Car"], ["Food, Drinks", "Living"]), living = (category: unknown) => categoryScope(all, (tidied("get_spending", { group: "Living", category }) as { category: string }).category)!.items.map((c) => `${c.groupName}/${c.name}`);
+    expect(living("Fuel; Oil")).toEqual(["Living/Fuel; Oil"]); expect(living("Living > Fuel; Oil")).toEqual(["Living/Fuel; Oil"]); expect(living(["Fuel", "Oil"])).toEqual(["Living/Fuel", "Living/Oil"]);
+    expect(living("Oil; Fuel")).toEqual(["Living/Oil", "Living/Fuel"]); expect(living("Fuel, Food")).toEqual(["Living/Fuel", "Living/Food, Drinks"]); expect(living("Food, Drinks")).toEqual(["Living/Food, Drinks"]);
+  });
+  it("reads a name with a line break in it, and lines as a list", () => {
+    const all = list(["Eating\nout", "Living"], ["Eating", "Living"], ["out", "Living"], ["Rent", "Home"]);
+    expect(read(all, { category: "Eating\nout" })).toEqual(["Eating\nout"]); expect(read(all, { category: ["Eating", "out"] })).toEqual(["Eating", "out"]); expect(read(all, { category: "Eating\nRent" })).toEqual(["Eating", "Rent"]);
+  });
+  it("refuses a text without a name instead of counting everything", async () => {
+    for (const input of [{ account: ";" }, { category: ";" }, { payee: " ; , " }, { tag: ";" }, { group: ";" }, { account: ["", ""] }, { without: { account: ";" } }]) expect([input, await refusal("get_spending", { ...MAY, ...input })]).toEqual([input, expect.stringContaining("There is no name in")]);
+  });
   it("takes the whole group for all, also beside a category like Allowance", () => {
     const all = list(["Allowance", "Children"], ["School", "Children"]);
     expect(read(all, { category: "Children > all" })).toEqual(["Allowance", "School"]); expect(read(all, { group: "Children" })).toEqual(["Allowance", "School"]);
     expect(read([...all, ...list(["All", "Children"])], { category: "Children > all" })).toEqual(["All"]);
+    const three = [...all, ...list(["All", "Children"])];
+    expect(read(three, { group: "Children" })).toEqual(["Allowance", "School", "All"]); expect(read(three, { group: "Children", category: "All" })).toEqual(["All"]);
   });
   it("reads tags with commas, with a semicolon, and among many like it", async () => {
     const spent = async (tag: unknown, over: Partial<ToolSource> = {}) => { const answer = await runAiTool({ ...source, ...over }, "get_spending", { ...MAY, tag }); if (!answer.ok) throw new Error(answer.error); return [minor(answer.result.totals!.total), answer.result.title]; };

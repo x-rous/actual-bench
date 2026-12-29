@@ -5,7 +5,7 @@ import { registryRequest } from "@/features/asset-registry/api";
 import { ASSET_ROW_LIMIT, valueChangeRows, type AssetEntry, type SavedClassification } from "@/lib/financial-insights/assetReview";
 import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import type { AccountFact, DatedAmount, FinancialFacts, LoanCostRow, MovementRow, ReclassifiedRow } from "@/lib/financial-insights/measures";
-import { readAssetEntries, readFitting, readLinkedSales, readLoanCostRows, readMovement, readStartingBalances, readTransfersIn, readUncategorizedIn, type EntryCondition } from "@/lib/financial-insights/reads";
+import { readAssetEntries, readLinkedSales, readLoanCostRows, readMovement, readStartingBalances, readTransfersIn, readUncategorizedIn, type EntryCondition } from "@/lib/financial-insights/reads";
 import type { ConnectionInstance } from "@/store/connection";
 import { readLoanSchedules, type LoanSchedules } from "./loanSchedules";
 
@@ -114,12 +114,9 @@ export function factsFromInsightsData(raw: InsightsData, accounts: readonly Acco
  */
 export async function readFactsBetween(connection: ConnectionInstance, facts: FinancialFacts, from: string, to: string, where: readonly EntryCondition[] = []): Promise<FinancialFacts> {
   const within = (r: { date?: string }) => !!r.date && r.date >= from && r.date <= to;
-  let loanCosts = facts.loanCosts.filter(within);
-  if (where.length) {
-    const fitting = await readFitting(connection, loanCosts.flatMap((r) => r.id ?? []), where);
-    loanCosts = loanCosts.filter((r) => !!r.id && fitting.has(r.id));
-  }
-  // Taken out of the movement below, so read with it: `facts` can be older, and an amount changed since would be taken out as it was.
+  // Both are set against the movement below, so read with it: `facts` can be older, and an amount changed since would count as it was.
+  const costs = facts.loanCosts.filter(within).flatMap(({ id, loanAccountId = "", kind, charged }) => (id ? [{ id, loanAccountId, kind, charged }] : []));
+  const loanCosts = costs.length ? (await readLoanCostRows(connection, costs, to, where)).filter(within) : [];
   const kinds = new Map(facts.reclassified.filter(within).map((r) => [r.id, r.to]));
   const reclassified = kinds.size ? (await readLinkedSales(connection, [...kinds.keys()], to, where)).filter(within).map((r) => ({ ...r, to: kinds.get(r.id)! })) : [];
   return {

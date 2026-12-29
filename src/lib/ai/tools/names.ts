@@ -87,20 +87,23 @@ export type CategoryScope<T extends Named> = { items: T[]; label: string; /** Wh
 
 const quoted = (names: readonly string[], max: number) => `${names.slice(0, max).join("; ")}${names.length > max ? "; and more" : ""}`;
 
-/** Between the names of a list that was sent as one. No name has a line break in it, so ["Fuel", "Oil"] is never taken for the one name "Fuel; Oil". */
-export const LIST_MARK = "\n";
+/** Between the names of a list that was sent as one. Nobody can type it, so ["Fuel", "Oil"] is never taken for the one name "Fuel; Oil". */
+export const LIST_MARK = "\u001f";
+
+const partsOf = (text: string, mark: string | RegExp) => [...new Set(text.split(mark).map((n) => n.trim()).filter(Boolean))];
 
 /**
- * The names in one option: "Rent; Fuel" is two. A name that is written with a semicolon itself is tried first. Commas are only looked
- * at when the whole text fits nothing, because names have them too ("Food, Drinks").
+ * The names in one option: "Rent; Fuel" is two, as are two lines. A name that is written with a semicolon or a line break itself is
+ * tried first. Commas are only looked at when the whole text fits nothing, because names have them too ("Food, Drinks"). A text without
+ * any name in it, such as ";", is refused: it must not count as nothing asked for.
  */
 export function eachName<R>(text: string, known: (name: string) => boolean, read: (name: string) => R): R[] {
-  if (text.includes(LIST_MARK)) return [...new Set(text.split(LIST_MARK).map((n) => n.trim()).filter(Boolean))].flatMap((n) => eachName(n, known, read));
-  const cutAt = (mark: string) => [...new Set(text.split(mark).map((n) => n.trim()).filter(Boolean))];
-  if (text.includes(";") && !known(text)) return cutAt(";").map(read);
+  if (!/[^;,\s]/.test(text.replaceAll(LIST_MARK, ""))) throw new ToolError(`There is no name in "${text.replaceAll(LIST_MARK, "; ").trim()}". Give a name, or leave the option out.`);
+  if (text.includes(LIST_MARK)) return partsOf(text, LIST_MARK).flatMap((n) => eachName(n, known, read));
+  if (/[;\n]/.test(text) && !known(text)) return partsOf(text, /[;\n]/).map(read);
   if (!text.includes(",")) return [read(text.trim())];
   try { return [read(text.trim())]; } catch (error) {
-    const names = cutAt(",");
+    const names = partsOf(text, ",");
     if (!(error instanceof ToolError) || names.length < 2) throw error;
     return names.map(read);
   }
@@ -109,16 +112,22 @@ export function eachName<R>(text: string, known: (name: string) => boolean, read
 /** Whether a text is the whole name of a category or group, also as "Living > Fuel". Such a name is never taken apart at its semicolons. */
 export function isWholeName(all: readonly Named[], text: string): boolean {
   const asked = [fold(text), fold(text.replace(/\s*>\s*/, " > "))];
-  return all.some((c) => [c.name, c.groupName, fullName(c), `${c.groupName} > all`].some((name) => asked.includes(fold(name))));
+  return all.some((c) => [c.name, c.groupName, fullName(c), `${c.groupName} > all`, `${c.groupName}${EACH_GROUP}`].some((name) => asked.includes(fold(name))));
 }
 
-/** What `group` was turned into when it holds semicolons: each of these is a whole group, or it is one group with that name. */
+/** What `group` was turned into. It always means the whole group, also where a category in it is called "All". */
 export const EACH_GROUP = " >> all";
+/** Between a group and names that were asked for in it, where these can be one name or several. */
+export const IN_GROUP = " >> ";
+/** Several names in one text, or one that is written like that: which it is, the names in the budget tell. */
 export const groupsApart = (all: readonly Named[], text: string): string => text.split(LIST_MARK).flatMap((part) => {
-  if (!part.endsWith(EACH_GROUP)) return part;
-  const names = part.slice(0, 0 - EACH_GROUP.length).trim();
-  if (all.some((c) => fold(c.groupName) === fold(names))) return `${names} > all`;
-  return names.split(";").map((n) => n.trim()).filter(Boolean).map((n) => (n.includes(">") || fold(n) === "uncategorized" ? n : `${n} > all`));
+  const at = part.indexOf(IN_GROUP);
+  if (at < 0 || isWholeName(all, part)) return part;
+  const first = part.slice(0, at).trim(), rest = part.slice(at + IN_GROUP.length).trim(), groupNames = [...new Set(all.map((c) => c.groupName))];
+  const apart = (names: string, near: boolean) => (/[;\n]/.test(names) ? partsOf(names, /[;\n]/) : names.includes(",") && !near ? partsOf(names, ",") : [names]);
+  if (part.endsWith(EACH_GROUP)) return apart(first, all.some((c) => fits(c.groupName, first) || fits(c.name, first))).map((n) => (n.includes(">") || fold(n) === "uncategorized" ? n : `${n}${EACH_GROUP}`));
+  const groups = matching(groupNames, first, (g) => g).found, own = all.filter((c) => groups.includes(c.groupName)), exact = own.filter((c) => fold(c.name) === fold(rest) || fold(fullName(c)) === fold(rest));
+  return exact.length ? exact.map(fullName) : apart(rest, own.some((c) => fits(c.name, rest))).map((n) => (n.includes(">") ? n : `${first} > ${n}`));
 }).join(LIST_MARK);
 
 /**
@@ -137,7 +146,7 @@ function oneName<T extends Named>(all: readonly T[], name: string): CategoryScop
     const first = name.slice(0, at).trim(), rest = name.slice(at + 1).trim(), groups = matching(groupNames, first, (g) => g).found;
     const own = all.filter((c) => groups.includes(c.groupName)), found = matching(own, rest, (c) => c.name).found;
     // "all" is the whole group before it is a part of "Allowance", unless a category is called just that.
-    const whole = !rest || (fold(rest) === "all" && !own.some((c) => fold(c.name) === "all"));
+    const whole = !rest || name.endsWith(EACH_GROUP) || (fold(rest) === "all" && !own.some((c) => fold(c.name) === "all"));
     if (!whole && found.length) return told(found, rest);
     if (whole) {
       if (groups.length) return inGroups(groups, first, []);

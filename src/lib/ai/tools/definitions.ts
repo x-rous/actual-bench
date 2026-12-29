@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ACCOUNT_CLASSES, type AccountClass } from "@/lib/account-class";
 import { upTo } from "../text";
-import { EACH_GROUP, LIST_MARK } from "./names";
+import { EACH_GROUP, IN_GROUP, LIST_MARK } from "./names";
 
 /**
  * What each AI Assistant tool is called, does and accepts. Definitions only, with nothing that runs: the server sends them to
@@ -177,7 +177,7 @@ const present = (input: object): Given => Object.fromEntries(Object.entries(inpu
 
 /**
  * Names under the option they belong to, a list of them as one text. A category group is asked for with `category`, and written
- * "Living > all" where the word group was used, so that a category of the same name is not taken for it.
+ * "Living >> all" where the word group was used, so that a category of the same name is not taken for it.
  */
 function namesTidied(given: Given, takes: object): Given {
   const out = { ...given }, one = (v: unknown) => (Array.isArray(v) && v.every((n) => typeof n === "string") ? v.join(LIST_MARK) : v);
@@ -188,13 +188,13 @@ function namesTidied(given: Given, takes: object): Given {
     if (option in out) out[option] = one(out[option]);
   }
   if ("category" in takes && !("group" in takes) && "group" in out && (out.category === undefined || typeof out.category === "string")) {
-    const { group } = out, inEach = (names: string, mark: string, write: (name: string) => string) => names.split(mark).map((n) => n.trim()).filter(Boolean).map(write).join(mark === ";" ? "; " : mark);
+    const { group } = out, inEach = (names: string, write: (name: string) => string) => names.split(LIST_MARK).map((n) => n.trim()).filter(Boolean).map(write).join(LIST_MARK) || names;
     const groups = one(group);
     if (typeof groups !== "string") return out;
     delete out.group;
-    // A semicolon can be part of a group's name: which it is, is known only where the names are.
-    if (out.category === undefined) out.category = inEach(groups, LIST_MARK, (g) => (g.includes(";") ? `${g}${EACH_GROUP}` : g.includes(">") || g.toLowerCase() === "uncategorized" ? g : `${g} > all`));
-    else { const names = out.category as string; out.category = inEach(names, names.includes(LIST_MARK) ? LIST_MARK : ";", (c) => (c.includes(">") || groups.includes(";") || groups.includes(LIST_MARK) ? c : `${groups} > ${c}`)); }
+    // A semicolon can be part of a name: whether it is, is known only where the names are.
+    if (out.category === undefined) out.category = inEach(groups, (g) => (!g.includes(";") && (g.includes(">") || g.toLowerCase() === "uncategorized") ? g : `${g}${EACH_GROUP}`));
+    else out.category = inEach(out.category as string, (c) => ((c.includes(">") && !c.includes(";")) || groups.includes(";") || groups.includes(LIST_MARK) ? c : `${groups}${/[;,\n]/.test(c) ? IN_GROUP : " > "}${c}`));
   }
   return out;
 }

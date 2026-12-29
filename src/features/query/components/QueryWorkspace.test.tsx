@@ -71,6 +71,14 @@ describe("QueryWorkspace", () => {
     expect(screen.queryByDisplayValue(/"table": "payees"/)).not.toBeInTheDocument();
   });
 
+  it("does not open a query that was made in another budget", () => {
+    handOverQuery({ table: "payees", select: ["name"] });
+    const other = { ...directConnection, id: "other", budgetSyncId: "another-budget" };
+    act(() => useConnectionStore.setState({ instances: [directConnection, other], activeInstanceId: other.id }));
+    renderWorkspace();
+    expect(screen.queryByDisplayValue(/"table": "payees"/)).not.toBeInTheDocument();
+  });
+
   it("shows a query that is handed over while it is open, and leaves nothing waiting", () => {
     renderWorkspace();
     act(() => handOverQuery({ table: "payees", select: ["name"] }));

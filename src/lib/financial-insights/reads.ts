@@ -115,16 +115,6 @@ async function readByIds<T>(connection: ConnectionInstance, transactionIds: read
   return rows;
 }
 
-/** Which of some transactions fit the conditions. */
-export async function readFitting(connection: ConnectionInstance, transactionIds: readonly string[], where: readonly EntryCondition[]): Promise<Set<string>> {
-  const fitting = new Set<string>();
-  for (let i = 0; i < transactionIds.length; i += ID_CHUNK) {
-    const response = await runQuery<Response<{ id: string }>>(connection, { ActualQLquery: { table: "transactions", filter: { $and: [{ id: { $oneof: transactionIds.slice(i, i + ID_CHUNK) } }, ...where] }, select: ["id"] } });
-    for (const r of response.data) fitting.add(r.id);
-  }
-  return fitting;
-}
-
 type LinkedResult = { id: string; date: string; amount: number; account: string; category: string | null; payee: string | null };
 
 /** The rows the Asset Registry links to an asset sale, so they can be taken out of income and spending. */
@@ -134,10 +124,10 @@ export async function readLinkedSales(connection: ConnectionInstance, transactio
 }
 
 /** The interest and fee lines the Loans tracking recorded: read by id, so only those rows are ever taken out of spending. */
-export async function readLoanCostRows(connection: ConnectionInstance, tags: readonly { id: string; loanAccountId: string; kind?: "interest" | "fee"; charged?: boolean }[], today: string): Promise<LoanCostRow[]> {
+export async function readLoanCostRows(connection: ConnectionInstance, tags: readonly { id: string; loanAccountId: string; kind?: "interest" | "fee"; charged?: boolean }[], today: string, where: readonly EntryCondition[] = []): Promise<LoanCostRow[]> {
   const tagOf = new Map(tags.map((t) => [t.id, t]));
-  const data = await readByIds<LinkedResult>(connection, tags.map((t) => t.id), today, ["id", "date", "amount", "account", "category"]);
-  return data.map((r) => ({ id: r.id, date: r.date, month: r.date.slice(0, 7), accountId: r.account, categoryId: r.category, amountMinor: r.amount, loanAccountId: tagOf.get(r.id)?.loanAccountId, kind: tagOf.get(r.id)?.kind, charged: tagOf.get(r.id)?.charged === true }));
+  const data = await readByIds<LinkedResult>(connection, tags.map((t) => t.id), today, ["id", "date", "amount", "account", "category", "payee"], where);
+  return data.map((r) => ({ id: r.id, payeeId: r.payee, date: r.date, month: r.date.slice(0, 7), accountId: r.account, categoryId: r.category, amountMinor: r.amount, loanAccountId: tagOf.get(r.id)?.loanAccountId, kind: tagOf.get(r.id)?.kind, charged: tagOf.get(r.id)?.charged === true }));
 }
 
 type PayeeResult = { payee: string | null; category: string; account: string; is_child: boolean | number | null; amt: number; n: number };
