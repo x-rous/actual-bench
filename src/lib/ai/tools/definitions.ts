@@ -52,7 +52,7 @@ export const AI_TOOLS = {
   get_spending: {
     description: "Spending or income of a period, and money out: spent plus loan principal repaid. For each card: account credit-card, group_by account.",
     input: z.strictObject({
-      period, group_by: z.enum(["category", "group", "payee", "account", "month"]).default("category"), monthly: z.boolean().optional().describe("Also one row a month"), kind, ...entries, limit: limit(100, 10),
+      period, group_by: z.enum(["category", "group", "payee", "account", "tag", "month"]).default("category"), monthly: z.boolean().optional().describe("Also one row a month"), kind, ...entries, limit: limit(100, 10),
       count: z.enum(["spent", "money-out"]).optional().describe("money-out: whole budget only"), show,
     }),
   },
@@ -62,10 +62,10 @@ export const AI_TOOLS = {
   },
   compare_periods: {
     description: "What changed in spending or income between two periods: of everything or a part.",
-    input: z.strictObject({ period, compare_to: upTo(80).optional().describe("previous (default), year-ago, or a period"), group_by: z.enum(["category", "group"]).default("category"), kind, ...parts, limit: limit(100, 10), show }),
+    input: z.strictObject({ period, compare_to: upTo(80).optional().describe("previous (default), year-ago, or a period"), group_by: z.enum(["category", "group", "payee", "account"]).default("category"), kind, ...parts, limit: limit(100, 10), show }),
   },
   get_net_worth: {
-    description: "Assets, debts and net worth at each month end of a period, and which kinds of account made it change.",
+    description: "Assets, debts and net worth at each month end of a period, and what made it change.",
     input: z.strictObject({ period, show }),
   },
   get_cash_buffer: {
@@ -88,7 +88,7 @@ export const AI_TOOLS = {
     input: z.strictObject({ account: upTo(200).describe("Name or type"), on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").optional(), period, by: z.enum(["day", "week", "month"]).optional().describe("With period"), bank_says: amount.optional(), show }),
   },
   get_details: {
-    description: "All Actual keeps about one account, category, group, payee, tag or budget month: note, settings, use, rules and schedules.",
+    description: "All Actual keeps about one of these: note, settings, use, rules and schedules.",
     input: z.strictObject({ kind: z.enum(["account", "category", "group", "payee", "tag", "month"]), name: upTo(200, 1) }),
   },
   get_upcoming: {

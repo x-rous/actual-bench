@@ -1,13 +1,13 @@
 import { money } from "@/features/financial-insights/format";
 import { accountClassLabel, isLiability } from "@/lib/account-class";
-import { incomeBreakdown, monthlyFlows, payeeSpending, spendingBreakdown, type SpendingRow } from "@/lib/financial-insights/breakdowns";
+import { incomeBreakdown, monthlyFlows, payeeSpending, SPECIAL_ROW_ID, spendingBreakdown, type SpendingRow } from "@/lib/financial-insights/breakdowns";
 import { percentChange } from "@/lib/financial-insights/compare";
-import { buildLedger, positionsAt, type Ledger } from "@/lib/financial-insights/measures";
+import { buildLedger, isLoanCostInSpent, offBudgetIncomeOf, positionsAt, type Ledger } from "@/lib/financial-insights/measures";
 import { notStarting } from "@/lib/financial-insights/reads";
 import { addMonths, lastDayOf, monthLabel, monthOf, type ResolvedPeriod } from "@/lib/financial-insights/period";
 import type { ToolCell, ToolResult } from "./definitions";
 import { listed } from "./names";
-import { amountBetween, chooseCategories, idIn, isNarrowed, narrowEntries, splitNotes, type EntryOptions, type Kind } from "./narrow";
+import { amountBetween, anyTag, chooseCategories, idIn, isNarrowed, narrowEntries, splitNotes, tagsIn, type EntryOptions, type EntryRow, type Kind } from "./narrow";
 import { bothTotals, moneyOut, moneyOutTotals, putAwayTotals } from "./moneyOut";
 import { anyPeriod, comparedPeriods, daysIn, monthsPeriod, periodLabel } from "./periods";
 import { readableLabel } from "./readable";
@@ -38,6 +38,38 @@ function looseCounts(ledger: Ledger, period: ResolvedPeriod, kind: Kind): number
 
 type Wants = (id: string | null) => boolean;
 
+/** What one entry adds to spending or income, by the rules the breakdowns follow; null when it is not in it. */
+function valueOf(ledger: Ledger, kind: Kind, wants: Wants | null, row: EntryRow): number | null {
+  const { facts } = ledger, account = ledger.account.get(row.account), income = kind === "income";
+  if (!account || row["payee.transfer_acct"] || facts.reclassified.some((r) => r.id === row.id)) return null;
+  const counts = (id: string | null, isThisKind: boolean) => (isThisKind && (!wants || wants(id)) ? (income ? row.amount : 0 - row.amount) : null);
+  if (row.category !== null) return counts(row.category, facts.incomeCategories.has(row.category) === income);
+  if (!account.offBudget) return counts(null, income ? row.amount > 0 : row.amount < 0);
+  const charge = facts.loanCosts.find((r) => r.id === row.id && r.charged);
+  if (charge) return counts(charge.kind === "fee" ? SPECIAL_ROW_ID.loanFees : SPECIAL_ROW_ID.loanInterest, !income && isLoanCostInSpent(ledger, charge));
+  return counts(SPECIAL_ROW_ID.offBudgetIncome, income && offBudgetIncomeOf(account) && row.amount > 0);
+}
+
+/**
+ * What was spent under each tag. An entry with two tags is under both, and in the total once, so what has no tag is what is left when
+ * every tagged entry is taken off the total.
+ */
+async function byTag(source: ToolSource, { entries, wants }: Part, ledger: Ledger, period: ResolvedPeriod, kind: Kind) {
+  const only = entries.marks.flatMap((m) => (m.wanted ? m.tags ?? [] : [])), tags = new Map<string, { name: string; amount: number; count: number }>();
+  const rows = await source.query<EntryRow & { notes: string | null }>({
+    table: "transactions", options: { splits: "inline" }, select: ["id", "category", "account", "amount", "payee.transfer_acct", "notes"],
+    filter: { $and: [{ date: { $gte: period.startDate } }, { date: { $lte: period.endDate } }, notStarting, anyTag.has, ...entries.conditions, ...entries.leavingOut] },
+  });
+  let tagged = 0, count = 0, several = 0;
+  for (const row of rows) {
+    const amount = valueOf(ledger, kind, wants, row), own = tagsIn(row.notes).filter((t) => !only.length || only.includes(t));
+    if (amount === null || !own.length) continue;
+    tagged += amount; count += 1; if (own.length > 1) several += 1;
+    for (const tag of own) { const seen = tags.get(tag) ?? { name: `#${tag}`, amount: 0, count: 0 }; tags.set(tag, { ...seen, amount: seen.amount + amount, count: seen.count + 1 }); }
+  }
+  return { tags: [...tags.values()].sort((a, b) => b.amount - a.amount), tagged, count, several };
+}
+
 /**
  * What a question is about, read once for all its periods: which accounts and categories, which single entries, and what is left out.
  * `ledgers` gives a period with it, and the same with what was left out still in, so that an answer can say how much that was.
@@ -59,13 +91,9 @@ async function readPart(source: ToolSource, input: EntryOptions, kind: Kind | nu
       before: without.length ? await ledgerFor(source, whole, period, entries.conditions) : null,
     }),
     /** Receipts where only the whole carries the tag or note that was asked about. */
-    splits: (period: ResolvedPeriod, of: Kind | null) => (entries.marks.length ? splitNotes(source, entries, [{ date: { $gte: period.startDate } }, { date: { $lte: period.endDate } }, idIn("account", [...ledger.account.keys()])], [], (part) => {
-      const account = ledger.account.get(part.account), income = part.category !== null && ledger.facts.incomeCategories.has(part.category);
-      if (part["payee.transfer_acct"] || (part.category === null && account?.offBudget !== false) || (wants && !wants(part.category))) return null;
-      if (of === null) return part.amount;
-      if ((part.category === null ? part.amount > 0 : income) !== (of === "income")) return null;
-      return of === "income" ? part.amount : 0 - part.amount;
-    }) : Promise.resolve([] as string[])),
+    splits: (period: ResolvedPeriod, of: Kind | null, marks = entries.marks) => (marks.length ? splitNotes(source, { ...entries, marks }, [{ date: { $gte: period.startDate } }, { date: { $lte: period.endDate } }, idIn("account", [...ledger.account.keys()])], [], (row) => (
+      of ? valueOf(ledger, of, wants, row) : valueOf(ledger, "income", wants, row) ?? ((spent) => (spent === null ? null : 0 - spent))(valueOf(ledger, "spending", wants, row))
+    )) : Promise.resolve([] as string[])),
   };
 }
 type Part = Awaited<ReturnType<typeof readPart>>;
@@ -135,11 +163,12 @@ function standsOut(period: ResolvedPeriod, parts: readonly { name: string; byMon
   return [`Largest: ${totals.slice(0, 3).filter((t) => t.total > 0).map(share).join("; ")}.`, `The month with the highest ${kind === "income" ? "income" : "spending"} was ${months[0].month}, with ${money(months[0].total)}${last}.`];
 }
 
-/** What was paid to each payee asked for, or received from it, with or without a category. Adds up to the total of the same part. */
+/** What was paid to each payee, or to each one asked for, or received from it, with or without a category. Adds up to the total of the same part. */
 async function byPayee(source: ToolSource, { entries, wants }: Part, ledger: Ledger, period: ResolvedPeriod, kind: Kind): Promise<{ name: string; amount: number; count: number }[]> {
   const { facts } = ledger, where = [...entries.conditions, ...entries.leavingOut], sign = kind === "income" ? 1 : -1;
-  const totals = new Map<string, { amount: number; count: number }>();
-  const add = (payeeId: string | null, amount: number, count: number) => { if (payeeId === null) return; const t = totals.get(payeeId) ?? { amount: 0, count: 0 }; totals.set(payeeId, { amount: t.amount + sign * amount, count: t.count + count }); };
+  const names = entries.payees ?? new Map((await source.payees()).map((p) => [p.id, p.name]));
+  const totals = new Map<string | null, { amount: number; count: number }>();
+  const add = (payeeId: string | null, amount: number, count: number) => { const t = totals.get(payeeId) ?? { amount: 0, count: 0 }; totals.set(payeeId, { amount: t.amount + sign * amount, count: t.count + count }); };
   const counts = (r: { categoryId: string | null; accountId: string }) => r.categoryId !== null && ledger.account.has(r.accountId) && facts.incomeCategories.has(r.categoryId) === (kind === "income") && (!wants || wants(r.categoryId));
   for (const r of await source.payeeRows(period.startDate, period.endDate, where)) if (counts(r)) add(r.payeeId, r.amountMinor, r.count);
   // As everywhere on Financial Insights, an on-budget entry with no category counts by its sign.
@@ -156,7 +185,7 @@ async function byPayee(source: ToolSource, { entries, wants }: Part, ledger: Led
     if (r.month < period.startMonth || r.month > period.endMonth) continue;
     if (counts(r) || (loose && r.categoryId === null && onBudget.has(r.accountId) && sign * r.amountMinor > 0)) add(r.payeeId, -r.amountMinor, -1);
   }
-  return [...totals].map(([id, v]) => ({ name: entries.payees!.get(id) ?? "Unknown payee", ...v })).sort((a, b) => b.amount - a.amount);
+  return [...totals].map(([id, v]) => ({ name: id === null ? "No payee" : names.get(id) ?? "Unknown payee", ...v })).sort((a, b) => b.amount - a.amount);
 }
 
 /** Of several payees, how much each is: that shows a branch or a shop that was not meant. */
@@ -199,6 +228,7 @@ export const getSpending: Runner<"get_spending"> = async (source, input): Promis
   const allNotes = [...periodNotes(ledger, period), ...part.notes];
   // Income has no such second total, and part of the budget or one account cannot have one.
   const everything = kind === "spending" && part.everything;
+  if (input.group_by === "tag" && (input.monthly || input.count === "money-out")) throw new ToolError("Tags cannot be split by month, and money out has none. Leave out monthly and count, or use group_by month with one tag.");
   if (input.monthly && input.group_by === "payee") throw new ToolError("Payees cannot also be split by month. Use group_by month with one payee, or leave out monthly.");
   if (input.count === "money-out" && kind === "income") throw new ToolError("Money out is about spending. Leave out count or kind.");
   if (input.count === "money-out" && (input.monthly || input.group_by === "account")) throw new ToolError("Money out cannot be split by account. Use group_by category, group or month without monthly.");
@@ -209,11 +239,17 @@ export const getSpending: Runner<"get_spending"> = async (source, input): Promis
     allNotes.unshift(`Left out: ${listed(without, 8)}, ${money(left)} together. With it the total would be ${money(total + left)}.`);
   }
   if (narrowed) head.totals.transactions = countOf(rows);
-  allNotes.push(...await part.splits(period, kind));
+  allNotes.push(...await part.splits(period, kind, input.group_by === "tag" && !part.entries.marks.length ? [anyTag] : undefined));
   const payees = part.entries.payees, perPayee = payees && (payees.size > 1 || input.group_by === "payee") ? await byPayee(source, part, ledger, period, kind) : null;
   if (payees && perPayee) {
     if (input.group_by === "payee") return { ...head, columns: ["payee", "amount", "transactions"], rows: withOthers(perPayee, input.limit, (p) => [p.name, money(p.amount), p.count], (left, name) => [name, money(sum(left.map((p) => p.amount))), sum(left.map((p) => p.count))]), notes: allNotes };
     allNotes.unshift(...payeeNote(payees, perPayee));
+  }
+  if (input.group_by === "tag") {
+    const { tags, tagged, count, several } = await byTag(source, part, ledger, period, kind), line = (name: string, amount: number, n: number) => [name, money(amount), percent(amount, total), n], untagged = countOf(rows) - count;
+    if (several) allNotes.unshift(`${several} ${several === 1 ? "entry has" : "entries have"} more than one tag and ${several === 1 ? "is" : "are"} under each of them, so the rows add up to more than the total, which counts every entry once.`);
+    if (!tags.length) allNotes.unshift("No entry here has a tag.");
+    return { ...head, columns: ["tag", "amount", "share", "transactions"], rows: [...withOthers(tags, input.limit, (r) => line(r.name, r.amount, r.count), (left, name) => line(name, sum(left.map((r) => r.amount)), sum(left.map((r) => r.count)))), ...(untagged || total !== tagged ? [line("No tag", total - tagged, untagged)] : [])], notes: allNotes };
   }
   const hints: string[] = [];
   const out = everything ? moneyOut(ledger, period, snapshot.categories, part.ledger) : null;
@@ -373,11 +409,21 @@ export const comparePeriods: Runner<"compare_periods"> = async (source, input): 
   /** The part that was asked about: its rows by name, and month by month. */
   const read = async (period: ResolvedPeriod) => {
     const { ledger: own, before } = await part.ledgers(period), rows = rowsOf(own, period, snapshot, source.today, kind, part.wants), total = totalOf(rows);
+    const each = input.group_by === "payee" || (payee && part.entries.payees!.size > 1) ? await byPayee(source, part, own, period, kind) : [];
+    // What belongs to no payee, such as interest a lender charged, is a row of its own, so the rows always reach the total.
+    const untied = total - sum(each.map((p) => p.amount)), all = input.group_by === "payee" ? [...each, ...(untied ? [{ name: "Not tied to a payee", amount: untied }] : [])] : byAccount(own, period, snapshot, source.today, kind, rows).map((a) => ({ name: a.name, amount: a.totalMinor }));
     return {
-      own, totals: payee ? new Map([[part.entries.payeeLabel!, total]]) : input.group_by === "group" ? byGroup(rows) : byName(rows), byMonth: period.months.map((_, i) => sum(rows.map((r) => r.byMonth[i]))),
-      left: before ? totalOf(rowsOf(before, period, snapshot, source.today, kind, part.within)) - total : 0, each: payee && part.entries.payees!.size > 1 ? await byPayee(source, part, own, period, kind) : [],
+      own, each: payee && part.entries.payees!.size > 1 ? each : [],
+      totals: input.group_by === "payee" || input.group_by === "account" ? addedUp(all) : payee ? new Map([[part.entries.payeeLabel!, total]]) : input.group_by === "group" ? byGroup(rows) : byName(rows), byMonth: period.months.map((_, i) => sum(rows.map((r) => r.byMonth[i]))),
+      left: before ? totalOf(rowsOf(before, period, snapshot, source.today, kind, part.within)) - total : 0,
     };
   };
+  /** Two payees or accounts can have one name. */
+  function addedUp(list: readonly { name: string; amount: number }[]) {
+    const totals = new Map<string, number>();
+    for (const { name, amount } of list) totals.set(name, (totals.get(name) ?? 0) + amount);
+    return totals;
+  }
   // Two categories may have the same name in the same group.
   function byName(rows: { id: string | null; groupName: string; name: string; totalMinor: number }[]) {
     const totals = new Map<string, number>();
@@ -412,10 +458,11 @@ export const comparePeriods: Runner<"compare_periods"> = async (source, input): 
     else if (a.main || b.main) warnings.push(`Money moved between your own accounts is not spending, even with a category. The budget counts it, and so shows ${money(a.budgetMinor)} spent in ${periodLabel(later)} and ${money(b.budgetMinor)} in ${periodLabel(earlier)}.`);
   }
   // Of one thing there is nothing to rank, so its months are put side by side instead.
-  const byMonth = !exact && scoped && lines.length < 3 && later.months.length > 1 && later.months.length === earlier.months.length;
+  const single = !!payee && (input.group_by === "category" || input.group_by === "group");
+  const byMonth = !exact && scoped && input.group_by !== "payee" && input.group_by !== "account" && lines.length < 3 && later.months.length > 1 && later.months.length === earlier.months.length;
   const what = `${kind === "income" ? "Income" : "Spending"}${part.label}`;
   const head = {
-    title: `${what}${byMonth || payee ? "" : ` by ${input.group_by}`}, ${periodLabel(later)} compared with ${periodLabel(earlier)}`,
+    title: `${what}${byMonth || single ? "" : ` by ${input.group_by}`}, ${periodLabel(later)} compared with ${periodLabel(earlier)}`,
     totals: { [`total ${periodLabel(later)}`]: money(totalNow), [`total ${periodLabel(earlier)}`]: money(totalWas), change: money(totalNow - totalWas), change_percent: change(totalNow, totalWas), ...both },
   };
   if (byMonth) return {

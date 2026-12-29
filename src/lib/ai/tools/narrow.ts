@@ -14,7 +14,7 @@ export type Names = { category?: string; account?: string; payee?: string; tag?:
 export type EntryOptions = Names & { notes?: string; state?: "cleared" | "not-cleared" | "reconciled" | "not-reconciled"; min_amount?: string; max_amount?: string; without?: Names };
 
 /** Something a note says or does not say. Kept apart because the parts of a split receipt have notes of their own. */
-type Mark = { has: EntryCondition; lacks: EntryCondition; /** Whether entries with it are the ones that count. */ wanted: boolean; words: string };
+type Mark = { has: EntryCondition; lacks: EntryCondition; /** Whether entries with it are the ones that count. */ wanted: boolean; words: string; /** The tags asked for by name. */ tags?: string[] };
 
 export type Narrowing = {
   /** What an entry has to fit. */
@@ -37,6 +37,7 @@ export type Narrowing = {
 /** A tag in a note, whole: #trip is not #tripod. The pattern is the one Actual itself uses. */
 export const tagPattern = (tag: string) => `(?<!#)#${tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([\\s#]|$)`;
 const ANY_TAG = "(?<!#)#[^#\\s]+";
+export const tagsIn = (notes: string | null): string[] => [...new Set([...(notes ?? "").matchAll(/(?<!#)#([^#\s]+)/g)].map((m) => m[1]))];
 /** % and ? are wildcards in Actual's text match. */
 export const likeText = (text: string) => `%${text.replace(/[%?]/g, " ").trim()}%`;
 
@@ -47,7 +48,7 @@ async function tagsNamed(source: ToolSource, name: string): Promise<string[]> {
   if (found.length) return found;
   if (typed) {
     const rows = await source.query<{ notes: string | null }>({ table: "transactions", options: { splits: "all" }, filter: { notes: { $like: likeText(`#${typed}`) } }, select: ["notes"], limit: 500 });
-    const used = new Set(rows.flatMap((r) => [...(r.notes ?? "").matchAll(/(?<!#)#([^#\s]+)/g)].map((m) => m[1])).filter((t) => fold(t) === fold(typed)));
+    const used = new Set(rows.flatMap((r) => tagsIn(r.notes)).filter((t) => fold(t) === fold(typed)));
     if (used.size) return [...used];
   }
   throw notFound("tag", name, tags.map((t) => `#${t}`));
@@ -59,7 +60,7 @@ async function tagMark(source: ToolSource, text: string, wanted: boolean): Promi
   const tags = [...new Set((await Promise.all(eachName(text, () => false, (n) => tagsNamed(source, n)))).flat())];
   return {
     has: { $or: tags.map((t) => ({ notes: { $regexp: tagPattern(t) } })) }, lacks: { $and: tags.map((t) => ({ notes: { $notregexp: tagPattern(t) } })) }, wanted,
-    words: tags.map((t) => `#${t}`).join(" or "),
+    words: tags.map((t) => `#${t}`).join(" or "), tags,
   };
 }
 
@@ -139,20 +140,23 @@ export async function narrowEntries(source: ToolSource, input: EntryOptions, { t
 /** Whether single entries have to be told apart, so that the sums of whole months will not do. */
 export const isNarrowed = (n: Narrowing) => n.conditions.length + n.leavingOut.length > 0;
 
-type Part = { category: string | null; account: string; amount: number; "payee.transfer_acct": string | null };
+/** One entry, as far as it takes to say what it adds to a figure. */
+export type EntryRow = { id: string; category: string | null; account: string; amount: number; "payee.transfer_acct": string | null };
 const AT_ONCE = 400;
+/** For a split by tag, where no tag was asked for. */
+export const anyTag: Mark = { has: { notes: { $regexp: ANY_TAG } }, lacks: { notes: { $notregexp: ANY_TAG } }, wanted: false, words: "a tag" };
 
 /**
  * Actual counts the parts of a split receipt, and each part has a note of its own. A tag set on the receipt as a whole is therefore on
  * none of what is counted. The figures follow Actual, but never without saying which receipts that is about.
  */
-export async function splitNotes(source: ToolSource, { marks, conditions, leavingOut }: Narrowing, /** What a receipt as a whole can be found by: its days and account. It has no category. */ base: readonly EntryCondition[], /** What else a part has to fit. */ more: readonly EntryCondition[], /** What a part adds to the figure; null when it would not be in it. */ valueOf: (part: Part) => number | null): Promise<string[]> {
+export async function splitNotes(source: ToolSource, { marks, conditions, leavingOut }: Narrowing, /** What a receipt as a whole can be found by: its days and account. It has no category. */ base: readonly EntryCondition[], /** What else a part has to fit. */ more: readonly EntryCondition[], /** What a part adds to the figure; null when it would not be in it. */ valueOf: (part: EntryRow) => number | null): Promise<string[]> {
   const notes: string[] = [];
   for (const mark of marks) {
     const parents = (await source.query<{ id: string }>({ table: "transactions", options: { splits: "none" }, filter: { $and: [...base, { is_parent: true }, mark.has] }, select: ["id"] })).map((r) => r.id);
     const others = [...conditions, ...leavingOut].filter((c) => c !== mark.has && c !== mark.lacks), values: number[] = [];
     for (let i = 0; i < parents.length; i += AT_ONCE) {
-      const rows = await source.query<Part>({ table: "transactions", options: { splits: "inline" }, filter: { $and: [...base, { parent_id: { $oneof: parents.slice(i, i + AT_ONCE) } }, mark.lacks, ...others, ...more] }, select: ["category", "account", "amount", "payee.transfer_acct"] });
+      const rows = await source.query<EntryRow>({ table: "transactions", options: { splits: "inline" }, filter: { $and: [...base, { parent_id: { $oneof: parents.slice(i, i + AT_ONCE) } }, mark.lacks, ...others, ...more] }, select: ["id", "category", "account", "amount", "payee.transfer_acct"] });
       values.push(...rows.flatMap((r) => valueOf(r) ?? []));
     }
     if (!values.length) continue;

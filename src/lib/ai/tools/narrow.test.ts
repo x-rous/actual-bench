@@ -30,7 +30,7 @@ const ENTRIES: Entry[] = [
   { date: "2026-04-03", account: "Bank", payee: "Work", category: "Salary", amount: 300_000, cleared: true, reconciled: true }, { date: "2026-05-04", account: "Bank", payee: "Work", category: "Salary", amount: 310_000, cleared: true },
   { date: "2026-04-05", account: "Bank", payee: "Landlord", category: "Rent", amount: -90_000, cleared: true, reconciled: true }, { date: "2026-05-05", account: "Bank", payee: "Landlord", category: "Rent", amount: -91_000, cleared: true, notes: "went up" },
   { date: "2026-04-09", account: "Visa", payee: "PK Mart", category: "Groceries", amount: -4_100, notes: "" }, { date: "2026-05-09", account: "Visa", payee: "PK Mart", category: "Groceries", amount: -5_200, notes: "#trip" },
-  { date: "2026-05-10", account: "Travel", payee: "PK Mart Online", category: "Fun", amount: -700, notes: "a stand #tripod" }, { date: "2026-05-11", account: "Travel", payee: "Joe's Diner", category: "Fun", amount: -2_300, notes: "dinner #trip" },
+  { date: "2026-05-10", account: "Travel", payee: "PK Mart Online", category: "Fun", amount: -700, notes: "a stand #tripod" }, { date: "2026-05-11", account: "Travel", payee: "Joe's Diner", category: "Fun", amount: -2_300, notes: "dinner #trip #extra" },
   { date: "2026-05-12", account: "Wallet", payee: "Joe's Diner", category: null, amount: -900 }, { date: "2026-05-13", account: "Wallet", payee: "Found", category: null, amount: 450, notes: "on the street" },
   { date: "2026-05-14", account: "Bank", payee: "Fuel; Oil Shop", category: "Fuel", amount: -6_100, notes: "##trip is not a tag", cleared: true }, { date: "2026-05-15", account: "Bank", payee: "Amazon, Inc", category: "Home", amount: -3_300, notes: "#Garden" },
   { date: "2026-05-16", account: "Visa", payee: "PK Mart", category: "Groceries", amount: 1_000, notes: "refund" },
@@ -115,7 +115,7 @@ const NARROW: [string, object, (e: Entry) => boolean][] = [
   ["one payee, not one like it", { payee: "PK Mart" }, at("PK Mart")], ["every payee a part fits", { payee: "mart" }, at("PK Mart", "PK Mart Online")], ["several payees", { payee: "Joes Diner; pk mart online" }, at("Joe's Diner", "PK Mart Online")],
   ["a payee written with a semicolon", { payee: "Fuel; Oil Shop" }, at("Fuel; Oil Shop")], ["a payee written with a comma", { payee: "Amazon, Inc" }, at("Amazon, Inc")],
   ["an account group", { account: "Plastic" }, from(...CARDS)], ["several accounts", { account: "Wallet; Visa" }, from("Wallet", "Visa")], ["a type and an account", { account: "credit-card; Wallet" }, from("Wallet", ...CARDS)], ["accounts under another name", { accounts: ["Bank", "Wallet"] }, from("Bank", "Wallet")],
-  ["a tag", { tag: "trip" }, has("#trip")], ["tags, one only in notes and in other letters", { tag: "#trip; garden" }, (e) => has("#trip")(e) || has("#Garden")(e)], ["any tag", { tag: "any" }, (e) => ["#trip", "#tripod", "#Garden"].some((t) => has(t)(e))], ["no tag", { tag: "none" }, (e) => !["#trip", "#tripod", "#Garden"].some((t) => has(t)(e))],
+  ["a tag", { tag: "trip" }, has("#trip")], ["tags, one only in notes and in other letters", { tag: "#trip; garden" }, (e) => has("#trip")(e) || has("#Garden")(e)], ["any tag", { tag: "any" }, (e) => ["#trip", "#tripod", "#Garden", "#extra"].some((t) => has(t)(e))], ["no tag", { tag: "none" }, (e) => !["#trip", "#tripod", "#Garden", "#extra"].some((t) => has(t)(e))],
   ["with a note", { notes: "with" }, (e) => !!e.notes], ["without a note", { notes: "without" }, (e) => !e.notes], ["words in the note", { notes: "DINNER" }, (e) => !!e.notes?.includes("dinner")],
   ["cleared", { state: "cleared" }, (e) => !!e.cleared], ["not cleared", { state: "not-cleared" }, (e) => !e.cleared], ["not reconciled", { state: "not-reconciled" }, (e) => !e.reconciled],
   ["from an amount", { min_amount: "20" }, (e) => Math.abs(e.amount) >= 2_000], ["between amounts", { min_amount: 8, max_amount: "23.00" }, (e) => Math.abs(e.amount) >= 800 && Math.abs(e.amount) <= 2_300],
@@ -178,7 +178,7 @@ describe("what is counted", () => {
 
 const WITHOUT: [string, object, (e: Entry) => boolean][] = [
   ["a category", { category: "Rent" }, on("Rent")], ["a group and what has no category", { category: "Living; Uncategorized" }, on("Groceries", "Fuel", "Home", null)], ["an account", { account: "Bank" }, from("Bank")], ["cards", { account: "credit-card" }, from(...CARDS)],
-  ["a payee", { payee: "Joe's Diner" }, at("Joe's Diner")], ["payees", { payee: ["pk mart", "Landlord"] }, at("PK Mart", "Landlord")], ["a tag", { tag: "#trip" }, has("#trip")], ["tags", { tag: "trip; Garden" }, (e) => has("#trip")(e) || has("#Garden")(e)], ["everything with a tag", { tag: "any" }, (e) => ["#trip", "#tripod", "#Garden"].some((t) => has(t)(e))],
+  ["a payee", { payee: "Joe's Diner" }, at("Joe's Diner")], ["payees", { payee: ["pk mart", "Landlord"] }, at("PK Mart", "Landlord")], ["a tag", { tag: "#trip" }, has("#trip")], ["tags", { tag: "trip; Garden" }, (e) => has("#trip")(e) || has("#Garden")(e)], ["everything with a tag", { tag: "any" }, (e) => ["#trip", "#tripod", "#Garden", "#extra"].some((t) => has(t)(e))],
   ["one of each", { category: "Fuel", account: "Wallet", payee: "PK Mart Online", tag: "trip" }, (e) => e.category === "Fuel" || e.account === "Wallet" || e.payee === "PK Mart Online" || has("#trip")(e)],
 ];
 
@@ -210,6 +210,29 @@ describe("what is left out", () => {
     const result = await ask("get_spending", { ...MAY, without: { category: "Rent", tag: "trip" } });
     expect(result.title).toBe("Spending without Rent and #trip by category, May 2026");
     expect(result.totals).not.toHaveProperty("money_out"); expect(result.notes!.join(" ")).toContain("known for the whole budget only");
+  });
+});
+
+describe("by tag, payee and account", () => {
+  it("puts an entry with two tags under both, and in the total once", async () => {
+    const result = await ask("get_spending", { ...MAY, group_by: "tag" }), bare = sumOf((e) => !["#trip", "#tripod", "#Garden", "#extra"].some((t) => has(t)(e)));
+    // The fuel entry only looks tagged, the parts of the split that is tagged as a whole have no tag, and the card payment is a transfer.
+    expect(result.rows!.map((r) => [r[0], r[1], r[3]])).toEqual([["#trip", "86.00", 3], ["#Garden", "33.00", 1], ["#extra", "23.00", 1], ["#tripod", "7.00", 1], ["No tag", (bare.total / 100).toLocaleString("en-US", { minimumFractionDigits: 2 }), bare.count]]);
+    const all = sumOf(() => true); expect(minor(result.totals!.total)).toBe(all.total);
+    expect(result.rows!.reduce((n, r) => n + minor(r[1]), 0)).toBe(all.total + 2_300);
+    expect(result.notes!.join(" ")).toContain("1 entry has more than one tag"); expect(result.notes!.join(" ")).toContain("Still counted: 2 parts of split transactions, 35.00");
+    expect((await ask("get_spending", { ...MAY, group_by: "tag", tag: "trip; garden" })).rows!.map((r) => r[0])).toEqual(["#trip", "#Garden"]);
+    expect((await ask("get_spending", { ...MAY, group_by: "tag", without: { tag: "any" } })).rows!.map((r) => r[0])).toEqual(["No tag"]);
+    expect(await refusal("get_spending", { ...MAY, group_by: "tag", monthly: true })).toContain("Tags cannot be split by month");
+  });
+  it.each<[string, (e: Entry) => string, object, (e: Entry) => boolean]>([
+    ["payee", (e) => e.payee, {}, () => true], ["account", (e) => e.account, {}, () => true], ["payee", (e) => e.payee, { payee: "mart; diner", without: { tag: "trip" } }, (e) => /mart|diner/i.test(e.payee) && !has("#trip")(e)], ["account", (e) => e.account, { payee: "mart" }, (e) => /mart/i.test(e.payee)],
+  ])("compares every %s, and the rows reach the total", async (group_by, nameOf, more, test) => {
+    const result = await ask("compare_periods", { ...MAY, ...more, group_by, limit: 50 }), inApril = (e: Entry) => e.date.startsWith("2026-04") && !e.sold;
+    const names = [...new Set(ENTRIES.filter((e) => (inMay(e) || inApril(e)) && !isIncome(e) && test(e)).map(nameOf))];
+    const right = names.map((n) => [n, sumOf((e) => nameOf(e) === n && test(e)).total, sumOf((e) => nameOf(e) === n && test(e), "spending", inApril).total]);
+    expect(result.columns![0]).toBe(group_by); expect(result.title).toContain(` by ${group_by}, `);
+    expect(new Set(result.rows!.map((r) => JSON.stringify([r[0], minor(r[1]), minor(r[2])])))).toEqual(new Set(right.map((r) => JSON.stringify(r))));
   });
 });
 
