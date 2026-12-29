@@ -270,6 +270,9 @@ describe("names with a mark in them", () => {
     expect(found(["Living", "Home"], "Fuel")).toEqual(["Living/Fuel"]); expect(found("Living; Car", "Fuel")).toEqual(["Living/Fuel", "Car/Fuel"]); expect(found(["Living", "Home"], ["Fuel", "Rent"])).toEqual(["Living/Fuel", "Home/Rent"]);
     expect(found("Food; Drinks", "Food")).toEqual(["Food; Drinks/Food"]); expect(found("Food; Drinks", "foo")).toEqual(["Food; Drinks/Food"]); expect(found("Food; Drinks", "Tea; Milk")).toEqual(["Food; Drinks/Tea; Milk"]);
     expect(found("Living", "Fuel")).toEqual(["Living/Fuel"]); expect(found(["Living", "Home"], "all")).toEqual(["Living/Fuel", "Living/Food", "Home/Rent"]);
+    expect(found("Living; Home", "all")).toEqual(["Living/Fuel", "Living/Food", "Home/Rent"]); expect(found("Food; Drinks", "all")).toEqual(["Food; Drinks/Food", "Food; Drinks/Tea; Milk"]);
+    // Rent is a category, not a group.
+    for (const group of [["Living", "Rent"], "Living; Rent"]) expect(() => found(group, "all")).toThrow('no category group called "Rent"');
     expect(() => found(["Home", "Car"], "Food")).toThrow("no category in those groups"); expect(() => found(["Living", "Garden"], "Fuel")).toThrow("no category group");
   });
   it("reads a name with a line break in it, and lines as a list", () => {

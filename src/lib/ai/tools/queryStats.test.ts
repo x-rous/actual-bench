@@ -74,9 +74,17 @@ describe("statistics of the entries of each group", () => {
   it("can be sorted by, before the rows are cut", async () => {
     const input = { ...year, select: ["payee.name", { a: { $avg: "$amount" } }], group_by: ["payee.name"], limit: 1 }, all = [...groups((e) => e.payee)].map(([n, v]) => [n, mean(v)] as const).sort((a, b) => a[1] - b[1]);
     expect((await ask({ ...input, order_by: ["a"] })).rows).toEqual([[all[0][0], money(all[0][1])]]);
-    // Actual cannot sort by it, so the query for the workspace takes every row and not other ones.
-    const link = (await ask({ ...input, order_by: ["a"] })).query!; expect("limit" in link || "offset" in link).toBe(false); expect((await ask({ ...input, order_by: ["a"] })).queryIsData).toBe(true); expect((await ask({ ...input, order_by: ["payee.name"] })).query).toMatchObject({ limit: 1 });
     expect((await ask({ ...input, order_by: [{ a: "desc" }], skip: 1 })).rows).toEqual([[all.at(-2)![0], money(all.at(-2)![1])]]);
+  });
+  it("open on their page with every entry they are of", async () => {
+    const opened = async (more: object) => { const result = await ask({ ...year, limit: 1, ...more }); expect(result.queryIsData).toBe(true); return (await actual(result.query as Row)) as Row[]; };
+    const byPayee = await opened({ select: ["payee.name", { t: { $sum: "$amount" } }, { a: { $avg: "$amount" } }, { m: { $max: "$amount" } }], group_by: ["payee.name"], order_by: ["a"] });
+    expect(Object.keys(byPayee[0]).sort()).toEqual(["amount", "id", "payee.name"]);
+    for (const [name, values] of groups((e) => e.payee)) expect(byPayee.filter((r) => r["payee.name"] === name).map((r) => Number(r.amount)).sort()).toEqual([...values].sort());
+    expect((await opened({ select: ["avg(amount)"] })).map((r) => Number(r.amount)).sort()).toEqual(ENTRIES.map((e) => e.amount).sort());
+    expect((await opened({ select: [MONTH, { size: { $avg: { $abs: "$amount" } } }], group_by: byMonth })).map((r) => Number(r.size)).sort()).toEqual(ENTRIES.map((e) => Math.abs(e.amount)).sort());
+    expect(await opened({ select: [MONTH, { typical: { $median: { $sum: "$amount" } } }], group_by: byMonth })).toHaveLength(groups((e) => e.date.slice(0, 7)).size);
+    expect((await ask({ ...year, select: ["payee.name", "amount"], limit: 1 }))).toMatchObject({ query: { limit: 1 } });
   });
   it("can be sorted by several, in the order given", async () => {
     const input = { ...year, select: ["payee.name", { n: { $max: "$account.name" } }, { low: { $min: "$amount" } }], group_by: ["payee.name"] }, low = [...groups((e) => e.payee)].map(([n, v]) => [n, Math.min(...v)] as const).sort((a, b) => a[1] - b[1]).map(([n]) => n);
@@ -205,7 +213,9 @@ describe("saved queries", () => {
 
 describe("the query to open in ActualQL Queries", () => {
   it("is what Actual was asked, and runs as it is", async () => {
-    const { query } = await ask({ ...year, select: [MONTH, { t: { $sum: "$amount" } }, { a: { $avg: "$amount" } }], group_by: byMonth, limit: 2 });
-    expect(JSON.stringify(query)).not.toContain("bench_"); expect(query).toMatchObject({ table: "transactions", limit: 2, select: [MONTH, { t: { $sum: "$amount" } }] }); expect(await actual(query!)).toHaveLength(2);
+    const { query, queryIsData } = await ask({ ...year, select: [MONTH, { t: { $sum: "$amount" } }], group_by: byMonth, limit: 2 });
+    expect(queryIsData).toBeUndefined(); expect(query).toMatchObject({ table: "transactions", limit: 2, select: [MONTH, { t: { $sum: "$amount" } }] }); expect(await actual(query!)).toHaveLength(2);
+    const data = (await ask({ ...year, select: [MONTH, { t: { $sum: "$amount" } }, { a: { $avg: "$amount" } }], group_by: byMonth, limit: 2 })).query;
+    expect(JSON.stringify(data)).not.toContain("bench_"); expect(await actual(data!)).toHaveLength(ENTRIES.length);
   });
 });

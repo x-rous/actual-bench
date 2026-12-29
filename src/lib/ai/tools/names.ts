@@ -1,4 +1,4 @@
-import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
+import { SPECIAL_ROW, type CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import { ToolError } from "./source";
 
 /**
@@ -127,6 +127,12 @@ export const groupsApart = (all: readonly Named[], text: string): string => text
   if (at < 0 || isWholeName(all, part)) return part;
   const first = part.slice(0, at).trim(), rest = part.slice(at + IN_GROUP.length).trim(), groupNames = [...new Set(all.map((c) => c.groupName))];
   const apart = (names: string, near: boolean) => (/[;\n]/.test(names) ? partsOf(names, /[;\n]/) : names.includes(",") && !near ? partsOf(names, ",") : [names]);
+  // Groups Bench adds itself, such as the loans, are not among those of the budget.
+  const isGroup = (g: string) => groupNames.some((n) => fits(n, g)) || Object.values(SPECIAL_ROW).some((s) => fold(s.group) === fold(g)) || fold(g) === "uncategorized";
+  if (part.endsWith(EACH_GROUP) && first.includes(GROUP_MARK)) return first.split(GROUP_MARK).filter(Boolean).flatMap((g) => (groupNames.some((n) => fold(n) === fold(g)) ? g : apart(g, isGroup(g)))).map((g) => {
+    if (!isGroup(g)) throw notFound("category group", g, groupNames);
+    return fold(g) === "uncategorized" ? g : `${g}${EACH_GROUP}`;
+  });
   if (part.endsWith(EACH_GROUP)) return apart(first, all.some((c) => fits(c.groupName, first) || fits(c.name, first))).map((n) => (n.includes(">") || fold(n) === "uncategorized" ? n : `${n}${EACH_GROUP}`));
   const asked = first.split(GROUP_MARK).flatMap((g) => (groupNames.some((n) => fold(n) === fold(g)) ? g : apart(g, groupNames.some((n) => fits(n, g))))), strict = asked.length > 1 || /[;,\n]/.test(asked[0]);
   const groups = asked.flatMap((g) => { const { found } = matching(groupNames, g, (n) => n); if (strict && !found.length) throw notFound("category group", g, groupNames); return found; });
