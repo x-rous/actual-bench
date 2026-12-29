@@ -4,7 +4,7 @@ import { buildLedger, rungOfFact } from "@/lib/financial-insights/measures";
 import { addMonths, formatDay, lastDayOf, monthLabel, monthOf, resolvePeriod } from "@/lib/financial-insights/period";
 import { doublePayments, repeatedPayments, unusualPayments } from "./patterns";
 import type { ToolResult } from "./tools/definitions";
-import { readDue } from "./tools/featureTools";
+import { maybeTwice, readDue } from "./tools/featureTools";
 import { moneyOut } from "./tools/moneyOut";
 import { daysBefore, readPayments, REPEAT_DAYS, worthNaming } from "./tools/patternTools";
 import { listNames, sum, type Runner } from "./tools/shared";
@@ -67,10 +67,11 @@ export async function monthBriefing(source: ToolSource): Promise<Briefing> {
     // Whether the cash lasts until money comes in. Only said when there is a scheduled income to count to.
     const income = ahead.find((i) => i.kind === "income" && i.minor);
     if (income) {
-      // Transfers stay with the user, or are a loan or card already here. A loan or card can be there as a scheduled bill too: the same
-      // amount around the same day suggests it but does not prove it, so then both sums are looked at and said for what they are.
-      const bills = ahead.filter((i) => (i.kind === "bill" || i.kind === "loan" || i.kind === "card") && i.date < income.date), debts = ahead.filter((i) => i.kind === "loan" || i.kind === "card");
-      const again = bills.filter((i) => i.kind === "bill" && i.minor && debts.some((d) => d.minor === i.minor && Math.abs(Date.parse(d.date) - Date.parse(i.date)) <= 3 * 86_400_000)), unknown = bills.filter((i) => i.minor === null);
+      // Transfers stay with the user, or are a loan or card already here. A loan or card can be there as a scheduled bill too: then both
+      // sums are looked at and said for what they are. A bill charged to a card, or paid from savings, takes nothing from this cash.
+      const fromCash = (id: string | null | undefined) => { const type = id ? ledger.account.get(id)?.accountClass : undefined; return !type || type === "bank" || type === "cash"; };
+      const bills = ahead.filter((i) => (i.kind === "bill" || i.kind === "loan" || i.kind === "card") && i.date < income.date && fromCash(i.accountId));
+      const again = maybeTwice(ahead).filter((i) => bills.includes(i)), unknown = bills.filter((i) => i.minor === null);
       const cash = sum([...ledger.account.values()].filter((a) => a.accountClass === "bank" || a.accountClass === "cash").map((a) => ledger.balanceAt(a.id, month))), saved = sum([...ledger.account.values()].filter((a) => rungOfFact(a) === "savings").map((a) => Math.max(0, ledger.balanceAt(a.id, month)))), most = sum(bills.map((i) => i.minor ?? 0)), least = most - sum(again.map((i) => i.minor!));
       const doubt = most !== least ? ` ${listNames(again.map((i) => i.what), 3)} may be a loan or card payment that is counted twice; without it, ${money(least)} is due.` : "", more = unknown.length ? ` The amount of ${listNames(unknown.map((i) => i.what), 3)} is not known and comes on top.` : "";
       if (most > cash) add({ id: "cash", look: true, text: `${least > cash ? "" : "Up to "}${money(most)} is due before the next income on ${formatDay(income.date)}, and there is ${money(cash)} in bank and cash accounts.${saved ? ` Another ${money(saved)} is in savings that can be used now.` : ""}${doubt}${more}`, ask: `Will my cash last until ${formatDay(income.date)}? List what is due before then.`, page: { label: "Cashflow Planning", href: "/cashflow-planning" } });

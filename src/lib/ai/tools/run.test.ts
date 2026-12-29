@@ -396,6 +396,12 @@ describe("calculate", () => {
   it.each([["0.1 + 0.2", "0.30", false], ["(1,250.00 - 980.50) / 980.50 * 100", "27.49", true], ["-5 / 2", "-2.50", false], ["1 / 200", "0.01", true], ["2 * -(3 + 4)", "-14.00", false], ["9999999999999.99 + 0.01", "10,000,000,000,000.00", false]])("%s", (expression, value, rounded) => {
     expect(calculate(expression)).toEqual({ value, rounded });
   });
+  it.each([
+    ["1000 * 1.03^10", "1,343.92"], ["1000 * (1 + 4.25%/12)^360", "3,570.65"], ["200 * (1 + 3%)", "206.00"], ["200 + 200 * 3%", "206.00"], ["5% + 3%", "0.08"], ["-2^2", "-4.00"], ["2^-2", "0.25"],
+    ["max(1,200; 800)", "1,200.00"], ["max(100, 200)", "200.00"], ["min(3; -1; 2)", "-1.00"], ["avg(1; 2; 6)", "3.00"], ["round(2.345; 2)", "2.35"], ["round(-2.5)", "-3.00"], ["max(round(1.5); avg(3; 5))", "4.00"],
+  ])("%s", (expression, value) => { expect(calculate(expression).value).toBe(value); });
+  // One that can be read in two ways is refused: a wrong figure is worse than none.
+  it.each(["200 + 3%", "max(100,200)", "max(1,234.56, 5)", "2^0.5", "10^9999", "9999999.99^400", "sqrt(4)", "max()", "round(3; 2; 1)", "constructor(1)"])("refuses %s", (expression) => { expect(() => calculate(expression)).toThrow(); });
   it.each(["1 / 0", "2 +", "(1 + 2", "alert(1)", "1 2"])("refuses %s", (expression) => {
     expect(() => calculate(expression)).toThrow();
   });
@@ -457,6 +463,11 @@ describe("briefing and patterns", () => {
     const saved: FinancialFacts = { ...insights, accounts: more, movement: [...movement, move("2026-05", "save", "fun", 700_000), move("2026-05", "term", "fun", 900_000)] };
     const result = await run("get_briefing", {}, { ...over, insights: async () => ({ facts: saved, categories, excluded: [], notes: [] }) });
     expect(result.rows!.map((r) => r[1])).toContain("9,000.00 is due before the next income on 28 Jun 2026, and there is 4,289.50 in bank and cash accounts. Another 7,000.00 is in savings that can be used now.");
+  });
+  it("counts no bill that is charged to a card, which takes nothing from the cash before payday", async () => {
+    const at = (accountId: string) => async () => [{ id: "a", name: "Trip", amount: -900_000, nextDate: "2026-06-20", date: "2026-06-20", accountId }, { id: "b", name: "Salary", amount: 300_000, nextDate: "2026-06-28", date: "2026-06-28", accountId: "bank" }] as never;
+    const said = async (accountId: string) => (await run("get_briefing", {}, { ...over, schedules: at(accountId) })).rows!.some((r) => String(r[1]).includes("due before the next income"));
+    expect([await said("bank"), await said("card")]).toEqual([true, false]);
   });
   it("names what could not be read, and still gives the rest", async () => {
     const result = await run("get_briefing", {}, { ...over, budgetMonth: async () => { throw new Error("away"); }, query: async () => { throw new Error("away"); } });

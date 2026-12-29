@@ -127,5 +127,11 @@ export const counting = <T extends { hidden?: boolean }>(items: readonly T[], ty
   return seen.length ? seen : items;
 };
 
+/** The day of a moment as Actual keeps it, in milliseconds as text; null when there is none. */
+export function dayOfStamp(at: string | null | undefined): string | null {
+  const date = at ? new Date(Number(at)) : null;
+  return date && !Number.isNaN(date.getTime()) ? date.toISOString().slice(0, 10) : null;
+}
+
 /** Linked to a bank, as Actual and Bench's bank sync see it: the name of the provider alone may be left over from an earlier link. */
 export const isLinked = (a: { account_sync_source?: string | null; account_id?: string | null }) => !!a.account_sync_source && !!a.account_id;

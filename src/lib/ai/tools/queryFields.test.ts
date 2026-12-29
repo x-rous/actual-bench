@@ -196,3 +196,14 @@ describe("splits", () => {
   });
   it("are only for transactions", async () => { expect(await refusal({ table: "payees", select: ["name"], whole_splits: true })).toContain("transactions table only"); });
 });
+
+it("reads the goals of a month as get_budget asks for them, on Actual's own engine", async () => {
+  const { internal } = api as unknown as { internal: { db: { update(table: string, row: object): Promise<void> } } };
+  await internal.db.update("zero_budgets", { id: `202606-${id.Food}`, goal: 15_000, long_goal: null });
+  await internal.db.update("zero_budgets", { id: `202605-${id.Fun}`, goal: 4_000, long_goal: 1 });
+  const line = (name: string, budgeted: number, balance: number) => ({ id: id[name], name, budgeted, spent: 0, balance, hidden: false });
+  const month = (food: number) => ({ totalIncome: 0, totalBudgeted: 0, totalSpent: 0, toBudget: 0, categoryGroups: [{ id: id.Living, name: "Living", is_income: false, categories: [line("Food", food, 0), line("Fun", 5_000, 4_700)] }] });
+  const budget = async (input: object) => { const answer = await runAiTool({ ...source, budgetMonths: async () => ["2026-05", "2026-06"], budgetMonth: async (m: string) => month(m === "2026-05" ? 12_345 : 11_000) } as unknown as ToolSource, "get_budget", input); if (!answer.ok) throw new Error(answer.error); return answer.result; };
+  expect((await budget({ period: "2026-06" })).rows!.map((r) => [r[0], r[4], r[5]])).toEqual([["Food", "150.00", "40.00"], ["Fun", null, null]]);
+  expect((await budget({ period: "2026-05" })).rows!.map((r) => [r[0], r[4], r[5]])).toEqual([["Food", null, null], ["Fun", "40.00", "reached"]]);
+});

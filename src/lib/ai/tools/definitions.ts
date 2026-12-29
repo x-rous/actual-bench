@@ -43,7 +43,7 @@ const expressions = z.array(z.union([z.string(), z.record(z.string(), z.unknown(
 
 export const AI_TOOLS = {
   list_accounts: {
-    description: "Every account with its type and balance today, and the totals: assets, debts, net worth.",
+    description: "Every account with its type, balance today, last reconciled and bank sync, and the totals: assets, debts, net worth.",
     input: z.strictObject({ type: accountType.optional().describe("Such as credit-card") }),
   },
   find: {
@@ -51,7 +51,7 @@ export const AI_TOOLS = {
     input: z.strictObject({ text: upTo(100).optional(), kind: z.enum(["account", "account-group", "category", "group", "payee", "tag", "note"]).optional() }),
   },
   get_spending: {
-    description: "Spending or income of a period, and money out: spent plus loan principal repaid. For each card: account credit-card, group_by account.",
+    description: "Spending or income of a period, its average and median month, and money out: spent plus loan principal repaid. For each card: account credit-card, group_by account.",
     input: z.strictObject({
       period, group_by: z.enum(["category", "group", "payee", "account", "tag", "month"]).default("category"), monthly: z.boolean().optional().describe("Also one row a month"), kind, ...entries, limit: limit(100, 10),
       count: z.enum(["spent", "money-out"]).optional().describe("money-out: whole budget only"), show,
@@ -74,7 +74,7 @@ export const AI_TOOLS = {
     input: z.strictObject({}),
   },
   get_budget: {
-    description: "The budget, past or future: budgeted, spent and balance of a category, a group or everything, for one month or several.",
+    description: "The budget, past or future: budgeted, spent, balance and goal of a category, a group or everything, for one month or several.",
     input: z.strictObject({
       period: period.describe("Default this-month; also months ahead"), category: names.describe("Or a group"),
       by: z.enum(["category", "group", "month"]).optional(), only: z.enum(["overspent", "money-left", "not-budgeted"]).optional(), show,
@@ -93,8 +93,8 @@ export const AI_TOOLS = {
     input: z.strictObject({ kind: z.enum(["account", "category", "group", "payee", "tag", "month"]), name: upTo(200, 1) }),
   },
   get_upcoming: {
-    description: "What is due in the next days: scheduled bills and income, loan and card payments.",
-    input: z.strictObject({ days: z.number().int().min(1).max(366).default(30), text: upTo(100).optional().describe("Only this bill, with all its dates"), show }),
+    description: "What is due in the next days: scheduled bills and income, loan and card payments. With balances: is there enough until payday.",
+    input: z.strictObject({ days: z.number().int().min(1).max(366).default(30), text: upTo(100).optional().describe("Only this bill, with all its dates"), balances: upTo(200).optional().describe("Balance after each day: all (bank and cash), or an account"), show }),
   },
   list_schedules: {
     description: "All recurring bills, subscriptions and income, with amount, next date and how often.",
@@ -128,8 +128,8 @@ export const AI_TOOLS = {
     input: z.strictObject({}),
   },
   check_payments: {
-    description: "repeated: subscriptions and bills found by their rhythm, cost a year, which went up or ended. double: possibly paid twice. unusual: far above what a payee usually gets.",
-    input: z.strictObject({ look_for: z.enum(["repeated", "double", "unusual"]), period: period.describe("Not for repeated; default the last 90 days"), show }),
+    description: "repeated: subscriptions and bills found by their rhythm, cost a year, which went up or ended. double: possibly paid twice. unusual: far above what a payee usually gets. missing: usual or scheduled income and payments that did not come.",
+    input: z.strictObject({ look_for: z.enum(["repeated", "double", "unusual", "missing"]), period: period.describe("Not for repeated; default the last 90 days"), show }),
   },
   check_upkeep: {
     description: "What needs tidying or has failed. rules: broken or double ones. payees: one shop under several names, unused ones. automations: also backups, syncs, open reconciliations. budget: entries with no category or not cleared for long, bank links.",
@@ -159,7 +159,7 @@ export const AI_TOOLS = {
     }),
   },
   calculate: {
-    description: "Exact arithmetic with + - * / and brackets.",
+    description: "Exact arithmetic: + - * / ^ %, brackets, round(x; places), min, max, avg(a; b).",
     input: z.strictObject({ expression: upTo(500, 1), label: upTo(100).optional() }),
   },
   read_guide: {

@@ -11,7 +11,7 @@ import { amountBetween, anyTag, chooseCategories, idIn, isNarrowed, narrowEntrie
 import { bothTotals, moneyOut, moneyOutTotals, putAwayTotals } from "./moneyOut";
 import { anyPeriod, comparedPeriods, daysIn, monthsPeriod, periodLabel } from "./periods";
 import { readableLabel } from "./readable";
-import { ledgerFor, moneyOrNull, percent, periodNotes, range, readLedger, sum, weekStart, withOthers, type Runner } from "./shared";
+import { dayOfStamp, isLinked, ledgerFor, moneyOrNull, percent, periodNotes, range, readLedger, sum, weekStart, withOthers, type Runner } from "./shared";
 import { ToolError, type InsightsSnapshot, type ToolSource } from "./source";
 
 /** Balances, income, spending, net worth and the budget. All figures come from the calculators the Bench pages use. */
@@ -207,17 +207,30 @@ export const listAccounts: Runner<"list_accounts"> = async (source, input): Prom
   const balanceOf = (id: string) => balances.get(id) ?? 0;
   const shown = all.filter((a) => (!a.closed || balanceOf(a.id) !== 0) && (!input.type || ledger.account.get(a.id)?.accountClass === input.type));
   const { assets, debts } = netWorthAt(ledger, monthOf(source.today));
+  type Kept = { id: string; last_reconciled: string | null; last_sync?: string | null; account_sync_source?: string | null; account_id?: string | null };
+  // The balances are the answer; without these two dates they still are.
+  const kept = await source.query<Kept>({ table: "accounts", select: ["id", "last_reconciled", "last_sync", "account_sync_source", "account_id"] }).then((rows) => new Map(rows.map((r) => [r.id, r])), () => null);
+  const reconciled = shown.some((a) => kept?.get(a.id)?.last_reconciled), linked = shown.some((a) => { const own = kept?.get(a.id); return own && isLinked(own); });
+  const dates = (id: string): ToolCell[] => { const own = kept?.get(id); return [...(reconciled ? [dayOfStamp(own?.last_reconciled)] : []), ...(linked ? [own && isLinked(own) ? dayOfStamp(own.last_sync) ?? "never" : null] : [])]; };
   return {
     title: input.type ? `${accountClassLabel(input.type)} accounts` : "Accounts and balances",
     totals: input.type ? { accounts: shown.length, total_balance: money(sum(shown.map((a) => balanceOf(a.id)))) } : { assets: money(assets), debts: money(debts), net_worth: money(assets - debts) },
-    columns: ["account", "type", "balance", "placement"],
+    columns: ["account", "type", "balance", "placement", ...(reconciled ? ["last reconciled"] : []), ...(linked ? ["last bank sync"] : [])],
     rows: shown.map((a) => {
       const fact = ledger.account.get(a.id);
-      return [a.name, left.has(a.id) ? "left out of reports" : fact ? accountClassLabel(fact.accountClass) : null, money(balanceOf(a.id)), `${a.offBudget ? "off budget" : "on budget"}${a.closed ? ", closed" : ""}`];
+      return [a.name, left.has(a.id) ? "left out of reports" : fact ? accountClassLabel(fact.accountClass) : null, money(balanceOf(a.id)), `${a.offBudget ? "off budget" : "on budget"}${a.closed ? ", closed" : ""}`, ...dates(a.id)];
     }),
-    notes: ["Balances are up to today. Debts are negative.", ...snapshot.notes],
+    notes: ["Balances are up to today. Debts are negative.", ...(kept ? [...(reconciled ? [] : ["No account here was ever reconciled in Actual."]), ...(linked ? ["With no date under last bank sync, an account is not linked to a bank."] : [])] : ["When the accounts were last reconciled or synced could not be read."]), ...snapshot.notes],
   };
 };
+
+/** What is normal: the average and the middle month of what was asked for. Only of whole months, and only when there are enough to say so. */
+function usualMonth(ledger: Ledger, period: ResolvedPeriod, today: string, rows: readonly Row[]): Record<string, ToolCell> {
+  const amounts = monthlyFlows(ledger, period, today, true).flatMap((m, i) => (m.hasData && !m.partial && (!period.days || (`${m.month}-01` >= period.startDate && lastDayOf(m.month) <= period.endDate)) ? [sum(rows.map((r) => r.byMonth[i]))] : []));
+  if (amounts.length < 2) return {};
+  const sorted = [...amounts].sort((a, b) => a - b), half = sorted.length >> 1, middle = sorted.length % 2 ? sorted[half] : Math.round((sorted[half - 1] + sorted[half]) / 2);
+  return { average_a_month: money(Math.round(sum(amounts) / amounts.length)), ...(amounts.length > 2 ? { median_a_month: money(middle) } : {}), months_in_average: amounts.length };
+}
 
 export const getSpending: Runner<"get_spending"> = async (source, input): Promise<ToolResult> => {
   const { kind } = input, part = await readPart(source, input, kind), { snapshot, wants, accountLabel, narrowed, without } = part;
@@ -225,7 +238,9 @@ export const getSpending: Runner<"get_spending"> = async (source, input): Promis
   const rows = rowsOf(ledger, period, snapshot, source.today, kind, wants), total = totalOf(rows);
   const title = `${kind === "income" ? "Income" : "Spending"}${part.label} by ${input.group_by}, ${periodLabel(period)}`;
   const head = { title, period: range(period), totals: { total: money(total) } as Record<string, ToolCell> };
-  const allNotes = [...periodNotes(ledger, period), ...part.notes];
+  const usual = usualMonth(ledger, period, source.today, rows);
+  Object.assign(head.totals, usual);
+  const allNotes = [...periodNotes(ledger, period), ...part.notes, ...(usual.months_in_average ? [`Average and median are of the ${usual.months_in_average} complete months, also those with nothing.`] : [])];
   // Income has no such second total, and part of the budget or one account cannot have one.
   const everything = kind === "spending" && part.everything;
   if (input.group_by === "tag" && (input.monthly || input.count === "money-out")) throw new ToolError("Tags cannot be split by month, and money out has none. Leave out monthly and count, or use group_by month with one tag.");
@@ -253,7 +268,7 @@ export const getSpending: Runner<"get_spending"> = async (source, input): Promis
   }
   const hints: string[] = [];
   const out = everything ? moneyOut(ledger, period, snapshot.categories, part.ledger) : null;
-  if (out) { head.totals = moneyOutTotals(total, out); allNotes.push(...out.notes); }
+  if (out) { head.totals = { ...moneyOutTotals(total, out), ...usual }; allNotes.push(...out.notes); }
   if (out?.debts.length) hints.push(bothTotals(total, out));
   const loose = everything ? sum(rows.filter((r) => r.id === null && !r.special).map((r) => r.totalMinor)) : 0;
   if (loose > 0 && loose * 10 >= total) {

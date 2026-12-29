@@ -3,8 +3,9 @@ import { monthlyFlows } from "@/lib/financial-insights/breakdowns";
 import { buildLedger } from "@/lib/financial-insights/measures";
 import { addMonths, monthOf, resolvePeriod } from "@/lib/financial-insights/period";
 import { notStarting } from "@/lib/financial-insights/reads";
-import { doublePayments, repeatedPayments, unusualPayments, type Payment } from "../patterns";
+import { doublePayments, missedPayments, nearest, repeatedPayments, unusualPayments, type Payment } from "../patterns";
 import type { ToolResult } from "./definitions";
+import { readDue } from "./featureTools";
 import { daysPeriod } from "./periods";
 import { cut, listNames, sum, weekStart, type Runner } from "./shared";
 import type { ToolSource } from "./source";
@@ -17,14 +18,14 @@ const MAX_READ = 20_000;
 
 export type Payments = { payments: Payment[]; /** Older ones were left out. */ cutOff: boolean };
 
-/** What was paid to others from the everyday accounts since a day, up to today. A split payment is one payment. */
-export async function readPayments(source: ToolSource, from: string): Promise<Payments> {
+/** What was paid to others from the everyday accounts since a day, up to today, or what came in from them. A split payment is one payment. */
+export async function readPayments(source: ToolSource, from: string, way: "out" | "in" = "out"): Promise<Payments> {
   const { facts } = await source.insights(), known = new Map(facts.accounts.filter((a) => PAID_FROM.has(a.accountClass)).map((a) => [a.id, a.name]));
   const rows = await source.query<{ id: string; date: string; amount: number; payee: string | null; "payee.name": string | null; account: string }>({
     table: "transactions", options: { splits: "all" }, limit: MAX_READ, orderBy: [{ date: "desc" }], select: ["id", "date", "amount", "payee", "payee.name", "account"],
-    filter: { $and: [{ date: { $gte: from } }, { date: { $lte: source.today } }, { amount: { $lt: 0 } }, { is_child: false }, { "payee.transfer_acct": null }, notStarting] },
+    filter: { $and: [{ date: { $gte: from } }, { date: { $lte: source.today } }, { amount: way === "out" ? { $lt: 0 } : { $gt: 0 } }, { is_child: false }, { "payee.transfer_acct": null }, notStarting] },
   });
-  return { cutOff: rows.length >= MAX_READ, payments: rows.flatMap((r) => (r.payee && known.has(r.account) ? [{ id: r.id, date: r.date, minor: -r.amount, payeeId: r.payee, payee: r["payee.name"] ?? "Unnamed payee", account: known.get(r.account)! }] : [])) };
+  return { cutOff: rows.length >= MAX_READ, payments: rows.flatMap((r) => (r.payee && known.has(r.account) ? [{ id: r.id, date: r.date, minor: Math.abs(r.amount), payeeId: r.payee, payee: r["payee.name"] ?? "Unnamed payee", account: known.get(r.account)! }] : [])) };
 }
 
 export const daysBefore = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10);
@@ -39,6 +40,39 @@ export async function worthNaming(source: ToolSource): Promise<number> {
 }
 
 const LEFT_OUT = "Payments with no payee cannot be compared, so they are not in this.";
+
+/** Around a day: long enough for a weekend, too short for the next one. */
+const NEAR_DAYS = 10;
+
+async function missing(source: ToolSource, from: string, to: string, asked: boolean): Promise<ToolResult> {
+  const since = daysBefore(source.today, REPEAT_DAYS), [out, back, due] = await Promise.all([readPayments(source, since), readPayments(source, since, "in"), readDue(source, 1)]);
+  // What is not written down yet is not missing, so nothing is judged by its rhythm after the newest entry.
+  const all = [...out.payments, ...back.payments], newest = all.reduce((a, p) => (p.date > a ? p.date : a), ""), upTo = newest && newest < source.today ? newest : source.today;
+  type Line = { what: string; kind: string; amount: string | null; minor: number; dates: string[]; near: Payment | null; last: string | null; from: string; ended: boolean };
+  const planned = new Map<string, Line & { payeeId?: string }>();
+  for (const i of due.items) {
+    if (i.date >= source.today || i.date > to || (asked && i.date < from)) continue;
+    const key = `${i.kind} ${i.what}`, line = planned.get(key), own = (i.kind === "income" ? back : out).payments.filter((p) => p.payeeId === i.payeeId);
+    if (line) { line.dates.push(i.date); continue; }
+    planned.set(key, { what: i.what, kind: i.kind === "bill" ? "payment" : i.kind === "loan" || i.kind === "card" ? `${i.kind} payment` : i.kind, amount: i.about ?? (i.minor === null ? null : money(i.minor)), minor: i.minor ?? 0, dates: [i.date], near: nearest(own, i.date, NEAR_DAYS), /* The newest is read first. */ last: own[0]?.date ?? null, from: i.kind === "loan" ? "Loans page" : i.kind === "card" ? "Credit Cards page" : "schedule", ended: false, payeeId: i.payeeId });
+  }
+  const isPlanned = (payeeId: string, date: string) => [...planned.values()].some((l) => l.payeeId === payeeId && l.dates.some((d) => Math.abs(Date.parse(d) - Date.parse(date)) <= NEAR_DAYS * 86_400_000));
+  const usual = ([["payment", out], ["income", back]] as const).flatMap(([kind, read]) => missedPayments(read.payments, from, to, upTo).filter((m) => !isPlanned(m.payeeId, m.dates[0])).map((m): Line => ({ what: m.payee, kind, amount: money(m.lastMinor), minor: m.lastMinor, dates: m.dates, near: m.instead, last: m.lastDate, from: `every ${m.every}`, ended: !m.nextDate })));
+  const lines = [...planned.values(), ...usual].sort((a, b) => Number(b.kind === "income") - Number(a.kind === "income") || b.minor - a.minor), shown = cut(lines, 40), days = (d: string[]) => (d.length > 3 ? `${d.slice(0, 3).join(", ")} and ${d.length - 3} more` : d.join(", "));
+  const ended = lines.filter((l) => l.ended).map((l) => l.what);
+  return {
+    title: "Expected and not there", period: { from, to }, totals: { missing_income: lines.filter((l) => l.kind === "income").length, missing_payments: lines.filter((l) => l.kind !== "income").length },
+    columns: ["what", "kind", "usual amount", "expected about", "something else with them around then", "last one", "known from"], ...shown,
+    rows: shown.rows.map((l) => [l.what, l.kind, l.amount, days(l.dates), l.near ? `${money(l.near.minor)} on ${l.near.date}` : null, l.last, l.from]),
+    notes: [
+      "Missing means: a schedule is overdue, or something that came in a rhythm did not come, with some days allowed for being late. It says only that no entry is in Actual. It may have been cancelled, have come under another payee, or not be imported yet.",
+      ...(upTo < source.today ? [`The newest entry is of ${upTo}. What usually comes after that cannot be judged yet, apart from schedules.`] : []),
+      ...(ended.length ? [`Missed more than once at the end, so it may have been stopped: ${listNames(ended)}.`] : []),
+      ...(lines.length ? [] : ["Nothing is missing by this rule."]), ...(due.unclear.length ? [`The dates of ${listNames(due.unclear)} could not be worked out.`] : []), ...due.notes,
+      ...(out.cutOff || back.cutOff ? ["There are too many entries to read them all, so something that comes once a year may not be noticed."] : []), LEFT_OUT,
+    ],
+  };
+}
 
 export const checkPayments: Runner<"check_payments"> = async (source, input): Promise<ToolResult> => {
   if (input.look_for === "repeated") {
@@ -60,6 +94,7 @@ export const checkPayments: Runner<"check_payments"> = async (source, input): Pr
     };
   }
   const days = daysPeriod(input.period?.trim() || "last-90-days", source.today, await weekStart(source, input.period)), first = days ? null : buildLedger((await source.insights()).facts).firstMonth, from = days?.from ?? (first ? `${first}-01` : daysBefore(source.today, REPEAT_DAYS)), to = days && days.to < source.today ? days.to : source.today;
+  if (input.look_for === "missing") return missing(source, from, to, !!input.period?.trim());
   // Read from earlier on, so there is something to compare the first ones with.
   const { payments, cutOff } = await readPayments(source, daysBefore(from, 365)), until = payments.filter((p) => p.date <= to), notes = [...(cutOff ? ["There are too many payments to read them all; the newest were looked at."] : []), LEFT_OUT], period = { from, to };
   if (input.look_for === "double") {

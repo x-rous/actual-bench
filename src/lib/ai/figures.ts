@@ -82,7 +82,7 @@ export class FigureCheck {
     if (name === "calculate") {
       // A result is only as good as what went in: a sum of made-up numbers stays unmatched.
       const expression = String((input as { expression?: unknown } | undefined)?.expression ?? "");
-      const operands = [...expression.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m): Figure => { /* In a calculation a point is always a decimal. */ const digits = m[0].replaceAll(",", ""); return { text: m[0], value: Number(digits), decimals: digits.split(".")[1]?.length ?? 0, percent: false, grouped: m[0].includes(",") }; });
+      const operands = [...expression.matchAll(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g)].map((m): Figure => { /* In a calculation a point is always a decimal. */ const digits = m[0].replaceAll(",", ""); return { text: m[0], value: Number(digits), decimals: digits.split(".")[1]?.length ?? 0, percent: false, grouped: m[0].includes(",") }; });
       // 17.5% is also written as 0.175, or as 1.175 or 0.825 with what it is added to or taken from.
       const isPart = (o: Figure) => o.value < 2 && o.decimals > 0 && [o.value, Math.abs(o.value - 1)].some((part) => known.isExact(part * 100) || Math.abs(part * 100 - Math.round(part * 100)) < 1e-9);
       if (!operands.every((o) => isPlain(o) || known.has(o) || isPart(o))) return;
