@@ -97,17 +97,20 @@ async function run(source: ToolSource, input: Asked): Promise<ToolResult> {
       ...(isTransactions ? ["Includes transfers, off-budget accounts and starting balances unless the filter leaves them out. Money out is negative."] : []),
     ],
     ...(stats.length ? { queryIsData: true as const } : {}),
-    query: openable({ ...from, select, stats, ...(groupBy.length ? { groupBy } : {}), ...(orderBy.length ? { orderBy } : {}),
-      // Actual cannot sort by a statistic, so its first rows would be others than the ones listed here: all of them hold these too.
-      ...(sortBy.length ? {} : { limit: input.limit, ...(skip ? { offset: skip } : {}) }) }),
+    query: stats.length ? behind(from, select, ownEntries, groupBy, orderBy) : { ...from, select, ...(groupBy.length ? { groupBy } : {}), ...(orderBy.length ? { orderBy } : {}), limit: input.limit, ...(skip ? { offset: skip } : {}) },
     ...(part && last < count && shown.length ? { hints: [`For the next rows, call again with skip ${last}.`] } : {}),
   };
 }
 
-/** The query as the ActualQL Queries page runs it: with what Actual gives, without what Bench worked out from it. */
-function openable({ select, stats, ...rest }: Record<string, unknown> & { select: Expression[]; stats: readonly Stat[] }): Record<string, unknown> {
-  const own = new Set(stats.filter((s) => s.over === "entries").map((s) => s.name)), left = select.filter((item) => typeof item === "string" || !Object.keys(item).every((name) => own.has(name)));
-  return { ...rest, select: left.length ? left : [{ count: { $count: "$id" } }] };
+/**
+ * The data statistics were worked out from, for the ActualQL Queries page: the entries with what was averaged or compared, or the rows
+ * where a statistic is of those. All of them, because a statistic is of more than the rows that are listed.
+ */
+function behind(from: object, select: readonly Expression[], ofEntries: readonly Stat[], groupBy: Expression[], orderBy: Expression[]): Record<string, unknown> {
+  if (!ofEntries.length) return { ...from, select, ...(groupBy.length ? { groupBy } : {}), ...(orderBy.length ? { orderBy } : {}) };
+  const beside = select.filter((item) => typeof item === "string" || !addsUp(Object.values(item)));
+  const values = ofEntries.map((s): Expression => (typeof s.of === "string" ? s.of.replace(/^\$/, "") : ({ [s.name]: s.of } as Expression))).filter((v, i, all) => typeof v !== "string" || (!beside.includes(v) && all.indexOf(v) === i));
+  return { ...from, select: [...beside, ...values], ...(groupBy.length ? { orderBy: groupBy } : {}) };
 }
 
 /** The entries a statistic is worked out from: all of them, so there has to be an end. */

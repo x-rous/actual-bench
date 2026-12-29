@@ -217,7 +217,9 @@ function namesTidied(given: Given, takes: object): Given {
     delete out.group;
     // A semicolon can be part of a name: whether it is, is known only where the names are.
     const several = /[;\u001f]/.test(groups), any = typeof out.category === "string" && out.category.trim().toLowerCase() === "all";
-    if (out.category === undefined || (several && any)) out.category = inEach(groups, (g) => (!g.includes(";") && (g.includes(">") || g.toLowerCase() === "uncategorized") ? g : `${g}${EACH_GROUP}`));
+    if (out.category === undefined) out.category = inEach(groups, (g) => (!g.includes(";") && (g.includes(">") || g.toLowerCase() === "uncategorized") ? g : `${g}${EACH_GROUP}`));
+    // "all" of several groups: each of them has to be a group, so the mark is there also when they were written as one text.
+    else if (several && any) out.category = `${groups.replaceAll(LIST_MARK, GROUP_MARK)}${GROUP_MARK}${EACH_GROUP}`;
     else out.category = inEach(out.category as string, (c) => (c.includes(">") && !c.includes(";") ? c : `${groups.replaceAll(LIST_MARK, GROUP_MARK)}${several || /[;,\n]/.test(c) ? IN_GROUP : " > "}${c}`));
   }
   return out;
