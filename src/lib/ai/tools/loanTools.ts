@@ -60,7 +60,8 @@ function withChange(sim: SimulationState, change: Change, trial: LoanTrial, earl
     }],
   });
   if (change.do === "extra") return add(sim, "extra-repayment");
-  if (change.do === "repayment") return add(sim, "payment-change");
+  // It takes the place of one that is there for the same day.
+  if (change.do === "repayment") return add({ ...sim, assumptions: sim.assumptions.filter((a) => a.kind !== "payment-change" || a.effectiveFrom !== date) }, "payment-change");
   const there = sim.offsets.find((o) => o.effectiveTo === null || o.effectiveTo > date);
   if (there) return add(sim, "offset-deposit", there.placeholderAccountId);
   const made = addOffset(sim);
@@ -76,14 +77,17 @@ function chosenRepaymentStays(sim: SimulationState): SimulationState {
 /**
  * Refuses a chosen repayment that the loan works out again before it is ever paid: on a day its contract names, each year, or when an
  * interest-only time ends. The figures would be those of another repayment than the one asked about. One that is paid for a while and
- * then worked out again is told.
+ * then worked out again is told. Each counts only until the next repayment that is given, and what is paid while only interest is due
+ * is not the chosen one.
  */
 function mustBePaid(label: string, sim: SimulationState, events: Outcome["run"]["events"]): string[] {
-  const held: string[] = [];
-  for (const chosen of sim.assumptions.filter((a) => a.kind === "payment-change" && a.key.startsWith(TRIED))) {
-    const again = events.find((e) => e.eventType === "recast" && e.date >= chosen.effectiveFrom && e.diagnostics?.previousPaymentMinor === chosen.amountMinor && e.diagnostics?.paymentMinor !== chosen.amountMinor);
+  const held: string[] = [], given = sim.assumptions.filter((a) => a.kind === "payment-change" && a.enabled !== false).sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+  for (const [i, chosen] of given.entries()) {
+    if (!chosen.key.startsWith(TRIED)) continue;
+    const next = given[i + 1]?.effectiveFrom;
+    const again = events.find((e) => e.eventType === "recast" && e.date >= chosen.effectiveFrom && (!next || e.date < next) && e.diagnostics?.previousPaymentMinor === chosen.amountMinor && e.diagnostics?.paymentMinor !== chosen.amountMinor);
     if (!again) continue;
-    if (events.some((e) => e.eventType === "repayment" && e.date >= chosen.effectiveFrom && e.date < again.date && e.diagnostics?.overdueCollection !== true)) { held.push(`${label}: the loan's own terms work the repayment out again on ${formatDay(again.date)}, so the chosen one is paid only until then.`); continue; }
+    if (events.some((e) => e.eventType === "repayment" && e.date >= chosen.effectiveFrom && e.date < again.date && e.diagnostics?.overdueCollection !== true && e.diagnostics?.interestOnly !== true)) { held.push(`${label}: the loan's own terms work the repayment out again on ${formatDay(again.date)}, so the chosen one is paid only until then.`); continue; }
     throw new ToolError(`"${label}": the loan's own terms work the repayment out again on ${formatDay(again.date)}, before the chosen one is ever paid. Give the repayment a date after that.`);
   }
   return held;

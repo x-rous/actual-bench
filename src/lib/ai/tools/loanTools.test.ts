@@ -86,6 +86,31 @@ describe("a loan on the Loans page", () => {
       else expect(held.said).toContain("paid only until then");
     }
   });
+  it("does not take what is paid while only interest is due for the chosen repayment", async () => {
+    const phases = [{ from: "2026-01-01", to: "2026-09-30", recastAtEnd: true }] as unknown as SimulationState["phases"];
+    for (const accrual of [real.profile.accrual, "per-period" as const]) {
+      const loan = { ...real, interestOnly: true, phases, profile: { ...real.profile, accrual } } as SimulationState;
+      const choose = (date: string) => ({ loan: "Car", versions: [{ name: "more", changes: [{ do: "repayment", amount: "2000", date }] }] });
+      expect(await refused(choose("2026-08-01"), loan)).toContain("before the chosen one is ever paid");
+      expect((await run(choose("2026-11-01"), loan)).totals!["more: repayment"]).toContain("2,000.00 from 01 Nov 2026");
+    }
+  });
+  it("tells how long a chosen repayment holds only for the one still in force", async () => {
+    const changes = [["2000", "2026-08-01"], ["2100", "2026-10-01"], ["2000", "2026-12-01"]].map(([amount, date]) => ({ do: "repayment", amount, date }));
+    const off = { key: "off", kind: "payment-change" as const, effectiveFrom: "2027-01-15", recurrence: null, amountMinor: 300_000, feeTreatment: null, offsetAccountId: null, note: null, enabled: false };
+    for (const accrual of [real.profile.accrual, "per-period" as const]) {
+      const yearly = { ...real, assumptions: [...real.assumptions, off], profile: { ...real.profile, recast: "annual" as const, accrual } } as SimulationState;
+      const r = await run({ loan: "Car", versions: [{ name: "more", changes }] }, yearly);
+      // Three are given and one is worked out again; one that is switched off ends nothing.
+      expect(r.notes!.filter((n) => n.includes("paid only until then"))).toHaveLength(1);
+    }
+  });
+  it("tries a repayment in place of one saved for the same day, however many are saved", async () => {
+    const saved = (key: string, kind: "payment-change" | "extra-repayment", effectiveFrom: string, amountMinor: number) => ({ key, kind, effectiveFrom, recurrence: null, amountMinor, feeTreatment: null, offsetAccountId: null, note: null });
+    const many = [...Array.from({ length: 9 }, (_, i) => saved(`x${i}`, "extra-repayment", `2026-0${7 + (i % 3)}-1${i}`, 1_000)), saved("p", "payment-change", "2026-11-01", 300_000)];
+    const r = await run({ loan: "Car", versions: [{ name: "more", changes: [{ do: "repayment", amount: "2000", date: "2026-11-01" }] }] }, { ...real, assumptions: [...many.slice(0, 2), many[9], ...many.slice(2, 9)] });
+    expect(r.totals!["more: repayment"]).toContain("then 2,000.00 from 01 Nov 2026");
+  });
   it("counts a fee that is paid by itself, and not one that is added to the loan", async () => {
     const fee = (feeTreatment: "cash-paid" | "capitalized") => ({ ...terms(), assumptions: [{ key: "f", kind: "fee" as const, effectiveFrom: "2026-08-10", recurrence: null, amountMinor: 5_000, feeTreatment, offsetAccountId: null, note: null }] });
     expect((await run({ loan: "Car" }, fee("cash-paid"))).totals).toMatchObject({ "still to pay in all": "7,050.00", "fees in it": "50.00" });
