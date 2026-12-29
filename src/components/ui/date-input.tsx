@@ -154,6 +154,7 @@ function DateInput({
             onSelect={(date) => {
               const iso = format(date, "yyyy-MM-dd")
               setInvalid(false)
+              onValidityChange?.(true)
               setDraft(formatTypedDate(iso, dateFormat))
               save(iso)
               setOpen(false)
