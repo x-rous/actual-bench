@@ -49,10 +49,10 @@ export const checkPayments: Runner<"check_payments"> = async (source, input): Pr
     return {
       title: "Repeated payments", period: { from: daysBefore(source.today, REPEAT_DAYS), to: source.today },
       totals: { repeated_payments: going.length, together_a_year: money(sum(going.map((r) => r.yearMinor))), together_a_month: money(Math.round(sum(going.map((r) => r.yearMinor)) / 12)), went_up: up.length },
-      columns: ["payee", "a year", "each time", "how often", "last paid", "next about", "before", "in schedules", "account"], ...shown,
-      rows: shown.rows.map((r) => [r.payee, money(r.yearMinor), money(r.lastMinor), `every ${r.every}`, r.lastDate, r.nextDate, r.changed ? money(r.changed.fromMinor) : null, scheduled.has(r.payeeId) ? "yes" : "no", r.account]),
+      columns: ["payee", "a year", "worked out from", "last amount", "how often", "last paid", "next about", "before", "in schedules", "account"], ...shown,
+      rows: shown.rows.map((r) => [r.payee, money(r.yearMinor), { price: "its price", year: "the last year of payments", average: "the average payment" }[r.yearFrom], money(r.lastMinor), `every ${r.every}`, r.lastDate, r.nextDate, r.changed ? money(r.changed.fromMinor) : null, scheduled.has(r.payeeId) ? "yes" : "no", r.account]),
       notes: [
-        "Found by their rhythm in the last two years, not taken from the schedules. The cost a year is the last amount times how often it is paid.",
+        "Found by their rhythm in the last two years, not taken from the schedules. The cost a year is the last amount times how often it is paid. For a bill that differs nearly every time it is what the last year of payments came to, or with fewer payments their average times how often.",
         ...(up.length ? [`Went up: ${up.slice(0, 8).map((r) => `${r.payee} from ${money(r.changed!.fromMinor)} to ${money(r.lastMinor)} on ${r.changed!.date}`).join("; ")}.`] : []),
         ...(ended.length ? [`Seem to have ended: ${ended.slice(0, 8).map((r) => `${r.payee}, last paid ${r.lastDate}`).join("; ")}.`] : []),
         ...(cutOff ? ["There are too many payments to read all of the two years, so yearly ones may be missing."] : []), LEFT_OUT,

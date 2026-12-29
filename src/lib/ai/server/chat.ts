@@ -53,8 +53,9 @@ export function stepsTaken(messages: ChatRequest["messages"]): number {
 
 /** The options of a tool as every provider reads them, checked by the same rules on the way back. */
 function inputOf(schema: z.ZodType, tidy: (value: unknown) => unknown) {
-  // That the names in an object are text and that its values can be anything goes without saying, and is said with every request.
-  const shape = z.toJSONSchema(schema, { io: "input", override: ({ jsonSchema: part }) => { delete part.propertyNames; if (typeof part.additionalProperties === "object" && !Object.keys(part.additionalProperties).length) delete part.additionalProperties; } });
+  // That the names in an object are text and that its values can be anything goes without saying, and is said with every request. So is that only the options listed are options:
+  // any other is refused when it comes, with the names of those there are.
+  const shape = z.toJSONSchema(schema, { io: "input", override: ({ jsonSchema: part }) => { delete part.propertyNames; if (part.additionalProperties === false || (typeof part.additionalProperties === "object" && !Object.keys(part.additionalProperties).length)) delete part.additionalProperties; } });
   delete shape.$schema;
   return jsonSchema(shape as Parameters<typeof jsonSchema>[0], {
     validate: (value) => { const read = schema.safeParse(tidy(value)); return read.success ? { success: true, value: read.data } : { success: false, error: read.error }; },

@@ -452,6 +452,12 @@ describe("briefing and patterns", () => {
     expect(lines[4]).toBe("1 entry since May 2026 has no category.");
     expect(result.rows!.slice(0, 5).every((r) => r[0] === "yes")).toBe(true);
   });
+  it("counts bank and cash accounts until payday, and names savings that can be used beside them", async () => {
+    const more: AccountFact[] = [...facts, { id: "save", name: "Rainy Day", accountClass: "savings", offBudget: false }, { id: "term", name: "Term", accountClass: "fixed-deposit", offBudget: true }];
+    const saved: FinancialFacts = { ...insights, accounts: more, movement: [...movement, move("2026-05", "save", "fun", 700_000), move("2026-05", "term", "fun", 900_000)] };
+    const result = await run("get_briefing", {}, { ...over, insights: async () => ({ facts: saved, categories, excluded: [], notes: [] }) });
+    expect(result.rows!.map((r) => r[1])).toContain("9,000.00 is due before the next income on 28 Jun 2026, and there is 4,289.50 in bank and cash accounts. Another 7,000.00 is in savings that can be used now.");
+  });
   it("names what could not be read, and still gives the rest", async () => {
     const result = await run("get_briefing", {}, { ...over, budgetMonth: async () => { throw new Error("away"); }, query: async () => { throw new Error("away"); } });
     expect(result.notes?.join(" ")).toContain("Could not be read, so not checked: the budget, payments.");

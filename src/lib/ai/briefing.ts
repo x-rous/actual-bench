@@ -1,6 +1,6 @@
 import { money } from "@/features/financial-insights/format";
 import { monthlyFlows, spendingBreakdown } from "@/lib/financial-insights/breakdowns";
-import { buildLedger } from "@/lib/financial-insights/measures";
+import { buildLedger, rungOfFact } from "@/lib/financial-insights/measures";
 import { addMonths, formatDay, lastDayOf, monthLabel, monthOf, resolvePeriod } from "@/lib/financial-insights/period";
 import { doublePayments, repeatedPayments, unusualPayments } from "./patterns";
 import type { ToolResult } from "./tools/definitions";
@@ -71,9 +71,9 @@ export async function monthBriefing(source: ToolSource): Promise<Briefing> {
       // amount around the same day suggests it but does not prove it, so then both sums are looked at and said for what they are.
       const bills = ahead.filter((i) => (i.kind === "bill" || i.kind === "loan" || i.kind === "card") && i.date < income.date), debts = ahead.filter((i) => i.kind === "loan" || i.kind === "card");
       const again = bills.filter((i) => i.kind === "bill" && i.minor && debts.some((d) => d.minor === i.minor && Math.abs(Date.parse(d.date) - Date.parse(i.date)) <= 3 * 86_400_000)), unknown = bills.filter((i) => i.minor === null);
-      const cash = sum([...ledger.account.values()].filter((a) => a.accountClass === "bank" || a.accountClass === "cash").map((a) => ledger.balanceAt(a.id, month))), most = sum(bills.map((i) => i.minor ?? 0)), least = most - sum(again.map((i) => i.minor!));
+      const cash = sum([...ledger.account.values()].filter((a) => a.accountClass === "bank" || a.accountClass === "cash").map((a) => ledger.balanceAt(a.id, month))), saved = sum([...ledger.account.values()].filter((a) => rungOfFact(a) === "savings").map((a) => Math.max(0, ledger.balanceAt(a.id, month)))), most = sum(bills.map((i) => i.minor ?? 0)), least = most - sum(again.map((i) => i.minor!));
       const doubt = most !== least ? ` ${listNames(again.map((i) => i.what), 3)} may be a loan or card payment that is counted twice; without it, ${money(least)} is due.` : "", more = unknown.length ? ` The amount of ${listNames(unknown.map((i) => i.what), 3)} is not known and comes on top.` : "";
-      if (most > cash) add({ id: "cash", look: true, text: `${least > cash ? "" : "Up to "}${money(most)} is due before the next income on ${formatDay(income.date)}, and there is ${money(cash)} in bank and cash accounts.${doubt}${more}`, ask: `Will my cash last until ${formatDay(income.date)}? List what is due before then.`, page: { label: "Cashflow Planning", href: "/cashflow-planning" } });
+      if (most > cash) add({ id: "cash", look: true, text: `${least > cash ? "" : "Up to "}${money(most)} is due before the next income on ${formatDay(income.date)}, and there is ${money(cash)} in bank and cash accounts.${saved ? ` Another ${money(saved)} is in savings that can be used now.` : ""}${doubt}${more}`, ask: `Will my cash last until ${formatDay(income.date)}? List what is due before then.`, page: { label: "Cashflow Planning", href: "/cashflow-planning" } });
       else if (unknown.length) gaps.push(`Whether the cash lasts until the next income on ${formatDay(income.date)} is not known: ${listNames(unknown.map((i) => i.what), 3)} ${unknown.length === 1 ? "has" : "have"} no amount.`);
     }
   });
