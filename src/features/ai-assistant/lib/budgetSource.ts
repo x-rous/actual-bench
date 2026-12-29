@@ -3,7 +3,7 @@ import { getDebt, listDebts } from "@/features/assets-debt/lib/debtsApi";
 import { readTrackedLoan } from "@/features/assets-debt/lib/trackedLoan";
 import { bufferSpendingGroups } from "@/features/financial-insights/lib/bufferSpending";
 import { assetBookOf, heldAssets, loanRefs, tooManyEntries } from "@/features/financial-insights/lib/assetBooks";
-import { factsFromInsightsData, readInsightsData } from "@/features/financial-insights/lib/insightsData";
+import { factsFromInsightsData, readFactsBetween, readInsightsData } from "@/features/financial-insights/lib/insightsData";
 import { getPayeeCleanupMetadata } from "@/features/payee-cleanup/lib/payeeMetadata";
 import { getTransport } from "@/lib/actual";
 import { isAccountGroupsUnsupported } from "@/lib/api/accountGroups";
@@ -45,6 +45,7 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
     reading.catch(() => kept.delete(key));
     return reading;
   };
+  const preferences = () => once("preferences", () => fetchBudgetPreferences(connection));
   const accounts = () => once("accounts", () => transport().getAccounts());
 
   const records = () => once("records", async () => {
@@ -79,10 +80,12 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
     tags: () => once("tags", () => transport().getTags()),
     notes: () => once("notes", () => transport().getAllNotes()),
     categories: () => once("categories", () => transport().getCategoryGroups()),
-    budgetType: () => once("budgetType", async () => (await fetchBudgetPreferences(connection)).budgetMode),
+    budgetType: async () => (await preferences()).budgetMode,
+    firstDayOfWeek: async () => (await preferences()).firstDayOfWeek,
     budgetMonths: () => once("months", async () => [...(await transport().getBudgetMonths())].sort()),
     budgetMonth: (month) => once(`month:${month}`, () => transport().getBudgetMonth(month)),
     insights: async () => (await insights()).snapshot,
+    factsBetween: (from, to) => once(`facts:${from}:${to}`, async () => readFactsBetween(connection, (await insights()).snapshot.facts, from, to)),
     payeeRows: (startDate, endDate) => once(`payees:${startDate}:${endDate}`, () => readPayeeRows(connection, startDate, endDate, today)),
     loans: () => once("loans", () => loanFacts(connection, today)),
     trackedLoan: async (id) => readTrackedLoan(connection, await getDebt(id), today),

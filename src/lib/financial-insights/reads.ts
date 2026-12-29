@@ -21,15 +21,17 @@ export const notStarting = { $and: [{ $or: [{ starting_balance_flag: false }, { 
 /** A starting balance: flagged by Actual, or (imported budgets) the payee carries the name. */
 const isStarting = { $or: [{ starting_balance_flag: true }, { "payee.name": STARTING }] };
 const upToToday = (today: string) => ({ date: { $lte: today } });
+/** Up to a day, and from another one when only some days are wanted. */
+const inDays = (today: string, from?: string) => (from ? { $and: [{ date: { $gte: from } }, upToToday(today)] } : upToToday(today));
 
 type MovementResult = { month: string; account: string; category: string | null; "payee.transfer_acct": string | null; amt: number; n: number };
 
 /** Everything but starting balances: by month, account, category and the account on the other side of a transfer. */
-export async function readMovement(connection: ConnectionInstance, today: string): Promise<MovementRow[]> {
+export async function readMovement(connection: ConnectionInstance, today: string, from?: string): Promise<MovementRow[]> {
   const response = await runQuery<Response<MovementResult>>(connection, {
     ActualQLquery: {
       table: "transactions",
-      filter: { $and: [upToToday(today), notStarting] },
+      filter: { $and: [inDays(today, from), notStarting] },
       groupBy: [{ $month: "$date" }, "account", "category", "payee.transfer_acct"],
       select: [{ month: { $month: "$date" } }, "account", "category", "payee.transfer_acct", { amt: { $sum: "$amount" } }, { n: { $count: "$id" } }],
     },
@@ -41,11 +43,11 @@ export async function readMovement(connection: ConnectionInstance, today: string
 
 type PerAccountMonth = { month: string; account: string; amt: number };
 
-export async function readStartingBalances(connection: ConnectionInstance, today: string): Promise<DatedAmount[]> {
+export async function readStartingBalances(connection: ConnectionInstance, today: string, from?: string): Promise<DatedAmount[]> {
   const response = await runQuery<Response<PerAccountMonth>>(connection, {
     ActualQLquery: {
       table: "transactions",
-      filter: { $and: [upToToday(today), isStarting] },
+      filter: { $and: [inDays(today, from), isStarting] },
       groupBy: [{ $month: "$date" }, "account"],
       select: [{ month: { $month: "$date" } }, "account", { amt: { $sum: "$amount" } }],
     },
@@ -54,11 +56,11 @@ export async function readStartingBalances(connection: ConnectionInstance, today
 }
 
 /** The positive part of the transfer rows (money received), by month, account and counterpart. */
-export async function readTransfersIn(connection: ConnectionInstance, today: string): Promise<(DatedAmount & { transferAccountId: string })[]> {
+export async function readTransfersIn(connection: ConnectionInstance, today: string, from?: string): Promise<(DatedAmount & { transferAccountId: string })[]> {
   const response = await runQuery<Response<PerAccountMonth & { "payee.transfer_acct": string }>>(connection, {
     ActualQLquery: {
       table: "transactions",
-      filter: { $and: [upToToday(today), notStarting, { "payee.transfer_acct": { $ne: null } }, { amount: { $gt: 0 } }] },
+      filter: { $and: [inDays(today, from), notStarting, { "payee.transfer_acct": { $ne: null } }, { amount: { $gt: 0 } }] },
       groupBy: [{ $month: "$date" }, "account", "payee.transfer_acct"],
       select: [{ month: { $month: "$date" } }, "account", "payee.transfer_acct", { amt: { $sum: "$amount" } }],
     },
@@ -67,11 +69,11 @@ export async function readTransfersIn(connection: ConnectionInstance, today: str
 }
 
 /** The positive part of the uncategorized non-transfer rows; the rest of each cell is money out. */
-export async function readUncategorizedIn(connection: ConnectionInstance, today: string): Promise<DatedAmount[]> {
+export async function readUncategorizedIn(connection: ConnectionInstance, today: string, from?: string): Promise<DatedAmount[]> {
   const response = await runQuery<Response<PerAccountMonth & { n: number }>>(connection, {
     ActualQLquery: {
       table: "transactions",
-      filter: { $and: [upToToday(today), notStarting, { category: null }, { "payee.transfer_acct": null }, { amount: { $gt: 0 } }] },
+      filter: { $and: [inDays(today, from), notStarting, { category: null }, { "payee.transfer_acct": null }, { amount: { $gt: 0 } }] },
       groupBy: [{ $month: "$date" }, "account"],
       select: [{ month: { $month: "$date" } }, "account", { amt: { $sum: "$amount" } }, { n: { $count: "$id" } }],
     },
@@ -115,14 +117,14 @@ type LinkedResult = { id: string; date: string; amount: number; account: string;
 /** The rows the Asset Registry links to an asset sale, so they can be taken out of income and spending. */
 export async function readLinkedSales(connection: ConnectionInstance, transactionIds: readonly string[], today: string): Promise<ReclassifiedRow[]> {
   const data = await readByIds<LinkedResult>(connection, transactionIds, today, ["id", "date", "amount", "account", "category", "payee"]);
-  return data.map((r) => ({ id: r.id, payeeId: r.payee, month: r.date.slice(0, 7), accountId: r.account, categoryId: r.category, amountMinor: r.amount, to: "assetSale" as const }));
+  return data.map((r) => ({ id: r.id, payeeId: r.payee, date: r.date, month: r.date.slice(0, 7), accountId: r.account, categoryId: r.category, amountMinor: r.amount, to: "assetSale" as const }));
 }
 
 /** The interest and fee lines the Loans tracking recorded: read by id, so only those rows are ever taken out of spending. */
 export async function readLoanCostRows(connection: ConnectionInstance, tags: readonly { id: string; loanAccountId: string; kind?: "interest" | "fee"; charged?: boolean }[], today: string): Promise<LoanCostRow[]> {
   const tagOf = new Map(tags.map((t) => [t.id, t]));
   const data = await readByIds<LinkedResult>(connection, tags.map((t) => t.id), today, ["id", "date", "amount", "account", "category"]);
-  return data.map((r) => ({ id: r.id, month: r.date.slice(0, 7), accountId: r.account, categoryId: r.category, amountMinor: r.amount, loanAccountId: tagOf.get(r.id)?.loanAccountId, kind: tagOf.get(r.id)?.kind, charged: tagOf.get(r.id)?.charged === true }));
+  return data.map((r) => ({ id: r.id, date: r.date, month: r.date.slice(0, 7), accountId: r.account, categoryId: r.category, amountMinor: r.amount, loanAccountId: tagOf.get(r.id)?.loanAccountId, kind: tagOf.get(r.id)?.kind, charged: tagOf.get(r.id)?.charged === true }));
 }
 
 type PayeeResult = { payee: string | null; category: string; account: string; is_child: boolean | number | null; amt: number; n: number };

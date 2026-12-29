@@ -38,14 +38,14 @@ export type DatedAmount = { month: string; accountId: string; amountMinor: numbe
  * A row the Asset Registry classifies, so it is not income or spending: a change in an asset's value, or a linked sale
  * (proceeds or selling cost). It leaves the bucket its category, or lack of one, would give it and goes to its own line.
  */
-export type ReclassifiedRow = { /** The transaction, so a drilldown can leave it out of income and spending. */ id: string; payeeId: string | null; month: string; accountId: string; categoryId: string | null; amountMinor: number; to: "valueChange" | "assetSale" };
+export type ReclassifiedRow = { /** The transaction, so a drilldown can leave it out of income and spending. */ id: string; payeeId: string | null; /** The day, when the reader knows. */ date?: string; month: string; accountId: string; categoryId: string | null; amountMinor: number; to: "valueChange" | "assetSale" };
 
 /**
  * One interest or fee line the Loans tracking recorded for a tracked loan. `charged` is true for a charge the lender added to the
  * loan account as its own row (uncategorized, off budget): Spent counts it and the principal repaid is net of it. A split line of a
  * repayment (`charged` false) is a categorized row that spending already holds. Money out is negative.
  */
-export type LoanCostRow = { /** The transaction, so a drilldown can list it. */ id?: string; month: string; accountId: string; categoryId: string | null; amountMinor: number; /** The loan these lines belong to, and what they are, when the reader knows. */ loanAccountId?: string; kind?: "interest" | "fee"; charged?: boolean };
+export type LoanCostRow = { /** The transaction, so a drilldown can list it. */ id?: string; /** The day, when the reader knows. */ date?: string; month: string; accountId: string; categoryId: string | null; amountMinor: number; /** The loan these lines belong to, and what they are, when the reader knows. */ loanAccountId?: string; kind?: "interest" | "fee"; charged?: boolean };
 
 export type AccountFact = {
   id: string;

@@ -40,8 +40,8 @@ function heldForCards(ledger: Ledger): Set<string> {
   return new Set([...out].filter(([, v]) => v.cards * 2 > v.all).map(([id]) => id));
 }
 
-export function moneyOut(ledger: Ledger, period: ResolvedPeriod, categories: ReadonlyMap<string, CategoryInfo>): MoneyOut {
-  const monthAt = new Map(period.months.map((m, i) => [m, i])), forCards = heldForCards(ledger);
+export function moneyOut(ledger: Ledger, period: ResolvedPeriod, categories: ReadonlyMap<string, CategoryInfo>, /** All the months, where `ledger` holds only some days: what an account is for shows over time. */ whole: Ledger = ledger): MoneyOut {
+  const monthAt = new Map(period.months.map((m, i) => [m, i])), forCards = heldForCards(whole);
   const repaid = new Map<string, number[]>(), counted: Record<string, number> = {};
   const add = (accountId: string, month: string, amount: number) => {
     const at = monthAt.get(month);

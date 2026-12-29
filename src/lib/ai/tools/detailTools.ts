@@ -13,7 +13,7 @@ import { daysPeriod } from "./periods";
 import { failureOf } from "../failure";
 import { categoryScope, fits, pickCategory } from "./names";
 import { safeFilter, safeParts, safeRows, type Expression } from "./querySafety";
-import { cut, fold, isUncategorized, pickAccounts, shorten, type Runner } from "./shared";
+import { cut, fold, isUncategorized, pickAccounts, shorten, weekStart, type Runner } from "./shared";
 import { ToolError, type ToolSource } from "./source";
 
 /** Single entries and lists: transactions, schedules, rules, names, free queries, sums and the guide. */
@@ -106,7 +106,7 @@ export async function transactionFilters(source: ToolSource, input: EntryFilter,
     const { accounts, label } = pickAccounts(await source.accounts(), input.account, (a) => types.get(a.id));
     filters.push({ account: accounts.length === 1 ? accounts[0].id : { $oneof: accounts.map((a) => a.id) } }); said.push(`in ${label}`);
   }
-  const days = input.period?.trim() ? daysPeriod(input.period, source.today) : null;
+  const days = input.period?.trim() ? daysPeriod(input.period, source.today, await weekStart(source, input.period)) : null;
   if (days) filters.push({ date: { $gte: days.from } }, { date: { $lte: days.to } });
   const min = input.min_amount === undefined ? null : toMinor(input.min_amount), max = input.max_amount === undefined ? null : toMinor(input.max_amount);
   if (min !== null && max !== null && min > max) throw new ToolError("min_amount is larger than max_amount");
@@ -299,14 +299,14 @@ export function readyQuery({ table, select, group_by, order_by }: { table: strin
 
 const DATE_FIELDS = new Set(["date", "next_date"]);
 /** One condition on a date, with periods as people and models write them ("this-year", "2026", "2026-03%") turned into days. */
-function dateConditions(value: unknown, today: string): unknown[] {
-  if (Array.isArray(value)) return value.flatMap((v) => dateConditions(v, today));
-  if (typeof value === "string") return dateConditions({ $eq: value }, today);
+function dateConditions(value: unknown, today: string, firstDayOfWeek: number): unknown[] {
+  if (Array.isArray(value)) return value.flatMap((v) => dateConditions(v, today, firstDayOfWeek));
+  if (typeof value === "string") return dateConditions({ $eq: value }, today, firstDayOfWeek);
   if (!value || typeof value !== "object" || "$transform" in value) return [value];
   return Object.entries(value as Record<string, unknown>).flatMap(([operator, given]): unknown[] => {
     const text = typeof given === "number" ? String(given) : given;
     if (typeof text !== "string" || !["$eq", "$gte", "$gt", "$lte", "$lt", "$like"].includes(operator)) return [{ [operator]: given }];
-    const days = daysPeriod(text.replace(/[-%]+$/, ""), today);
+    const days = daysPeriod(text.replace(/[-%]+$/, ""), today, firstDayOfWeek);
     if (!days) return [];
     if (operator === "$gte") return [{ $gte: days.from }];
     if (operator === "$gt") return [{ $gt: days.to }];
@@ -316,7 +316,7 @@ function dateConditions(value: unknown, today: string): unknown[] {
   });
 }
 
-export function readyFilter(filter: Record<string, unknown>, today: string): Record<string, unknown> {
+export function readyFilter(filter: Record<string, unknown>, today: string, firstDayOfWeek = 0): Record<string, unknown> {
   // Actual compares the values of $oneof as text, so a list of numbers would silently match nothing.
   const lists: Record<string, unknown>[] = [];
   const rest = Object.fromEntries(Object.entries(filter).flatMap(([key, value]): [string, unknown][] => {
@@ -324,12 +324,12 @@ export function readyFilter(filter: Record<string, unknown>, today: string): Rec
     const isDate = DATE_FIELDS.has(key);
     if (Array.isArray(list) && list.length && (isDate || list.some((v) => typeof v === "number"))) {
       const { $transform } = value as { $transform?: unknown };
-      lists.push({ $or: list.map((v) => { const wanted = isDate && typeof v === "number" ? String(v) : v; return readyFilter({ [key]: $transform ? { $transform, $eq: wanted } : wanted }, today); }) });
+      lists.push({ $or: list.map((v) => { const wanted = isDate && typeof v === "number" ? String(v) : v; return readyFilter({ [key]: $transform ? { $transform, $eq: wanted } : wanted }, today, firstDayOfWeek); }) });
       return [];
     }
-    if ((key === "$and" || key === "$or") && Array.isArray(value)) return [[key, value.map((v) => (v && typeof v === "object" && !Array.isArray(v) ? readyFilter(v as Record<string, unknown>, today) : v))]];
+    if ((key === "$and" || key === "$or") && Array.isArray(value)) return [[key, value.map((v) => (v && typeof v === "object" && !Array.isArray(v) ? readyFilter(v as Record<string, unknown>, today, firstDayOfWeek) : v))]];
     if (!DATE_FIELDS.has(key) || value === null) return [[key, value]];
-    const conditions = dateConditions(value, today);
+    const conditions = dateConditions(value, today, firstDayOfWeek);
     return conditions.length ? [[key, conditions.length === 1 ? conditions[0] : conditions]] : [];
   }));
   return lists.length ? { $and: [...(Object.keys(rest).length ? [rest] : []), ...lists] } : rest;
@@ -348,8 +348,8 @@ export const runQuery: Runner<"run_query"> = async (source, input) => {
   const typed = input.account_types ? (await source.insights()).facts.accounts.filter((a) => input.account_types!.includes(a.accountClass)) : null;
   if (typed && typed.length === 0) throw new ToolError(`No account has the type ${input.account_types!.join(" or ")}. list_accounts shows the types in use.`);
   if (input.period?.trim() && !isTransactions) throw new ToolError("period works with the transactions table only.");
-  const days = input.period?.trim() ? daysPeriod(input.period, source.today) : null;
-  const filter = input.filter ? safeFilter(readyFilter(input.filter, source.today)) : {};
+  const days = input.period?.trim() ? daysPeriod(input.period, source.today, await weekStart(source, input.period)) : null;
+  const filter = input.filter ? safeFilter(readyFilter(input.filter, source.today, await weekStart(source, JSON.stringify(input.filter)))) : {};
   const conditions = [...(Object.keys(filter).length ? [filter] : []), ...(days ? [{ date: [{ $gte: days.from }, { $lte: days.to }] }] : []), ...(typed ? [{ account: { $oneof: typed.map((a) => a.id) } }] : [])];
   let rows: Record<string, unknown>[];
   try {

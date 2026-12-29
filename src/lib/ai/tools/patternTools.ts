@@ -6,7 +6,7 @@ import { notStarting } from "@/lib/financial-insights/reads";
 import { doublePayments, repeatedPayments, unusualPayments, type Payment } from "../patterns";
 import type { ToolResult } from "./definitions";
 import { daysPeriod } from "./periods";
-import { cut, listNames, sum, type Runner } from "./shared";
+import { cut, listNames, sum, weekStart, type Runner } from "./shared";
 import type { ToolSource } from "./source";
 
 /** What repeats in payments, and what looks wrong in them. */
@@ -59,7 +59,7 @@ export const checkPayments: Runner<"check_payments"> = async (source, input): Pr
       ],
     };
   }
-  const days = daysPeriod(input.period?.trim() || "last-90-days", source.today), first = days ? null : buildLedger((await source.insights()).facts).firstMonth, from = days?.from ?? (first ? `${first}-01` : daysBefore(source.today, REPEAT_DAYS)), to = days && days.to < source.today ? days.to : source.today;
+  const days = daysPeriod(input.period?.trim() || "last-90-days", source.today, await weekStart(source, input.period)), first = days ? null : buildLedger((await source.insights()).facts).firstMonth, from = days?.from ?? (first ? `${first}-01` : daysBefore(source.today, REPEAT_DAYS)), to = days && days.to < source.today ? days.to : source.today;
   // Read from earlier on, so there is something to compare the first ones with.
   const { payments, cutOff } = await readPayments(source, daysBefore(from, 365)), until = payments.filter((p) => p.date <= to), notes = [...(cutOff ? ["There are too many payments to read them all; the newest were looked at."] : []), LEFT_OUT], period = { from, to };
   if (input.look_for === "double") {

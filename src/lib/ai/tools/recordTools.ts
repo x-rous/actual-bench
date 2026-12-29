@@ -8,7 +8,7 @@ import type { ToolCell, ToolResult } from "./definitions";
 import { tagPattern } from "./detailTools";
 import { matching, notFound, pick, pickCategory } from "./names";
 import { daysPeriod, oneMonth } from "./periods";
-import { budgetKind, cut, isLinked, listNames, pickAccounts, shorten, sum, type Runner } from "./shared";
+import { budgetKind, cut, isLinked, listNames, pickAccounts, shorten, sum, weekStart, type Runner } from "./shared";
 import { ToolError, type ToolSource } from "./source";
 
 /** What Actual keeps about one thing, and what an account holds on a day. Read from the entries themselves, not from a report. */
@@ -53,7 +53,7 @@ export const getAccountBalance: Runner<"get_account_balance"> = async (source, i
 
   if (input.by && !input.period) throw new ToolError("by goes with period.");
   if (input.period) {
-    const days = daysPeriod(input.period, source.today), end = days?.to ?? source.today;
+    const days = daysPeriod(input.period, source.today, await weekStart(source, input.period)), end = days?.to ?? source.today;
     // A few weeks are told by day, longer times by month.
     const by = input.by ?? (days && Date.parse(days.to) - Date.parse(days.from) <= 45 * 86_400_000 ? "day" : "month"), unit = by === "month" ? { $month: "$date" } : { $day: "$date" };
     const within = [mine, { date: { $lte: end } }, ...(days ? [{ date: { $gte: days.from } }] : [])];

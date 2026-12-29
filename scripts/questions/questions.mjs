@@ -23,9 +23,9 @@ const powerIn2025 = MONTHS.slice(0, 12).map((m) => [m, spent(is("Power"), `${m}-
 const yearOfFlat = ["2025-06-01", "2026-05-31"];
 
 export const QUESTIONS = [
-  { ask: "What did I spend last week, by category?", needs: [spent(() => true, "2026-06-08", "2026-06-14"), spent(is("Power"), "2026-06-08", "2026-06-14")], steps: [query({ ...from("2026-06-08", "2026-06-14"), "category.is_income": false }), query({ ...from("2026-06-08", "2026-06-14"), "category.name": "Power" })] },
-  { ask: "What did I spend on groceries last quarter?", needs: [spent(is("T:Groceries"), "2026-01-01", "2026-03-31")], steps: [["get_spending", { period: "2026-01 to 2026-03", category: "Groceries" }]] },
-  { ask: "How much have I spent in restaurants since March?", needs: [spent(is("Restaurants"), "2026-03-01")], steps: [["get_spending", { period: "2026-03 to 2026-06", category: "Restaurants" }]] },
+  { ask: "What did I spend last week, by category?", needs: [spent(() => true, "2026-06-08", "2026-06-14"), spent(is("Power"), "2026-06-08", "2026-06-14")], steps: [["get_spending", { period: "last-week" }]] },
+  { ask: "What did I spend on groceries last quarter?", needs: [spent(is("T:Groceries"), "2026-01-01", "2026-03-31")], steps: [["get_spending", { period: "last-quarter", category: "Groceries" }]] },
+  { ask: "How much have I spent in restaurants since March?", needs: [spent(is("Restaurants"), "2026-03-01")], steps: [["get_spending", { period: "since March", category: "Restaurants" }]] },
   { ask: "What did Living cost me in April 2026 without the Lisbon trip?", needs: [spent((e) => LIVING(e) && !lisbon(e), "2026-04-01", "2026-04-30")], steps: [["get_spending", { period: "2026-04", group: "Living" }], query({ ...from("2026-04-01", "2026-04-30"), "category.group.name": "[L2] Living", notes: { $like: "%#lisbon%" } }), ["calculate", { expression: `${spent(LIVING, "2026-04-01", "2026-04-30") / 100} - ${spent((e) => LIVING(e) && lisbon(e)) / 100}` }]] },
   { ask: "What did the Lisbon trip cost me altogether?", needs: [spent(lisbon)], steps: [["search_transactions", { period: "2026", text: "#lisbon" }]] },
   { ask: "I took 300 out in cash on 6 May 2026. What did I pay from my wallet after that until the end of May, altogether?", needs: [-sum(ENTRIES.filter((e) => e.account === "Wallet" && e.date >= "2026-05-06" && e.date <= "2026-05-31"))], steps: [["search_transactions", { period: "2026-05", account: "Wallet" }], query({ ...from("2026-05-06", "2026-05-31"), "account.name": "Wallet", amount: { $lt: 0 } })] },

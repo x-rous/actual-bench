@@ -28,6 +28,6 @@ describe("financial insights: starting balances are found by Actual's flag", () 
   it("carries whether a loan cost row was charged by the lender", async () => {
     runQuery.mockResolvedValue({ data: [{ id: "a", date: "2026-10-05", amount: -20_000, account: "loan", category: null }] });
     const rows = await readLoanCostRows(connection, [{ id: "a", loanAccountId: "loan", kind: "interest", charged: true }], "2026-11-18");
-    expect(rows).toEqual([{ id: "a", month: "2026-10", accountId: "loan", categoryId: null, amountMinor: -20_000, loanAccountId: "loan", kind: "interest", charged: true }]);
+    expect(rows).toEqual([{ id: "a", date: "2026-10-05", month: "2026-10", accountId: "loan", categoryId: null, amountMinor: -20_000, loanAccountId: "loan", kind: "interest", charged: true }]);
   });
 });

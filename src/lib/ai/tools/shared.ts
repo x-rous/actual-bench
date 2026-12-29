@@ -1,7 +1,7 @@
 import { money } from "@/features/financial-insights/format";
 import { ACCOUNT_CLASSES, accountClassLabel, type AccountClass } from "@/lib/account-class";
 import { buildLedger, type Ledger } from "@/lib/financial-insights/measures";
-import { monthLabel, type ResolvedPeriod } from "@/lib/financial-insights/period";
+import { formatDay, monthLabel, type ResolvedPeriod } from "@/lib/financial-insights/period";
 import type { AiToolInput, AiToolName, ToolCell, ToolResult } from "./definitions";
 import { fold, fullName, matching, pick, pickCategory } from "./names";
 import { ToolError, type InsightsSnapshot, type ToolSource } from "./source";
@@ -41,9 +41,19 @@ export const isUncategorized = (name: string) => fold(name) === "uncategorized";
 
 export const range = (p: ResolvedPeriod): ToolResult["period"] => ({ from: p.startDate, to: p.endDate, ...(p.partial ? { partial: true } : {}) });
 
+/** The day a week starts on, read only for texts that speak of weeks. */
+export const weekStart = async (source: ToolSource, ...texts: (string | undefined)[]): Promise<number> => (texts.some((t) => /week/i.test(t ?? "")) ? source.firstDayOfWeek() : 0);
+
 export function periodNotes(ledger: Ledger, period: ResolvedPeriod): string[] {
   if (!ledger.firstMonth) return ["There are no transactions for this."];
-  return ledger.firstMonth > period.startMonth ? [`The first transactions are in ${monthLabel(ledger.firstMonth)}, so earlier months are empty.`] : [];
+  return ledger.firstMonth > period.startMonth ? [`The first transactions are in ${monthLabel(ledger.firstMonth)}, so earlier months are empty.`] : period.days && period.months.length > 1 ? [`Only ${formatDay(period.startDate)} to ${formatDay(period.endDate)} is counted, so the first or last month is not whole.`] : [];
+}
+
+/** The ledger with only the days of the period, where that is not whole months. Where the data begins and the balances stay those of the budget. */
+export async function ledgerFor(source: ToolSource, ledger: Ledger, period: ResolvedPeriod): Promise<Ledger> {
+  if (!period.days) return ledger;
+  const facts = await source.factsBetween(period.startDate, period.endDate);
+  return { ...buildLedger({ ...facts, accounts: ledger.facts.accounts }), firstMonth: ledger.firstMonth, balanceAt: ledger.balanceAt };
 }
 
 export async function readLedger(source: ToolSource, accountName?: string): Promise<{ snapshot: InsightsSnapshot; ledger: Ledger; notes: string[]; accountLabel: string | null }> {

@@ -1,5 +1,6 @@
 import type { ToolResult } from "@/lib/ai/tools/definitions";
 import { readableDates } from "@/lib/ai/tools/readable";
+import { lastDayOf } from "@/lib/financial-insights/period";
 import { lookupName, lookupsOf, textOf, type AssistantMessage } from "./session";
 
 /**
@@ -9,6 +10,8 @@ import { lookupName, lookupsOf, textOf, type AssistantMessage } from "./session"
 function periodOf(result: ToolResult): string {
   if (!result.period) return "in this period";
   const from = result.period.from.slice(0, 7), to = result.period.to.slice(0, 7), year = from.slice(0, 4);
+  // A week or other exact days stay what they are.
+  if (!result.period.from.endsWith("-01") || (!result.period.partial && result.period.to !== lastDayOf(to))) return result.period.from === result.period.to ? `on ${readableDates(result.period.from)}` : `from ${readableDates(result.period.from)} to ${readableDates(result.period.to)}`;
   if (from === to) return `in ${readableDates(from)}`;
   return from === `${year}-01` && (to === `${year}-12` || (result.period.partial && to.startsWith(year))) ? `in ${year}` : `from ${readableDates(from)} to ${readableDates(to)}`;
 }

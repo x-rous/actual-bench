@@ -4,7 +4,7 @@ import { addMonths, lastDayOf, monthLabel, monthOf, type ResolvedPeriod } from "
 import type { ToolCell, ToolResult } from "./definitions";
 import { categoryScope } from "./names";
 import { daysPeriod, periodLabel } from "./periods";
-import { budgetKind, counting, percent, range, sum, type Runner } from "./shared";
+import { budgetKind, counting, percent, range, sum, weekStart, type Runner } from "./shared";
 import { ToolError } from "./source";
 
 /** The budget as Actual keeps it: an amount for each category and month, what was spent, and what is left. */
@@ -25,8 +25,8 @@ function cellsOf(data: TransportBudgetMonth, month: string): Cell[] {
 }
 
 /** The months asked for that the budget has, also those still to come. */
-function monthsAsked(text: string | undefined, today: string, known: readonly string[]): { months: string[]; missing: string[] } {
-  const current = monthOf(today), days = text?.trim() ? daysPeriod(text, today) : { from: current, to: current };
+function monthsAsked(text: string | undefined, today: string, known: readonly string[], firstDayOfWeek: number): { months: string[]; missing: string[] } {
+  const current = monthOf(today), days = text?.trim() ? daysPeriod(text, today, firstDayOfWeek) : { from: current, to: current };
   if (!known.length) throw new ToolError("The budget has no months yet.");
   // All of it up to now: months ahead are only counted when they are asked for.
   if (!days) return { months: known.filter((m) => m <= current), missing: [] };
@@ -43,7 +43,7 @@ function periodOf(months: readonly string[], today: string): ResolvedPeriod {
 }
 
 export const getBudget: Runner<"get_budget"> = async (source, input): Promise<ToolResult> => {
-  const known = [...(await source.budgetMonths())].sort(), { months, missing } = monthsAsked(input.period, source.today, known);
+  const known = [...(await source.budgetMonths())].sort(), { months, missing } = monthsAsked(input.period, source.today, known, await weekStart(source, input.period));
   if (months.length > MAX_MONTHS) throw new ToolError(`The budget can be read for up to ${MAX_MONTHS} months at a time, and this is ${months.length}. Use a shorter period.`);
   const type = await source.budgetType(), data: TransportBudgetMonth[] = [];
   for (const month of months) data.push(await source.budgetMonth(month));

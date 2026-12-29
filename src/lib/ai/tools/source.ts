@@ -39,6 +39,10 @@ export type ToolSource = {
   budgetMonth(month: string): Promise<TransportBudgetMonth>;
   /** The rows behind Financial Insights with the account facts they are counted by. Read once and kept, so every figure in an answer comes from the same moment. */
   insights(): Promise<InsightsSnapshot>;
+  /** The facts of `insights` with only the entries from one day to another. */
+  factsBetween(from: string, to: string): Promise<FinancialFacts>;
+  /** The day a week starts on in Actual's settings; 0 is Sunday. */
+  firstDayOfWeek(): Promise<number>;
   payeeRows(startDate: string, endDate: string): Promise<PayeeRow[]>;
   query<T>(actualQL: Record<string, unknown>): Promise<T[]>;
   /** What the Loans, Credit Cards, Assets, Financial Insights and Cashflow Planning pages work out, by their own calculators. */

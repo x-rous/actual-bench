@@ -106,3 +106,17 @@ export function factsFromInsightsData(raw: InsightsData, accounts: readonly Acco
     reclassified: [...raw.linkedSales, ...(raw.assetEntries ? valueChangeRows(raw.assetEntries, raw.savedClassifications) : [])],
   };
 }
+
+/**
+ * The same facts with only the entries of some days, for a week or any other stretch that is not whole months. Read by the same
+ * queries, so every calculator can work on them unchanged and the days of a month add up to that month. Balances are not in them.
+ */
+export async function readFactsBetween(connection: ConnectionInstance, facts: FinancialFacts, from: string, to: string): Promise<FinancialFacts> {
+  const within = (r: { date?: string }) => !!r.date && r.date >= from && r.date <= to;
+  return {
+    ...facts,
+    movement: await readMovement(connection, to, from), startingBalances: await readStartingBalances(connection, to, from),
+    uncategorizedIn: await readUncategorizedIn(connection, to, from), transfersIn: await readTransfersIn(connection, to, from),
+    loanCosts: facts.loanCosts.filter(within), reclassified: facts.reclassified.filter(within),
+  };
+}
