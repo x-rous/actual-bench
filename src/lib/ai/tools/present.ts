@@ -17,7 +17,7 @@ const COLUMNS: Partial<Record<AiToolName, readonly string[]>> = {
 };
 const LINES = new Set<AiToolName>(["get_net_worth", "get_cashflow_plan", "get_account_balance", "simulate_loan"]);
 /** Entries one by one say little as bars. */
-const NO_CHART = new Set<AiToolName>(["search_transactions", "get_upcoming", "list_schedules", "list_rules", "find", "get_briefing", "check_statement", "get_details"]);
+const NO_CHART = new Set<AiToolName>(["search_transactions", "get_upcoming", "list_schedules", "list_rules", "find", "get_briefing", "check_statement", "get_details", "get_statement"]);
 
 export function chartOf(name: AiToolName, result: ToolResult): ResultChart | null {
   const { columns = [], rows = [] } = result;

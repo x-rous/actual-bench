@@ -31,4 +31,8 @@ export const MCP_PROMPTS = [
     argument: { name: "purchase", description: "What it is and what it costs, such as: a laptop for 1500" },
     text: "I am thinking about buying: {purchase}. Look up my cash and cash buffer, what is due in the next 30 days, my credit cards, and this month's budget for the category that fits. If there is a cashflow plan, try the purchase in it with what_if. Tell me what buying it would leave me with, which figures you used, and what is uncertain. Leave the decision to me.",
   },
+  {
+    name: "lending_pack", title: "Get ready for a loan application", description: "Income, debts, card limits and living costs over the last 12 months, each with where it comes from.",
+    text: "Put together what a lender usually asks for, from the last 12 complete months, or 6 if there are not that many. 1. Income: by category and by payee, the average month, and which months were unusual. 2. Living costs: the average and the median month, the largest groups, and separately the loan interest that is part of what was spent. 3. Loans: what is owed, the rate, the repayment and the end date. 4. Credit cards: the limit and what is owed on each, with the limits added up. 5. What I own and owe, with get_statement and balance-sheet. Give each part as a short table and say under it which accounts and months it comes from and what is missing or not certain. Do not say whether a loan would be granted. Tell me at the end what I should check before I hand it over.",
+  },
 ] as const;

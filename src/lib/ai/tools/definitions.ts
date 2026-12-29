@@ -73,6 +73,10 @@ export const AI_TOOLS = {
     description: "Assets, debts and net worth at each month end of a period, and what made it change.",
     input: z.strictObject({ period, investments: z.boolean().optional().describe("Each one: put in, taken out"), show }),
   },
+  get_statement: {
+    description: "A financial statement for whole months, as on the Statements tab: income (profit and loss), cash-flow (why cash went up or down) or balance-sheet (every account at the end). Not a bank or card statement.",
+    input: z.strictObject({ which: z.enum(["income", "cash-flow", "balance-sheet"]), period, show }),
+  },
   get_cash_buffer: {
     description: "How many months the user's cash would last, and what a typical month needs.",
     input: z.strictObject({ leave_out: names.describe("To try: without these categories, groups or loans"), amounts: z.record(z.string(), positive).optional().describe("To try: a month of them, as Food: 300") }),

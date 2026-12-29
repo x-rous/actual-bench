@@ -13,6 +13,7 @@ import type { BufferCategoryRow, BufferSettings } from "@/lib/financial-insights
 import type { AccountFact, CashBuffer, FinancialFacts, Status } from "@/lib/financial-insights/measures";
 import type { ResolvedPeriod } from "@/lib/financial-insights/period";
 import type { EntryCondition } from "@/lib/financial-insights/reads";
+import type { Statements } from "@/lib/financial-insights/statements";
 import type { AssetValueRow, HomeEquity } from "@/lib/financial-insights/wealth";
 import type { PayeeCleanupMetadata } from "@/features/payee-cleanup/types";
 import type { PayeeCleanupSuppressionRecord, RuleDiagnosticsDismissalRecord } from "@/lib/app-db/types";
@@ -42,6 +43,8 @@ export type ToolSource = {
   budgetMonth(month: string): Promise<TransportBudgetMonth>;
   /** The rows behind Financial Insights with the account facts they are counted by. Read once and kept, so every figure in an answer comes from the same moment. */
   insights(): Promise<InsightsSnapshot>;
+  /** The Statements tab of Financial Insights for whole months. */
+  financeStatements?(period: ResolvedPeriod): Promise<Statements>;
   /** The facts of `insights` with only the entries from one day to another, and of those only the ones that fit every condition. */
   factsBetween(from: string, to: string, where?: readonly EntryCondition[]): Promise<FinancialFacts>;
   /** The day a week starts on in Actual's settings; 0 is Sunday. */
