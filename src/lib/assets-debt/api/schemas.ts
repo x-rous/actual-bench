@@ -124,7 +124,7 @@ const offsetHistorySchema = z.array(z.strictObject({
   points: z.array(z.strictObject({ date: isoDate, totalBalanceMinor: minor, clearedBalanceMinor: minor })).max(5_001),
 })).max(50).optional();
 
-export const loanSummaryRequestSchema = z.strictObject({ today: isoDate, offsetHistories: offsetHistorySchema });
+export const loanSummaryRequestSchema = z.strictObject({ today: isoDate, offsetHistories: offsetHistorySchema, rows: z.boolean().optional() });
 
 export const conventionDiagnosticRequestSchema = z.strictObject({ observationId: id });
 

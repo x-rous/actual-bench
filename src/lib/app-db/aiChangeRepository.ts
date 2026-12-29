@@ -64,6 +64,12 @@ export function getAppChange(db: SqliteDatabase, clientId: string, id: string): 
   return row ? toRecord(row) : null;
 }
 
+/** The latest changes this app prepared for its budget, the newest first. */
+export function listAppChanges(db: SqliteDatabase, clientId: string, limit: number): ChangeRecord[] {
+  settleLost(db);
+  return db.prepare("SELECT * FROM ai_changes WHERE client_id = ? ORDER BY created_at DESC, id LIMIT ?").all<Row>(clientId, limit).map(toRecord);
+}
+
 /** How many changes wait for an answer, whoever prepared them. */
 export function countPendingChanges(db: SqliteDatabase, budgetSyncId: string): number {
   settleLost(db);

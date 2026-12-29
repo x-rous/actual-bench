@@ -1,12 +1,12 @@
 import { getTransport } from "@/lib/actual";
 import { actualUnitsToMinor, toDebtMagnitude } from "@/lib/assets-debt/actual/ledgerPort";
 import type { DebtSummary } from "@/lib/assets-debt/services/debtConfigService";
-import type { LoanSummary } from "@/lib/assets-debt/services/loanSummaryEvents";
+import { loanRows, type LoanRow, type LoanSummary } from "@/lib/assets-debt/services/loanSummaryEvents";
 import { readOffsetHistories } from "@/lib/assets-debt/services/offsetHistoryService";
 import type { ConnectionInstance } from "@/store/connection";
-import { getLoanSummary, listDebts } from "./debtsApi";
+import { getDebt, getLoanSummary, listDebts } from "./debtsApi";
 import { withLoanOverviewRead } from "./overviewReads";
-import { trackedLoanSummary } from "./trackedLoan";
+import { readTrackedLoan, trackedLoanEvents, trackedLoanSummary } from "./trackedLoan";
 
 /** The figures of the Loans list, read the same way for the list and for the AI Assistant. Reads only. */
 
@@ -18,12 +18,29 @@ export async function readLoanStanding(connection: ConnectionInstance | null | u
       const tracked = await trackedLoanSummary(connection, debt, today).catch(() => null);
       if (tracked) return { ...tracked, tracked: true };
     }
-    const accounts = (debt.offsetAccountLinks ?? []).filter((offset) => offset.useActualBalance).map((offset) => offset.actualAccountId);
-    if (accounts.length && (!connection || (debt.budgetSyncId && connection.budgetSyncId !== debt.budgetSyncId))) throw new Error("Connect to this loan’s budget to read offsets.");
-    const offsets = accounts.length ? await readOffsetHistories(getTransport(connection!), { accountIds: accounts, asOfDate: today }) : null;
-    if (offsets && !offsets.ok) throw new Error(offsets.failures.map((failure) => failure.message).join("; "));
-    return { ...(await getLoanSummary(debt.id, { today, offsetHistories: offsets?.ok ? offsets.snapshots : undefined })), tracked: false };
+    return { ...(await getLoanSummary(debt.id, { today, offsetHistories: await offsetsOf(connection, debt, today) })), tracked: false };
   });
+}
+
+async function offsetsOf(connection: ConnectionInstance | null | undefined, debt: DebtSummary, today: string) {
+  const accounts = (debt.offsetAccountLinks ?? []).filter((offset) => offset.useActualBalance).map((offset) => offset.actualAccountId);
+  if (!accounts.length) return undefined;
+  if (!connection || (debt.budgetSyncId && connection.budgetSyncId !== debt.budgetSyncId)) throw new Error("Connect to this loan’s budget to read offsets.");
+  const offsets = await readOffsetHistories(getTransport(connection), { accountIds: accounts, asOfDate: today });
+  if (!offsets.ok) throw new Error(offsets.failures.map((failure) => failure.message).join("; "));
+  return offsets.snapshots;
+}
+
+/** Every payment and charge of one loan, from the same place as its figures in `readLoanStanding`: they add up to the same interest. */
+export async function readLoanRows(connection: ConnectionInstance, debtId: string, today: string): Promise<{ rows: LoanRow[]; digits: number; tracked: boolean }> {
+  const debt = (await listDebts(connection.budgetSyncId)).find((d) => d.id === debtId);
+  if (!debt || debt.blocked || debt.openingPrincipalMinor === null || !debt.openingDate) throw new Error("This loan has no schedule");
+  const digits = debt.currencyMinorDigits;
+  if (debt.trackingStartDueDate && debt.status === "active") {
+    const read = await readTrackedLoan(connection, await getDebt(debt.id), today).catch(() => null), events = read?.state === "ready" ? trackedLoanEvents(read.loan, today) : null;
+    if (read?.state === "ready" && events?.ok) return { rows: loanRows(events.events, { today, paidOffOn: debt.paidOffOn ?? read.loan.plan.figures.paidOffOn ?? null }), digits, tracked: true };
+  }
+  return { rows: (await getLoanSummary(debt.id, { today, offsetHistories: await offsetsOf(connection, debt, today), rows: true })).rows ?? [], digits, tracked: false };
 }
 
 /** The loan account's balance in Actual as a debt magnitude, from the one read of all balances. */

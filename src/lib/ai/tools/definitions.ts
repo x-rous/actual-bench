@@ -67,11 +67,11 @@ export const AI_TOOLS = {
   },
   get_net_worth: {
     description: "Assets, debts and net worth at each month end of a period, and what made it change.",
-    input: z.strictObject({ period, show }),
+    input: z.strictObject({ period, investments: z.boolean().optional().describe("Each one: put in, taken out"), show }),
   },
   get_cash_buffer: {
     description: "How many months the user's cash would last, and what a typical month needs.",
-    input: z.strictObject({}),
+    input: z.strictObject({ leave_out: names.describe("To try: without these categories, groups or loans"), amounts: z.record(z.string(), positive).optional().describe("To try: a month of them, as Food: 300") }),
   },
   get_budget: {
     description: "The budget, past or future: budgeted, spent, balance and goal of a category, a group or everything, for one month or several.",
@@ -101,8 +101,8 @@ export const AI_TOOLS = {
     input: z.strictObject({ text: upTo(100).optional().describe("In name, payee or account"), include_completed: z.boolean().optional() }),
   },
   get_loans: {
-    description: "Loans on the Loans page: owed, rate, next payment, interest paid and to come, payoff date.",
-    input: z.strictObject({ loan: z.string().optional().describe("Only this loan, with more detail"), show }),
+    description: "Loans on the Loans page: owed, rate, next payment, interest paid and to come, payoff date. With period or by: paid, principal and interest over time.",
+    input: z.strictObject({ loan: z.string().optional().describe("Only this loan, with more detail"), period: period.describe("Also years ahead"), by: z.enum(["month", "year"]).optional(), show }),
   },
   plan_debts: {
     description: "Which debt to pay first, loans and cards together: by highest rate or smallest debt, interest saved, payoff dates.",
@@ -110,7 +110,7 @@ export const AI_TOOLS = {
   },
   get_credit_cards: {
     description: "Cards on the Credit Cards page: owed, limit, last statement, left to pay, due date, instalment plans.",
-    input: z.strictObject({ card: z.string().optional().describe("Only this card, with its statements"), show }),
+    input: z.strictObject({ card: z.string().optional().describe("Only this card, with its statements"), period: period.describe("Interest and fees in it"), show }),
   },
   get_assets: {
     description: "Things owned on the Assets page (home, car, gold): value, linked debt, equity, and what changed the value in a period.",
@@ -207,6 +207,7 @@ export function tidied(name: AiToolName, input: unknown): unknown {
   // As ActualQL itself and SQL write them.
   if (name === "run_query") for (const [other, own] of [["groupBy", "group_by"], ["orderBy", "order_by"], ["offset", "skip"]]) if (other in given && !(own in given)) { given[own] = given[other]; delete given[other]; }
   for (const key of ["min_amount", "max_amount"]) if (typeof given[key] === "number") given[key] = String(given[key]);
+  if (name === "get_cash_buffer" && given.amounts && typeof given.amounts === "object") given.amounts = Object.fromEntries(Object.entries(given.amounts).map(([k, v]) => [k, typeof v === "number" ? String(v) : v]));
   if ("without" in known && given.without && typeof given.without === "object" && !Array.isArray(given.without)) {
     const without = namesTidied(present(given.without), known.without.unwrap().shape);
     if (Object.keys(without).length) given.without = without; else delete given.without;

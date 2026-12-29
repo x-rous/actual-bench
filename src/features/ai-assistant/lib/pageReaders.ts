@@ -1,12 +1,12 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { readLoansOverview } from "@/features/assets-debt/lib/loanOverview";
+import { readLoanRows, readLoansOverview } from "@/features/assets-debt/lib/loanOverview";
 import { DEBT_TYPE_OPTIONS, labelOf } from "@/features/assets-debt/lib/vocabulary";
 import { listPlans } from "@/features/cashflow-planning/api";
 import { readBudget, readLedger, readLoanForecasts, readShifts, scheduleSnapshots, snapAccounts } from "@/features/cashflow-planning/lib/reads";
 import { minimumEstimate } from "@/features/credit-cards/lib/cycles";
 import { planStatus, planTermsRemaining } from "@/features/credit-cards/lib/plans";
 import { readCards } from "@/features/credit-cards/lib/readCards";
-import type { CardFact, LoanFact, ToolSource } from "@/lib/ai/tools/source";
+import type { CardFact, LoanFact, LoanRows, ToolSource } from "@/lib/ai/tools/source";
 import type { AccountClassMaps } from "@/lib/account-class";
 import type { AccountFlagMaps } from "@/lib/account-class/flags";
 import { placeActualsCached, type OptionalRead, type Snapshot } from "@/lib/cashflow-planning/actuals";
@@ -25,7 +25,7 @@ export async function loanFacts(connection: ConnectionInstance, today: string): 
     const cents = (minor: number) => Math.round(minor * 10 ** (2 - debt.currencyMinorDigits));
     const rate = [...(debt.ratePeriods ?? [])].filter((r) => r.accrualEffectiveFrom <= today).sort((a, b) => a.accrualEffectiveFrom.localeCompare(b.accrualEffectiveFrom)).at(-1)?.annualRateDecimal ?? debt.annualRateDecimal;
     return {
-      name: debt.name, type: typeof debt.debtType === "string" ? labelOf(DEBT_TYPE_OPTIONS, debt.debtType) : "Other", accountId: debt.liabilityAccountId, lent: debt.behaviorClass === "receivable-loan",
+      id: debt.id, name: debt.name, type: typeof debt.debtType === "string" ? labelOf(DEBT_TYPE_OPTIONS, debt.debtType) : "Other", accountId: debt.liabilityAccountId, lent: debt.behaviorClass === "receivable-loan",
       state: debt.blocked ? "not usable" : debt.status === "draft" ? "draft" : debt.paidOffOn ? "paid off" : "active", tracked, trackingUnread: !!debt.trackingStartDueDate && !tracked,
       owedMinor: debt.status === "draft" ? null : owedMinor, originalMinor: debt.openingPrincipalMinor === null ? null : cents(debt.openingPrincipalMinor), ratePercent: rate === null ? null : Number(rate) * 100,
       schedule: summary && {
@@ -38,6 +38,12 @@ export async function loanFacts(connection: ConnectionInstance, today: string): 
   });
 }
 
+/** The payments of one loan in hundredths. */
+export async function loanRowFacts(connection: ConnectionInstance, id: string, today: string): Promise<LoanRows> {
+  const { rows, digits, tracked } = await readLoanRows(connection, id, today), cents = (minor: number) => Math.round(minor * 10 ** (2 - digits));
+  return { tracked, rows: rows.map((r) => ({ ...r, paidMinor: cents(r.paidMinor), interestMinor: cents(r.interestMinor), feesMinor: cents(r.feesMinor), principalMinor: cents(r.principalMinor), balanceMinor: cents(r.balanceMinor) })) };
+}
+
 export async function cardFacts(connection: ConnectionInstance): Promise<{ cards: CardFact[]; unreadable: number }> {
   const { workspace, entries, unsupported } = await readCards(connection);
   const cards = entries.map(({ card, name, owed, limitMinor, view, snapshot, today }) => {
@@ -45,7 +51,7 @@ export async function cardFacts(connection: ConnectionInstance): Promise<{ cards
     const inBalancePlansMinor = workspace.plans.filter((p) => p.cardId === card.id && p.status === "active" && p.recordedAs === "card-balance").reduce((sum, p) => sum + (planTermsRemaining(p, card, today) ?? 0), 0);
     const bill = view.rows.find((r) => r.statement.id === view.bank?.id);
     return {
-      name, accountId: card.accountId, owedMinor: owed?.known ? owed.owedMinor : null, inPlansMinor: owed?.known ? owed.inPlanAccountsMinor : 0, inBalancePlansMinor, limitMinor, aprPercent: card.purchaseAprBps === null ? null : card.purchaseAprBps / 100, minimumMinor: owed?.known ? minimumEstimate(card, owed.owedMinor - owed.inPlanAccountsMinor - inBalancePlansMinor) : null,
+      name, accountId: card.accountId, interestCategoryId: card.interestCategoryId, feeCategoryId: card.feeCategoryId, owedMinor: owed?.known ? owed.owedMinor : null, inPlansMinor: owed?.known ? owed.inPlanAccountsMinor : 0, inBalancePlansMinor, limitMinor, aprPercent: card.purchaseAprBps === null ? null : card.purchaseAprBps / 100, minimumMinor: owed?.known ? minimumEstimate(card, owed.owedMinor - owed.inPlanAccountsMinor - inBalancePlansMinor) : null,
       bill: bill ? {
         closingDate: bill.statement.closingDate, dueDate: bill.statement.dueDate, balanceMinor: bill.statement.balanceMinor, leftToPayMinor: bill.payment?.known ? bill.payment.leftToPayMinor : null,
         minimumLeftMinor: bill.payment?.known ? bill.payment.minimumLeftMinor : null, status: bill.status.label,

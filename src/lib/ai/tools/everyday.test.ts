@@ -130,3 +130,86 @@ describe("list_accounts: is it up to date", () => {
   });
   it("keeps the balances when that cannot be read", async () => { const r = await run("list_accounts", {}, { query: async () => { throw new Error("away"); } }); expect(r.columns).toHaveLength(4); expect(r.said).toContain("could not be read"); });
 });
+
+const TODAY_LOAN = "2026-06-15";
+describe("get_loans over time", () => {
+  const row = (date: string, interestMinor: number, principalMinor: number, balanceMinor: number, feesMinor = 0) => ({ date, paidMinor: interestMinor + principalMinor + feesMinor, interestMinor, principalMinor, feesMinor, balanceMinor, ahead: date > TODAY_LOAN });
+  const fact = (id: string, name: string, more: object = {}) => ({ id, name, type: "Car", state: "active", lent: false, tracked: true, accountId: null, owedMinor: 1, originalMinor: 2, ratePercent: 5, schedule: null, problem: null, ...more });
+  const rows: Record<string, object[]> = {
+    car: [row("2025-12-01", 500, 9_500, 90_000), row("2026-05-01", 400, 9_600, 80_400), row("2026-06-01", 390, 9_610, 70_790, 100), row("2026-07-01", 300, 9_700, 61_090), row("2027-01-01", 100, 61_090, 0)],
+    home: [row("2026-05-20", 1_000, 4_000, 500_000), row("2026-07-20", 990, 4_010, 495_990)],
+  };
+  const loans = (input: object, list = [fact("car", "Car"), fact("home", "Home", { tracked: false }), fact("sam", "To Sam", { lent: true })]) => run("get_loans", input, { loans: async () => list as never, loanRows: async (id) => { if (!rows[id]) throw new Error("away"); return { tracked: id === "car", rows: rows[id] as never }; } });
+
+  it("gives what was paid in a period by month, all loans together", async () => {
+    const r = await loans({ period: "2026-05 to 2026-06" });
+    expect(r.totals).toEqual({ paid_so_far: "251.00", principal_so_far: "232.10", interest_so_far: "17.90", fees_so_far: "1.00" });
+    expect(r.rows).toEqual([["2026-05", "150.00", "136.00", "14.00", "0.00", "5,804.00", "yes"], ["2026-06", "101.00", "96.10", "3.90", "1.00", "5,707.90", "yes"]]);
+    expect(r.said).toContain("Car 7.90 interest"); expect(r.said).toContain("not from recorded payments: Home");
+  });
+  it("tells what is planned from what happened, by year", async () => {
+    const r = await loans({ loan: "Car", by: "year" });
+    expect(r.rows).toEqual([["2025", "100.00", "95.00", "5.00", "0.00", "900.00", "yes"], ["2026", "301.00", "289.10", "10.90", "1.00", "610.90", "in part"], ["2027", "611.90", "610.90", "1.00", "0.00", "0.00", "no, planned"]]);
+    expect(r.totals).toMatchObject({ interest_so_far: "12.90", interest_still_to_come: "4.00" });
+  });
+  it("reads a year ahead, and says when a loan has nothing in the period or could not be read", async () => {
+    expect((await loans({ loan: "Car", period: "2027" })).totals).toMatchObject({ interest_still_to_come: "1.00" });
+    await expect(loans({ loan: "Car", period: "2020" })).rejects.toThrow("The first payment is of 2025-12-01, the last of 2027-01-01");
+    expect((await loans({ period: "2026-05" }, [fact("car", "Car"), fact("gone", "Boat")])).said).toContain("could not be worked out: Boat");
+    await expect(loans({ loan: "Boat", by: "year" }, [fact("gone", "Boat")])).rejects.toThrow("could not be worked out");
+  });
+});
+
+describe("get_credit_cards: plans, old statements, interest and fees", () => {
+  const card = (name: string, accountId: string, more: object = {}) => ({ name, accountId, owedMinor: 50_000, inPlansMinor: 0, limitMinor: null, aprPercent: null, statements: [], plans: [], problem: null, bill: { closingDate: "2026-06-01", dueDate: "2026-06-25", balanceMinor: 1, leftToPayMinor: 1, minimumLeftMinor: 1, status: "Due" }, ...more });
+  const cards = (input: object, list: object[], more: MovementRow[] = []) => run("get_credit_cards", input, { cards: async () => ({ cards: list, unreadable: 0 }) as never, insights: async () => ({ facts: { ...insights, accounts: [...facts, { id: "card2", name: "Gold", accountClass: "credit-card", offBudget: false }], movement: [...movement, ...more] }, categories, excluded: [], notes: [] }) });
+  it("shows what is in plans only when something is, and says when the last statement is old", async () => {
+    const r = await cards({}, [card("Visa", "card", { inPlansMinor: 20_000 }), card("Gold", "card2", { bill: { closingDate: "2026-03-01", dueDate: "2026-03-25", balanceMinor: 1, leftToPayMinor: 1, minimumLeftMinor: 1, status: "Due" } })]);
+    expect(r.columns!.slice(0, 3)).toEqual(["card", "owed", "of that in plans"]); expect(r.rows!.map((x) => x[2])).toEqual(["200.00", "0.00"]);
+    expect(r.said).toContain("Gold is of 01 Mar 2026"); expect(r.said).not.toContain("Visa is of");
+    const plain = await cards({}, [card("Visa", "card")]); expect(plain.columns).not.toContain("of that in plans"); expect(plain.said).not.toContain("Newer statements");
+  });
+  const charges = [move("2026-04", "card", "interest", -1_500), move("2026-05", "card", "interest", -1_200), move("2026-05", "card", "fee", -5_000), move("2026-06", "card", "fee", 2_000), move("2026-05", "bank", "interest", -9_900)];
+  it("adds up interest and fees of a period, less refunds, and names cards it cannot know", async () => {
+    const list = [card("Visa", "card", { interestCategoryId: "interest", feeCategoryId: "fee" }), card("Gold", "card2")], r = await cards({ period: "2026-04 to 2026-06" }, list, charges);
+    expect(r.totals).toEqual({ interest: "27.00", fees: "30.00", interest_and_fees: "57.00" }); expect(r.rows).toEqual([["Visa", "27.00", "30.00", "57.00"]]); expect(r.said).toContain("Not known for Gold");
+    expect((await cards({ card: "Visa", period: "2026-05" }, list, charges)).rows).toEqual([["2026-05", "12.00", "50.00"]]);
+    expect((await cards({ card: "Gold", period: "2026-05" }, list, charges)).totals).toEqual({ interest_and_fees: null });
+  });
+});
+
+describe("get_net_worth: investments", () => {
+  it("tells what was put in and taken out from what was recorded inside", async () => {
+    const transfer = (accountId: string, other: string, amountMinor: number): MovementRow => ({ ...move("2026-05", accountId, null, amountMinor), transferAccountId: other });
+    const own: FinancialFacts = {
+      ...insights, accounts: [...facts, { id: "fund", name: "Index Fund", accountClass: "investment", offBudget: true }], transfersIn: [{ month: "2026-05", accountId: "fund", transferAccountId: "bank", amountMinor: 60_000 }],
+      movement: [...movement, move("2026-02", "fund", null, 100_000), transfer("fund", "bank", 45_000), transfer("bank", "fund", -45_000), move("2026-05", "fund", null, 7_500)],
+    };
+    const over = { insights: async () => ({ facts: own, categories, excluded: [], notes: [] }) };
+    // 600.00 went in and 150.00 came out in one month: never one figure of 450.00.
+    const r = await run("get_net_worth", { period: "2026-05", investments: true }, over);
+    expect(r.totals).toEqual({ value_before: "1,000.00", put_in: "600.00", taken_out: "150.00", recorded_inside: "75.00", value_at_end: "1,525.00", change_in_value: "525.00" });
+    expect(r.rows!.map((x) => x.slice(0, 6))).toEqual([["Index Fund", "1,000.00", "600.00", "150.00", "75.00", "1,525.00"]]); expect(r.said).toContain("It is not a return");
+    await expect(run("get_net_worth", { period: "2026-05", investments: true })).rejects.toThrow("No account is of the type investment");
+  });
+});
+
+describe("get_cash_buffer: if less was spent", () => {
+  const row = (id: string | null, name: string, group: string, avgMinor: number) => ({ id, name, group, hidden: false, avgMinor, totalMinor: avgMinor });
+  // 1,000 a month: food 400, fun 150, trips 50, rent 200, and a loan of 200. 6,000 of cash.
+  const buffer = { months: 6, cashMinor: 600_000, grossCashMinor: 600_000, cardsOwedMinor: 0, monthlyNeedMinor: 100_000, spendingMinor: 80_000, spendingMonths: 12, loans: [{ accountId: "loan", name: "Car Loan", monthlyMinor: 20_000 }] };
+  const categoriesOf = [row("food", "Food", "Living", 40_000), row("rent", "Rent", "Living", 20_000), row("fun", "Fun", "Leisure", 15_000), row("trips", "Trips", "Leisure", 5_000)];
+  const cash = (input: object) => run("get_cash_buffer", input, { cashBuffer: async () => ({ buffer: { state: "ready", value: buffer }, settings: { goalMonths: 6, averageMonths: 12, method: "average", cashBasis: "cash" }, categories: categoriesOf }) as never });
+  it("leaves out a group and a loan, and takes another amount", async () => {
+    // 1,000 - 200 (Leisure) - 200 (loan) - 100 (food at 300) = 500.
+    const r = await cash({ leave_out: "Leisure; Car Loan", amounts: { Food: 300 } });
+    expect(r.totals).toMatchObject({ months_of_cover_then: "12.0", months_of_cover_now: "6.0", a_month_would_need: "500.00", a_typical_month_needs: "1,000.00" });
+    expect(r.rows).toEqual([["Leisure", "200.00", "0.00"], ["Car Loan", "200.00", "0.00"], ["Food", "400.00", "300.00"]]); expect(r.said).toContain("No income is counted");
+  });
+  it("gives a whole group one amount, and a loan another payment", async () => { expect((await cash({ amounts: { Leisure: "99.99", "Car Loan": "100" } })).totals!.a_month_would_need).toBe("799.99"); });
+  it("refuses a name twice and one that is not there, and says when nothing is left", async () => {
+    await expect(cash({ leave_out: "Leisure", amounts: { Fun: "10" } })).rejects.toThrow("named twice"); await expect(cash({ leave_out: "Boats" })).rejects.toThrow(/not in a typical month.*Living > Food.*Car Loan/);
+    expect((await cash({ leave_out: "Living; Leisure; Car Loan" })).said).toContain("Nothing is left to spend");
+  });
+  it("is what it was without them", async () => { expect((await cash({})).totals!.months_of_cover).toBe("6.0"); });
+});

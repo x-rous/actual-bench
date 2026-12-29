@@ -12,6 +12,7 @@ import { bothTotals, moneyOut, moneyOutTotals, putAwayTotals } from "./moneyOut"
 import { anyPeriod, comparedPeriods, daysIn, monthsPeriod, periodLabel } from "./periods";
 import { readableLabel } from "./readable";
 import { dayOfStamp, isLinked, ledgerFor, moneyOrNull, percent, periodNotes, range, readLedger, sum, weekStart, withOthers, type Runner } from "./shared";
+import { bufferIf, investmentsOver } from "./wealthTools";
 import { ToolError, type InsightsSnapshot, type ToolSource } from "./source";
 
 /** Balances, income, spending, net worth and the budget. All figures come from the calculators the Bench pages use. */
@@ -387,6 +388,7 @@ function netWorthAt(ledger: Ledger, month: string): { assets: number; debts: num
 export const getNetWorth: Runner<"get_net_worth"> = async (source, input): Promise<ToolResult> => {
   const { ledger, notes } = await readLedger(source);
   const period = monthsPeriod(input.period, source.today, ledger.firstMonth);
+  if (input.investments) return investmentsOver(ledger, period, notes);
   const months = period.months.filter((m) => ledger.firstMonth !== null && m >= ledger.firstMonth).map((month) => ({ month, ...netWorthAt(ledger, month) }));
   const before = netWorthAt(ledger, addMonths(period.startMonth, -1)), after = netWorthAt(ledger, period.endMonth);
   const positions = positionsAt(ledger, period.endMonth);
@@ -491,10 +493,11 @@ export const comparePeriods: Runner<"compare_periods"> = async (source, input): 
   };
 };
 
-export const getCashBuffer: Runner<"get_cash_buffer"> = async (source): Promise<ToolResult> => {
-  const { buffer, settings } = await source.cashBuffer();
+export const getCashBuffer: Runner<"get_cash_buffer"> = async (source, input): Promise<ToolResult> => {
+  const { buffer, settings, categories } = await source.cashBuffer();
   if (buffer.state !== "ready") return { title: "Cash buffer", notes: [`It cannot be worked out now: ${buffer.reason}.`] };
   const b = buffer.value;
+  if (input.leave_out?.trim() || Object.keys(input.amounts ?? {}).length) return bufferIf(b, categories ?? [], settings, input);
   return {
     title: "Cash buffer",
     totals: {

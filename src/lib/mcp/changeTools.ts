@@ -4,7 +4,7 @@ import { planResult, readChange } from "@/lib/ai/changes/plan";
 import { CHANGE_TOOLS } from "@/lib/ai/changes/tools";
 import { canUndo, waitsForPerson, type ChangeRecord, type ChangeSubject } from "@/lib/ai/changes/types";
 import { resultText } from "@/lib/ai/tools/readable";
-import { claimAiChange, endAiChange, finishAiChange, getAppChange, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
+import { claimAiChange, endAiChange, finishAiChange, getAppChange, listAppChanges, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
 import { getAppDb } from "@/lib/app-db/connection";
 import { AppDbValidationError } from "@/lib/app-db/errors";
 import { listMcpClients } from "@/lib/app-db/mcpClientRepository";
@@ -28,6 +28,14 @@ function recordText(record: ChangeRecord): string {
   const { items = [], notes = [] } = record.outcome ?? {};
   const failed = items.flatMap((outcome, i) => (outcome.ok ? [] : [`Not done: ${record.plan.items[i]?.what ?? "one line"}. ${outcome.reason}`]));
   return [`Change ${record.id}: ${record.plan.title}`, `State: ${STATES[record.state]}`, ...(items.length ? [`Done: ${items.filter((i) => i.ok).length} of ${items.length}`] : []), ...failed.slice(0, 30), ...notes.map((n) => `Note: ${n}`), ...(canUndo(record) ? ["It can be undone."] : [])].join("\n");
+}
+
+const LATEST = 20;
+/** What this app prepared lately. Only its own: other apps and the assistant are not its business. */
+function latestText(client: McpClient): string {
+  const records = listAppChanges(getAppDb(), client.id, LATEST), at = (time: string) => dayIn(client.timeZone, new Date(time));
+  if (!records.length) return "This app has not prepared any change yet.";
+  return [`The latest changes prepared by this app, the newest first${records.length === LATEST ? ` (${LATEST} at most)` : ""}:`, ...records.map((r) => `${r.id}: ${r.plan.title}. Prepared ${at(r.createdAt)}, ${STATES[r.state]}${r.decidedAt ? ` ${at(r.decidedAt)}` : ""}.`), "Changes by the user, the assistant in Bench or other apps are not listed. Call get_change with an id for what was not done."].join("\n");
 }
 
 async function prepare(client: McpClient, subject: ChangeSubject, input: unknown, tools: readonly string[]) {
@@ -127,7 +135,7 @@ export function registerChangeTools(server: McpServer, client: McpClient, tools:
     return change === undefined ? words(formOf(subject, tools)) : prepare(client, subject, asObject(change), tools);
   }));
   const id = z.strictObject({ id: z.string().min(1).max(100).describe("The change id you were given") });
-  server.registerTool("get_change", { title: "See what became of a change", description: "Whether a prepared change was applied, declined or still waits, and what was not done.", inputSchema: id, annotations: { readOnlyHint: true, openWorldHint: false } }, (value) => said(async () => words(recordText(ownChange(client, value.id)))));
+  server.registerTool("get_change", { title: "See what became of a change", description: "Whether a prepared change was applied, declined or still waits, and what was not done. Without id: your latest changes.", inputSchema: id.partial(), annotations: { readOnlyHint: true, openWorldHint: false } }, (value) => said(async () => words(value.id ? recordText(ownChange(client, value.id)) : latestText(client))));
   if (client.access !== "change") return;
   server.registerTool("apply_change", { title: "Apply a change", description: "Write a prepared change to the budget, after the user agreed to it. Values that were changed meanwhile are left alone and reported.", inputSchema: id, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } }, (value) => said(() => carryOut(client, value.id, "apply")));
   server.registerTool("undo_change", { title: "Undo a change", description: "Take back a change that was applied. What was changed again since then stays.", inputSchema: id, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } }, (value) => said(() => carryOut(client, value.id, "undo")));

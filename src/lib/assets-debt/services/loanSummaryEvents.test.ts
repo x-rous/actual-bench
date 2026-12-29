@@ -1,4 +1,4 @@
-import { summarizeLoanEvents } from "./loanSummaryEvents";
+import { loanRows, summarizeLoanEvents } from "./loanSummaryEvents";
 
 const event = (date: string, before: number, after: number, eventType = "repayment") => ({ date, eventType, balanceBeforeMinor: before, balanceAfterMinor: after, cashMovementMinor: before > after ? after - before : 0, interestMinor: 0, principalMovementMinor: after - before, feesMinor: 0 }) as never;
 const run = (events: never[]) => summarizeLoanEvents(events, { today: "2026-06-15", forecastFrom: "2026-01-01", paidOffOn: null, startingPrincipalMinor: 100_000 });
@@ -16,6 +16,16 @@ describe("a loan's payoff date", () => {
   it("is none when the loan is drawn on again after reaching zero and is still owed", () => {
     const events = [event("2026-01-01", 100_000, 0, "final-payment"), event("2026-02-01", 0, 80_000, "draw")];
     expect(run(events).payoffDate).toBeNull();
+  });
+});
+
+describe("the lines of a loan", () => {
+  it("keep an assumed payment of what is overdue as still to come, and nothing planned after the payoff", () => {
+    const paid = { ...(event("2026-05-01", 100_000, 90_000) as object), principalMovementMinor: -10_000, interestMinor: 500, cashMovementMinor: -10_500, feesMinor: 0 };
+    const assumed = { ...paid, date: "2026-06-15", diagnostics: { overdueCollection: true } }, later = { ...paid, date: "2026-07-01" }, marker = { ...paid, cashMovementMinor: 0, principalMovementMinor: 0, interestMinor: 0 };
+    const rows = (paidOffOn: string | null) => loanRows([paid, marker, assumed, later] as never, { today: "2026-06-15", paidOffOn }).map((r) => [r.date, r.paidMinor, r.principalMinor, r.ahead]);
+    expect(rows(null)).toEqual([["2026-05-01", 10_500, 10_000, false], ["2026-06-15", 10_500, 10_000, true], ["2026-07-01", 10_500, 10_000, true]]);
+    expect(rows("2026-05-01")).toHaveLength(1);
   });
 });
 
