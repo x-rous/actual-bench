@@ -291,6 +291,9 @@ it("counts entries of a category that came to nothing", async () => {
   const answer = await runAiTool(even, "get_spending", { ...MAY, category: "Fuel", state: "not-cleared", group_by: "tag" });
   expect(answer.ok && answer.result.totals).toMatchObject({ total: "0.00", transactions: 2 });
   expect(answer.ok && answer.result.rows).toEqual([["#trip", "100.00", null, 1], ["No tag", "-100.00", null, 1]]);
+  // The same when nothing but the tags is asked for.
+  const plain = await runAiTool({ ...even, insights: async () => ({ ...snapshot, facts: { ...(await even.factsBetween("", "")), accounts: snapshot.facts.accounts } }) }, "get_spending", { ...MAY, group_by: "tag" });
+  expect(plain.ok && plain.result.rows).toEqual([["#trip", "100.00", null, 1], ["No tag", "-100.00", null, 1]]);
 });
 
 it("takes out what Assets records as it is now, not as it was read before", async () => {

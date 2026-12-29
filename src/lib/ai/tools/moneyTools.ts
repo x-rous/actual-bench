@@ -237,7 +237,8 @@ export const getSpending: Runner<"get_spending"> = async (source, input): Promis
   const { kind } = input, part = await readPart(source, input, kind), { snapshot, wants, accountLabel, narrowed, without } = part;
   const period = anyPeriod(input.period, source.today, part.ledger.firstMonth, undefined, await weekStart(source, input.period)), { ledger, before } = await part.ledgers(period);
   const rows = rowsOf(ledger, period, snapshot, source.today, kind, wants), total = totalOf(rows);
-  const everyRow = narrowed ? rowsOf(ledger, period, snapshot, source.today, kind, wants, true) : rows;
+  // Wherever entries are counted, those of a category that came to nothing count too.
+  const everyRow = narrowed || input.group_by === "tag" ? rowsOf(ledger, period, snapshot, source.today, kind, wants, true) : rows;
   const title = `${kind === "income" ? "Income" : "Spending"}${part.label} by ${input.group_by}, ${periodLabel(period)}`;
   const head = { title, period: range(period), totals: { total: money(total) } as Record<string, ToolCell> };
   const usual = usualMonth(ledger, period, source.today, rows);
