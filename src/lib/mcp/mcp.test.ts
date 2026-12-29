@@ -8,11 +8,12 @@ import { AI_TOOLS } from "@/lib/ai/tools/definitions";
 import { claimAiChange, endAiChange, finishAiChange, getAiChange, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
 import { getAppDb, resetAppDbForTests } from "@/lib/app-db/connection";
 import { repointConnectionReferences } from "@/lib/app-db/connectionReferences";
-import { createMcpClient, deleteMcpClient, listMcpClients } from "@/lib/app-db/mcpClientRepository";
+import { runMigrations } from "@/lib/app-db/migrations";
+import { clientOfToken, createMcpClient, deleteMcpClient, listMcpCalls, listMcpClients, logMcpCall } from "@/lib/app-db/mcpClientRepository";
 import { closeNodeRuntime } from "@/lib/actual/runtime/nodeHost";
 import { runKeptTask } from "@/lib/workers/keptWorkers";
 import { POST } from "@/app/mcp/route";
-import { dayIn, type McpAccess } from "./clients";
+import { dayIn, isExpired, MCP_CALLS_KEPT, type McpAccess } from "./clients";
 import { mcpInstructions } from "./instructions";
 import { EVERYDAY } from "./server";
 import { mcpTaskHandlers } from "./worker";
@@ -44,6 +45,49 @@ it("answers only to a token of its own, and not to a web page", async () => {
   expect((await send(token, "tools/list")).status).toBe(200);
   deleteMcpClient(getAppDb(), client.id);
   expect((await send(token, "tools/list")).status).toBe(401);
+});
+
+it("lets an app in through its last day, in the user's time zone, and says plainly when it is over", async () => {
+  const make = (expiresOn: string | null, timeZone = "Asia/Dubai") => createMcpClient(getAppDb(), { label: "Phone", connectionFingerprint: "budget-a", access: "read", timeZone, expiresOn });
+  const today = dayIn("Asia/Dubai"), { token, client } = make(today);
+  expect(client.expiresOn).toBe(today); expect((await send(token, "tools/list")).status).toBe(200); expect(make(null).client.expiresOn).toBeNull();
+  // The day ends in Dubai at 20:00 UTC.
+  const last = { expiresOn: "2026-06-30", timeZone: "Asia/Dubai" };
+  expect(isExpired(last, new Date("2026-06-30T19:59:59Z"))).toBe(false); expect(isExpired(last, new Date("2026-06-30T20:00:00Z"))).toBe(true); expect(isExpired({ ...last, expiresOn: null }, new Date("2099-01-01"))).toBe(false);
+  getAppDb().prepare("UPDATE mcp_clients SET expires_on = '2026-01-31' WHERE id = ?").run(client.id);
+  const refused = await send(token, "tools/call", { name: "get_spending", arguments: {} });
+  expect(refused.status).toBe(401); expect((await refused.json()).error.message).toContain("ended with 2026-01-31. The user can connect it again"); expect(runKeptTask).not.toHaveBeenCalled(); expect(listMcpCalls(getAppDb(), client.id)).toEqual([]);
+  expect(() => make("2020-01-01")).toThrow("in the past"); expect(() => make("2027-02-30")).toThrow("exists");
+});
+
+it("notes each call without what was asked or answered, keeps the latest, and forgets them with the app", async () => {
+  const { token, client } = connect("budget-a", "suggest"), other = connect(), log = () => listMcpCalls(getAppDb(), client.id);
+  await send(token, "tools/list"); expect(log()).toEqual([]);
+  await call(token, "get_spending", { payee: "Secret Shop" }); await call(token, "get_spending", { nonsense: 1 }); await call(token, "get_change", {});
+  expect(log().map((c) => [c.tool, c.ok])).toEqual([["get_change", true], ["get_spending", false], ["get_spending", true]]);
+  expect(log()[2]).toMatchObject({ sizeBytes: "Spent: 5.00".length }); expect(log()[2].tookMs).toBeGreaterThanOrEqual(0);
+  const kept = JSON.stringify(getAppDb().prepare("SELECT * FROM mcp_calls").all()); expect(kept).not.toContain("Secret"); expect(kept).not.toContain("Spent");
+  await call(other.token, "get_spending", {});
+  for (let i = 0; i < MCP_CALLS_KEPT + 5; i++) logMcpCall(getAppDb(), client.id, { at: "2026-06-01T00:00:00Z", tool: `t${i}`, ok: true, sizeBytes: 1, tookMs: 1 });
+  expect(log()).toHaveLength(MCP_CALLS_KEPT); expect(log()[0].tool).toBe(`t${MCP_CALLS_KEPT + 4}`); expect(listMcpCalls(getAppDb(), other.client.id)).toHaveLength(1);
+  expect(getAppDb().prepare("SELECT COUNT(*) AS n FROM mcp_calls").get()).toEqual({ n: MCP_CALLS_KEPT + 1 });
+  deleteMcpClient(getAppDb(), client.id); expect(log()).toEqual([]);
+  logMcpCall(getAppDb(), client.id, { at: "2026-06-01T00:00:00Z", tool: "late", ok: true, sizeBytes: 1, tookMs: 1 }); expect(log()).toEqual([]);
+});
+
+it("answers although a call cannot be noted", async () => {
+  const { token } = connect(); getAppDb().exec("DROP TABLE mcp_calls");
+  expect((await call(token, "get_spending", {})).text).toBe("Spent: 5.00");
+});
+
+it("keeps the apps there are when the database is upgraded", () => {
+  const { token, client } = connect(), db = getAppDb();
+  // As version 78 left it.
+  db.exec("DROP TABLE mcp_calls; ALTER TABLE mcp_clients DROP COLUMN expires_on");
+  db.prepare("UPDATE app_meta SET value = '78' WHERE key = 'schema_version'").run();
+  runMigrations(db);
+  expect(clientOfToken(db, token)).toMatchObject({ id: client.id, label: "Laptop", expiresOn: null });
+  logMcpCall(db, client.id, { at: "2026-06-01T00:00:00Z", tool: "find", ok: true, sizeBytes: 1, tookMs: 1 }); expect(listMcpCalls(db, client.id)).toHaveLength(1);
 });
 
 it("keeps only the hash of a token", () => {

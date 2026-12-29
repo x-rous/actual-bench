@@ -72,6 +72,7 @@ import {
   AI_STATEMENTS,
   AI_CHANGE_STATEMENTS,
   AI_MEMORY_STATEMENTS,
+  MCP_CALL_STATEMENTS,
   MCP_CLIENT_STATEMENTS,
   CASHFLOW_PLANS_TABLE_SQL,
   RECONCILIATION_TRANSFORMS_TABLE_SQL,
@@ -83,7 +84,7 @@ import {
 import { KDF_VERSION_META_KEY, SALT_META_KEY, VERIFIER_META_KEY } from "./vaultMetaKeys";
 import { AppDbUnavailableError } from "./errors";
 
-export const LATEST_SCHEMA_VERSION = 78;
+export const LATEST_SCHEMA_VERSION = 79;
 
 type Migration = {
   version: number;
@@ -753,6 +754,8 @@ const MIGRATIONS: readonly Migration[] = [
   { version: 77, statements: AI_CHANGE_STATEMENTS },
   // What the AI Assistant should know about a budget, and saved questions. New table only.
   { version: 78, statements: AI_MEMORY_STATEMENTS },
+  // Connected AI apps: a last day, and what each one called. Additive; the apps there are have no last day.
+  { version: 79, apply: (db) => { if (tableExists(db, "mcp_clients")) { addColumnIfMissing(db, "mcp_clients", "expires_on", "text"); for (const sql of MCP_CALL_STATEMENTS) db.exec(sql); } } },
 ];
 
 const CLOSING_DAYS_BEFORE_DUE_COLUMN =

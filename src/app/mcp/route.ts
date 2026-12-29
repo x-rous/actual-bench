@@ -3,6 +3,7 @@ import { getAppDb } from "@/lib/app-db/connection";
 import { clientOfToken } from "@/lib/app-db/mcpClientRepository";
 import { BodyTooLargeError, readBoundedBody } from "@/lib/http/boundedBody";
 import { logger } from "@/lib/logger";
+import { isExpired } from "@/lib/mcp/clients";
 import { answerMcp } from "@/lib/mcp/server";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +24,7 @@ async function serve(request: Request): Promise<Response> {
   try {
     const client = token ? clientOfToken(getAppDb(), token) : null;
     if (!client) return refuse(401, "Connect with the access token of an app set up in Actual Bench, under AI Assistant, Settings.", { "WWW-Authenticate": 'Bearer realm="Actual Bench"' });
+    if (isExpired(client)) return refuse(401, `The access of this app ended with ${client.expiresOn}. The user can connect it again in Actual Bench, under AI Assistant, Settings, Connected apps.`, { "WWW-Authenticate": 'Bearer realm="Actual Bench", error="invalid_token"' });
     if (request.method !== "POST") return refuse(405, "Method not allowed.", { Allow: "POST" });
     const body = await readBoundedBody(request, MAX_BYTES);
     return await answerMcp(new Request(request.url, { method: "POST", headers: request.headers, body: body as BodyInit }), client);

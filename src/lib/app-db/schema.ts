@@ -1541,3 +1541,17 @@ export const MCP_CLIENT_STATEMENTS = [
     last_used_at text
   )`,
 ] as const;
+
+/** What a connected app called: which tool, whether it worked, how large the answer was and how long it took. Never what was asked or answered. */
+export const MCP_CALL_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS mcp_calls (
+    id integer PRIMARY KEY AUTOINCREMENT,
+    client_id text NOT NULL REFERENCES mcp_clients(id) ON DELETE CASCADE,
+    at text NOT NULL,
+    tool text NOT NULL,
+    ok integer NOT NULL,
+    size_bytes integer NOT NULL,
+    took_ms integer NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS mcp_calls_client ON mcp_calls (client_id, id)",
+] as const;

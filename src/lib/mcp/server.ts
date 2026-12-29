@@ -9,6 +9,7 @@ import { changeToolNames, registerChangeTools } from "./changeTools";
 import { dayIn, type McpClient } from "./clients";
 import { mcpInstructions } from "./instructions";
 import { MCP_PROMPTS } from "./prompts";
+import { logCalls } from "./callLog";
 import { checkedByBench, inTime, waitingFor, words } from "./answers";
 import { MCP_KEPT_TASK, type McpAnswer } from "./worker";
 
@@ -45,6 +46,7 @@ function factsFor(client: McpClient): string[] {
 
 function serverFor(client: McpClient, everyday: boolean): McpServer {
   const server = new McpServer({ name: "actual-bench", title: "Actual Bench", version: process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0" }, { instructions: mcpInstructions(client.access, factsFor(client), everyday) });
+  logCalls(server, client.id);
   const lookups = everyday ? EVERYDAY : (Object.keys(AI_TOOLS) as AiToolName[]), tools = [...lookups, ...changeToolNames(client.access, everyday)];
   for (const name of lookups) {
     server.registerTool(name, { title: TITLES[name], description: descriptionOf(name, "app"), inputSchema: checkedByBench(inputFor(name, "app")), annotations: { readOnlyHint: true, openWorldHint: false } }, (input: unknown) => answer(client, name, input, tools));

@@ -2,7 +2,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import type { AiMemory, MemoryInput } from "@/lib/ai/memory";
 import type { AiModel, AiProvider, AiProviderInput, AiProviderPatch } from "@/lib/ai/providers";
 import type { ChangeOutcome, ChangePlan, ChangeProgress, ChangeRecord } from "@/lib/ai/changes/types";
-import type { McpClient, McpClientInput } from "@/lib/mcp/clients";
+import type { McpCall, McpClient, McpClientInput } from "@/lib/mcp/clients";
 import type { AiConversation, AiConversationSummary } from "@/lib/app-db/aiConversationRepository";
 
 async function call<T>(url: string, method = "GET", body?: unknown): Promise<T> {
@@ -59,6 +59,7 @@ export const aiApi = {
   saveMemory: (budget: string, change: MemoryInput) => call<AiMemory>(memory(budget), "PATCH", change),
   /** `budget` is null when the budget is no longer enrolled. */
   apps: () => call<{ clients: (McpClient & { budget: string | null })[] }>("/api/mcp-clients"),
+  appCalls: (id: string) => call<{ calls: McpCall[] }>(`/api/mcp-clients/${encodeURIComponent(id)}/calls`),
   connectApp: (input: McpClientInput) => call<{ client: McpClient; token: string }>("/api/mcp-clients", "POST", input),
   disconnectApp: (id: string) => call(`/api/mcp-clients/${encodeURIComponent(id)}`, "DELETE"),
 };

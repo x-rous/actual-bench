@@ -94,6 +94,10 @@ for about five minutes. What was read is reused for up to 30 seconds, so a chang
   With **Read and suggest** you see everything before it is written, so choose **Read and change** only for an app you watch.
 - **Disconnect** stops a token at once. If the app is in the middle of a change, the line being written is finished and no
   other is begun. **Assistant Changes** shows which were done, and you can undo them there. The list shows when each app was last used.
+- Give an app a **Last day** when you connect it, if you only want to try it. It works through the end of that day in your
+  time zone. To use it after that, connect it again.
+- **Calls** shows what an app looked up lately: the time, the tool, whether it worked, the size of the answer and how long it
+  took. Bench keeps the latest 500 for each app, never what was asked or answered, and deletes them when you disconnect it.
 - Web pages cannot use the address, and signing in to Bench gives no access to it.
 - The public demo has no MCP server.
 
@@ -102,6 +106,7 @@ for about five minutes. What was read is reused for up to 30 seconds, so a chang
 | Message | What to do |
 |---|---|
 | Connect with the access token of an app set up in Actual Bench | The token is missing, mistyped or was disconnected. Connect the app again |
+| The access of this app ended with a date | Its last day is over. Connect the app again and give it the new token |
 | The budget is still being opened | Ask again in a little while. A large budget can take a few minutes the first time |
 | Bench is still working on this, or on something that was asked before it | One thing at a time is done for a budget, and a long change holds up the rest. Ask again in a little while |
 | This lookup failed | Bench's log names the lookup and the kind of error, never your question, names or amounts |
