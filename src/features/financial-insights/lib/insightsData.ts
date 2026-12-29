@@ -5,7 +5,7 @@ import { registryRequest } from "@/features/asset-registry/api";
 import { ASSET_ROW_LIMIT, valueChangeRows, type AssetEntry, type SavedClassification } from "@/lib/financial-insights/assetReview";
 import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import type { AccountFact, DatedAmount, FinancialFacts, LoanCostRow, MovementRow, ReclassifiedRow } from "@/lib/financial-insights/measures";
-import { readAssetEntries, readLinkedSales, readLoanCostRows, readMovement, readStartingBalances, readTransfersIn, readUncategorizedIn } from "@/lib/financial-insights/reads";
+import { readAssetEntries, readFitting, readLinkedSales, readLoanCostRows, readMovement, readStartingBalances, readTransfersIn, readUncategorizedIn, type EntryCondition } from "@/lib/financial-insights/reads";
 import type { ConnectionInstance } from "@/store/connection";
 import { readLoanSchedules, type LoanSchedules } from "./loanSchedules";
 
@@ -110,13 +110,19 @@ export function factsFromInsightsData(raw: InsightsData, accounts: readonly Acco
 /**
  * The same facts with only the entries of some days, for a week or any other stretch that is not whole months. Read by the same
  * queries, so every calculator can work on them unchanged and the days of a month add up to that month. Balances are not in them.
+ * With `where`, only the entries that fit it, such as those of one payee.
  */
-export async function readFactsBetween(connection: ConnectionInstance, facts: FinancialFacts, from: string, to: string): Promise<FinancialFacts> {
+export async function readFactsBetween(connection: ConnectionInstance, facts: FinancialFacts, from: string, to: string, where: readonly EntryCondition[] = []): Promise<FinancialFacts> {
   const within = (r: { date?: string }) => !!r.date && r.date >= from && r.date <= to;
+  let loanCosts = facts.loanCosts.filter(within), reclassified = facts.reclassified.filter(within);
+  if (where.length) {
+    const fitting = await readFitting(connection, [...loanCosts, ...reclassified].flatMap((r) => r.id ?? []), where), fits = (r: { id?: string }) => !!r.id && fitting.has(r.id);
+    loanCosts = loanCosts.filter(fits); reclassified = reclassified.filter(fits);
+  }
   return {
     ...facts,
-    movement: await readMovement(connection, to, from), startingBalances: await readStartingBalances(connection, to, from),
-    uncategorizedIn: await readUncategorizedIn(connection, to, from), transfersIn: await readTransfersIn(connection, to, from),
-    loanCosts: facts.loanCosts.filter(within), reclassified: facts.reclassified.filter(within),
+    movement: await readMovement(connection, to, from, where), startingBalances: await readStartingBalances(connection, to, from, where),
+    uncategorizedIn: await readUncategorizedIn(connection, to, from, where), transfersIn: await readTransfersIn(connection, to, from, where),
+    loanCosts, reclassified,
   };
 }

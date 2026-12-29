@@ -91,31 +91,6 @@ describe("figures", () => {
   });
 });
 
-describe("spending at one payee", () => {
-  const over: Partial<ToolSource> = {
-    payees: async () => [{ id: "a", name: "PK Mart" }, { id: "b", name: "PK Mart Online" }, { id: "c", name: "Cafe" }, { id: "t", name: "PK Mart savings", transferAccountId: "bank" }] as never,
-    payeeRows: async (from) => (from === "2026-06-01" ? [] : [
-      { payeeId: "a", categoryId: "food", accountId: "card", amountMinor: -5_000, count: 2 }, { payeeId: "a", categoryId: "fun", accountId: "card", amountMinor: -1_000, count: 1 }, { payeeId: "a", categoryId: "pay", accountId: "bank", amountMinor: 900, count: 1 },
-      { payeeId: "b", categoryId: "food", accountId: "card", amountMinor: -700, count: 1 }, { payeeId: "c", categoryId: "food", accountId: "card", amountMinor: -9_999, count: 1 },
-    ]),
-    query: (async (q: unknown) => (JSON.stringify(q).includes("2026-06-01") ? [] : [{ payee: "a", total: -250, count: 1 }])) as ToolSource["query"],
-  };
-  it("counts an exact name alone, and names what it leaves out", async () => {
-    const result = await run("get_spending", { payee: "pk mart", period: "2026-05" }, over);
-    expect(result.title).toBe("Spending at PK Mart by category, May 2026");
-    expect(result.totals).toEqual({ total: "62.50", transactions: 4 });
-    expect(result.rows).toEqual([["Groceries", "50.00", 2], ["Fun", "10.00", 1], ["Uncategorized", "2.50", 1]]);
-    expect(result.notes?.join(" ")).toContain("similar name: PK Mart Online");
-    expect((await run("get_spending", { payee: "PK Mart", period: "2026-05", category: "Groceries" }, over)).totals?.total).toBe("50.00");
-  });
-  it("adds up every payee a part of a name fits, and reads month by month", async () => {
-    const result = await run("get_spending", { payee: "mart", period: "2026-05 to 2026-06", group_by: "month" }, over);
-    expect(result.rows).toEqual([["2026-05", "69.50", 5], ["2026-06", "0.00", 0]]);
-    expect(result.notes?.join(" ")).toContain("PK Mart 62.50; PK Mart Online 7.00");
-    expect(await failure("get_spending", { payee: "nowhere" }, over)).toContain("no payee");
-  });
-});
-
 it("adds up the rows it does not list, so the table always reaches the total", async () => {
   const many = new Map(["a", "b", "c", "d"].map((id) => category(id, id, "G")));
   const facts3: FinancialFacts = { ...insights, movement: [move("2026-05", "bank", "a", -4_000), move("2026-05", "bank", "b", -3_000), move("2026-05", "bank", "c", -2_000), move("2026-05", "bank", "d", -1_000)] };
@@ -195,7 +170,7 @@ describe("money out", () => {
     expect(amount(flows.totals?.money_out)).toBe(total);
     expect(flows.totals?.moved_to_investments).toBe("200.00");
     expect(flows.hints?.join(" ")).toContain("went out in total");
-    expect(await failure("get_spending", { count: "money-out", category: "Fun" }, over)).toContain("whole budget");
+    expect((await run("get_spending", { count: "money-out", category: "Fun" }, over)).notes?.[0]).toContain("whole budget only");
   });
 });
 
@@ -238,7 +213,9 @@ describe("accounts by name and by type", () => {
     const input = { period: "2026-05", group_by: "month" }, right = await run("get_spending", { ...input, account: "credit-card" }, over);
     expect(await run("get_spending", { ...input, account_types: ["credit-card"] }, over)).toEqual(right);
     expect(await run("get_spending", { ...input, account_type: "credit-card" }, over)).toEqual(right);
-    expect(await failure("get_spending", { ...input, account_types: ["credit-card", "bank"] }, over)).toMatch(/account is one name or one type.*call again now/);
+    // Several are each taken; what is no name at all is refused.
+    expect((await run("get_spending", { ...input, account_types: ["credit-card", "bank"] }, over)).columns).toEqual(["month", "Main Bank", "Visa", "Travel", "total"]);
+    expect(await failure("get_spending", { ...input, account: { type: "bank" } }, over)).toMatch(/each take one name or several.*call again now/);
   });
   it("names the accounts there are when one does not exist", async () => {
     expect(await failure("get_spending", { account: "Test - Credit Card" }, over)).toMatch(/Visa \(Credit Card\); House/);
@@ -315,14 +292,12 @@ it("gives two categories with one name a column each", async () => {
   expect(result.columns).toEqual(expect.arrayContaining(["Other (Living)", "Other (Leisure)"]));
 });
 
-it("leaves what Assets records as a change in value out of purchases and of what was paid to a payee", async () => {
+it("leaves what Assets records as a change in value out of purchases", async () => {
   const changed = { ...insights, reclassified: [{ id: "worn", payeeId: "shop", month: "2026-05", accountId: "bank", categoryId: null, amountMinor: -1_000, to: "assetSale" as const }] };
   const withThem = { insights: async () => ({ facts: changed, categories, excluded: [], notes: ["Assets could not be read."] }) };
   const asked: string[] = [];
   await run("search_transactions", { direction: "purchase", period: "2026" }, { ...withThem, query: (async (q: object) => { asked.push(JSON.stringify(q)); return [{ total: 0, count: 0 }]; }) as ToolSource["query"] });
   expect(asked[0]).toContain('{"id":{"$ne":"worn"}}');
-  const paid = await run("get_spending", { period: "2026-05", payee: "Shop" }, { ...withThem, query: (async () => [{ payee: "shop", account: "bank", total: -3_000, count: 2 }]) as ToolSource["query"] });
-  expect(paid.totals).toEqual({ total: "20.00", transactions: 1 });
   // A limit of the data is said for one account too.
   expect((await run("get_spending", { period: "2026-05", account: "Visa" }, withThem)).notes).toContain("Assets could not be read.");
 });

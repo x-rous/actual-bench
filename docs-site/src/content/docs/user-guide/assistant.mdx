@@ -90,6 +90,7 @@ Actual has [two kinds of budget](https://actualbudget.org/docs/getting-started/t
 | About | For example |
 |---|---|
 | Spending and income | "Compare this year with last year" · "What did I spend on groceries in October?" · "How much did I spend at one shop this year?" |
+| Only a part of it | "What did May cost me without rent and #holiday?" · "Groceries and fuel together, last quarter" · "What did I spend in restaurants without my credit cards?" · "What have I spent over 100 that is not reconciled?" |
 | Your accounts | "What did I spend on each credit card, by month, this year?" · "How did spending from my savings accounts change?" |
 | One account | "What was in my checking account on 30 September?" · "My bank says 1,250.00. Why does Actual show something else?" · "Which transactions are not cleared?" |
 | Balances and net worth | "Why did my net worth change in July?" · "What do I have in savings accounts?" |
@@ -284,6 +285,11 @@ Below the answer are a few questions that follow from it. Select one to ask it.
 - When a year or a longer period includes the current month, comparisons use complete months only.
 - Spending and income can be asked for any days: "last week", "since 5 March", "last quarter". A week starts on the day set in
   Actual under **Settings**, and **last week** is the last complete one. Net worth is known at the end of each month.
+- You can name several accounts, categories, payees or tags at once, or an account group or category group, and say what to leave
+  out. The answer tells you what was left out and how much it was. A name that fits nothing is never counted as zero. For a part of
+  the budget you get what was spent, not money out, which is known for the whole budget only.
+- **Tags on split transactions.** Actual counts the parts of a split, and each part has its own notes. When you tag only the whole
+  transaction, its parts are not counted under that tag, and the source says how much that is. Tag the parts to have them counted.
 - Bench compares the amounts, percentages and dates in an answer with the data that was looked up. An
   answer with one it cannot find goes back to the model once, and what is then still not found is pointed out below the answer. This does not prove an answer right: a true figure can
   still be used in the wrong place, so open the sources before you act on it.

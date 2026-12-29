@@ -22,13 +22,16 @@ function accountsOf(result: ToolResult): string | null {
   return !label ? null : / accounts$/.test(label) ? `my ${label}` : label;
 }
 
+/** Names as they were asked for, one or several, in words that can be asked with. */
+const namesOf = (value: unknown): string => (Array.isArray(value) ? value.map(String) : String(value).split(";")).map((n) => n.replace(/\s*>\s*all\s*$/i, "").trim()).filter(Boolean).join(" and ");
+
 const ADD_MISSING = "Add what is missing";
 
 type Input = Record<string, unknown>;
 const NEXT: Record<string, (input: Input, result: ToolResult, period: string) => string[]> = {
   get_spending: (input, result, period) => {
     if (input.kind === "income") return [`Compare my income ${period} with the period before`, `How much of it did I keep ${period}?`];
-    if (input.payee || input.category || input.group) return [`Show my spending ${input.payee ? `at ${input.payee as string}` : `on ${(input.category ?? input.group) as string}`} by month for the last 12 months as a chart`, `List the largest transactions${input.payee ? ` at ${input.payee as string}` : ` in ${(input.category ?? input.group) as string}`} ${period}`];
+    if (input.payee || input.category || input.group) return [`Show my spending ${input.payee ? `at ${namesOf(input.payee)}` : `on ${namesOf(input.category ?? input.group)}`} by month for the last 12 months as a chart`, `List the largest transactions${input.payee ? ` at ${namesOf(input.payee)}` : ` in ${namesOf(input.category ?? input.group)}`} ${period}`];
     const from = accountsOf(result);
     if (from) return [
       ...(input.group_by === "account" || input.group_by === "month" ? [`Which categories did I spend the most on from ${from} ${period}?`] : [`What did I spend from ${from} by month, this year?`]),
@@ -43,7 +46,7 @@ const NEXT: Record<string, (input: Input, result: ToolResult, period: string) =>
   compare_periods: () => ["Which payees explain the largest change?", "Show my spending by month for the last 12 months as a chart"],
   get_net_worth: () => ["What do I owe in total, and on what?", "What are my assets worth, less what I owe on them?"],
   get_cash_buffer: () => ["What is due in the next 30 days?", "What is the lowest my cash will get in the next 12 months?"],
-  get_budget: (input, _r, period) => (input.category || input.group ? [`What did I spend on ${(input.category ?? input.group) as string} by month for the last 12 months, against the budget?`, `List the largest transactions in ${(input.category ?? input.group) as string} ${period}`]
+  get_budget: (input, _r, period) => (input.category || input.group ? [`What did I spend on ${namesOf(input.category ?? input.group)} by month for the last 12 months, against the budget?`, `List the largest transactions in ${namesOf(input.category ?? input.group)} ${period}`]
     : [...(input.only === "overspent" ? [] : [`Which categories are overspent ${period}?`]), `Why does the budget show another total than Financial Insights ${period}?`]),
   plan_debts: (input) => [...(input.extra ? [] : ["Which debt first if I pay 200 more each month?"]), "How much interest will I pay in the next 12 months?"],
   get_month_forecast: () => ["What have I spent the most on this month?", "Which categories still have money left?"],

@@ -38,7 +38,7 @@ const run = async (name: string, input: object, over?: Partial<ToolSource>) => {
 const failure = async (name: string, input: object) => { const r = await runAiTool(source(), name, input); return r.ok ? null : r.error; };
 
 describe("names as people say them", () => {
-  const scope = (o: { category?: string; group?: string }) => categoryScope(infos, o)!.items.map((c) => c.id);
+  const scope = (o: { category?: string; group?: string }) => categoryScope(infos, o.group ? `${o.group} > ${o.category ?? "all"}` : o.category)!.items.map((c) => c.id);
   it("finds a category or a group behind codes and emoji, whichever of the two was said", () => {
     expect([scope({ category: "Fuel" }), scope({ group: "fuel" }), scope({ category: "groceries" })]).toEqual([["fuel"], ["fuel"], ["food"]]);
     expect([scope({ category: "Transportation" }), scope({ group: "transportation" })]).toEqual([["fuel", "bus"], ["fuel", "bus"]]);

@@ -32,7 +32,7 @@ export const getMonthForecast: Runner<"get_month_forecast"> = async (source, inp
   if (!used.length) throw new ToolError("There is no complete month before this one to compare with, so no forecast can be made.");
   const all = (await source.budgetMonth(month)).categoryGroups.flatMap((g) => g.categories.filter((c) => !g.is_income && !c.is_income).map((c) => ({ hidden: !!(g.hidden || c.hidden), id: c.id, name: c.name, groupName: g.name, budgeted: c.budgeted ?? 0, spent: 0 - (c.spent ?? 0), balance: c.balance ?? 0 })));
   // A tracking budget leaves hidden categories out of its totals, as get_budget does.
-  const scope = categoryScope(all, input), type = await source.budgetType(), tracking = type === "tracking";
+  const scope = categoryScope(all, input.category), type = await source.budgetType(), tracking = type === "tracking";
   const lines = (scope ? counting(scope.items, type) : (tracking ? all.filter((c) => !c.hidden) : all)).map((c) => { const toCome = Math.max(0, Math.round(-(later.get(c.id) ?? 0) / used.length)); return { ...c, toCome, end: c.spent + toCome, left: c.balance - toCome }; });
   const short = lines.filter((l) => l.left < 0).sort((a, b) => a.left - b.left), shown = lines.filter((l) => scope || l.budgeted || l.end || l.left).sort((a, b) => a.left - b.left);
   const total = (key: "budgeted" | "spent" | "toCome" | "end") => sum(lines.map((l) => l[key]));

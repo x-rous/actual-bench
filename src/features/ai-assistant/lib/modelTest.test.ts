@@ -82,6 +82,12 @@ it("draws each result once and the two totals once, and suggests what was not as
   expect(followUps([cards])).toEqual(["What did I spend from my Credit Card accounts by month, this year?", "List the largest purchases from my Credit Card accounts from Jan 2026 to May 2026", "Which payees did I spend the most on from my Credit Card accounts from Jan 2026 to May 2026?"]);
 });
 
+it("asks on about several names in words", () => {
+  const next = (input: object) => followUps([{ id: "n", role: "assistant", parts: [{ type: "tool-get_spending", toolCallId: "n", state: "output-available", input, output: { title: "T" } }] } as unknown as AssistantMessage])[0];
+  expect(next({ category: "Groceries; Living > all" })).toContain("on Groceries and Living by month");
+  expect(next({ group: "Living" })).toContain("on Living by month"); expect(next({ payee: ["Shop", "Cafe"] })).toContain("at Shop and Cafe by month");
+});
+
 it("asks on about the same days, not about their whole month", () => {
   const next = (period: object) => followUps([{ id: "w", role: "assistant", parts: [{ type: "tool-get_income_and_spending", toolCallId: "w", state: "output-available", input: {}, output: { title: "T", period } }] } as unknown as AssistantMessage])[0];
   expect(next({ from: "2026-06-08", to: "2026-06-14" })).toBe("What did I spend the most on from 08 Jun 2026 to 14 Jun 2026?");

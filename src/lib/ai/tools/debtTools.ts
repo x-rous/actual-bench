@@ -2,7 +2,7 @@ import { payoffPlan, type PayoffDebt, type PayoffResult, type PayoffStrategy } f
 import { money } from "@/features/financial-insights/format";
 import { addMonths, monthLabel, monthOf } from "@/lib/financial-insights/period";
 import type { ToolCell, ToolResult } from "./definitions";
-import { toMinor } from "./detailTools";
+import { toMinor } from "./narrow";
 import { listNames, pick, sum, type Runner } from "./shared";
 import { ToolError } from "./source";
 

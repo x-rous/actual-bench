@@ -49,7 +49,7 @@ export const getBudget: Runner<"get_budget"> = async (source, input): Promise<To
   for (const month of months) data.push(await source.budgetMonth(month));
   const all = data.flatMap((d, i) => cellsOf(d, months[i]));
   // A category can be missing from a month it did not exist in, so names come from all of them, as they are now.
-  const names = [...new Map(all.map((c) => [c.id, c])).values()], found = categoryScope(names, input), scope = found && { ...found, items: [...counting(found.items, type)] }, ids = scope && new Set(scope.items.map((c) => c.id));
+  const names = [...new Map(all.map((c) => [c.id, c])).values()], found = categoryScope(names, input.category), scope = found && { ...found, items: [...counting(found.items, type)] }, ids = scope && new Set(scope.items.map((c) => c.id));
   // A tracking budget leaves hidden categories out of its totals, an envelope budget does not.
   const cells = ids ? all.filter((c) => ids.has(c.id)) : type === "tracking" ? all.filter((c) => !c.hidden) : all;
   const current = monthOf(source.today), one = months.length === 1, period = periodOf(months, source.today);

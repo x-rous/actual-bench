@@ -11,10 +11,11 @@ import { ArithmeticError, calculate } from "./arithmetic";
 import type { AiToolInput, ToolCell } from "./definitions";
 import { daysPeriod } from "./periods";
 import { failureOf } from "../failure";
-import { categoryScope, fits, pickCategory } from "./names";
+import { fits, listed, pickCategory } from "./names";
+import { amountBetween, chooseCategories, idIn, likeText, narrowEntries, splitNotes, type Narrowing } from "./narrow";
 import { safeFilter, safeParts, safeRows, type Expression } from "./querySafety";
-import { cut, fold, isUncategorized, pickAccounts, shorten, weekStart, type Runner } from "./shared";
-import { ToolError, type ToolSource } from "./source";
+import { accountsNamed, cut, fold, isUncategorized, pickAccounts, shorten, weekStart, type Runner } from "./shared";
+import { ToolError, type EntryCondition, type ToolSource } from "./source";
 
 /** Single entries and lists: transactions, schedules, rules, names, free queries, sums and the guide. */
 
@@ -57,36 +58,36 @@ export const find: Runner<"find"> = async (source, input) => {
   };
 };
 
-export const toMinor = (text: string): number => {
-  const [whole, decimals = ""] = text.replace("-", "").split(".");
-  return Number(whole) * 100 + Number(decimals.padEnd(2, "0"));
-};
-
 type FoundTransaction = { id: string; date: string; amount: number; notes: string | null; "payee.name": string | null; "category.name": string | null; "account.name": string | null; cleared?: boolean; reconciled?: boolean; is_child?: boolean };
 
 const MAX_NAMED = 300;
 /** Which transactions somebody means. A change to several of them is made with the same words as a search. */
-export type EntryFilter = Partial<Pick<AiToolInput<"search_transactions">, "text" | "payee" | "category" | "tag" | "state" | "account" | "period" | "min_amount" | "max_amount" | "direction" | "transfers">>;
+export type EntryFilter = Partial<Pick<AiToolInput<"search_transactions">, "text" | "payee" | "category" | "tag" | "notes" | "state" | "account" | "period" | "min_amount" | "max_amount" | "direction" | "transfers" | "without">>;
 
-/** For a change nothing is widened: a category name has to mean exactly one, and transfers stay out unless they were asked for. */
+/**
+ * For a change nothing is widened: one account, a category name that means exactly one, and transfers stay out unless they were asked
+ * for. A search takes several names and says how each was read.
+ */
 export async function transactionFilters(source: ToolSource, input: EntryFilter, { forChange = false } = {}) {
   const { categories, facts } = await source.insights();
-  const filters: Record<string, unknown>[] = [];
-  const said: string[] = [], readAs: string[] = [];
-  // % and ? are wildcards in Actual's text match.
-  const like = (text: string) => ({ $like: `%${text.replace(/[%?]/g, " ").trim()}%` });
+  const filters: EntryCondition[] = [], leavingOut: EntryCondition[] = [];
+  const said: string[] = [], without: string[] = [], readAs: string[] = [];
+  const like = (text: string) => ({ $like: likeText(text) });
   if (input.text) { filters.push({ $or: [{ "payee.name": like(input.text) }, { imported_payee: like(input.text) }, { notes: like(input.text) }] }); said.push(`containing "${input.text}"`); }
-  if (input.payee) { filters.push({ "payee.name": like(input.payee) }); said.push(`payee "${input.payee}"`); }
-  if (input.tag?.replace(/^#/, "").trim()) {
-    // Written as the budget has it, and whole: #trip is not #tripod. The pattern is the one Actual itself uses.
-    const typed = input.tag.replace(/^#/, "").trim(), tag = (await source.tags()).find((t) => fold(t.name) === fold(typed))?.name ?? typed;
-    filters.push({ notes: { $regexp: tagPattern(tag) } }); said.push(`tagged #${tag}`);
+  let transfers = input.transfers ?? "exclude", narrowing: Narrowing | null = null;
+  if (forChange) { if (input.payee) { filters.push({ "payee.name": like(input.payee) }); said.push(`payee "${input.payee}"`); } }
+  else {
+    narrowing = await narrowEntries(source, input, { transfers: true });
+    filters.push(...narrowing.conditions); leavingOut.push(...narrowing.leavingOut); readAs.push(...narrowing.notes); without.push(...narrowing.without);
+    if (narrowing.payeeLabel) {
+      said.push(`payee ${narrowing.payeeLabel}`);
+      if (narrowing.payees!.size > 1) readAs.push(`Payees counted: ${listed([...narrowing.payees!.values()], 12)}.`);
+      // The other side of a transfer is a payee too. Asked for by name, it is not hidden.
+      const own = new Set((await source.payees()).filter((p) => p.transferAccountId).map((p) => p.id));
+      if (transfers === "exclude" && [...narrowing.payees!.keys()].every((id) => own.has(id))) transfers = "include";
+    }
+    said.push(...narrowing.said);
   }
-  if (input.state) {
-    filters.push(input.state === "reconciled" ? { reconciled: true } : { cleared: input.state === "cleared" });
-    said.push(input.state === "not-cleared" ? "not cleared" : input.state);
-  }
-  let transfers = input.transfers ?? "exclude";
   if (input.category) {
     if (isUncategorized(input.category)) {
       // As Actual counts them: money moved to an off-budget account needs a category too, between own budget accounts it does not.
@@ -94,28 +95,39 @@ export async function transactionFilters(source: ToolSource, input: EntryFilter,
       if (transfers === "exclude" && !forChange) { transfers = "include"; filters.push({ $or: [{ "payee.transfer_acct": null }, { "payee.transfer_acct.offbudget": true }] }); }
     }
     else {
-      const one = forChange ? pickCategory([...categories.values()], input.category) : null, scope = one ? { items: [one], label: one.name, notes: [] } : categoryScope([...categories.values()], { category: input.category })!;
-      readAs.push(...scope.notes);
+      const one = forChange ? pickCategory([...categories.values()], input.category) : null, choice = one ? { ids: new Set<string | null>([one.id]), label: one.name, notes: [] } : chooseCategories(categories, input.category, null, false)!;
+      readAs.push(...choice.notes);
       // A transfer to an off-budget account can carry a category, and then belongs in the list.
       if (transfers === "exclude") transfers = "include";
-      filters.push({ category: scope.items.length === 1 ? scope.items[0].id : { $oneof: scope.items.map((c) => c.id) } }); said.push(`in ${scope.label}`);
+      const ids = [...choice.ids].flatMap((id) => id ?? []), named = idIn("category", ids);
+      filters.push(choice.ids.has(null) ? { $or: [named, { $and: [{ category: null }, { "account.offbudget": false }, { "payee.transfer_acct": null }] }] } : named); said.push(`in ${choice.label}`);
     }
   }
-  if (input.account) {
-    const types = new Map(facts.accounts.map((a) => [a.id, a.accountClass]));
-    const { accounts, label } = pickAccounts(await source.accounts(), input.account, (a) => types.get(a.id));
-    filters.push({ account: accounts.length === 1 ? accounts[0].id : { $oneof: accounts.map((a) => a.id) } }); said.push(`in ${label}`);
+  const types = new Map(facts.accounts.map((a) => [a.id, a.accountClass]));
+  if (forChange) {
+    if (input.account) {
+      const { accounts, label } = pickAccounts(await source.accounts(), input.account, (a) => types.get(a.id));
+      filters.push(idIn("account", accounts.map((a) => a.id))); said.push(`in ${label}`);
+    }
+  } else if (input.account || input.without?.account) {
+    const all = await source.accounts(), groups = new Map(facts.accounts.flatMap((a) => (a.groupId && a.groupName ? [[a.groupId, a.groupName] as const] : [])));
+    const named = (text: string) => accountsNamed(all, text, (a) => types.get(a.id), (a) => (a.groupId ? groups.get(a.groupId) : null));
+    if (input.account) {
+      const { accounts, label } = named(input.account);
+      filters.push(idIn("account", accounts.map((a) => a.id))); said.push(`in ${label}`);
+      if (accounts.length > 1) readAs.push(`Accounts counted: ${listed(accounts.map((a) => a.name), 12)}.`);
+    }
+    if (input.without?.account) { const left = named(input.without.account); leavingOut.push(...left.accounts.map((a) => ({ account: { $ne: a.id } }))); without.push(left.label); }
+  }
+  if (input.without?.category) {
+    const left = chooseCategories(categories, input.without.category, null, false)!;
+    leavingOut.push(...[...left.ids].map((id) => (id === null ? { $or: [{ category: { $ne: null } }, { "account.offbudget": true }, { "payee.transfer_acct": { $ne: null } }] } : { category: { $ne: id } })));
+    without.push(isUncategorized(input.without.category) ? "entries with no category" : left.label); readAs.push(...left.notes.map((n) => n.replace("counted", "left out")));
   }
   const days = input.period?.trim() ? daysPeriod(input.period, source.today, await weekStart(source, input.period)) : null;
   if (days) filters.push({ date: { $gte: days.from } }, { date: { $lte: days.to } });
-  const min = input.min_amount === undefined ? null : toMinor(input.min_amount), max = input.max_amount === undefined ? null : toMinor(input.max_amount);
-  if (min !== null && max !== null && min > max) throw new ToolError("min_amount is larger than max_amount");
-  const incoming = { $and: [{ amount: { $gte: Math.max(min ?? 0, 0) } }, ...(max === null ? [] : [{ amount: { $lte: max } }])] };
-  const outgoing = { $and: [{ amount: { $lte: 0 - (min ?? 0) } }, ...(max === null ? [] : [{ amount: { $gte: 0 - max } }])] };
-  if (input.direction === "in") filters.push(incoming, { amount: { $gt: 0 } });
-  else if (input.direction) filters.push(outgoing, { amount: { $lt: 0 } });
-  else if (min !== null || max !== null) filters.push({ $or: [incoming, outgoing] });
-  if (min !== null || max !== null) said.push(min !== null && max !== null ? `between ${money(min)} and ${money(max)}` : min !== null ? `of ${money(min)} or more` : `of ${money(max!)} or less`);
+  const amounts = amountBetween(input, input.direction === "in" ? "in" : input.direction ? "out" : undefined);
+  filters.push(...amounts.conditions); said.push(...amounts.said);
   if (input.direction && input.direction !== "purchase") said.push(input.direction === "in" ? "money in" : "money out");
   if (input.direction === "purchase") {
     // What counts as spending: an opening balance or a change in value is money out of an account, but nothing was bought.
@@ -128,17 +140,24 @@ export async function transactionFilters(source: ToolSource, input: EntryFilter,
   }
   if (transfers === "exclude") filters.push({ "payee.transfer_acct": null });
   if (transfers === "only") { filters.push({ "payee.transfer_acct": { $ne: null } }); said.push("transfers only"); }
-  return { filters, said, days, transfers, readAs };
+  if (without.length) said.push(`without ${listed(without)}`);
+  return { filters, leavingOut, said, without, days, transfers, readAs, narrowing };
 }
 
-export const tagPattern = (tag: string) => `(?<!#)#${tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([\\s#]|$)`;
-
 export const searchTransactions: Runner<"search_transactions"> = async (source, input) => {
-  const { filters, said, days, transfers, readAs } = await transactionFilters(source, input), skip = input.skip ?? 0;
+  const { filters: fits, leavingOut, said, without, days, transfers, readAs, narrowing } = await transactionFilters(source, input), skip = input.skip ?? 0;
+  const filters = [...fits, ...leavingOut];
   const base = { table: "transactions", options: { splits: "inline" } };
   const where = (extra: Record<string, unknown>[] = []) => { const all = [...filters, ...extra]; return all.length ? { filter: { $and: all } } : {}; };
   const [totals] = await source.query<{ total: number | null; count: number }>({ ...base, ...where(), select: [{ total: { $sum: "$amount" } }, { count: { $count: "$id" } }] });
   const count = totals?.count ?? 0;
+  // What was asked to be left out is told with its amount, so that a name that took out too much, or nothing, is seen.
+  const [before] = leavingOut.length ? await source.query<{ total: number | null; count: number }>({ ...base, filter: { $and: fits.length ? fits : [{ id: { $ne: null } }] }, select: [{ total: { $sum: "$amount" } }, { count: { $count: "$id" } }] }) : [];
+  if (before) readAs.push(`Left out: ${listed(without, 8)}, ${before.count - count} transactions, ${money((before.total ?? 0) - (totals?.total ?? 0))} together.`);
+  if (narrowing?.marks.length) {
+    const about = new Set([...narrowing.conditions, ...narrowing.leavingOut]);
+    readAs.push(...await splitNotes(source, narrowing, days ? [{ date: { $gte: days.from } }, { date: { $lte: days.to } }] : [], filters.filter((f) => !about.has(f)), (part) => part.amount));
+  }
   // The largest "money out" of a year may be what a car or a fund lost in value: nobody paid it.
   const asMoney = (input.direction === "in" || input.direction === "out") && count > 0;
   const [valued] = asMoney ? await source.query<{ total: number | null; count: number }>({ ...base, ...where([{ "account.offbudget": true }, { payee: null }]), select: [{ total: { $sum: "$amount" } }, { count: { $count: "$id" } }] }) : [];

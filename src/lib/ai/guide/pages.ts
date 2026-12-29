@@ -26,6 +26,7 @@ The assistant can read accounts, transactions, budget, schedules, rules, loans, 
 - A card purchase counts once, on the day of purchase.
 - An entry with a category follows it. A refund lowers spending. With no category, an on-budget entry counts by its sign and is shown as Uncategorized.
 - With no category in an off-budget account: activity in an investment or retirement account is not income or spending; money into savings or a fixed deposit is income; anything else is an unidentified movement.
+- A split counts by its parts, and each part has its own notes: a tag on the whole split only is on none of its parts, and an answer about that tag says how much this is. Tag the parts to have them counted.
 - Opening balances and borrowed money are not income. Value changes and sales recorded in Assets are kept apart.
 - Accounts you left out of reports are not counted. Nothing after today is counted.
 2. The budget (Budget Cockpit), as Actual counts it: on-budget accounts only, and a transfer to an off-budget account counts as spending in its category.

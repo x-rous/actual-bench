@@ -53,7 +53,8 @@ export function stepsTaken(messages: ChatRequest["messages"]): number {
 
 /** The options of a tool as every provider reads them, checked by the same rules on the way back. */
 function inputOf(schema: z.ZodType, tidy: (value: unknown) => unknown) {
-  const shape = z.toJSONSchema(schema, { io: "input" });
+  // That the names in an object are text goes without saying, and is said with every request.
+  const shape = z.toJSONSchema(schema, { io: "input", override: ({ jsonSchema: part }) => { delete part.propertyNames; } });
   delete shape.$schema;
   return jsonSchema(shape as Parameters<typeof jsonSchema>[0], {
     validate: (value) => { const read = schema.safeParse(tidy(value)); return read.success ? { success: true, value: read.data } : { success: false, error: read.error }; },

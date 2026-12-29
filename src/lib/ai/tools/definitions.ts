@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ACCOUNT_CLASSES } from "@/lib/account-class";
+import { ACCOUNT_CLASSES, type AccountClass } from "@/lib/account-class";
 import { upTo } from "../text";
 
 /**
@@ -20,10 +20,21 @@ export const GUIDE_TOPICS = [
 export type GuideTopic = (typeof GUIDE_TOPICS)[number];
 
 /** One that has no sign. */
-const positive = z.string().regex(/^\d{1,12}(\.\d{1,2})?$/, "Use a plain amount without a minus, such as 1250.00");
-const amount = z.string().regex(/^-?\d{1,12}(\.\d{1,2})?$/, "Use a plain amount such as 1250.00");
+const positive = z.string().refine((v) => /^\d{1,12}(\.\d{1,2})?$/.test(v), "Use a plain amount without a minus, such as 1250.00");
+const amount = z.string().refine((v) => /^-?\d{1,12}(\.\d{1,2})?$/.test(v), "Use a plain amount such as 1250.00");
 const period = upTo(80).optional();
-const account = z.string().optional().describe("One account, or a type: credit-card, bank, savings, loan, ...");
+const accountType = z.string().refine((v): v is AccountClass => (ACCOUNT_CLASSES as readonly string[]).includes(v), `Use one of: ${ACCOUNT_CLASSES.join(", ")}`);
+const names = upTo(1000).optional();
+/**
+ * What is counted, the same wherever single entries can be told apart (`narrow.ts`). Each takes several names, joined by a semicolon.
+ * The words are explained where they are used most; saying them four times would leave no room for anything else.
+ */
+const parts = { category: names, account: names, payee: names, tag: names, without: z.strictObject({ category: names, account: names, payee: names, tag: names }).optional() };
+const entries = {
+  ...parts, category: names.describe("Or a group, or Uncategorized. Several: A; B"), account: names.describe("Or a group, or a type: credit-card, bank, savings, loan"), tag: names.describe("Or any, none"),
+  notes: upTo(100).optional().describe("Words in them; or with, without"), state: z.enum(["cleared", "not-cleared", "reconciled", "not-reconciled"]).optional(), min_amount: amount.optional(), max_amount: amount.optional(),
+  without: parts.without.describe("Left out"),
+};
 const limit = (max: number, normal: number) => z.number().int().min(1).max(max).default(normal);
 const kind = z.enum(["spending", "income"]).default("spending");
 const show = z.enum(["chart", "table"]).optional();
@@ -32,27 +43,26 @@ const expressions = z.array(z.union([z.string(), z.record(z.string(), z.unknown(
 export const AI_TOOLS = {
   list_accounts: {
     description: "Every account with its type and balance today, and the totals: assets, debts, net worth.",
-    input: z.strictObject({ type: z.enum(ACCOUNT_CLASSES).optional() }),
+    input: z.strictObject({ type: accountType.optional().describe("Such as credit-card") }),
   },
   find: {
     description: "Look up names by a part, or notes by their text. With kind and no text, lists all; payees the most used first.",
     input: z.strictObject({ text: upTo(100).optional(), kind: z.enum(["account", "account-group", "category", "group", "payee", "tag", "note"]).optional() }),
   },
   get_spending: {
-    description: "Spending or income of a period with its total, and money out: spent plus loan principal repaid. For each credit card: account credit-card with group_by account.",
+    description: "Spending or income of a period, and money out: spent plus loan principal repaid. For each card: account credit-card, group_by account.",
     input: z.strictObject({
-      period, group_by: z.enum(["category", "group", "payee", "account", "month"]).default("category"), monthly: z.boolean().optional().describe("Also split by month: one row a month"), kind,
-      category: z.string().optional().describe("Part of the name will do"), group: z.string().optional().describe("A category group"), payee: upTo(100).optional().describe("One shop or person"), account, limit: limit(100, 10),
+      period, group_by: z.enum(["category", "group", "payee", "account", "month"]).default("category"), monthly: z.boolean().optional().describe("Also one row a month"), kind, ...entries, limit: limit(100, 10),
       count: z.enum(["spent", "money-out"]).optional().describe("money-out: whole budget only"), show,
     }),
   },
   get_income_and_spending: {
     description: "Received, spent, money out and kept per month of a period, with totals, averages and savings rate.",
-    input: z.strictObject({ period, account, show }),
+    input: z.strictObject({ period, ...parts, show }),
   },
   compare_periods: {
-    description: "What changed in spending or income between two periods: of everything, or of one category, group or payee.",
-    input: z.strictObject({ period, compare_to: upTo(80).optional().describe("previous (default), year-ago, or a period"), group_by: z.enum(["category", "group"]).default("category"), category: z.string().optional(), group: z.string().optional(), payee: upTo(100).optional(), kind, account, limit: limit(100, 10), show }),
+    description: "What changed in spending or income between two periods: of everything or a part.",
+    input: z.strictObject({ period, compare_to: upTo(80).optional().describe("previous (default), year-ago, or a period"), group_by: z.enum(["category", "group"]).default("category"), kind, ...parts, limit: limit(100, 10), show }),
   },
   get_net_worth: {
     description: "Assets, debts and net worth at each month end of a period, and which kinds of account made it change.",
@@ -63,15 +73,15 @@ export const AI_TOOLS = {
     input: z.strictObject({}),
   },
   get_budget: {
-    description: "The budget, past or future: budgeted, spent and balance of a category, a group or everything, for one month or several. Budget against actual.",
+    description: "The budget, past or future: budgeted, spent and balance of a category, a group or everything, for one month or several.",
     input: z.strictObject({
-      period: period.describe("Default this-month; also months ahead"), category: upTo(200).optional().describe("Part of the name will do"), group: upTo(200).optional().describe("A category group"),
+      period: period.describe("Default this-month; also months ahead"), category: names.describe("Or a group"),
       by: z.enum(["category", "group", "month"]).optional(), only: z.enum(["overspent", "money-left", "not-budgeted"]).optional(), show,
     }),
   },
   get_month_forecast: {
     description: "Will this month stay within budget: spent so far, likely still to come, categories that will be short.",
-    input: z.strictObject({ category: upTo(200).optional(), group: upTo(200).optional(), show }),
+    input: z.strictObject({ category: names, show }),
   },
   get_account_balance: {
     description: "Balance of an account on a day, cleared and not cleared, or over a period with money in and out. With bank_says: why the bank shows another balance.",
@@ -94,7 +104,7 @@ export const AI_TOOLS = {
     input: z.strictObject({ loan: z.string().optional().describe("Only this loan, with more detail"), show }),
   },
   plan_debts: {
-    description: "Which debt to pay first, loans and cards together: highest rate first against smallest first, interest saved, when each is paid off.",
+    description: "Which debt to pay first, loans and cards together: by highest rate or smallest debt, interest saved, payoff dates.",
     input: z.strictObject({ extra: positive.optional().describe("More each month than now"), once: positive.optional().describe("Money there is once"), leave_out: z.array(z.string()).max(50).optional(), show }),
   },
   get_credit_cards: {
@@ -108,7 +118,7 @@ export const AI_TOOLS = {
   get_cashflow_plan: {
     description: "The Cashflow Planning forecast: cash at each month end, lowest point, goals, planned income and expenses. Best for questions about the future.",
     input: z.strictObject({
-      plan: z.string().optional().describe("Plan name, if there are several"), months: limit(60, 12).describe("Months ahead"),
+      plan: z.string().optional().describe("Plan name, if there are several"), months: limit(60, 12),
       what_if: z.strictObject({ amount, month: z.string().regex(/^\d{4}-\d{2}$/, "Use YYYY-MM").optional(), every_month: z.boolean().optional() }).optional().describe("Can I afford it: tries one more payment"), show,
     }),
   },
@@ -131,8 +141,7 @@ export const AI_TOOLS = {
   search_transactions: {
     description: "Single transactions, such as the largest purchases (direction purchase, sort largest), with the count and total of all matches.",
     input: z.strictObject({
-      text: upTo(100).optional().describe("In payee, imported payee or notes"), payee: z.string().optional(), category: z.string().optional().describe("Or a group, or 'Uncategorized'"), account, period, tag: upTo(100).optional(), state: z.enum(["not-cleared", "cleared", "reconciled"]).optional(),
-      min_amount: amount.optional(), max_amount: amount.optional(), direction: z.enum(["in", "out", "purchase"]).optional(), transfers: z.enum(["exclude", "include", "only"]).default("exclude"),
+      text: upTo(100).optional().describe("In payee, imported payee or notes"), ...entries, period, direction: z.enum(["in", "out", "purchase"]).optional(), transfers: z.enum(["exclude", "include", "only"]).default("exclude"),
       sort: z.enum(["newest", "oldest", "largest"]).default("newest"), limit: limit(50, 20), skip: z.number().int().min(0).max(100_000).optional().describe("For the next ones"), show,
     }),
   },
@@ -141,11 +150,11 @@ export const AI_TOOLS = {
     input: z.strictObject({ text: upTo(100).optional().describe("Such as a payee or category"), limit: limit(100, 30) }),
   },
   run_query: {
-    description: "A read-only ActualQL query, for questions no other tool answers. Read the actualql guide first, unless it is already in this conversation.",
+    description: "A read-only ActualQL query, for questions no other tool answers. Read the actualql guide first, once.",
     input: z.strictObject({
       table: z.enum(["transactions", "accounts", "categories", "category_groups", "payees", "schedules", "rules", "notes"]),
       period: period.describe("Transactions only"), filter: z.record(z.string(), z.unknown()).optional(), select: expressions.min(1).max(15), group_by: expressions.max(5).optional(), order_by: expressions.max(3).optional(),
-      account_types: z.array(z.enum(ACCOUNT_CLASSES)).max(13).optional().describe("Transactions only"), limit: limit(200, 50), show,
+      account_types: z.array(accountType).max(13).optional().describe("Transactions only"), limit: limit(200, 50), show,
     }),
   },
   calculate: {
@@ -158,8 +167,33 @@ export const AI_TOOLS = {
   },
 } as const satisfies Record<string, { description: string; input: z.ZodType }>;
 
-/** Other names models use for the account option, taken from `run_query` and from habit. */
-const ACCOUNT_NAMES = ["account_types", "account_type", "accounts"];
+/** Other names models use for the options that take names, from `run_query` and from habit. */
+const OTHER_NAMES: Record<string, readonly string[]> = { account: ["account_types", "account_type", "accounts"], category: ["categories"], payee: ["payees"], tag: ["tags"] };
+
+type Given = Record<string, unknown>;
+const present = (input: object): Given => Object.fromEntries(Object.entries(input).filter(([, v]) => v !== null && v !== "" && !(Array.isArray(v) && !v.length)));
+
+/**
+ * Names under the option they belong to, a list of them as one text. A category group is asked for with `category`, and written
+ * "Living > all" where the word group was used, so that a category of the same name is not taken for it.
+ */
+function namesTidied(given: Given, takes: object): Given {
+  const out = { ...given }, one = (v: unknown) => (Array.isArray(v) && v.every((n) => typeof n === "string") ? v.join("; ") : v);
+  for (const [option, others] of Object.entries(OTHER_NAMES)) {
+    if (!(option in takes)) continue;
+    const other = others.find((n) => n in out && !(n in takes));
+    if (other && !(option in out)) { out[option] = out[other]; delete out[other]; }
+    if (option in out) out[option] = one(out[option]);
+  }
+  if ("category" in takes && !("group" in takes) && "group" in out && (out.category === undefined || typeof out.category === "string")) {
+    const { group } = out, inEach = (names: string, write: (name: string) => string) => names.split(";").map((n) => n.trim()).filter(Boolean).map(write).join("; ");
+    const groups = one(group);
+    if (typeof groups !== "string") return out;
+    delete out.group;
+    out.category = out.category === undefined ? inEach(groups, (g) => (g.includes(">") || g.toLowerCase() === "uncategorized" ? g : `${g} > all`)) : inEach(out.category as string, (c) => (c.includes(">") || groups.includes(";") ? c : `${groups} > ${c}`));
+  }
+  return out;
+}
 
 /**
  * What a model sent, tidied before it is checked: an option sent as null or as an empty text is one it did not want, and an account or
@@ -167,13 +201,16 @@ const ACCOUNT_NAMES = ["account_types", "account_type", "accounts"];
  */
 export function tidied(name: AiToolName, input: unknown): unknown {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input ?? {};
-  const given = Object.fromEntries(Object.entries(input).filter(([k, v]) => v !== null && v !== "" && !(k === "show" && v === "none"))), known = AI_TOOLS[name].input.shape;
+  const known = AI_TOOLS[name].input.shape, given = namesTidied(present(input), known);
+  if (given.show === "none") delete given.show;
+  for (const key of ["min_amount", "max_amount"]) if (typeof given[key] === "number") given[key] = String(given[key]);
+  if ("without" in known && given.without && typeof given.without === "object" && !Array.isArray(given.without)) {
+    const without = namesTidied(present(given.without), known.without.unwrap().shape);
+    if (Object.keys(without).length) given.without = without; else delete given.without;
+  }
   // As the budget was asked for before it could cover several months, and as models still write it.
   if (name === "get_budget") { const { month, only_overspent, ...rest } = given; return { ...(month !== undefined ? { period: month } : {}), ...(only_overspent ? { only: "overspent" } : {}), ...rest }; }
-  const other = ACCOUNT_NAMES.find((n) => n in given && !(n in known));
-  if (!other || !("account" in known) || "account" in given) return given;
-  const { [other]: value, ...rest } = given, one = Array.isArray(value) && value.length === 1 ? (value[0] as unknown) : value;
-  return typeof one === "string" ? { ...rest, account: one } : given;
+  return given;
 }
 
 /** Where a lookup is asked for: in Bench, which draws results and takes files, or in a connected app, which has neither. */
@@ -204,7 +241,7 @@ export function readInput(name: AiToolName, input: unknown, place: Place = "assi
 }
 
 /** Added to a refusal: what the tool does accept, so the next try is not another guess. */
-export const optionsOf = (name: AiToolName, place: Place = "assistant"): string => { const keys = Object.keys(inputFor(name, place).shape); return `${name} takes ${keys.length ? keys.join(", ") : "no options"}.${keys.includes("account") ? " account is one name or one type, such as credit-card." : ""} This is not a limit of Bench: correct it and call again now, or use another tool.`; };
+export const optionsOf = (name: AiToolName, place: Place = "assistant"): string => { const keys = Object.keys(inputFor(name, place).shape); return `${name} takes ${keys.length ? keys.join(", ") : "no options"}.${keys.includes("without") ? " account, category, payee and tag each take one name or several, as A; B, and without takes the same four for what to leave out." : keys.includes("account") ? " account is one name or one type, such as credit-card." : ""} This is not a limit of Bench: correct it and call again now, or use another tool.`; };
 
 export type AiToolName = keyof typeof AI_TOOLS;
 export type AiToolInput<N extends AiToolName> = z.output<(typeof AI_TOOLS)[N]["input"]>;

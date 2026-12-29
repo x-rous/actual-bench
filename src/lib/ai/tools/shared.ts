@@ -3,8 +3,8 @@ import { ACCOUNT_CLASSES, accountClassLabel, type AccountClass } from "@/lib/acc
 import { buildLedger, type Ledger } from "@/lib/financial-insights/measures";
 import { formatDay, monthLabel, type ResolvedPeriod } from "@/lib/financial-insights/period";
 import type { AiToolInput, AiToolName, ToolCell, ToolResult } from "./definitions";
-import { fold, fullName, matching, pick, pickCategory } from "./names";
-import { ToolError, type InsightsSnapshot, type ToolSource } from "./source";
+import { eachName, fold, fullName, listed, matching, pick, pickCategory } from "./names";
+import { ToolError, type EntryCondition, type InsightsSnapshot, type ToolSource } from "./source";
 
 /** What the tools have in common: finding things by name, and writing results out. */
 
@@ -28,11 +28,26 @@ export function pickAccounts<T extends { id: string; name: string }>(accounts: r
     if (!found.length) throw new ToolError(`There are no accounts of the type ${accountClassLabel(type)}.`);
     return { accounts: found, label: found.length === 1 ? found[0].name : `${accountClassLabel(type)} accounts` };
   }
-  if (!matching(accounts, text, (a) => a.name).found.length) {
-    throw new ToolError(`There is no account called "${text}". The accounts are: ${accounts.slice(0, 40).map((a) => `${a.name} (${accountClassLabel(classOf(a) ?? "other-asset")})`).join("; ")}. Call again with one of them, or with a type such as credit-card.`);
-  }
+  if (!matching(accounts, text, (a) => a.name).found.length) throw noAccount(accounts, text, classOf);
   const one = pick(accounts, text, (a) => a.name, "account");
   return { accounts: [one], label: one.name };
+}
+
+function noAccount<T extends { name: string }>(accounts: readonly T[], text: string, classOf: (account: T) => AccountClass | undefined): ToolError {
+  return new ToolError(`There is no account called "${text}". The accounts are: ${accounts.slice(0, 40).map((a) => `${a.name} (${accountClassLabel(classOf(a) ?? "other-asset")})`).join("; ")}. Call again with one of them, or with a type such as credit-card.`);
+}
+
+/** The same for what is only read: several names, account groups as Actual has them, and a name that fits several accounts means all of them. */
+export function accountsNamed<T extends { id: string; name: string }>(accounts: readonly T[], text: string, classOf: (account: T) => AccountClass | undefined, groupOf: (account: T) => string | null | undefined): { accounts: T[]; label: string } {
+  const groupNames = [...new Set(accounts.flatMap((a) => groupOf(a) ?? []))];
+  const read = eachName(text, (n) => [...accounts.map((a) => a.name), ...groupNames].some((name) => fold(name) === fold(n)), (name): { accounts: T[]; label: string } => {
+    if (TYPE_NAMES.has(plainType(name)) && !accounts.some((a) => fold(a.name) === fold(name))) return pickAccounts(accounts, name, classOf);
+    const own = matching(accounts, name, (a) => a.name), groups = matching(groupNames, name, (g) => g);
+    if (groups.found.length && groups.level < own.level) return { accounts: accounts.filter((a) => groups.found.includes(groupOf(a) ?? "")), label: groups.found.join(", ") };
+    if (!own.found.length) throw noAccount(accounts, name, classOf);
+    return { accounts: own.found, label: own.found.length === 1 ? own.found[0].name : `accounts with "${name}"` };
+  });
+  return { accounts: [...new Set(read.flatMap((r) => r.accounts))], label: listed(read.map((r) => r.label)) };
 }
 
 export const isUncategorized = (name: string) => fold(name) === "uncategorized";
@@ -49,20 +64,33 @@ export function periodNotes(ledger: Ledger, period: ResolvedPeriod): string[] {
   return ledger.firstMonth > period.startMonth ? [`The first transactions are in ${monthLabel(ledger.firstMonth)}, so earlier months are empty.`] : period.days && period.months.length > 1 ? [`Only ${formatDay(period.startDate)} to ${formatDay(period.endDate)} is counted, so the first or last month is not whole.`] : [];
 }
 
-/** The ledger with only the days of the period, where that is not whole months. Where the data begins and the balances stay those of the budget. */
-export async function ledgerFor(source: ToolSource, ledger: Ledger, period: ResolvedPeriod): Promise<Ledger> {
-  if (!period.days) return ledger;
-  const facts = await source.factsBetween(period.startDate, period.endDate);
+/**
+ * The ledger with only the entries of a period that count, where that is not everything in whole months. Where the data begins and the
+ * balances stay those of the budget.
+ */
+export async function ledgerFor(source: ToolSource, ledger: Ledger, period: ResolvedPeriod, where: readonly EntryCondition[] = []): Promise<Ledger> {
+  if (!period.days && !where.length) return ledger;
+  const facts = await source.factsBetween(period.startDate, period.endDate, where);
   return { ...buildLedger({ ...facts, accounts: ledger.facts.accounts }), firstMonth: ledger.firstMonth, balanceAt: ledger.balanceAt };
 }
 
-export async function readLedger(source: ToolSource, accountName?: string): Promise<{ snapshot: InsightsSnapshot; ledger: Ledger; notes: string[]; accountLabel: string | null }> {
-  const snapshot = await source.insights();
-  if (!accountName) return { snapshot, ledger: buildLedger(snapshot.facts), notes: snapshot.notes, accountLabel: null };
-  const hidden = snapshot.excluded.map((a) => a.name);
-  if (hidden.some((n) => fold(n) === fold(accountName))) throw new ToolError(`"${accountName}" is left out of Financial Insights by your settings. Searching transactions can still read it.`);
-  const { accounts, label } = pickAccounts(snapshot.facts.accounts, accountName, (a) => a.accountClass);
-  return { snapshot, ledger: buildLedger({ ...snapshot.facts, accounts }), notes: [...snapshot.notes, ...(accounts.length > 1 ? [`Counted: ${accounts.length <= 8 ? accounts.map((a) => a.name).join("; ") : `${accounts.length} accounts`}.`] : [])], accountLabel: label };
+/** `whole` also holds the accounts that were asked to be left out, to tell how much that is. */
+export async function readLedger(source: ToolSource, accountName?: string, without?: string): Promise<{ snapshot: InsightsSnapshot; ledger: Ledger; whole: Ledger; notes: string[]; accountLabel: string | null; withoutLabel: string | null }> {
+  const snapshot = await source.insights(), all = snapshot.facts.accounts;
+  const isHidden = (name: string) => snapshot.excluded.some((a) => fold(a.name) === fold(name));
+  const named = (text: string) => accountsNamed(all, text, (a) => a.accountClass, (a) => a.groupName);
+  const hidden = accountName ? eachName(accountName, () => false, (n) => n).find(isHidden) : undefined;
+  if (hidden) throw new ToolError(`"${hidden}" is left out of Financial Insights by your settings. Searching transactions can still read it.`);
+  const chosen = accountName ? named(accountName) : null;
+  // One that the settings leave out already is not there to be left out again; a note says so.
+  const leave = without ? eachName(without, isHidden, (n) => n).filter((n) => !isHidden(n)).join("; ") : "", left = leave ? named(leave) : null;
+  const asked = chosen?.accounts ?? all, accounts = left ? asked.filter((a) => !left.accounts.includes(a)) : asked;
+  if (!accounts.length) throw new ToolError("Nothing is left to count: every account asked for is also one to leave out.");
+  const whole = buildLedger(chosen ? { ...snapshot.facts, accounts: asked } : snapshot.facts);
+  return {
+    snapshot, whole, ledger: left ? buildLedger({ ...snapshot.facts, accounts }) : whole, accountLabel: chosen?.label ?? null, withoutLabel: left?.label ?? null,
+    notes: [...snapshot.notes, ...(chosen && accounts.length > 1 ? [`Counted: ${accounts.length <= 8 ? accounts.map((a) => a.name).join("; ") : `${accounts.length} accounts`}.`] : [])],
+  };
 }
 
 export const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);

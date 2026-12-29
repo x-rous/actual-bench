@@ -10,6 +10,7 @@ import type { Computed } from "@/lib/cashflow-planning/engine";
 import type { BufferSettings } from "@/lib/financial-insights/bufferScenario";
 import type { AccountFact, CashBuffer, FinancialFacts, Status } from "@/lib/financial-insights/measures";
 import type { ResolvedPeriod } from "@/lib/financial-insights/period";
+import type { EntryCondition } from "@/lib/financial-insights/reads";
 import type { AssetValueRow, HomeEquity } from "@/lib/financial-insights/wealth";
 import type { PayeeCleanupMetadata } from "@/features/payee-cleanup/types";
 import type { PayeeCleanupSuppressionRecord, RuleDiagnosticsDismissalRecord } from "@/lib/app-db/types";
@@ -39,11 +40,11 @@ export type ToolSource = {
   budgetMonth(month: string): Promise<TransportBudgetMonth>;
   /** The rows behind Financial Insights with the account facts they are counted by. Read once and kept, so every figure in an answer comes from the same moment. */
   insights(): Promise<InsightsSnapshot>;
-  /** The facts of `insights` with only the entries from one day to another. */
-  factsBetween(from: string, to: string): Promise<FinancialFacts>;
+  /** The facts of `insights` with only the entries from one day to another, and of those only the ones that fit every condition. */
+  factsBetween(from: string, to: string, where?: readonly EntryCondition[]): Promise<FinancialFacts>;
   /** The day a week starts on in Actual's settings; 0 is Sunday. */
   firstDayOfWeek(): Promise<number>;
-  payeeRows(startDate: string, endDate: string): Promise<PayeeRow[]>;
+  payeeRows(startDate: string, endDate: string, where?: readonly EntryCondition[]): Promise<PayeeRow[]>;
   query<T>(actualQL: Record<string, unknown>): Promise<T[]>;
   /** What the Loans, Credit Cards, Assets, Financial Insights and Cashflow Planning pages work out, by their own calculators. */
   loans(): Promise<LoanFact[]>;
@@ -98,6 +99,8 @@ export type CardFact = {
 };
 
 export type InsightsSnapshot = { facts: FinancialFacts; categories: ReadonlyMap<string, CategoryInfo>; excluded: { id: string; name: string }[]; notes: string[] };
+
+export type { EntryCondition };
 
 /** A problem worth telling the model about, in words written here: safe to show and to send. */
 export class ToolError extends Error {}

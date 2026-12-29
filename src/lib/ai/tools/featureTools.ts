@@ -7,7 +7,7 @@ import { buildLedger } from "@/lib/financial-insights/measures";
 import { formatDay, monthLabel, monthOf } from "@/lib/financial-insights/period";
 import type { Schedule } from "@/types/entities";
 import type { ToolCell, ToolResult } from "./definitions";
-import { toMinor } from "./detailTools";
+import { toMinor } from "./narrow";
 import { monthsPeriod, periodLabel } from "./periods";
 import { cut, listNames, moneyOrNull, percent, pick, range, sum, type Runner } from "./shared";
 import { fits } from "./names";

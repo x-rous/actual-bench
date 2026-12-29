@@ -5,7 +5,7 @@ import { toAccountNoteId, toBudgetNoteId } from "@/lib/api/noteIds";
 import { monthLabel, monthOf } from "@/lib/financial-insights/period";
 import { shiftDate } from "@/lib/reconciliation/match/matcher";
 import type { ToolCell, ToolResult } from "./definitions";
-import { tagPattern } from "./detailTools";
+import { tagPattern } from "./narrow";
 import { matching, notFound, pick, pickCategory } from "./names";
 import { daysPeriod, oneMonth } from "./periods";
 import { budgetKind, cut, isLinked, listNames, pickAccounts, shorten, sum, weekStart, type Runner } from "./shared";
