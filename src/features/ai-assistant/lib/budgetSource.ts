@@ -22,6 +22,7 @@ import { createReconciliationTransport } from "@/lib/reconciliation/transportAda
 import { assetValues, homeEquity, type AssetBook } from "@/lib/financial-insights/wealth";
 import type { ConnectionInstance } from "@/store/connection";
 import { connectionFingerprint } from "@/lib/sync/connectionRef";
+import { readLoanTrial } from "@/features/assets-debt/lib/loanTrial";
 import { cardFacts, loanFacts, loanRowFacts, planReader } from "./pageReaders";
 
 async function readBench<T>(path: string, budgetSyncId: string, more: Record<string, string> = {}): Promise<T> {
@@ -88,6 +89,7 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
     factsBetween: (from, to, where = []) => once(`facts:${from}:${to}:${JSON.stringify(where)}`, async () => readFactsBetween(connection, (await insights()).snapshot.facts, from, to, where)),
     payeeRows: (startDate, endDate, where = []) => once(`payees:${startDate}:${endDate}:${JSON.stringify(where)}`, () => readPayeeRows(connection, startDate, endDate, today, where)),
     loans: () => once("loans", () => loanFacts(connection, today)),
+    loanTrial: (id) => once(`trial:${id}`, () => readLoanTrial(connection, id, today)),
     loanRows: (id) => once(`loan:${id}`, () => loanRowFacts(connection, id, today)),
     trackedLoan: async (id) => readTrackedLoan(connection, await getDebt(id), today),
     cards: () => once("cards", () => cardFacts(connection)),

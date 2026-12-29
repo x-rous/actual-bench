@@ -190,14 +190,23 @@ export const getAssets: Runner<"get_assets"> = async (source, input): Promise<To
   };
 };
 
-/** What one more payment, or one every month, does to the cash of a plan. Money in is written with a minus. */
-function whatIf(input: { amount: string; month?: string; every_month?: boolean }, c: Computed, from: number, minimum: number | null) {
-  const start = input.month ? c.months.indexOf(input.month) : from;
-  if (start < from) throw new ToolError(`The plan has no ${monthLabel(input.month!)} from now on. It runs from ${monthLabel(c.months[from])} to ${monthLabel(c.months[c.months.length - 1])}.`);
-  const amount = toMinor(input.amount) * (input.amount.startsWith("-") ? -1 : 1), closing = c.closing.map((v, i) => (i < start ? v : v - amount * (input.every_month ? i - start + 1 : 1)));
+/** What more payments or income, once or every month for a time, do together to the cash of a plan. Money in is written with a minus. */
+function whatIf(lines: readonly { amount: string; month?: string; every_month?: boolean; until?: string; name?: string }[], c: Computed, from: number, minimum: number | null) {
+  const span = `It runs from ${monthLabel(c.months[from])} to ${monthLabel(c.months[c.months.length - 1])}.`, end = c.months.length - 1;
+  const tried = lines.map((line) => {
+    const start = line.month ? c.months.indexOf(line.month) : from;
+    if (start < from) throw new ToolError(`The plan has no ${monthLabel(line.month!)} from now on. ${span}`);
+    if (line.until && !line.every_month) throw new ToolError("until goes with every_month: without it a payment is made once.");
+    if (line.until && line.until < c.months[start]) throw new ToolError(`until is ${monthLabel(line.until)}, before the first month, ${monthLabel(c.months[start])}.`);
+    // A line that goes on after the plan ends counts to its end.
+    const until = !line.every_month ? start : line.until && line.until < c.months[end] ? c.months.indexOf(line.until) : end, amount = toMinor(line.amount) * (line.amount.startsWith("-") ? -1 : 1);
+    const when = `${line.every_month ? " every month from" : " in"} ${monthLabel(c.months[start])}${line.every_month && line.until ? ` to ${monthLabel(line.until)}` : ""}`;
+    return { start, until, amount, text: `${line.name ? `${line.name}, ` : ""}${money(Math.abs(amount))} ${amount < 0 ? "more in" : "out"}${when}` };
+  });
+  const closing = c.closing.map((v, i) => tried.reduce((left, t) => left - (i < t.start ? 0 : t.amount * (Math.min(i, t.until) - t.start + 1)), v));
   const ahead = c.months.map((month, i) => ({ month, amount: closing[i], before: c.closing[i] })).slice(from), lowest = ahead.reduce((a, b) => (b.amount < a.amount ? b : a));
   const floor = minimum ?? 0, below = ahead.find((m) => m.amount < floor), already = ahead.find((m) => m.before < floor);
-  const what = `${money(Math.abs(amount))} ${amount < 0 ? "more in" : "out"}${input.every_month ? " every month from" : " in"} ${monthLabel(c.months[start])}`, limit = minimum === null ? "zero" : `the minimum of ${money(minimum)}`;
+  const what = tried.map((t) => t.text).join("; "), limit = minimum === null ? "zero" : `the minimum of ${money(minimum)}`;
   return {
     closing, totals: { with_this_lowest: `${money(lowest.amount)} in ${monthLabel(lowest.month)}`, with_this_end_of_plan: money(closing[closing.length - 1]) },
     notes: [`With ${what}: ${below ? `cash is below ${limit} at the end of ${monthLabel(below.month)}${already ? `; without it, that happens at the end of ${monthLabel(already.month)}` : ", and without it never in this plan"}` : `cash stays at or above ${limit} at every month end of the plan`}. This is only worked out here; the plan is not changed. Cash within a month can be lower.`],

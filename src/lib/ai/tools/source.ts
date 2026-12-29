@@ -1,4 +1,5 @@
 import type { LoanRow } from "@/lib/assets-debt/services/loanSummaryEvents";
+import type { LoanTrial } from "@/features/assets-debt/lib/loanTrial";
 import type { TrackedLoanRead } from "@/features/assets-debt/lib/trackedLoan";
 import type { AccountClassRecordLike } from "@/lib/account-class";
 import { classMapsFromRecords, isAccountClassAllowed, resolveAccountClass } from "@/lib/account-class";
@@ -53,6 +54,8 @@ export type ToolSource = {
   loans(): Promise<LoanFact[]>;
   /** Every payment and charge of a loan, those that were and those still planned, by its id. */
   loanRows?(id: string): Promise<LoanRows>;
+  /** One loan by its id, to try changes on. */
+  loanTrial?(id: string): Promise<LoanTrial>;
   /** One loan with its payments in Actual, as its Repayments tab plans them. */
   trackedLoan?(debtId: string): Promise<TrackedLoanRead>;
   cards(): Promise<{ cards: CardFact[]; /** Saved card records this version cannot read. */ unreadable: number }>;

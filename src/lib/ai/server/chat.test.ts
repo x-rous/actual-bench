@@ -150,7 +150,7 @@ it("keeps the fixed part of every request small, and the guide complete", async 
   const tools = await Promise.all(Object.entries(AI_TOOLS).map(async ([name, t]) => JSON.stringify({ name, description: t.description, parameters: await (lookups[name].inputSchema as { jsonSchema: unknown }).jsonSchema }).length));
   const size = tools.reduce((a, b) => a + b, 0), prompt = systemPrompt({ today: "2026-06-15", budgetName: "B", hasUnsavedChanges: false }).fixed.length;
   if (process.env.SHOW_SIZES) console.info(size, prompt, Object.fromEntries(Object.keys(AI_TOOLS).map((n, i) => [n, tools[i]])), Object.fromEntries(Object.entries(GUIDE_PAGES).map(([k, v]) => [k, v.length])));
-  expect(size).toBeLessThan(14_000);
+  expect(size).toBeLessThan(17_000);
   // Changes add one small tool to every question, and one of these to the few that are about a change.
   const small = JSON.stringify(PREPARE.description).length + 200, each = Object.values(CHANGE_TOOLS).map((t) => JSON.stringify([t.description, z.toJSONSchema(t.input, { io: "input" })]).length);
   if (process.env.SHOW_SIZES) console.info(small, each, systemPrompt({ today: "2026-06-15", budgetName: "B", hasUnsavedChanges: false, changes: true }).fixed.length);

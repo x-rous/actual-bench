@@ -96,7 +96,7 @@ it("stays small, and gives the longer forms when they are asked for", async () =
   const all = await sizeOf(""), few = await sizeOf("?tools=everyday");
   if (process.env.SHOW_SIZES) console.info(all.size, all.names.length, few.size, few.names.length);
   // What every connection costs before anything is asked. The three other servers for Actual send 42 to 46 KiB.
-  expect(all.size).toBeLessThan(30 * 1024); expect(few.size).toBeLessThan(16 * 1024);
+  expect(all.size).toBeLessThan(32 * 1024); expect(few.size).toBeLessThan(18 * 1024);
   expect(few.names).toEqual(expect.arrayContaining(["get_budget", "change_transactions", "apply_change"])); expect(few.names).not.toContain("prepare_change");
   const form = await call(token, "prepare_change", { subject: "names" });
   expect(form.isError).toBe(false); expect(form.text).toContain('"category-group"');

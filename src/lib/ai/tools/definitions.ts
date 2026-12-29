@@ -35,6 +35,10 @@ const entries = {
   notes: upTo(100).optional().describe("Words in them; or with, without"), state: z.enum(["cleared", "not-cleared", "reconciled", "not-reconciled"]).optional(), min_amount: amount.optional(), max_amount: amount.optional(),
   without: parts.without.describe("Left out"),
 };
+const day = z.string().refine((v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v), "Use a date that exists, as YYYY-MM-DD");
+const month = z.string().refine((v) => /^\d{4}-(0[1-9]|1[0-2])$/.test(v), "Use YYYY-MM");
+const percent = z.string().refine((v) => /^\d{1,2}(\.\d{1,6})?$/.test(v), "Use a plain percentage such as 5.4");
+const loanTerms = { amount: positive.optional(), rate_percent: percent.optional(), term_months: z.number().int().min(1).max(600).optional() };
 const limit = (max: number, normal: number) => z.number().int().min(1).max(max).default(normal);
 const kind = z.enum(["spending", "income"]).default("spending");
 const show = z.enum(["chart", "table"]).optional();
@@ -108,6 +112,19 @@ export const AI_TOOLS = {
     description: "Which debt to pay first, loans and cards together: by highest rate or smallest debt, interest saved, payoff dates.",
     input: z.strictObject({ extra: positive.optional().describe("More each month than now"), once: positive.optional().describe("Money there is once"), leave_out: z.array(z.string()).max(50).optional(), show }),
   },
+  simulate_loan: {
+    description: "What a loan would cost, and what changes to it save: extra payments, an offset account, a new rate, another repayment. A loan on the Loans page, or a new one from amount, rate_percent and term_months. Up to 3 versions side by side.",
+    input: z.strictObject({
+      loan: z.string().optional().describe("One on the Loans page"), ...loanTerms, start_date: day.optional().describe("New loan; default today"), first_payment: day.optional(),
+      versions: z.array(z.strictObject({
+        name: upTo(40).optional(), ...loanTerms,
+        changes: z.array(z.strictObject({
+          do: z.enum(["extra", "offset", "rate", "repayment"]).describe("extra: paid on top. offset: put in the offset account. repayment: the new regular one"), amount: positive.optional(), rate_percent: percent.optional(),
+          date: day.optional().describe("From; default now"), every: z.enum(["week", "two-weeks", "month", "quarter", "year"]).optional().describe("Without it, once"), until: day.optional(),
+        })).max(12).optional(),
+      })).min(1).max(3).optional().describe("Each is compared with the loan as it is. amount, rate_percent and term_months: new loan only"), show,
+    }),
+  },
   get_credit_cards: {
     description: "Cards on the Credit Cards page: owed, limit, last statement, left to pay, due date, instalment plans.",
     input: z.strictObject({ card: z.string().optional().describe("Only this card, with its statements"), period: period.describe("Interest and fees in it"), show }),
@@ -120,7 +137,9 @@ export const AI_TOOLS = {
     description: "The Cashflow Planning forecast: cash at each month end, lowest point, goals, planned income and expenses. Best for questions about the future.",
     input: z.strictObject({
       plan: z.string().optional().describe("Plan name, if there are several"), months: limit(60, 12),
-      what_if: z.strictObject({ amount, month: z.string().regex(/^\d{4}-\d{2}$/, "Use YYYY-MM").optional(), every_month: z.boolean().optional() }).optional().describe("Can I afford it: tries one more payment"), show,
+      // One line alone is taken as well.
+      what_if: z.preprocess((v) => (v && typeof v === "object" && !Array.isArray(v) ? [v] : v), z.array(z.strictObject({ amount: amount.describe("Out; with a minus, more in"), month: month.optional(), every_month: z.boolean().optional(), until: month.optional().describe("Last month of every_month"), name: upTo(60).optional() })).min(1).max(12)).optional()
+        .describe("Can I afford it: tries more payments or income, together"), show,
     }),
   },
   get_briefing: {

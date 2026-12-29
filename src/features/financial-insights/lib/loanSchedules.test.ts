@@ -5,6 +5,8 @@ import { sim } from "@/features/assets-debt/lib/simulatorTestKit";
 import { simulationToModel } from "@/features/assets-debt/lib/simulatorModel";
 import { summarizeLoanEvents } from "@/lib/assets-debt/services/loanSummaryEvents";
 import { trackedLoanEvents, type TrackedLoan } from "@/features/assets-debt/lib/trackedLoan";
+import { runAiTool } from "@/lib/ai/tools/run";
+import type { ToolSource } from "@/lib/ai/tools/source";
 import { monthlyRepayment, recordedCostRows, scheduleFromLoan } from "./loanSchedules";
 
 /**
@@ -55,6 +57,23 @@ describe("a tracked loan's repayments, from the real loan engine", () => {
   const paidEarly = (i: number) => (i === 35 ? today : dues[i].date);
   // What the calculation itself charges up to the early day: the interest a lender working by the day would record.
   const earlyInterest = plan(36, paidEarly, today).plan.installments[35].calculatedInterestMinor;
+
+  it("goes on from the payments recorded in Actual when the assistant tries an extra one", async () => {
+    // 100,000.00 more was paid in the twentieth month than the terms ask for, so the terms alone would give too much interest.
+    const more = tx({ id: "more", accountId: "loan", date: addDays(dues[19].date, 3), amount: 10_000_000, transferId: "from-bank" }), from = tx({ id: "from-bank", accountId: "bank", date: more.date, amount: -10_000_000, transferId: "more" });
+    const tracked = plan(24, (i) => dues[i].date, addDays(dues[23].date, 5), [], {}, [more, from]), now = addDays(dues[23].date, 5), whole = trackedLoanEvents(tracked, now);
+    if (!whole.ok) throw new Error(whole.reason);
+    const trial = { simulation: state, tracked: true, changesFrom: addDays(now, 1), run: (simulation: typeof state) => trackedLoanEvents({ ...tracked, simulation }, now) };
+    const source = { today: now, loans: async () => [{ id: "d", name: "Home", state: "active", lent: false, schedule: null }], loanTrial: async () => trial } as unknown as ToolSource;
+    const answer = await runAiTool(source, "simulate_loan", { loan: "Home", versions: [{ name: "extra", changes: [{ do: "extra", amount: "20000" }] }] });
+    if (!answer.ok) throw new Error(answer.error);
+    const cents = (key: string) => Math.round(Number(String(answer.result.totals![key]).replace(/,/g, "")) * 100), ahead = whole.events.filter((e) => e.date > now), toCome = (list: { interestMinor: number }[]) => list.reduce((s, e) => s + e.interestMinor, 0);
+    expect(cents("as it is: interest still to come")).toBe(toCome(ahead)); expect(toCome(ahead)).toBeLessThan(dues.slice(24).reduce((s, d) => s + d.interestMinor, 0) * 0.7);
+    // What is owed now is paid either way, with less interest.
+    const owed = whole.events.filter((e) => e.date <= now).at(-1)!.balanceAfterMinor;
+    for (const v of ["as it is", "extra"]) expect(cents(`${v}: still to pay in all`)).toBe(owed + cents(`${v}: interest still to come`));
+    expect(cents("extra: interest saved")).toBeGreaterThan(0); expect(answer.result.notes!.join(" ")).toContain("goes on from the payments recorded in Actual");
+  });
 
   it("does not count an installment already paid, even when it was paid before its due date", () => {
     const tracked = plan(36, paidEarly, today, [], { 35: earlyInterest });
