@@ -41,7 +41,7 @@ Amounts are whole cents in filters (12.50 is 1250; money out is negative) and co
 Tables: transactions, accounts, account_groups, categories, category_groups, payees, schedules, rules, notes, zero_budgets (envelope budgets) and reflect_budgets (tracking budgets), transaction_filters, custom_reports, dashboard_pages, dashboard, cleanup_groups. A query with only a table gives all its fields and examples.
 Most used of transactions: id, date, amount, notes, account, category, payee, imported_payee, cleared, reconciled, is_child, schedule. Of the budget tables: month (such as 2026-05), category, amount.
 Joins use a dot: payee.name, category.name, category.group.name, account.name, account.offbudget, payee.transfer_acct.
-Ids: select id, or payee.id, category.id or account.id beside a name. Two fields are not available here: raw_synced_data and account_id, the bank's own record of an entry and its number for the account.
+Ids: select id, payee.id, category.id or account.id; the name comes beside it. Two fields are not available here: raw_synced_data and account_id, the bank's own record of an entry and its number for the account.
 Filters: {"field":value}, or with $eq $ne $gt $gte $lt $lte $oneof (a list) $like $notlike (% is any text, case ignored) $regexp. Combine with {"$and":[...]} and {"$or":[...]}. Two limits on one field: {"date":[{"$gte":"2026-01-01"},{"$lte":"2026-03-31"}]}.
 By month or year: {"date":{"$transform":"$month","$eq":"2026-03"}} (also $year).
 Select: "field", or {"alias":{"$sum":"$amount"}}. Functions: $sum $count $abs $neg $month (such as 2026-03) $year $day (the whole date) $substr $lower $idiv. There is no average, minimum or maximum: select the sum and the count and divide, or sort and take one row. Every selected field that is not added up goes in group_by.
@@ -51,7 +51,7 @@ Examples
 Spending per month at one payee: {"table":"transactions","filter":{"$and":[{"payee.name":{"$like":"%market%"}},{"date":{"$gte":"2026-01-01"}}]},"select":[{"month":{"$month":"$date"}},{"total":{"$sum":"$amount"}},{"times":{"$count":"$id"}}],"group_by":[{"$month":"$date"}],"order_by":[{"$month":"$date"}]}
 Tagged notes: {"notes":{"$like":"%#holiday%"}}
 Account types (savings, loan, property and so on) are kept by Bench, not Actual, so ActualQL has no field for them. Use the account_types option to query only accounts of some types; a result that lists account.name gets an account type column added.
-Splits come back as their parts. Totals from a query do not follow the Financial Insights rules; prefer the other lookups for spending, income and net worth.`,
+Splits come back as their parts; whole_splits counts each as one entry, without a category. skip gives the next rows. Totals from a query do not follow the Financial Insights rules; prefer the other lookups for spending, income and net worth.`,
 
   accounts: `Accounts (Budget Setup) manages accounts in bulk: create, paste from a spreadsheet, close, reopen, delete, group, and Sync banks.
 On budget or off budget is chosen when an account is created and Actual does not let it change later.

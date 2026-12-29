@@ -41,7 +41,7 @@ function FullResult({ result, page }: { result: ToolResult; page?: Page }) {
       )}
       <ResultTable result={result} full />
       {result.text && <Answer text={guideText(result.text)} />}
-      {result.listed && <p className="text-muted-foreground">{result.listed.shown} of {result.listed.of} listed. The totals cover all of them.</p>}
+      {result.listed && <p className="text-muted-foreground">{result.listed.shown} of {result.listed.of} listed.{result.totals ? " The totals cover all of them." : ""}</p>}
       {!!result.notes?.length && <section><h3 className="text-[13px] font-semibold">How it was worked out</h3><ul className="max-w-[76ch] list-disc space-y-1 pt-1.5 pl-4 text-muted-foreground">{result.notes.map((note) => <li key={note}>{readableDates(note)}</li>)}</ul></section>}
     </div>
   );
@@ -59,7 +59,7 @@ function Result({ result, page }: { result: ToolResult; page?: Page }) {
       )}
       <ResultTable result={result} />
       {result.text && <div className="max-h-72 overflow-auto" tabIndex={0}><Answer text={guideText(result.text)} /></div>}
-      {result.listed && <p className="text-muted-foreground">{result.listed.shown} of {result.listed.of} listed. The totals cover all of them.</p>}
+      {result.listed && <p className="text-muted-foreground">{result.listed.shown} of {result.listed.of} listed.{result.totals ? " The totals cover all of them." : ""}</p>}
       {result.notes?.map((note) => <p key={note} className="text-muted-foreground">{readableDates(note)}</p>)}
       {page && <p><Link href={page.href} className="font-medium underline underline-offset-2 hover:text-primary">Open {page.label}</Link></p>}
     </div>

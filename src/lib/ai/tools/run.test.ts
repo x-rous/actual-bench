@@ -380,7 +380,8 @@ describe("transactions", () => {
     ["a forgotten count", { select: ["account.name"], group_by: ["account.name"], order_by: [{ count: "desc" }] }, { select: ["account.name", { count: { $count: "$id" } }], groupBy: ["account.name"], orderBy: [{ $count: "$id", $dir: "desc" }] }],
     ["nothing to repair", { select: ["date", "amount"], order_by: [{ date: "desc" }] }, { select: ["date", "amount"], groupBy: [], orderBy: [{ date: "desc" }] }],
   ])("puts a query written as SQL into Actual's form: %s", (_name, asked, expected) => {
-    expect(readyQuery({ table: "transactions", ...asked })).toEqual(expected);
+    const { select, groupBy, orderBy } = readyQuery({ table: "transactions", ...asked });
+    expect({ select, groupBy, orderBy }).toEqual(expected);
   });
 });
 

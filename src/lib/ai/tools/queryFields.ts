@@ -52,7 +52,7 @@ export const TABLES: Record<string, Table> = {
     examples: ['{"table":"zero_budgets","period":"this-year","select":["category.name",{"budgeted":{"$sum":"$amount"}}],"group_by":["category.name"],"order_by":[{"$sum":"$amount","$dir":"desc"}]}', '{"table":"zero_budgets","filter":{"month":"2026-05","goal":{"$gt":0}},"select":["category.name","amount","goal"]}'],
   },
   reflect_budgets: {
-    about: "What is planned each month in a tracking budget. Months without a line have nothing planned. Spent and balance are not here.", fields: budget(told(id, "shown by its name; filter by id")),
+    about: "What is planned each month in a tracking budget. Months without a line have nothing planned. Spent and balance are not here.", fields: budget(told(id, "its name comes beside it; filter by id")),
     examples: ['{"table":"reflect_budgets","filter":{"month":"2026-05"},"select":["category","amount"]}', '{"table":"reflect_budgets","period":"this-year","select":["month",{"planned":{"$sum":"$amount"}}],"group_by":["month"]}'],
   },
   cleanup_groups: { about: "Groups for the end of month cleanup of a budget.", fields: { id, name: text, ...kept }, examples: ['{"table":"cleanup_groups","select":["name"]}'] },
@@ -104,7 +104,7 @@ function nearest(table: string, path: string): string[] {
 function checkPath(table: string, path: string) {
   const all = /^(?:(.+)\.)?\*$/.exec(path);
   if (all ? !all[1] || fieldAt(table, all[1])?.ref : fieldAt(table, path)) return;
-  if (table === "reflect_budgets" && path.startsWith("category.")) throw new ToolError('Actual cannot look up a category from reflect_budgets. Select "category", and Bench writes its name; filter it by the id of the category, which a query on categories gives.');
+  if (table === "reflect_budgets" && path.startsWith("category.")) throw new ToolError('Actual cannot look up a category from reflect_budgets. Select "category", and Bench puts its name beside it; filter it by the id of the category, which a query on categories gives.');
   const near = nearest(table, path);
   throw new ToolError(`${table} has no field "${path}". ${near.length ? `Did you mean ${near.join(" or ")}? ` : ""}Its fields: ${Object.entries(TABLES[table].fields).filter(([, f]) => !f.quiet).map(([name]) => name).join(", ")}. A dot goes on to another table, such as payee.name. Correct it and call again now.`);
 }
@@ -138,6 +138,14 @@ export function checkFields(table: string, { select, groupBy, orderBy }: { selec
 
 /** Whether a field, or `$field`, is an amount in cents. */
 export const isMoneyField = (table: string, path: string): boolean => fieldAt(table, path)?.type === "amount";
+
+/** The field that names what an id stands for; null for other fields, and where there is no name. */
+export function nameBeside(table: string, path: string): string | null {
+  const field = fieldAt(table, path);
+  if (field?.type !== "id") return null;
+  const name = field.ref ? `${path}.name` : path === "id" ? "name" : path.endsWith(".id") ? `${path.slice(0, -3)}.name` : null;
+  return name && fieldAt(table, name) ? name : null;
+}
 
 /** What a table holds, for a query that names only the table. */
 export function describedTable(table: string): string {

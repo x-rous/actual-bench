@@ -29,12 +29,12 @@ const TODAY = "2026-06-15", dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "fie
 let kind: "envelope" | "tracking" = "envelope", asked: Record<string, unknown>[] = [];
 const actual = async (query: Record<string, unknown>) => {
   let q = api.q(query.table as string);
-  for (const part of ["options", "filter", "select", "groupBy", "orderBy", "limit"]) if (query[part] !== undefined) q = q[part](query[part]);
+  for (const part of ["options", "filter", "select", "groupBy", "orderBy", "limit", "offset"]) if (query[part] !== undefined) q = q[part](query[part]);
   return (await api.aqlQuery(q)).data;
 };
 const source = {
   today: TODAY, budgetType: async () => kind, firstDayOfWeek: async () => 0,
-  categories: async () => ({ groups: [], categories: await api.getCategories() }),
+  categories: async () => ({ groups: [{ id: id.Living, name: "Living" }], categories: await api.getCategories() }), accounts: async () => [{ id: id.Bank, name: "Bank" }],
   insights: async () => ({ facts: { accounts: [{ id: id.Bank, name: "Bank", accountClass: "bank" }] }, categories: new Map(["Food", "Fun"].map((name) => [id[name], { id: id[name], name }])) }),
   query: async (query: Record<string, unknown>) => { asked.push(query); return actual(query); },
 } as unknown as ToolSource;
@@ -44,7 +44,7 @@ beforeAll(async () => {
   await api.init({ dataDir, verbose: false });
   await api.runImport("Invented", async () => {
     id.Bank = await api.createAccount({ name: "Bank" }, 0);
-    const group = await api.createCategoryGroup({ name: "Living" });
+    const group = id.Living = await api.createCategoryGroup({ name: "Living" });
     for (const name of ["Food", "Fun", "Gone"]) id[name] = await api.createCategory({ name, group_id: group });
     await api.addTransactions(id.Bank, [{ date: "2026-05-02", amount: -1_250, payee_name: "Shop", category: id.Food }, { date: "2026-05-03", amount: -300, payee_name: "Cafe", category: id.Fun }]);
   });
@@ -111,10 +111,10 @@ describe("budget tables", () => {
     expect((await ask(query)).notes?.join()).not.toContain("not in use"); kind = "tracking"; expect((await ask(query)).notes?.join()).toContain("reflect_budgets");
   });
   it("explains that a category cannot be followed from reflect_budgets", async () => { expect(await refusal({ table: "reflect_budgets", select: ["category.name"] })).toContain('Select "category"'); });
-  it("writes the name of a category of reflect_budgets", async () => {
+  it("puts the name beside a category of reflect_budgets", async () => {
     const own = { ...source, budgetType: async () => "tracking", query: async () => [{ month: 202605, category: id.Food, amount: 4_000 }] } as unknown as ToolSource;
     const answer = await runAiTool(own, "run_query", { table: "reflect_budgets", select: ["month", "category", "amount"] });
-    expect(answer.ok && answer.result.rows).toEqual([["2026-05", "Food", "40.00"]]);
+    expect(answer.ok && answer.result.rows).toEqual([["2026-05", id.Food, "Food", "40.00"]]);
   });
 });
 
@@ -129,4 +129,70 @@ describe("names of fields", () => {
   ])("refuses %j before running it and names the nearest", async (query, near) => {
     expect(await refusal({ table: "transactions", ...query })).toMatch(new RegExp(`Did you mean [^?]*${near.replace(".", "\\.")}`)); expect(asked).toEqual([]);
   });
+});
+
+describe("names beside ids", () => {
+  it.each([
+    [{ table: "categories", filter: { name: "Food" }, select: ["name", "group"] }, ["name", "group", "group.name"], () => ["Food", id.Living, "Living"]],
+    [{ table: "accounts", select: ["id"] }, ["id", "name", "account type"], () => [id.Bank, "Bank", "Checking"]],
+    [{ table: "transactions", filter: { "payee.name": "Cafe" }, select: ["category.id", "amount"] }, ["category.id", "category.name", "amount"], () => [id.Fun, "Fun", "-3.00"]],
+    [{ table: "transactions", filter: { "payee.name": "Cafe" }, select: [{ kind: "category" }] }, ["kind", "kind_name"], () => [id.Fun, "Fun"]],
+    [{ table: "zero_budgets", period: "2026-04", select: ["category", { b: { $sum: "$amount" } }], group_by: ["category"] }, ["category", "category.name", "b"], () => [id.Food, "Food", "100.00"]],
+  ])("adds the name for %j", async (query, columns, row) => { const result = await ask(query); expect(result.columns).toEqual(columns); expect(result.rows).toEqual([row()]); });
+  it("shows an account, category or payee of a transaction by name alone, and adds nothing that is there already", async () => {
+    expect((await ask({ table: "transactions", select: ["payee", "category.id", "category.name"] })).columns).toEqual(["payee.name", "category.id", "category.name"]);
+  });
+  it("adds the names to everything", async () => { expect((await ask({ table: "zero_budgets", period: "2026-04", select: ["*"] })).columns).toEqual(["month", "category", "category.name", "amount", "carryover", "goal", "long_goal"]); });
+  it("says what a note is written on", async () => {
+    const ids = [id.Food, id.Living, `account-${id.Bank}`, "budget-2026-05", "gone"], own = { ...source, query: async () => ids.map((n) => ({ id: n, note: "x" })) } as unknown as ToolSource;
+    for (const select of [["id", "note"], ["*"]]) {
+      const answer = await runAiTool(own, "run_query", { table: "notes", select });
+      expect(answer.ok && answer.result.rows?.map((r) => r[1])).toEqual(["Food", "Living (group)", "Bank", "Budget of 2026-05", null]);
+    }
+  });
+});
+
+describe("the next rows and how many there are", () => {
+  const query = { table: "zero_budgets", period: "2025-12 to 2026-06", select: ["month", "category.name", "amount"], order_by: ["month"], limit: 2 };
+  it("goes on where it stopped, each row once", async () => {
+    const whole = (await ask({ ...query, limit: 50 })).rows!, seen: unknown[] = [];
+    for (let skip = 0; skip < whole.length; skip += 2) { const result = await ask({ ...query, skip }); expect(result.listed).toEqual({ shown: result.rows!.length, of: whole.length }); seen.push(...result.rows!); }
+    expect(seen).toEqual(whole); expect(whole.length).toBeGreaterThan(4);
+  });
+  it("counts groups", async () => {
+    const months = { table: "zero_budgets", period: "2025-12 to 2026-06", select: ["month", { b: { $sum: "$amount" } }], group_by: ["month"], order_by: ["month"] }, all = await ask(months);
+    expect(all.listed).toBeUndefined();
+    const next = await ask({ ...months, limit: 1, skip: 1 });
+    expect([next.rows, next.listed, next.hints?.join()]).toEqual([[all.rows![1]], { shown: 1, of: all.rows!.length }, expect.stringContaining("skip 2")]);
+  });
+  it("asks once where everything fits, and has no next rows for a total", async () => {
+    await ask({ ...query, limit: 50 }); expect(asked).toHaveLength(1);
+    expect((await ask({ table: "transactions", select: [{ t: { $sum: "$amount" } }], skip: 5 })).rows).toEqual([["-15.50"]]);
+  });
+  it("says so when there are no more, and at the last ones", async () => {
+    const past = await ask({ ...query, skip: 90 }); expect(past.rows).toEqual([]); expect(past.notes?.join()).toContain("There are only"); expect(past.hints).toBeUndefined();
+    expect((await ask({ table: "transactions", select: ["amount"], skip: 1 })).hints).toBeUndefined();
+  });
+  it("takes the words of ActualQL and SQL for the same", async () => { expect((await ask({ table: "transactions", select: ["payee.name"], groupBy: ["payee.name"], orderBy: ["payee.name"], offset: 1 })).rows).toEqual([["Shop", 1]]); });
+});
+
+describe("what was changed in a query", () => {
+  const notes = async (query: object) => (await ask({ table: "transactions", ...query })).notes!.join(" ");
+  it("is said where it changes the answer", async () => {
+    expect(await notes({ select: ["payee.name"], group_by: ["payee.name"] })).toContain("a count was added");
+    expect(await notes({ select: ["payee.name", { t: { $sum: "$amount" } }] })).toContain("Grouped by payee.name, because");
+    expect(await notes({ select: ["payee.name", "date", { t: { $sum: "$amount" } }], group_by: ["payee.name"] })).toContain("Grouped by date as well");
+    expect(await notes({ select: ["payee.name", { t: { $sum: "$amount" } }], group_by: ["payee.name", "t"] })).toContain("left out of the grouping");
+  });
+  it("is not said where nothing was", async () => { expect(await notes({ select: ["payee.name", { t: { $sum: "$amount" } }], group_by: ["payee.name"] })).toBe(await notes({ select: ["amount"] })); });
+});
+
+describe("splits", () => {
+  beforeAll(async () => { await api.addTransactions(id.Bank, [{ date: "2026-03-01", amount: -900, payee_name: "Market", subtransactions: [{ amount: -600, category: id.Food }, { amount: -300, category: id.Fun }] }]); });
+  const total = { table: "transactions", period: "2026-03", select: [{ n: { $count: "$id" } }, { t: { $sum: "$amount" } }] };
+  it("come as their parts, or as one", async () => {
+    expect((await ask(total)).rows).toEqual([[2, "-9.00"]]);
+    const whole = await ask({ ...total, whole_splits: true }); expect(whole.rows).toEqual([[1, "-9.00"]]); expect(whole.notes?.join()).toContain("counts as one entry");
+  });
+  it("are only for transactions", async () => { expect(await refusal({ table: "payees", select: ["name"], whole_splits: true })).toContain("transactions table only"); });
 });

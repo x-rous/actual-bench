@@ -27,7 +27,7 @@ export function resultText(result: ToolResult): string {
   if (result.columns && rows.length) {
     lines.push(result.columns.map(readableLabel).join(" | "), ...rows.map((row) => row.map((cell) => flat(readableCell(cell))).join(" | ")));
     const left = (result.listed?.of ?? rows.length) - rows.length;
-    if (left > 0) lines.push(`(${left} more rows not listed; the totals cover all of them)`);
+    if (left > 0) lines.push(`(${left} more rows not listed${result.totals ? "; the totals cover all of them" : ""})`);
   }
   for (const note of result.notes ?? []) lines.push(`Note: ${flat(readableDates(note))}`);
   for (const hint of result.hints ?? []) lines.push(`For you: ${hint}`);

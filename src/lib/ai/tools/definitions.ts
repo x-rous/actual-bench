@@ -38,6 +38,7 @@ const entries = {
 const limit = (max: number, normal: number) => z.number().int().min(1).max(max).default(normal);
 const kind = z.enum(["spending", "income"]).default("spending");
 const show = z.enum(["chart", "table"]).optional();
+const skip = z.number().int().min(0).max(100_000).optional().describe("For the next ones");
 const expressions = z.array(z.union([z.string(), z.record(z.string(), z.unknown())]));
 
 export const AI_TOOLS = {
@@ -142,7 +143,7 @@ export const AI_TOOLS = {
     description: "Single transactions, such as the largest purchases (direction purchase, sort largest), with the count and total of all matches.",
     input: z.strictObject({
       text: upTo(100).optional().describe("In payee, imported payee or notes"), ...entries, period, direction: z.enum(["in", "out", "purchase"]).optional(), transfers: z.enum(["exclude", "include", "only"]).default("exclude"),
-      sort: z.enum(["newest", "oldest", "largest"]).default("newest"), limit: limit(50, 20), skip: z.number().int().min(0).max(100_000).optional().describe("For the next ones"), show,
+      sort: z.enum(["newest", "oldest", "largest"]).default("newest"), limit: limit(50, 20), skip, show,
     }),
   },
   list_rules: {
@@ -154,7 +155,7 @@ export const AI_TOOLS = {
     input: z.strictObject({
       table: upTo(40, 1).describe("transactions, accounts, payees, zero_budgets, ..."),
       period, filter: z.record(z.string(), z.unknown()).optional(), select: expressions.max(15).optional(), group_by: expressions.max(5).optional(), order_by: expressions.max(3).optional(),
-      account_types: z.array(accountType).max(13).optional().describe("Transactions only"), limit: limit(200, 50), show,
+      account_types: z.array(accountType).max(13).optional().describe("Transactions only"), whole_splits: z.boolean().optional().describe("A split as one entry"), limit: limit(200, 50), skip, show,
     }),
   },
   calculate: {
@@ -203,6 +204,8 @@ export function tidied(name: AiToolName, input: unknown): unknown {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input ?? {};
   const known = AI_TOOLS[name].input.shape, given = namesTidied(present(input), known);
   if (given.show === "none") delete given.show;
+  // As ActualQL itself and SQL write them.
+  if (name === "run_query") for (const [other, own] of [["groupBy", "group_by"], ["orderBy", "order_by"], ["offset", "skip"]]) if (other in given && !(own in given)) { given[own] = given[other]; delete given[other]; }
   for (const key of ["min_amount", "max_amount"]) if (typeof given[key] === "number") given[key] = String(given[key]);
   if ("without" in known && given.without && typeof given.without === "object" && !Array.isArray(given.without)) {
     const without = namesTidied(present(given.without), known.without.unwrap().shape);
