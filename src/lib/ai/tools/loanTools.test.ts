@@ -69,7 +69,27 @@ describe("a loan on the Loans page", () => {
   });
   it("shows a new rate in the repayment, and keeps the one chosen for the same day", async () => {
     const on = "2027-01-01", r = await run({ loan: "Car", versions: [{ name: "rate", changes: [{ do: "rate", rate_percent: "5", date: on }] }, { name: "both", changes: [{ do: "rate", rate_percent: "5", date: on }, { do: "repayment", amount: "2000", date: on }] }] }, real);
-    expect(r.totals!["rate: repayment"]).toMatch(/^1,4\d\d\.\d\d, then 1,3\d\d\.\d\d from \d+ (Jan|Feb) 2027$/); expect(r.totals!["both: repayment"]).toContain("then 2,000.00 from 01 Feb 2027");
+    expect(r.totals!["rate: repayment"]).toMatch(/^1,4\d\d\.\d\d, then 1,3\d\d\.\d\d from \d+ (Jan|Feb) 2027$/); expect(r.totals!["both: repayment"]).toContain("then 2,000.00 from 01 Jan 2027");
+    // Also where the loan is counted by whole periods.
+    const whole = await run({ loan: "Car", versions: [{ name: "both", changes: [{ do: "rate", rate_percent: "5", date: on }, { do: "repayment", amount: "2000", date: on }] }] }, { ...real, profile: { ...real.profile, accrual: "per-period" } });
+    expect(whole.totals!["both: repayment"]).toContain("then 2,000.00 from 01 Jan 2027");
+  });
+  it("counts a fee that is paid by itself, and not one that is added to the loan", async () => {
+    const fee = (feeTreatment: "cash-paid" | "capitalized") => ({ ...terms(), assumptions: [{ key: "f", kind: "fee" as const, effectiveFrom: "2026-08-10", recurrence: null, amountMinor: 5_000, feeTreatment, offsetAccountId: null, note: null }] });
+    expect((await run({ loan: "Car" }, fee("cash-paid"))).totals).toMatchObject({ "still to pay in all": "7,050.00", "fees in it": "50.00" });
+    // Added to the loan it is paid with the repayments: once.
+    expect((await run({ loan: "Car" }, fee("capitalized"))).totals).toMatchObject({ "still to pay in all": "7,050.00", "fees in it": "50.00" });
+  });
+  it("keeps versions with the same name apart", async () => {
+    const extra = (name: string, amount: string) => ({ name, changes: [{ do: "extra", amount }] });
+    const r = await run({ loan: "Car", versions: [extra("X", "1000"), extra("X (3)", "2000"), extra("X", "3000")] });
+    expect(r.columns).toEqual(["year end", "balance, as it is", "balance, X", "balance, X (3)", "balance, X (4)"]);
+    expect(r.totals).toMatchObject({ "X: paid off on": "2026-12-01", "X (3): paid off on": "2026-11-01", "X (4): paid off on": "2026-10-01" });
+  });
+  it("says so when the payments could not be read for the trial, though the list of loans had them", async () => {
+    const source = { today: TODAY, loans: async () => [fact({ tracked: true })], loanTrial: async () => ({ ...trialOf(terms()), unread: "The loan account did not read completely" }) } as unknown as ToolSource;
+    const a = await runAiTool(source, "simulate_loan", { loan: "Car" });
+    expect(a.ok && a.result.notes!.join(" ")).toContain("could not be read now");
   });
   it("names a last payment that is far above the others", async () => {
     const r = await run({ loan: "Car", versions: [{ changes: [{ do: "repayment", amount: "1200" }] }] }, real);

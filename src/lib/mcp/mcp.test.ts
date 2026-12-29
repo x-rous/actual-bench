@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { proxy } from "@/proxy";
 import { NextRequest } from "next/server";
 import { AI_TOOLS } from "@/lib/ai/tools/definitions";
-import { claimAiChange, endAiChange, finishAiChange, getAiChange, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
+import { claimAiChange, endAiChange, finishAiChange, getAiChange, reportAiChange, saveAiChange, undoMark } from "@/lib/app-db/aiChangeRepository";
 import { changeAiSkills } from "@/lib/app-db/aiSkillRepository";
 import { getAppDb, resetAppDbForTests } from "@/lib/app-db/connection";
 import { repointConnectionReferences } from "@/lib/app-db/connectionReferences";
@@ -299,7 +299,7 @@ const callNew = async (token: string, name: string, args: object, can: object, m
 };
 
 describe("asking the user inside the app", () => {
-  const forms = { elicitation: { form: {} } }, done = { items: [{ ok: true }], undo: plan({ ...amount, before: 200, after: 100 }).items, wrote: true, notes: [] };
+  const forms = { elicitation: { form: {} } }, done = { items: [{ ok: true }], undo: [{ ...plan({ ...amount, before: 200, after: 100 }).items[0], now: "2.00", next: "1.00" }], wrote: true, notes: [] };
   const waiting = (client: ReturnType<typeof connect>["client"]) => { task({ "mcp.apply": done }); return saveAiChange(getAppDb(), "b1", plan(amount), client).id; };
   const applies = () => jest.mocked(runKeptTask).mock.calls.filter(([, kind]) => kind === "mcp.apply").length, state = (id: string) => getAiChange(getAppDb(), "b1", id)!.state;
   const reply = (asked: { requestState?: string }, action: string) => ({ requestState: asked.requestState, inputResponses: { confirm: { action, ...(action === "accept" ? { content: {} } : {}) } } });
@@ -312,7 +312,7 @@ describe("asking the user inside the app", () => {
     expect((await callNew(token, "apply_change", { id }, forms, reply(asked, "accept"))).content![0].text).toContain("State: applied"); expect(applies()).toBe(1);
     expect((await callNew(token, "apply_change", { id }, forms, reply(asked, "accept"))).content![0].text).toContain("applied already"); expect(applies()).toBe(1);
 
-    const back = await callNew(token, "undo_change", { id }, forms); expect(back.inputRequests!.confirm.params.message).toBe("Undo this change? Food: 1.00 → 2.00."); expect(state(id)).toBe("applied");
+    const back = await callNew(token, "undo_change", { id }, forms); expect(back.inputRequests!.confirm.params.message).toBe("Undo this change? Food: 2.00 → 1.00."); expect(state(id)).toBe("applied");
     // The yes to applying it is none to undoing it.
     expect((await callNew(token, "undo_change", { id }, forms, reply(asked, "accept"))).content![0].text).toContain("belongs to another change"); expect(state(id)).toBe("applied");
     expect((await callNew(token, "undo_change", { id }, forms, reply(back, "accept"))).content![0].text).toContain("State: undone");
@@ -327,6 +327,20 @@ describe("asking the user inside the app", () => {
     expect(await said(reply({}, "accept"))).toContain("came too late"); expect(await said(reply({ requestState: `${asked.requestState}x` }, "accept"))).toContain("came too late");
     const real = Date.now; Date.now = () => real() + 11 * 60_000; try { expect(await said(reply(asked, "accept"))).toContain("came too late"); } finally { Date.now = real; }
     expect(applies()).toBe(0); for (const each of [id, second, theirs]) expect(state(each)).toBe("waiting");
+  });
+
+  it("asks again when a late report adds to what would be undone", async () => {
+    const { token, client } = connect("budget-a", "change"), id = waiting(client), db = getAppDb(), run = claimAiChange(db, "b1", id, "apply")!.decidedAt!, [food] = done.undo;
+    reportAiChange(db, "b1", id, run, { items: [], undo: [food] }); endAiChange(db, "b1", id, run); expect(state(id)).toBe("partly");
+    const asked = await callNew(token, "undo_change", { id }, forms); expect(asked.inputRequests!.confirm.params.message).toBe("Undo this change? Food: 2.00 → 1.00.");
+    const seen = getAiChange(db, "b1", id)!;
+    finishAiChange(db, "b1", id, { items: [{ ok: false, reason: "x" }], undo: [{ ...food, what: "Rent" }, food], wrote: true, notes: [] }, run);
+    expect(getAiChange(db, "b1", id)).toMatchObject({ state: seen.state, decidedAt: seen.decidedAt, outcome: { undo: [{ what: "Rent" }, { what: "Food" }] } });
+    const before = applies();
+    expect((await callNew(token, "undo_change", { id }, forms, reply(asked, "accept"))).content![0].text).toContain("came too late"); expect(applies()).toBe(before);
+    // Also when it comes in between the answer and the taking up.
+    expect(() => claimAiChange(db, "b1", id, "undo", undoMark(seen))).toThrow("has changed meanwhile"); expect(state(id)).toBe("partly");
+    expect(claimAiChange(db, "b1", id, "undo", undoMark(getAiChange(db, "b1", id)!))).toMatchObject({ state: "undoing" });
   });
 
   it("does not ask an app that cannot show it, nor about what it may not apply", async () => {

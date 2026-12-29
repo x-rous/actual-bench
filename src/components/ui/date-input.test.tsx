@@ -78,6 +78,20 @@ describe("DateInput", () => {
     expect(onValue).toHaveBeenLastCalledWith("")
   })
 
+  it("says that the date is valid again when one is chosen after text that is not a date", async () => {
+    const onValidityChange = jest.fn()
+    render(<DateInput aria-label="Start date" dateFormat="dd/MM/yyyy" value="2026-08-15" onValueChange={() => {}} onValidityChange={onValidityChange} />)
+    const field = screen.getByLabelText("Start date")
+
+    fireEvent.change(field, { target: { value: "31/02/2026" } })
+    fireEvent.blur(field)
+    expect(onValidityChange).toHaveBeenLastCalledWith(false)
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose start date from a calendar" }))
+    fireEvent.click((await screen.findAllByRole("button", { name: /20/ })).find((day) => day.textContent === "20")!)
+    expect(onValidityChange).toHaveBeenLastCalledWith(true)
+  })
+
   it("zooms out from the month to pick another month and year", async () => {
     const onValue = jest.fn()
     render(<Field initial="2026-08-15" onValue={onValue} />)

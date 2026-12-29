@@ -4,7 +4,7 @@ import { planResult, readChange } from "@/lib/ai/changes/plan";
 import { CHANGE_TOOLS } from "@/lib/ai/changes/tools";
 import { canUndo, waitsForPerson, type ChangeRecord, type ChangeSubject } from "@/lib/ai/changes/types";
 import { resultText } from "@/lib/ai/tools/readable";
-import { claimAiChange, endAiChange, finishAiChange, getAppChange, listAppChanges, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
+import { claimAiChange, endAiChange, finishAiChange, getAppChange, listAppChanges, reportAiChange, saveAiChange, undoMark } from "@/lib/app-db/aiChangeRepository";
 import { getAppDb } from "@/lib/app-db/connection";
 import { AppDbValidationError } from "@/lib/app-db/errors";
 import { listMcpClients } from "@/lib/app-db/mcpClientRepository";
@@ -78,7 +78,7 @@ async function carryOut(client: McpClient, id: string, action: "apply" | "undo",
     const answer = await confirmed(ctx, client, own, action);
     if (!answer.go) return "ask" in answer ? answer.ask : words(answer.said);
   }
-  const { budgetSyncId, decidedAt, plan, outcome: applied } = claimAiChange(db, own.budgetSyncId, id, action)!, run = decidedAt!;
+  const { budgetSyncId, decidedAt, plan, outcome: applied } = claimAiChange(db, own.budgetSyncId, id, action, action === "undo" ? undoMark(own) : undefined)!, run = decidedAt!;
   const items = action === "apply" ? plan.items : applied!.undo;
   const alive = setInterval(() => { try { reportAiChange(db, budgetSyncId, id, run); } catch { /* The next one may get through. */ } }, 60_000);
   alive.unref?.();

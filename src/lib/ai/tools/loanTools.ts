@@ -18,7 +18,7 @@ type Change = NonNullable<Version["changes"]>[number];
 type Outcome = { label: string; interest: number; paid: number; fees: number; payoff: string | null; left: number; repayment: string | null; last: { date: string; amount: number } | null; run: Extract<TrialResult, { ok: true }> };
 
 const EVERY = { week: "weekly", "two-weeks": "fortnightly", month: "monthly", quarter: "quarterly", year: "annual" } as const;
-const AS_IS = "as it is", MONTH_DAYS = 30.4375;
+const AS_IS = "as it is", MONTH_DAYS = 30.4375, TRIED = "trial";
 
 function fraction(percent: string): string {
   const parsed = percentToFraction(percent);
@@ -54,7 +54,7 @@ function withChange(sim: SimulationState, change: Change, trial: LoanTrial, earl
   if (!change.amount || !toMinor(change.amount)) throw new ToolError(`${change.do} needs an amount above zero.`);
   const add = (to: SimulationState, kind: SimAssumption["kind"], offsetAccountId: string | null = null): SimulationState => ({
     ...to, assumptions: [...to.assumptions, {
-      key: simKey("trial"), kind, effectiveFrom: date, amountMinor: own(change.amount!), feeTreatment: null, offsetAccountId, note: null,
+      key: simKey(TRIED), kind, effectiveFrom: date, amountMinor: own(change.amount!), feeTreatment: null, offsetAccountId, note: null,
       // Far beyond the end of any loan: the calculation stops when it is paid off.
       recurrence: change.every ? { frequency: EVERY[change.every], until: change.until ?? addMonths(date, 1200) } : null,
     }],
@@ -67,10 +67,10 @@ function withChange(sim: SimulationState, change: Change, trial: LoanTrial, earl
   return add(made.sim, "offset-deposit", made.offset.placeholderAccountId);
 }
 
-/** A new rate works out the repayment again. One that is chosen for the same day is meant to be the one that is paid. */
-function chosenRepaymentLast(sim: SimulationState): SimulationState {
-  const days = new Set(sim.rates.slice(1).map((r) => r.accrualEffectiveFrom));
-  return { ...sim, assumptions: sim.assumptions.map((a) => (a.kind === "payment-change" && days.has(a.effectiveFrom) ? { ...a, effectiveFrom: addDays(a.effectiveFrom, 1) } : a)) };
+/** A new rate works out the repayment again. One that is chosen here for the same day is meant to be the one that is paid, so that rate leaves it alone. */
+function chosenRepaymentStays(sim: SimulationState): SimulationState {
+  const days = new Set(sim.assumptions.filter((a) => a.kind === "payment-change" && a.key.startsWith(TRIED)).map((a) => a.effectiveFrom));
+  return { ...sim, rates: sim.rates.map((r, i) => (i && days.has(r.paymentEffectiveFrom ?? r.accrualEffectiveFrom) ? { ...r, paymentRecalcPolicy: "never" as const } : r)) };
 }
 
 /** Counted from `since` on: only what is still to come of a loan there is, all of a new one. */
@@ -80,7 +80,7 @@ function outcome(label: string, sim: SimulationState, trial: LoanTrial, since: s
   const cents = (minor: number) => Math.round(minor * 10 ** (2 - sim.minorDigits)), today = since ?? "0001-01-01";
   const summary = summarizeLoanEvents(run.events, { today, forecastFrom: sim.startDate, paidOffOn: null, startingPrincipalMinor: sim.principalMinor ?? 0 });
   // A payment assumed for what is overdue is still to come, whatever its date.
-  const ahead = run.events.filter((e) => e.date > today || e.diagnostics?.overdueCollection === true), out = ahead.filter((e) => ["repayment", "final-payment", "extra-repayment", "balloon"].includes(e.eventType));
+  const ahead = run.events.filter((e) => e.date > today || e.diagnostics?.overdueCollection === true), out = ahead.filter((e) => ["repayment", "final-payment", "extra-repayment", "balloon"].includes(e.eventType) || (e.eventType === "fee" && e.cashMovementMinor < 0));
   const regular = ahead.filter((e) => e.eventType === "repayment" && e.diagnostics?.overdueCollection !== true).map((e) => ({ date: e.date, amount: cents(-e.cashMovementMinor) }));
   const steps = regular.filter((r, i) => i === 0 || r.amount !== regular[i - 1].amount), end = out.filter((e) => e.eventType === "final-payment" || e.eventType === "balloon").at(-1), usual = regular.at(-1)?.amount ?? 0;
   const repayment = !steps.length ? null : steps.length > 4 ? `${money(steps[0].amount)} at first, ${money(usual)} at the end` : steps.map((s, i) => (i ? `${money(s.amount)} from ${formatDay(s.date)}` : money(s.amount))).join(", then ");
@@ -114,14 +114,15 @@ export const simulateLoan: Runner<"simulate_loan"> = async (source, input): Prom
   const earliest = fact ? source.today : trial.simulation.startDate, since = fact ? source.today : null, versions = input.versions ?? [], used = new Set([AS_IS]);
 
   const asked = versions.map((v, i) => {
-    let label = v.name?.trim() || (versions.length === 1 ? "with changes" : `version ${i + 1}`);
-    if (used.has(fold(label))) label = `${label} (${i + 1})`;
+    const name = v.name?.trim() || (versions.length === 1 ? "with changes" : `version ${i + 1}`);
+    let label = name;
+    for (let n = i + 1; used.has(fold(label)); n++) label = `${name} (${n})`;
     used.add(fold(label));
     const { amount, rate_percent, term_months, changes = [] } = v, own = amount ?? rate_percent ?? term_months;
     if (fact && own !== undefined) throw new ToolError(`${fact.name} has its amount and term already. Use changes: a new rate, another repayment, an extra one or an offset.`);
     if (own === undefined && !changes.length) throw new ToolError(`"${label}" changes nothing. Give it changes${fact ? "" : ", or another amount, rate_percent or term_months"}.`);
     const start = own === undefined ? trial.simulation : newLoan({ ...input, amount: amount ?? input.amount, rate_percent: rate_percent ?? input.rate_percent, term_months: term_months ?? input.term_months }, source.today).simulation;
-    return { label, sim: chosenRepaymentLast(changes.reduce((sim, c) => withChange(sim, c, trial, earliest), start)), changes };
+    return { label, sim: chosenRepaymentStays(changes.reduce((sim, c) => withChange(sim, c, trial, earliest), start)), changes };
   });
   // Compared by one method: otherwise a part of the difference would come from how interest is counted.
   const daily = trial.simulation.profile.accrual === "per-period" && asked.some((a) => dailyEngineReason(a.sim) !== null), by = (sim: SimulationState) => (daily ? switchToDayByDay(sim) : sim);
@@ -149,7 +150,7 @@ export const simulateLoan: Runner<"simulate_loan"> = async (source, input): Prom
     notes: [
       "Only worked out here, by the calculation of the Loans page; nothing is saved.",
       ...(fact ? [trial.tracked ? "It goes on from the payments recorded in Actual." : "What was paid so far is calculated from the terms, not from recorded payments."] : ["A level monthly repayment with interest counted by the day. A lender can round or count a little differently."]),
-      ...(fact?.trackingUnread ? ["This loan follows its payments in Actual, but they could not be read now."] : []), ...(fact?.lent ? ["This is money lent out: interest here is received, not paid."] : []),
+      ...(trial.unread !== undefined || fact?.trackingUnread ? ["This loan follows its payments in Actual, but they could not be read now."] : []), ...(fact?.lent ? ["This is money lent out: interest here is received, not paid."] : []),
       ...(daily ? ["Something falls inside a repayment period, so all versions count interest by the day. The Loans page counts this loan by whole periods, so its own figures can differ a little."] : []),
       ...(differs ? [`The list of loans shows ${money(s!.interestLeftMinor)} of interest still to come${s!.payoffDate ? ` and ${s!.payoffDate} as payoff date` : ""}, because it goes on from another starting point.`] : []),
       ...all.flatMap((o) => (o.last ? [`${single ? "The" : `${o.label}: the`} last payment is ${money(o.last.amount)} on ${formatDay(o.last.date)}, far above the usual one.`] : [])),

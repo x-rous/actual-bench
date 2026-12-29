@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { CLIENT_CAPABILITIES_META_KEY, createRequestStateCodec, inputRequired, type InputRequiredResult, type ServerContext } from "@modelcontextprotocol/server";
 import type { ChangeItem, ChangeRecord } from "@/lib/ai/changes/types";
+import { undoMark } from "@/lib/app-db/aiChangeRepository";
 import type { McpClient } from "./clients";
 
 /**
@@ -13,7 +14,7 @@ import type { McpClient } from "./clients";
 
 export type Action = "apply" | "undo";
 /** What was asked about. `at`: when the change was last decided, so an answer does not count for a change that has moved on. */
-type Asked = { app: string; id: string; action: Action; state: string; at: string | null };
+type Asked = { app: string; id: string; action: Action; state: string; at: string | null; /** What undoing it would write. */ undoes: string };
 
 /** Apps give somebody up to about four minutes, and may pass the answer on late. */
 const VALID_SECONDS = 600;
@@ -44,7 +45,7 @@ const canAsk = (ctx: ServerContext): boolean => {
 export type Confirmation = { go: true } | { go: false; ask: InputRequiredResult } | { go: false; said: string };
 
 export async function confirmed(ctx: ServerContext, client: McpClient, record: ChangeRecord, action: Action): Promise<Confirmation> {
-  const asked: Asked = { app: client.id, id: record.id, action, state: record.state, at: record.decidedAt };
+  const asked: Asked = { app: client.id, id: record.id, action, state: record.state, at: record.decidedAt, undoes: undoMark(record) };
   const { inputResponses } = ctx.mcpReq, note = ctx.mcpReq.requestState<string>();
   const still = action === "apply" ? "Nothing was written. The change still waits in Actual Bench, under AI Assistant, Changes." : "Nothing was undone.";
   if (inputResponses || note !== undefined) {
