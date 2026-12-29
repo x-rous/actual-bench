@@ -309,6 +309,8 @@ export type ToolResult = {
   change?: string;
   /** What a query asked of Actual, for a person to open in ActualQL Queries. Never sent to a model. */
   query?: Record<string, unknown>;
+  /** The query gives the data behind the result: what Bench worked out from it, and sorted by, is not in it. */
+  queryIsData?: true;
   /** A page of the guide, instead of figures. */
   text?: string;
 };

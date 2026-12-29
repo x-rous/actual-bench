@@ -23,6 +23,12 @@ it("opens the query of an answer in ActualQL Queries, and never tells a model of
   expect(resultText(result)).toBe("Query on payees\nName\nShop");
 });
 
+it("says when the page shows the data and not the statistics", () => {
+  open("run_query", { ...result, queryIsData: true });
+  expect(screen.getByRole("link", { name: "Open the data behind this in ActualQL Queries" })).toBeInTheDocument();
+  expect(resultText({ ...result, queryIsData: true })).toBe(resultText(result));
+});
+
 it("hands nothing over for a click that opens another tab", () => {
   queryOpened(); open("run_query", result);
   const link = screen.getByRole("link", { name: "Open this query in ActualQL Queries" });
