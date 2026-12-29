@@ -75,7 +75,7 @@ describe("statistics of the entries of each group", () => {
     const input = { ...year, select: ["payee.name", { a: { $avg: "$amount" } }], group_by: ["payee.name"], limit: 1 }, all = [...groups((e) => e.payee)].map(([n, v]) => [n, mean(v)] as const).sort((a, b) => a[1] - b[1]);
     expect((await ask({ ...input, order_by: ["a"] })).rows).toEqual([[all[0][0], money(all[0][1])]]);
     // Actual cannot sort by it, so the query for the workspace takes every row and not other ones.
-    const link = (await ask({ ...input, order_by: ["a"] })).query!; expect("limit" in link || "offset" in link).toBe(false); expect((await ask({ ...input, order_by: ["payee.name"] })).query).toMatchObject({ limit: 1 });
+    const link = (await ask({ ...input, order_by: ["a"] })).query!; expect("limit" in link || "offset" in link).toBe(false); expect((await ask({ ...input, order_by: ["a"] })).queryIsData).toBe(true); expect((await ask({ ...input, order_by: ["payee.name"] })).query).toMatchObject({ limit: 1 });
     expect((await ask({ ...input, order_by: [{ a: "desc" }], skip: 1 })).rows).toEqual([[all.at(-2)![0], money(all.at(-2)![1])]]);
   });
   it("can be sorted by several, in the order given", async () => {

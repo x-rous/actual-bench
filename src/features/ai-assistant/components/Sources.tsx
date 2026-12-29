@@ -29,8 +29,8 @@ const guideText = (text: string) => text.split("\n").map((line) => (/^(\d+\.|-) 
 type Page = { label: string; href: string };
 const periodOf = ({ period }: ToolResult) => period && `${readableDates(period.from)} to ${readableDates(period.to)}${period.partial ? ", not over yet" : ""}`;
 
-/** A query opens on its page as it was run. */
-const openText = ({ query }: ToolResult, page: Page) => (query ? `Open this query in ${page.label}` : `Open ${page.label}`);
+/** A query opens on its page as it was run, or without what Bench worked out from it, and then the link says so. */
+const openText = ({ query, queryIsData }: ToolResult, page: Page) => (query ? `Open ${queryIsData ? "the data behind this" : "this query"} in ${page.label}` : `Open ${page.label}`);
 /** Not for a click that opens another tab: that tab cannot read it, and it would wait here for a later visit. */
 const handOver = ({ query }: ToolResult, e: MouseEvent) => { if (query && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) handOverQuery(query); };
 

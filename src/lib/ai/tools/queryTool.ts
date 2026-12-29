@@ -96,6 +96,7 @@ async function run(source: ToolSource, input: Asked): Promise<ToolResult> {
       ...(whole ? ["A split counts as one entry. It has no category of its own, only its parts have, so a filter on a category leaves it out."] : []),
       ...(isTransactions ? ["Includes transfers, off-budget accounts and starting balances unless the filter leaves them out. Money out is negative."] : []),
     ],
+    ...(stats.length ? { queryIsData: true as const } : {}),
     query: openable({ ...from, select, stats, ...(groupBy.length ? { groupBy } : {}), ...(orderBy.length ? { orderBy } : {}),
       // Actual cannot sort by a statistic, so its first rows would be others than the ones listed here: all of them hold these too.
       ...(sortBy.length ? {} : { limit: input.limit, ...(skip ? { offset: skip } : {}) }) }),
