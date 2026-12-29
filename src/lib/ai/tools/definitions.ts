@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ACCOUNT_CLASSES, type AccountClass } from "@/lib/account-class";
 import { upTo } from "../text";
-import { EACH_GROUP, IN_GROUP, LIST_MARK } from "./names";
+import { EACH_GROUP, GROUP_MARK, IN_GROUP, LIST_MARK } from "./names";
 
 /**
  * What each AI Assistant tool is called, does and accepts. Definitions only, with nothing that runs: the server sends them to
@@ -193,8 +193,9 @@ function namesTidied(given: Given, takes: object): Given {
     if (typeof groups !== "string") return out;
     delete out.group;
     // A semicolon can be part of a name: whether it is, is known only where the names are.
-    if (out.category === undefined) out.category = inEach(groups, (g) => (!g.includes(";") && (g.includes(">") || g.toLowerCase() === "uncategorized") ? g : `${g}${EACH_GROUP}`));
-    else out.category = inEach(out.category as string, (c) => ((c.includes(">") && !c.includes(";")) || groups.includes(";") || groups.includes(LIST_MARK) ? c : `${groups}${/[;,\n]/.test(c) ? IN_GROUP : " > "}${c}`));
+    const several = /[;\u001f]/.test(groups), any = typeof out.category === "string" && out.category.trim().toLowerCase() === "all";
+    if (out.category === undefined || (several && any)) out.category = inEach(groups, (g) => (!g.includes(";") && (g.includes(">") || g.toLowerCase() === "uncategorized") ? g : `${g}${EACH_GROUP}`));
+    else out.category = inEach(out.category as string, (c) => (c.includes(">") && !c.includes(";") ? c : `${groups.replaceAll(LIST_MARK, GROUP_MARK)}${several || /[;,\n]/.test(c) ? IN_GROUP : " > "}${c}`));
   }
   return out;
 }

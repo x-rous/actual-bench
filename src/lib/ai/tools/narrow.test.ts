@@ -263,6 +263,15 @@ describe("names with a mark in them", () => {
     expect(living("Fuel; Oil")).toEqual(["Living/Fuel; Oil"]); expect(living("Living > Fuel; Oil")).toEqual(["Living/Fuel; Oil"]); expect(living(["Fuel", "Oil"])).toEqual(["Living/Fuel", "Living/Oil"]);
     expect(living("Oil; Fuel")).toEqual(["Living/Oil", "Living/Fuel"]); expect(living("Fuel, Food")).toEqual(["Living/Fuel", "Living/Food, Drinks"]); expect(living("Food, Drinks")).toEqual(["Living/Food, Drinks"]);
   });
+  it("looks for a category in all the groups that were given, and nowhere else", () => {
+    const all = list(["Fuel", "Living"], ["Fuel", "Car"], ["Fuel", "Work"], ["Rent", "Home"], ["Food", "Food; Drinks"], ["Food", "Living"], ["Tea; Milk", "Food; Drinks"]);
+    const found = (group: unknown, category: unknown) => categoryScope(all, (tidied("get_spending", { group, category }) as { category: string }).category)!.items.map((c) => `${c.groupName}/${c.name}`);
+    // Home has no Fuel, which must not send the search through the whole budget.
+    expect(found(["Living", "Home"], "Fuel")).toEqual(["Living/Fuel"]); expect(found("Living; Car", "Fuel")).toEqual(["Living/Fuel", "Car/Fuel"]); expect(found(["Living", "Home"], ["Fuel", "Rent"])).toEqual(["Living/Fuel", "Home/Rent"]);
+    expect(found("Food; Drinks", "Food")).toEqual(["Food; Drinks/Food"]); expect(found("Food; Drinks", "foo")).toEqual(["Food; Drinks/Food"]); expect(found("Food; Drinks", "Tea; Milk")).toEqual(["Food; Drinks/Tea; Milk"]);
+    expect(found("Living", "Fuel")).toEqual(["Living/Fuel"]); expect(found(["Living", "Home"], "all")).toEqual(["Living/Fuel", "Living/Food", "Home/Rent"]);
+    expect(() => found(["Home", "Car"], "Food")).toThrow("no category in those groups"); expect(() => found(["Living", "Garden"], "Fuel")).toThrow("no category group");
+  });
   it("reads a name with a line break in it, and lines as a list", () => {
     const all = list(["Eating\nout", "Living"], ["Eating", "Living"], ["out", "Living"], ["Rent", "Home"]);
     expect(read(all, { category: "Eating\nout" })).toEqual(["Eating\nout"]); expect(read(all, { category: ["Eating", "out"] })).toEqual(["Eating", "out"]); expect(read(all, { category: "Eating\nRent" })).toEqual(["Eating", "Rent"]);

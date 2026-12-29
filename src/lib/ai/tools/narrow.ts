@@ -201,5 +201,5 @@ export function chooseCategories(categories: ReadonlyMap<string, CategoryInfo>, 
     if (!found.items.every(fits)) found = categoryScope(all.filter(fits), name)!;
     return { ids: [...found.items.map((c) => c.id), ...own.map((s) => s.id)], label: found.label, notes: found.notes };
   });
-  return { ids: new Set(read.flatMap((r) => r.ids)), label: listed(read.map((r) => r.label)), notes: read.flatMap((r) => r.notes) };
+  return { ids: new Set(read.flatMap((r) => r.ids)), label: listed([...new Set(read.map((r) => r.label))]), notes: read.flatMap((r) => r.notes) };
 }
