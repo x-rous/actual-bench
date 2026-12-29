@@ -22,6 +22,7 @@ export function resultText(result: ToolResult): string {
   if (result.text) return `${flat(result.title)}\n${result.text}`;
   const lines = [flat(readableDates(result.title))];
   if (result.period) lines.push(`Period: ${readableDates(result.period.from)} to ${readableDates(result.period.to)}${result.period.partial ? " (not over yet)" : ""}`);
+  if (result.currency) lines.push(`Currency: ${result.currency}`);
   for (const [key, value] of Object.entries(result.totals ?? {})) if (value !== null) lines.push(`${readableLabel(key)}: ${flat(readableCell(value))}`);
   const rows = result.rows ?? [];
   if (result.columns && rows.length) {

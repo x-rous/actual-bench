@@ -85,6 +85,7 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
     notes: () => once("notes", () => transport().getAllNotes()),
     categories: () => once("categories", () => transport().getCategoryGroups()),
     budgetType: async () => (await preferences()).budgetMode,
+    currency: async () => (await preferences()).currency,
     firstDayOfWeek: async () => (await preferences()).firstDayOfWeek,
     budgetMonths: () => once("months", async () => [...(await transport().getBudgetMonths())].sort()),
     budgetMonth: (month) => once(`month:${month}`, () => transport().getBudgetMonth(month)),

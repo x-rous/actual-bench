@@ -29,6 +29,8 @@ const guideText = (text: string) => text.split("\n").map((line) => (/^(\d+\.|-) 
 type Page = { label: string; href: string };
 const periodOf = ({ period }: ToolResult) => period && `${readableDates(period.from)} to ${readableDates(period.to)}${period.partial ? ", not over yet" : ""}`;
 
+const amountsIn = ({ currency }: ToolResult) => currency && `Amounts in ${currency}`;
+
 /** A query opens on its page as it was run. */
 const openText = ({ query }: ToolResult, page: Page) => (query ? `Open this query in ${page.label}` : `Open ${page.label}`);
 const handOver = ({ query }: ToolResult) => { if (query) handOverQuery(query); };
@@ -44,6 +46,7 @@ function FullResult({ result, page }: { result: ToolResult; page?: Page }) {
           {totals.map(([key, value]) => <div key={key} className="bg-background px-3 py-2"><dt className="text-muted-foreground">{readableLabel(key)}</dt><dd className="text-[15px] font-semibold break-words tabular-nums">{readableCell(value)}</dd></div>)}
         </dl>
       )}
+      {result.currency && <p className="text-muted-foreground">{amountsIn(result)}</p>}
       <ResultTable result={result} full />
       {result.text && <Answer text={guideText(result.text)} />}
       {result.listed && <p className="text-muted-foreground">{result.listed.shown} of {result.listed.of} listed.{result.totals ? " The totals cover all of them." : ""}</p>}
@@ -56,7 +59,7 @@ function FullResult({ result, page }: { result: ToolResult; page?: Page }) {
 function Result({ result, page }: { result: ToolResult; page?: Page }) {
   return (
     <div className="space-y-2 px-2 py-2 text-xs">
-      {result.period && <p className="text-muted-foreground">{periodOf(result)}</p>}
+      {(result.period || result.currency) && <p className="text-muted-foreground">{[periodOf(result), amountsIn(result)].filter(Boolean).join(" · ")}</p>}
       {result.totals && Object.keys(result.totals).length > 0 && (
         <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5">
           {Object.entries(result.totals).map(([key, value]) => <div key={key} className="contents"><dt className="text-muted-foreground">{readableLabel(key)}</dt><dd className="text-right tabular-nums">{readableCell(value)}</dd></div>)}

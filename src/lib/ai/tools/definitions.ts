@@ -287,6 +287,8 @@ export type ToolResult = {
   /** What was looked up, in words: the source line under an answer. */
   title: string;
   period?: { from: string; to: string; /** The last month is not over yet. */ partial?: boolean };
+  /** What every amount here is in, as set in Actual. Not there when none is set. */
+  currency?: string;
   totals?: Record<string, ToolCell>;
   columns?: string[];
   rows?: ToolCell[][];

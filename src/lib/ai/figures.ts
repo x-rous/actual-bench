@@ -11,7 +11,7 @@ export type Lookup = { name: string; input?: unknown; result?: ToolResult };
 /** Numbers as people and tools write them, with a sign, thousands separators, decimals and a following %. */
 const NUMBER = /(?<![\p{L}\p{N}.,:/-])[-−+]?(?:\d{1,3}(?:([,.\u00a0\u202f'])\d{3})(?:\1\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d+)?)(?![\p{L}\p{N}])(?:\s?%)?/gu;
 
-type Figure = { text: string; /** The size of the number; the sign is left out, since "spent 50" and "-50" say the same. */ value: number; decimals: number; percent: boolean; grouped: boolean; /** Written with a currency sign. */ money?: boolean };
+type Figure = { text: string; /** The size of the number; the sign is left out, since "spent 50" and "-50" say the same. */ value: number; decimals: number; percent: boolean; grouped: boolean; /** Written with a currency sign, or with the budget's currency. */ money?: boolean };
 
 function parse(token: string): Figure {
   const percent = /%$/.test(token);
@@ -27,7 +27,8 @@ function parse(token: string): Figure {
   return { text, value: Number(digits), decimals, percent, grouped: separators.length - (isDecimal ? 1 : 0) > 0 };
 }
 
-const figuresIn = (text: string): Figure[] => [...text.matchAll(NUMBER)].map((m) => ({ ...parse(m[0]), money: /\p{Sc}\s?[-−+]?$/u.test(text.slice(0, m.index)) || /^\s?\p{Sc}/u.test(text.slice(m.index + m[0].length)) }));
+const besideCurrency = (before: string, after: string, code?: string) => /\p{Sc}\s?[-−+]?$/u.test(before) || /^\s?\p{Sc}/u.test(after) || (!!code && (new RegExp(`\\b${code}\\s?[-−+]?$`).test(before) || new RegExp(`^\\s?${code}\\b`).test(after)));
+const figuresIn = (text: string, code?: string): Figure[] => [...text.matchAll(NUMBER)].map((m) => ({ ...parse(m[0]), money: besideCurrency(text.slice(0, m.index), text.slice(m.index + m[0].length), code) }));
 
 /** Dates and times hold numbers that are not figures. */
 const withoutDates = (text: string) => text.replace(/\b\d{4}-\d{2}(-\d{2})?\b|\b\d{1,2}[/.]\d{1,2}[/.]\d{2,4}\b|\b\d{1,2}:\d{2}\b/g, " ");
@@ -73,11 +74,13 @@ function addResult(known: Known, result: ToolResult) {
 export class FigureCheck {
   private known = new Known();
   private days = new Set<string>();
+  private currency?: string;
   /** Days are only checked against lookups that had any. */
   private hasDays = false;
   question(text: string): void { for (const d of daysIn(text)) this.days.add(d.day); for (const figure of figuresIn(withoutDates(text))) this.known.add(figure.value); }
   lookup({ name, input, result }: Lookup): void {
     const known = this.known;
+    this.currency = result?.currency ?? this.currency;
     if (!result) return;
     if (name === "calculate") {
       // A result is only as good as what went in: a sum of made-up numbers stays unmatched.
@@ -101,7 +104,7 @@ export class FigureCheck {
   /** The figures and days in `answer` that neither the lookups nor the user's own words account for so far, as written, each once. */
   unmatched(answer: string): string[] {
     const text = withoutDates(answer.replace(/```[\s\S]*?```/g, " "));
-    const missing = figuresIn(text).filter((f) => !isPlain(f) && !isYear(f) && !this.known.has(f));
+    const missing = figuresIn(text, this.currency).filter((f) => !isPlain(f) && !isYear(f) && !this.known.has(f));
     const days = this.hasDays ? daysIn(answer).filter((d) => !this.days.has(d.day)) : [];
     return [...new Set([...missing, ...days].map((f) => f.text))];
   }

@@ -33,13 +33,24 @@ export type ToolAnswer = { ok: true; result: ToolResult } | { ok: false; error: 
 /** `kind`: whether the question or something else was at fault. */
 export type LookupAnswer = { ok: true; result: ToolResult } | { ok: false; error: string; kind: FailureKind };
 
+/** A number from calculate can be anything, and a guide page is about no budget. */
+const NO_CURRENCY = new Set<AiToolName>(["calculate", "read_guide"]);
+const isAmount = (cell: unknown) => typeof cell === "string" && /\d\.\d{2}(?![\d%])/.test(cell);
+
+/** Names the budget's currency once on a result with amounts. A budget without one, or a setting that cannot be read, leaves plain figures. */
+async function withCurrency(source: ToolSource, name: AiToolName, result: ToolResult): Promise<ToolResult> {
+  if (NO_CURRENCY.has(name) || !source.currency || ![...Object.values(result.totals ?? {}), ...(result.rows ?? []).flat(), ...(result.notes ?? [])].some(isAmount)) return result;
+  const currency = await source.currency().catch(() => null);
+  return currency ? { ...result, currency } : result;
+}
+
 /** Runs one tool. Never throws: a problem comes back as text the model can act on, written here or taken from a `ToolError`. */
 export async function runAiTool(source: ToolSource, name: string, input: unknown, { place = "assistant" }: RunOptions = {}): Promise<LookupAnswer> {
   if (!isAiToolName(name)) return { ok: false, kind: "asked", error: `There is no tool called ${name}` };
   const given = readInput(name, input, place);
   if (!given.ok) return { ok: false, kind: "asked", error: given.error };
   try {
-    const result = await (RUNNERS[name] as Runner<AiToolName>)(source, given.data as never);
+    const result = await withCurrency(source, name, await (RUNNERS[name] as Runner<AiToolName>)(source, given.data as never));
     return { ok: true, result: place === "app" ? result : presented(name, given.data.show, result) };
   } catch (error) {
     const failure = failureOf(error);

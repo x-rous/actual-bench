@@ -150,7 +150,7 @@ Automations lists everything that runs on a schedule: bank sync, backups, cross 
 To run with the browser closed, a budget must be enrolled (Automations, Connections), so the server has its credentials, kept encrypted.`,
 
   "exchange-rates": `Exchange Rates keeps daily rates for Cross Budget Sync flows that convert currency. Rates come from Frankfurter, and you can set your own for any day. A transaction uses the rate of its date, or the latest one up to 10 days earlier; otherwise it waits as FX pending. Rates already used stay locked.
-An Actual budget has no currency of its own, so its figures carry no currency.`,
+A budget has one currency for all its accounts, or none. It is chosen in Actual: Settings, Currency, after switching on Currency support under Experimental features. The assistant then names it with amounts; Bench's own pages show amounts without it.`,
 
   "cleanup-and-diagnostics": `Payee Cleanup finds payees that are the same shop, merges them, suggests rules that stop new duplicates, and lists unused payees. Stage cleanup adds the accepted work to Changes, then Save.
 Rule Diagnostics finds rules that are broken, never run, contradict themselves, are too broad, or repeat each other.

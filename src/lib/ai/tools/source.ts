@@ -47,6 +47,8 @@ export type ToolSource = {
   financeStatements?(period: ResolvedPeriod): Promise<Statements>;
   /** The facts of `insights` with only the entries from one day to another, and of those only the ones that fit every condition. */
   factsBetween(from: string, to: string, where?: readonly EntryCondition[]): Promise<FinancialFacts>;
+  /** The one currency of the whole budget, as chosen in Actual's settings, or null where none is. */
+  currency?(): Promise<string | null>;
   /** The day a week starts on in Actual's settings; 0 is Sunday. */
   firstDayOfWeek(): Promise<number>;
   payeeRows(startDate: string, endDate: string, where?: readonly EntryCondition[]): Promise<PayeeRow[]>;
