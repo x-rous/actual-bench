@@ -87,7 +87,7 @@ You choose what each app may do when you connect it:
 |---|---|
 | **Read** | The app looks things up. It cannot prepare a change |
 | **Read and suggest** | The app can also prepare the same [changes](../assistant/#make-changes) as the AI Assistant. They wait in Bench, under **AI Assistant**, **Assistant Changes**, until you apply or decline them. This is the default |
-| **Read and change** | The app may also apply what it prepared, and undo it. Your app normally asks you before each step; that is up to the app |
+| **Read and change** | The app may also apply what it prepared, and undo it. You are asked first in apps that can show a question from Bench; see [Before something is written](#before-something-is-written) |
 
 A change that cannot be undone, such as merging payees or two transactions, always waits for you in Bench. So does moving an account on or off budget, because it changes every month, and recording the payments of a loan. Bench takes no recovery point for what an app applies itself. An app sees only the changes it
 prepared itself. To change what an app may do, disconnect it and connect it again.
@@ -105,6 +105,16 @@ less on**, **Tidy up my budget**, **Check my debts**, **Can I afford it?** and
 
 The first question after a while takes longer in Direct mode, because Bench opens the budget first. It then stays open
 for about five minutes. What was read is reused for up to 30 seconds, so a change you just made in Actual can take that long to show.
+
+### Before something is written
+
+With **Read and change**, Bench asks you inside the app before it applies or undoes a change. The question lists the lines with
+what is there now and what it will be. If you say no, or do not answer, nothing is written, and the change waits in Bench. Answer
+within a minute or so, because some apps stop waiting after that; you can always ask the app to try again.
+
+This needs an app that can show such a question. According to their makers, Claude on the web, on the desktop and on phones, and recent versions of
+Claude Code, can. For other apps, only the app's own question before it uses a tool applies, and that is up to the app. Some apps
+show both. When nobody is there to answer, as in a scheduled run, such an app cannot apply changes; they wait in Bench.
 
 ## Safety
 
