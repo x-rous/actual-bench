@@ -175,6 +175,13 @@ export type ActualApi = {
   /** Trigger Actual's own bank import (RD-080). Optional: an older build may
    * not export it, and the capability report says so rather than no-oping. */
   runBankSync?(args?: { accountId?: string }): Promise<void>;
+  /** The dashboards of the Reports page (Actual 26.12+); optional so an older API build degrades gracefully. */
+  createDashboardPage?(name: string): Promise<string>;
+  renameDashboardPage?(id: string, name: string): Promise<void>;
+  deleteDashboardPage?(id: string): Promise<void>;
+  addDashboardWidget?(widget: Record<string, unknown>): Promise<void>;
+  updateDashboardWidget?(widget: { id: string } & Record<string, unknown>): Promise<void>;
+  removeDashboardWidget?(id: string): Promise<void>;
   getNote(id: string): Promise<NoteRow | null>;
   updateNote(id: string, note: string | null): Promise<void>;
   q?(table: string): ActualQueryBuilder;

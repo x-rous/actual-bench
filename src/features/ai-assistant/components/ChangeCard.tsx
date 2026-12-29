@@ -15,6 +15,7 @@ import { aiApi, changeKey, changesKey, waitingKey } from "../api";
 import { changeFigures } from "../lib/changeFigures";
 import { CHANGES_HREF } from "../store";
 import { carryOut, NoRecoveryPoint, NotRecorded } from "../lib/changes";
+import { DashboardPreview } from "./DashboardPreview";
 
 /** A figure or a word with its dates made readable. A text of several lines, such as a skill, stays as it will be kept. */
 const said = (value: string) => (value.includes("\n") ? value : readableDates(value));
@@ -70,6 +71,7 @@ export function ChangeDetails({ record, connection, tall, link }: { record: Chan
         {total && !failed && <span className="tabular-nums"><span className="text-muted-foreground">{total.label}</span> <span className="font-semibold">{total.value}</span></span>}
         <StateBadge state={state} />
       </div>
+      <DashboardPreview items={plan.items} />
       <div className={cn("overflow-auto", tall ? plan.items.length > 3 && "min-h-24" : "max-h-80")} tabIndex={0} role="group" aria-label="What it changes">
         <table className="w-full border-collapse">
           <thead className="sticky top-0 bg-muted"><tr className="text-left text-muted-foreground"><th scope="col" className="px-3 py-1.5 font-medium">What</th><th scope="col" className={cn("px-3 py-1.5 font-medium", right)}>{open ? "Current" : "Before"}</th><th scope="col" className={cn("px-3 py-1.5 font-medium", right)}>{open ? "Proposed" : "After"}</th>{differences && <th scope="col" className={cn("px-3 py-1.5 font-medium", right)}>Difference</th>}</tr></thead>

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CARD_KIND_NAMES, PERIOD_WORDS } from "../dashboard";
 import { factText } from "../memory";
 import { MAX_SKILL_TEXT } from "../skills/skill";
 import { upTo } from "../text";
@@ -190,6 +191,24 @@ export const CHANGE_TOOLS = {
     }),
     guidance: "add needs amount, rate_percent, term_months and start_date, and makes an ordinary loan with a level monthly repayment; other kinds are set up on the Loans page. record takes the payments that are in Actual already and splits each into principal and interest, or makes it a transfer to the loan; it needs a loan whose payments Bench follows. Ask for what is missing, never guess terms.",
   },
+  dashboards: {
+    name: "change_dashboards",
+    title: "Prepare a dashboard in Actual",
+    description: "Prepare a new dashboard on Actual's Reports page, or other cards on one there is. Shows every card; nothing is written until the user applies it.",
+    input: z.strictObject({
+      dashboard: name.optional().describe("Its name; may be left out if there is only one"), create: z.boolean().optional().describe("Make a new one with this name"), rename: name.optional(), delete: z.boolean().optional(),
+      cards: z.array(z.strictObject({
+        do: z.enum(["add", "change", "remove"]).optional().describe("add if left out"), card: upTo(80, 1).describe("Its title"), rename: upTo(80, 1).optional(), kind: z.enum(CARD_KIND_NAMES).optional().describe("Needed for add"),
+        period: upTo(40).optional().describe(PERIOD_WORDS), size: z.enum(["small", "medium", "half", "wide", "full"]).optional().describe("Share of the row's width"),
+        accounts: z.array(name).max(50).optional(), categories: z.array(name).max(50).optional().describe("Or category groups"), payees: z.array(name).max(50).optional(),
+        direction: z.enum(["in", "out"]).optional().describe("total: money in or out"), show: z.enum(["sum", "per-month", "per-year", "per-entry"]).optional().describe("total: sum if left out"),
+        compare: z.enum(["last-month", "last-year", "budget", "average-3", "average-6", "average-12"]).optional().describe("spending: with what"),
+        text: upTo(2000).optional().describe("text: as Markdown, such as ## Money now"), report: name.optional().describe("report: a custom report of Actual"),
+      })).max(24).optional().describe("In the order they should stand"),
+      arrange: z.boolean().optional().describe("Lay all cards out again without gaps"),
+    }),
+    guidance: "Bench places the cards: rows are filled from left to right. A good dashboard answers a few questions: a row of 3 or 4 totals first, then charts two in a row, a short text card as a heading only where it helps, 6 to 12 cards in all. total is one figure; spending is this month day by day beside another; calendar shows each day. Look up the user's own accounts and categories first and use those that matter. budget, money-flow and forecast need an experimental feature of Actual. get_details with kind dashboard shows the cards there are.",
+  },
   tidy: {
     name: "change_tidy",
     title: "Prepare tidying up",
@@ -208,7 +227,7 @@ export const CHANGE_TOOLS = {
  */
 export const PREPARE_TOOL = "prepare_change";
 export const PREPARE = {
-  description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes. settings: account types, cash buffer, saved queries, what to remember, skills, automations. cards, plans (cashflow), assets, loans: those pages. tidy: categories, payees, rules.",
+  description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes. settings: account types, cash buffer, queries, memory, skills, automations. cards, plans (cashflow), assets, loans: those pages. dashboards (Actual). tidy: categories, payees, rules.",
   input: z.strictObject({ subject: z.enum(CHANGE_SUBJECTS) }),
 };
 export const prepareText = (subject: ChangeSubject): string => `${CHANGE_TOOLS[subject].guidance} Look up the exact names or transactions first if you do not have them, then call ${CHANGE_TOOLS[subject].name} in this answer. If the user asked to pay somebody, say first that Bench cannot pay anyone.`;

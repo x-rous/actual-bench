@@ -99,7 +99,7 @@ export const AI_TOOLS = {
   },
   get_details: {
     description: "All Actual keeps about one of these: note, settings, use, rules and schedules.",
-    input: z.strictObject({ kind: z.enum(["account", "category", "group", "payee", "tag", "month"]), name: upTo(200, 1) }),
+    input: z.strictObject({ kind: z.enum(["account", "category", "group", "payee", "tag", "month", "dashboard"]), name: upTo(200, 1) }),
   },
   get_upcoming: {
     description: "What is due in the next days: scheduled bills and income, loan and card payments. With balances: is there enough until payday.",

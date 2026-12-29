@@ -146,7 +146,7 @@ Without one, amounts are plain figures.
 
 Rules and payees are checked the way [Rule Diagnostics](../rule-diagnostics/) and [Payee Cleanup](../payee-cleanup/) do it,
 without what you dismissed there. For automations, backups, syncs and bank reconciliations it sees whether they worked, not
-the entries in them. It cannot read exchange rates, or the dashboards and custom reports made in Actual.
+the entries in them. It cannot read exchange rates. Of the dashboards made in Actual it sees which cards they hold, not the figures on them.
 
 ## Spent and money out
 
@@ -184,6 +184,7 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 | Cashflow plans | "Make a 3-year plan from my income and spending groups" · "Add 2,500 for a holiday in July" |
 | Assets | "The car is worth 24,000 now" · "Post the depreciation of the car that is due" |
 | Loans | "The mortgage rate is 4.5% from March" · "Plan an extra 5,000 in June" · "Record the mortgage payments up to today" |
+| [Dashboards in Actual](#dashboards-in-actual) | "Make a dashboard for our household costs" · "Add a card with this year's groceries" |
 
 - **Undo** on the same card takes the change back. A few things cannot be undone: merging payees or transactions, deleting an account,
   category, group or payee, closing an account that still holds money, a bank sync, and running an automation. The card says so before you apply.
@@ -218,6 +219,23 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 
 Some steps stay on their own pages: instalment plans and statement reviews in Credit Cards, buying and selling in Assets,
 and linking a loan to its payments in Loans. The assistant tells you where to go.
+
+### Dashboards in Actual
+
+The assistant can design a dashboard for Actual's own **Reports** page. Ask for one, or run the skill **Design a dashboard in
+Actual**. The card shows the layout before anything is made. After **Apply**, open **Reports** in Actual and choose the
+dashboard at the top.
+
+- **Cards:** single totals, monthly spending beside another month, an average or the budget, net worth, cash flow, a calendar,
+  age of money, text, and the custom reports you already have. Most can be narrowed to accounts, categories, category groups or payees.
+- **Three kinds need a switch in Actual:** Budget Analysis, Sankey and Balance Forecast are experimental there. The assistant
+  says so when they are off, because their place would stay empty.
+- **On a dashboard you have,** it can add, change, resize and remove cards, lay them out again without gaps, or rename or delete
+  the dashboard. **Undo** takes all of it back.
+- **The figures are Actual's.** Refunds, loan payments and starting balances can make them differ from Bench's. A period such as the last 6 months counts the
+  current month in Actual, so an average a month is a little low until the month is over.
+- **It needs a Direct connection.** Over the HTTP API server the assistant can only tell you which cards there are.
+- New custom reports, and the kinds of card not named here, can only be made in Actual.
 
 ## Attach a bank statement
 
@@ -263,14 +281,14 @@ too. An app can suggest one, but only you can accept it. Remove one in the same 
 ## Skills
 
 A skill is a request worth running again, with the steps to take, the form of the answer and what is easily got wrong.
-Bench brings sixteen of them:
+Bench brings seventeen of them:
 
 | For | Skills |
 |---|---|
 | Looking back | How does my month look?, Review my week, Review my month, Look back at my year |
 | Deciding and planning | Can I afford it?, Plan next month's budget, Find what I could spend less on, Check my subscriptions, Check my debts, How long would my money last?, Get ready for a loan application |
 | Keeping it in order | Close the month, Why does the bank show another balance?, Work through a bank statement, Tidy up my budget |
-| Making your own | Write a skill with me |
+| Making your own | Design a dashboard in Actual, Write a skill with me |
 
 **To run one,** type `/` in the question box and choose it, with the arrow keys and **Enter** or with the mouse. Add what it
 should know after the command, such as `/can-i-afford a laptop for 1500` or `/monthly-review March`. You can also open

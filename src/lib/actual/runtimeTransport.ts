@@ -3,6 +3,7 @@ import { runtimeTiming } from "./runtime/diagnostics";
 import { readStructuralAccounts } from "./structuralTransactionReads";
 import { normalizeAccount } from "../api/accounts";
 import { normalizeAccountGroup } from "../api/accountGroups";
+import { dashboardWrites } from "./dashboards";
 import {
   normalizeCategory,
   normalizeCategoryGroup,
@@ -1444,6 +1445,7 @@ export function createActualRuntimeTransport(
     mode: connection.mode,
     sync: () => host.sync(connection),
     exportBudget: () => host.exportBudget(connection),
+    dashboards: dashboardWrites(() => host.getRuntime(connection)),
     batchBudgetUpdates: (operation) => runBrowserBudgetBatch(host, connection, operation),
     runQuery: (body) => runBrowserQuery(host, connection, body),
     getServerVersion: async () => {

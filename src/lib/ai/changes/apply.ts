@@ -3,9 +3,11 @@ import { syncTransportAfterChanges, type ActualBenchTransport } from "@/lib/actu
 import type { WriteContext, WriteOutcome } from "@/features/assets-debt/lib/trackingWrites";
 import { toRowState } from "@/lib/assets-debt/services/snapshot";
 import { undoSplitProposal, type Proposal, type ProposalContext } from "@/lib/assets-debt/tracking/proposals";
+import type { Dashboard, DashboardCard } from "@/lib/ai/dashboard";
 import { generateId } from "@/lib/uuid";
 import type { AssetEntryValue, Bench, Directory } from "./bench";
 import { bankMarker, createState, entryOf, holdsValues, linesToKeep, rowStateOf, same, splitStateOf, type BudgetState } from "./state";
+import { REMADE } from "./types";
 import type { BenchStep, ChangeItem, ChangeOutcome, ChangeProgress, EntryValues, ItemOutcome, RuleValues, ScheduleValues, Step, Values } from "./types";
 
 /**
@@ -111,6 +113,9 @@ async function asShown(state: BudgetState, step: Step): Promise<void> {
   for (const was of step.before) if (was) { const now = await state.entry(was.id); if (!now) throw new Refused(GONE); if (!same(rowStateOf(now.row), was)) throw new Refused(CHANGED); }
 }
 
+const dashboardsOf = (t: ActualBenchTransport) => { if (!t.dashboards) throw new Refused("This connection cannot change dashboards."); return t.dashboards; };
+const withoutId = <T extends { id: string }>(value: T): Omit<T, "id"> => { const rest: Partial<T> = { ...value }; delete rest.id; return rest as Omit<T, "id">; };
+
 async function create(t: ActualBenchTransport, step: Extract<Step, { do: "create" }>): Promise<string> {
   const v = step.values;
   switch (step.kind) {
@@ -122,6 +127,13 @@ async function create(t: ActualBenchTransport, step: Extract<Step, { do: "create
     case "tag": return (await t.createTag(v as unknown as Pick<Tag, "name">)).id;
     case "rule": return (await t.createRule(v as unknown as RuleValues)).id;
     case "schedule": return (await t.createSchedule(v as unknown as ScheduleValues)).id;
+    case "dashboard": {
+      // One that is made again brings its cards.
+      const { name, cards = [] } = v as unknown as Partial<Dashboard> & { name: string }, id = await dashboardsOf(t).createPage(name);
+      for (const card of cards) await dashboardsOf(t).addCard({ ...withoutId(card), dashboardId: id });
+      return id;
+    }
+    case "dashboardCard": return dashboardsOf(t).addCard(v as unknown as Omit<DashboardCard, "id">);
   }
 }
 
@@ -136,6 +148,8 @@ async function update(t: ActualBenchTransport, step: Extract<Step, { do: "update
     case "tag": return t.updateTag(id, after as Partial<Tag>);
     case "rule": return t.updateRule(id, after as Partial<RuleValues>);
     case "schedule": return t.updateSchedule(id, after as unknown as ScheduleValues);
+    case "dashboard": return dashboardsOf(t).renamePage(id, String(after.name));
+    case "dashboardCard": return dashboardsOf(t).updateCard(id, after as Partial<DashboardCard>);
   }
 }
 
@@ -149,6 +163,8 @@ async function remove(t: ActualBenchTransport, { kind, id, moveTo }: Extract<Ste
     case "tag": return t.deleteTag(id);
     case "rule": return t.deleteRule(id);
     case "schedule": return t.deleteSchedule(id);
+    case "dashboard": return dashboardsOf(t).deletePage(id);
+    case "dashboardCard": return dashboardsOf(t).removeCard(id);
   }
 }
 
@@ -248,10 +264,12 @@ async function directoryOf(state: BudgetState, budgetSyncId: string): Promise<Di
 
 /** What Actual or Bench changes in an entity without anybody editing it. */
 const BY_ITSELF: ReadonlySet<string> = new Set(["id", "sortOrder", "nextDate", "completed", "ruleId", "rulesCount", "duplicateFlag"]);
+/** Where a card stands: Actual moves the cards around it itself when one is dragged, which is no reason to keep it. */
+const PLACED: ReadonlySet<string> = new Set(["x", "y", "width", "height"]);
 /** What an entity may have or not: missing in a new one, and a change when it is there later. */
 const MAY_HAVE: Partial<Record<Extract<Step, { do: "create" }>["kind"], string[]>> = { account: ["groupId"], payee: ["categoryId", "transferAccountId"], tag: ["color", "description"], schedule: ["name", "payeeId", "accountId", "amount", "date"] };
 /** All of an entity that somebody can edit, with what it does not have as null. */
-const editable = (kind: Extract<Step, { do: "create" }>["kind"], now: Values): Values => Object.fromEntries([...new Set([...Object.keys(now), ...(MAY_HAVE[kind] ?? [])])].filter((k) => !BY_ITSELF.has(k)).map((k) => [k, now[k] ?? null]));
+const editable = (kind: Extract<Step, { do: "create" }>["kind"], now: Values): Values => Object.fromEntries([...new Set([...Object.keys(now), ...(MAY_HAVE[kind] ?? [])])].filter((k) => !BY_ITSELF.has(k) && !(kind === "dashboardCard" && PLACED.has(k))).map((k) => [k, now[k] ?? null]));
 
 /** Whether a step's result is there, and how to take it back. `undo` null: it cannot be. */
 async function landed(state: BudgetState, step: Exclude<Step, BenchStep>, id: string | null): Promise<{ ok: boolean; reason?: string; undo: Step | null }> {
@@ -355,7 +373,7 @@ function unread(step: Step, sure: boolean): Step | null {
 /** Makes again what a step deletes; null for what cannot be. */
 function recreated(step: Extract<Step, { do: "delete" | "deleteEntry" }>): Step | null {
   if (step.do === "deleteEntry") return step.again ? { do: "addEntry", ref: `new:${step.id}`, accountId: step.accountId, values: step.before, ...(step.lines ? { split: step.lines } : {}) } : null;
-  const again = step.kind === "tag" || step.kind === "rule" || step.kind === "schedule" || step.kind === "accountGroup";
+  const again = REMADE.has(step.kind) || step.kind === "accountGroup";
   return again && Object.keys(step.before).length ? { do: "create", kind: step.kind, ref: `new:${step.id}`, values: step.before } : null;
 }
 
