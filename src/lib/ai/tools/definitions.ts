@@ -153,7 +153,7 @@ export const AI_TOOLS = {
   run_query: {
     description: "A read-only ActualQL query, for questions no other tool answers. With only a table: its fields. Read the actualql guide first, once.",
     input: z.strictObject({
-      table: upTo(40, 1).describe("transactions, accounts, payees, zero_budgets, ..."),
+      table: upTo(40, 1).optional().describe("transactions, accounts, payees, zero_budgets, ..."), saved: upTo(200).optional().describe("Instead: a filter saved in Actual or query saved in Bench. all: the list"),
       period, filter: z.record(z.string(), z.unknown()).optional(), select: expressions.max(15).optional(), group_by: expressions.max(5).optional(), order_by: expressions.max(3).optional(),
       account_types: z.array(accountType).max(13).optional().describe("Transactions only"), whole_splits: z.boolean().optional().describe("A split as one entry"), limit: limit(200, 50), skip, show,
     }),
@@ -224,7 +224,7 @@ const NOT_FOR_APPS: Partial<Record<AiToolName, readonly string[]>> = { check_sta
 const APP_DESCRIPTIONS: Partial<Record<AiToolName, string>> = {
   check_statement: "Compare a bank statement with an account: missing in Actual, not in the statement, or not sure. Give the statement's rows as text.",
 };
-const APP_OPTIONS: Partial<Record<AiToolName, Record<string, string>>> = { check_statement: { text: "The rows as CSV, OFX or QIF, unchanged" } };
+const APP_OPTIONS: Partial<Record<AiToolName, Record<string, string>>> = { check_statement: { text: "The rows as CSV, OFX or QIF, unchanged" }, run_query: { saved: "Instead: a filter saved in Actual, by name. all: the list" } };
 
 export const descriptionOf = (name: AiToolName, place: Place): string => (place === "app" ? APP_DESCRIPTIONS[name] : undefined) ?? AI_TOOLS[name].description;
 
@@ -277,6 +277,8 @@ export type ToolResult = {
   chart?: ResultChart;
   /** Set on a change that was prepared: Bench shows it with what to press, under this id. */
   change?: string;
+  /** What a query asked of Actual, for a person to open in ActualQL Queries. Never sent to a model. */
+  query?: Record<string, unknown>;
   /** A page of the guide, instead of figures. */
   text?: string;
 };

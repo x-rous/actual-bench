@@ -193,11 +193,12 @@ function summariseActions(rule: Rule, maps: EntityMaps): string {
   return parentText ? `${parentText}, ${splitText}` : splitText;
 }
 
+/** Conditions in words: those of a rule, or of a filter saved in Actual. */
+export function conditionsPreview(conditions: ConditionOrAction[], op: Rule["conditionsOp"], maps: EntityMaps): string {
+  const condParts = conditions.map((c) => summariseCondition(c, maps));
+  return condParts.length === 0 ? "(no conditions)" : condParts.join(` ${op} `);
+}
+
 export function rulePreview(rule: Rule, maps: EntityMaps): string {
-  const condParts = rule.conditions.map((c) => summariseCondition(c, maps));
-
-  const condText =
-    condParts.length === 0 ? "(no conditions)" : condParts.join(` ${rule.conditionsOp} `);
-
-  return `If ${condText} → ${summariseActions(rule, maps)}`;
+  return `If ${conditionsPreview(rule.conditions, rule.conditionsOp, maps)} → ${summariseActions(rule, maps)}`;
 }

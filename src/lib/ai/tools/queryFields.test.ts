@@ -34,7 +34,7 @@ const actual = async (query: Record<string, unknown>) => {
 };
 const source = {
   today: TODAY, budgetType: async () => kind, firstDayOfWeek: async () => 0,
-  categories: async () => ({ groups: [{ id: id.Living, name: "Living" }], categories: await api.getCategories() }), accounts: async () => [{ id: id.Bank, name: "Bank" }],
+  categories: async () => ({ groups: [{ id: id.Living, name: "Living" }], categories: await api.getCategories() }), accounts: async () => [{ id: id.Bank, name: "Bank" }], payees: async () => [], schedules: async () => [],
   insights: async () => ({ facts: { accounts: [{ id: id.Bank, name: "Bank", accountClass: "bank" }] }, categories: new Map(["Food", "Fun"].map((name) => [id[name], { id: id[name], name }])) }),
   query: async (query: Record<string, unknown>) => { asked.push(query); return actual(query); },
 } as unknown as ToolSource;

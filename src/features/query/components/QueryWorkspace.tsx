@@ -22,6 +22,7 @@ import dynamic from "next/dynamic";
 import { parseQuery, lintQuery } from "../lib/queryValidation";
 import { formatJson } from "../lib/queryFormatting";
 import { explainQuery } from "../lib/queryExplain";
+import { queryOpened, waitingQuery } from "../lib/queryHandover";
 import { getHistory, addToHistory, clearHistory } from "../lib/queryStorage";
 import { useSavedQueries } from "../hooks/useSavedQueries";
 import type { SavedQuery, QueryHistoryEntry, LintWarning, LastExecutedRequest } from "../types";
@@ -198,7 +199,10 @@ export function QueryWorkspace() {
   const hasChanges = useStagedStore(selectHasChanges);
 
   // ─── Core state ───────────────────────────────────────────────────────────────
-  const [editorValue, setEditorValue] = useState(DEFAULT_QUERY);
+  // A query another page handed over, or the usual first one. It is taken once: opening the page again starts as always.
+  const [openedWith] = useState(() => waitingQuery() ?? DEFAULT_QUERY);
+  useEffect(queryOpened, []);
+  const [editorValue, setEditorValue] = useState(openedWith);
   const [result, setResult] = useState<unknown | null>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -267,7 +271,7 @@ export function QueryWorkspace() {
    * restore it is an interruption about nothing. Browsing four examples in a row
    * produced four toasts, none of which had anything to give back.
    */
-  const loadedValueRef = useRef<string>(DEFAULT_QUERY);
+  const loadedValueRef = useRef<string>(openedWith);
   // Guards against overlapping concurrent query executions.
   const isRunningRef = useRef(false);
   // Mirrors the active connection so in-flight callbacks can detect stale responses.

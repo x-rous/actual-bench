@@ -8,6 +8,7 @@ import { CHANGE_TOOLS } from "@/lib/ai/changes/tools";
 import { AI_TOOLS, type ToolResult } from "@/lib/ai/tools/definitions";
 import { readableCell, readableDates, readableLabel } from "@/lib/ai/tools/readable";
 import { cn } from "@/lib/utils";
+import { handOverQuery } from "@/features/query/lib/queryHandover";
 import { LOOKUPS } from "../lib/lookupInfo";
 import { lookupName, type LookupPart } from "../lib/session";
 import { Answer } from "./Answer";
@@ -28,12 +29,16 @@ const guideText = (text: string) => text.split("\n").map((line) => (/^(\d+\.|-) 
 type Page = { label: string; href: string };
 const periodOf = ({ period }: ToolResult) => period && `${readableDates(period.from)} to ${readableDates(period.to)}${period.partial ? ", not over yet" : ""}`;
 
+/** A query opens on its page as it was run. */
+const openText = ({ query }: ToolResult, page: Page) => (query ? `Open this query in ${page.label}` : `Open ${page.label}`);
+const handOver = ({ query }: ToolResult) => { if (query) handOverQuery(query); };
+
 /** On its own beside the conversation: the page it is from, the totals, the whole table, and how it was worked out. */
 function FullResult({ result, page }: { result: ToolResult; page?: Page }) {
   const totals = Object.entries(result.totals ?? {});
   return (
     <div className="space-y-4 text-xs">
-      {page && <Link href={page.href} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}><ExternalLink aria-hidden />Open {page.label}</Link>}
+      {page && <Link href={page.href} onClick={() => handOver(result)} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}><ExternalLink aria-hidden />{openText(result, page)}</Link>}
       {totals.length > 0 && (
         <dl className="grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-px overflow-hidden rounded-lg border border-border bg-border">
           {totals.map(([key, value]) => <div key={key} className="bg-background px-3 py-2"><dt className="text-muted-foreground">{readableLabel(key)}</dt><dd className="text-[15px] font-semibold break-words tabular-nums">{readableCell(value)}</dd></div>)}
@@ -61,7 +66,7 @@ function Result({ result, page }: { result: ToolResult; page?: Page }) {
       {result.text && <div className="max-h-72 overflow-auto" tabIndex={0}><Answer text={guideText(result.text)} /></div>}
       {result.listed && <p className="text-muted-foreground">{result.listed.shown} of {result.listed.of} listed.{result.totals ? " The totals cover all of them." : ""}</p>}
       {result.notes?.map((note) => <p key={note} className="text-muted-foreground">{readableDates(note)}</p>)}
-      {page && <p><Link href={page.href} className="font-medium underline underline-offset-2 hover:text-primary">Open {page.label}</Link></p>}
+      {page && <p><Link href={page.href} onClick={() => handOver(result)} className="font-medium underline underline-offset-2 hover:text-primary">{openText(result, page)}</Link></p>}
     </div>
   );
 }

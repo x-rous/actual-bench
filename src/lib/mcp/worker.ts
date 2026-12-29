@@ -37,7 +37,7 @@ async function sourceFor(connection: ConnectionInstance, today: string, now = Da
   setThreadHost(nodeHost);
   // A budget that was just opened is up to date; one left open since the last question may not be.
   if (connection.mode === "browser-api" && nodeRuntimeIsOpen()) await openServerTransport(connection).sync();
-  kept = { key, at: now, source: createBudgetSource(connection, today, new QueryClient({ defaultOptions: { queries: { retry: false } } })) };
+  kept = { key, at: now, source: { ...createBudgetSource(connection, today, new QueryClient({ defaultOptions: { queries: { retry: false } } })), savedQueries: undefined } };
   return kept.source;
 }
 

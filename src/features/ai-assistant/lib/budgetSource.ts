@@ -120,6 +120,7 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
       ]);
       return { categories, groups, payeeMetadata, uses, dismissals, suppressions };
     }),
+    savedQueries: () => once("savedQueries", async () => (await readBench<{ savedQueries: { name: string; query: string }[] }>("/api/saved-queries", connection.budgetSyncId)).savedQueries),
     planNames: () => plans.names(),
     plan: (name) => once(`plan:${name}`, () => plans.compute(name)),
     query: async <T,>(actualQL: Record<string, unknown>) => (await runQuery<{ data: T[] }>(connection, { ActualQLquery: actualQL })).data,

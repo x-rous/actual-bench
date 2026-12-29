@@ -93,12 +93,20 @@ export function fieldAt(table: string, path: string): Field | null {
 const OTHER_WORDS: Record<string, string> = { memo: "notes", note: "notes", description: "notes", date_from: "date", merchant: "payee.name", vendor: "payee.name", type: "account_group_id.name", budgeted: "amount", balance: "amount", off_budget: "offbudget", is_closed: "closed", next: "next_date" };
 const bare = (path: string) => path.toLowerCase().replace(/[^a-z]/g, "");
 
+/** One letter too many, too few, wrong, or two swapped. */
+function oneOff(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0; while (i < a.length && a[i] === b[i]) i += 1;
+  const [x, y] = [a.slice(i), b.slice(i)];
+  return x.slice(1) === y || x === y.slice(1) || x.slice(1) === y.slice(1) || (x.length > 1 && x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
+}
+
 /** Fields that may have been meant: `payee_name` is payee.name and `category_group` is category.group.name. */
 function nearest(table: string, path: string): string[] {
   const own = Object.entries(TABLES[table].fields).filter(([, f]) => !f.quiet);
   const reach = own.flatMap(([name, f]) => [name, ...(f.ref ? Object.entries(TABLES[f.ref].fields).filter(([, g]) => !g.quiet).flatMap(([inner, g]) => [`${name}.${inner}`, ...(g.ref ? [`${name}.${inner}.name`] : [])]) : [])]).filter((p) => fieldAt(table, p));
   const wanted = bare(path), last = path.toLowerCase().split(".").at(-1)!, other = OTHER_WORDS[last];
-  return [...new Set([...reach.filter((p) => bare(p) === wanted), ...(other && reach.includes(other) ? [other] : []), ...reach.filter((p) => p.split(".").at(-1) === last), ...reach.filter((p) => wanted.length > 3 && (bare(p).startsWith(wanted) || wanted.startsWith(bare(p))))])].slice(0, 4);
+  return [...new Set([...reach.filter((p) => bare(p) === wanted), ...(other && reach.includes(other) ? [other] : []), ...reach.filter((p) => p.split(".").at(-1) === last), ...reach.filter((p) => wanted.length > 3 && (bare(p).startsWith(wanted) || wanted.startsWith(bare(p)))), ...reach.filter((p) => wanted.length > 3 && oneOff(bare(p), wanted))])].slice(0, 4);
 }
 
 function checkPath(table: string, path: string) {

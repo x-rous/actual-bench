@@ -3,7 +3,7 @@ import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import type { Account } from "@/types/entities";
 import { calculate } from "./arithmetic";
 import { comparedPeriods, daysPeriod, monthsPeriod, oneMonth } from "./periods";
-import { readyFilter, readyQuery } from "./detailTools";
+import { readyFilter, readyQuery } from "./queryForm";
 import { readableDates, resultText } from "./readable";
 import { runAiTool } from "./run";
 import { accountFacts, type ToolSource } from "./source";

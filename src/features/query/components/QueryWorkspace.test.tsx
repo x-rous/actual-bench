@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { handOverQuery, waitingQuery } from "../lib/queryHandover";
 import { QueryWorkspace, shouldOfferUndo } from "./QueryWorkspace";
 import { useConnectionStore, type BrowserApiConnection } from "@/store/connection";
 
@@ -58,6 +59,16 @@ describe("QueryWorkspace", () => {
     cleanup();
     useConnectionStore.setState({ instances: [], activeInstanceId: null });
     jest.restoreAllMocks();
+  });
+
+  it("opens with a query another page handed over, once", () => {
+    handOverQuery({ table: "payees", select: ["name"] });
+    renderWorkspace();
+    expect(screen.getByDisplayValue(/"table": "payees"/)).toBeInTheDocument();
+    expect(waitingQuery()).toBeNull();
+    cleanup();
+    renderWorkspace();
+    expect(screen.queryByDisplayValue(/"table": "payees"/)).not.toBeInTheDocument();
   });
 
   it("opens the ActualQL workspace for Direct connections", () => {

@@ -46,6 +46,8 @@ export type ToolSource = {
   firstDayOfWeek(): Promise<number>;
   payeeRows(startDate: string, endDate: string, where?: readonly EntryCondition[]): Promise<PayeeRow[]>;
   query<T>(actualQL: Record<string, unknown>): Promise<T[]>;
+  /** Queries saved under ActualQL Queries. All budgets of this Bench share them and a name can tell of another budget, so a connected app has none. */
+  savedQueries?(): Promise<{ name: string; query: string }[]>;
   /** What the Loans, Credit Cards, Assets, Financial Insights and Cashflow Planning pages work out, by their own calculators. */
   loans(): Promise<LoanFact[]>;
   /** One loan with its payments in Actual, as its Repayments tab plans them. */

@@ -1,7 +1,6 @@
 import { rulePreview, type EntityMaps } from "@/features/rules/utils/rulePreview";
 import { recurSummary } from "@/features/schedules/lib/recurSummary";
 import { money } from "@/features/financial-insights/format";
-import { accountClassLabel } from "@/lib/account-class";
 import { notStarting } from "@/lib/financial-insights/reads";
 import { shiftDate } from "@/lib/reconciliation/match/matcher";
 import { toAccountNoteId } from "@/lib/api/noteIds";
@@ -10,13 +9,8 @@ import type { StagedMap } from "@/types/staged";
 import { ArithmeticError, calculate } from "./arithmetic";
 import type { AiToolInput, ToolCell } from "./definitions";
 import { daysPeriod } from "./periods";
-import { lastDayOf } from "@/lib/financial-insights/period";
-import { failureOf } from "../failure";
 import { fits, listed, pickCategory } from "./names";
 import { amountBetween, chooseCategories, idIn, likeText, narrowEntries, splitNotes, type Narrowing } from "./narrow";
-import { BUDGET_TABLES, checkFields, checkFilter, describedTable, tableNamed, TABLES } from "./queryFields";
-import { queryTable, withLookedUp, withNames, writtenTable } from "./queryTable";
-import { safeFilter, safeParts, safeRows, type Expression } from "./querySafety";
 import { accountsNamed, cut, fold, isUncategorized, pickAccounts, shorten, weekStart, type Runner } from "./shared";
 import { ToolError, type EntryCondition, type ToolSource } from "./source";
 
@@ -220,14 +214,16 @@ function asMap<T extends BaseEntity>(items: readonly T[]): StagedMap<T> {
   return Object.fromEntries(items.map((entity) => [entity.id, { entity, original: entity, isNew: false, isUpdated: false, isDeleted: false, validationErrors: {} }]));
 }
 
-export const listRules: Runner<"list_rules"> = async (source, input) => {
-  const { categories } = await source.insights();
-  const infos = [...categories.values()];
-  const maps: EntityMaps = {
-    payees: asMap(await source.payees()), accounts: asMap(await source.accounts()), schedules: asMap(await source.schedules()),
-    categories: asMap(infos.map((c) => ({ id: c.id, name: c.name, groupId: c.groupId ?? "", isIncome: c.isIncome, hidden: c.hidden }))),
-    categoryGroups: asMap([...new Map(infos.map((c) => [c.groupId ?? "", c])).values()].map((c) => ({ id: c.groupId ?? "", name: c.groupName, isIncome: c.isIncome, hidden: false, categoryIds: [] }))),
+/** The names behind the ids in the conditions of rules and filters. */
+export async function entityMaps(source: ToolSource): Promise<EntityMaps> {
+  const [payees, accounts, schedules, { groups, categories }] = await Promise.all([source.payees(), source.accounts(), source.schedules(), source.categories()]);
+  return {
+    payees: asMap(payees), accounts: asMap(accounts), schedules: asMap(schedules), categories: asMap(categories), categoryGroups: asMap(groups),
   };
+}
+
+export const listRules: Runner<"list_rules"> = async (source, input) => {
+  const maps = await entityMaps(source);
   const all = (await source.rules()).map((rule) => ({ stage: rule.stage, text: rulePreview(rule, maps) }));
   const found = input.text ? all.filter((r) => fold(r.text).includes(fold(input.text!))) : all;
   const shown = cut(found, input.limit);
@@ -243,216 +239,6 @@ export const calculateTool: Runner<"calculate"> = async (_source, input) => {
     throw error;
   }
 };
-
-const AGGREGATES = ["$sum", "$count"];
-const isFunction = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value)[0]?.startsWith("$") === true;
-const addsUp = (value: unknown): boolean => Array.isArray(value) ? value.some(addsUp) : isFunction(value) && Object.entries(value).some(([k, v]) => AGGREGATES.includes(k) || addsUp(v));
-/** A field a function works on: `$amount`, also when it was written as `amount`, and the id where every row is meant. */
-const operand = (value: unknown): unknown => (value === "*" || value === "$*" || value === 1 ? "$id" : typeof value === "string" && /^[a-z_]+(\.[a-z_]+)*$/.test(value) ? `$${value}` : value);
-/** `count`, `count(*)` or `sum(amount)`, as in SQL. */
-function writtenFunction(text: string): Record<string, unknown> | null {
-  const m = /^\$?(count|sum)(?:\s*\(\s*(\*|\$?[\w.]+)?\s*\))?$/i.exec(text.trim());
-  if (!m) return null;
-  const name = m[1].toLowerCase();
-  return name === "count" ? { $count: operand(m[2] ?? "*") } : m[2] && m[2] !== "*" ? { $sum: operand(m[2]) } : null;
-}
-const repaired = (value: Record<string, unknown>) => Object.fromEntries(Object.entries(value).map(([k, v]) => [k, AGGREGATES.includes(k) ? operand(v) : v]));
-
-/**
- * The parts of a query as Actual takes them. Models know SQL better than ActualQL: they write `count(*)`, group or sort by the name they
- * gave a column, which Actual does not know, leave a field out of the grouping, which Actual answers with a wrong single row, or forget the count.
- * `said`: what was changed in more than its form.
- */
-export function readyQuery({ table, select, group_by, order_by }: { table: string; select: Expression[]; group_by?: Expression[]; order_by?: Expression[] }) {
-  const named = new Map<string, Record<string, unknown>>(), /** Fields that got another name, which Actual cannot group or sort by. */ aliases = new Map<string, string>();
-  const ready = select.flatMap((item): Expression[] => {
-    if (typeof item === "string") {
-      const [, text, alias] = /^(.*?)(?:\s+as\s+(\w+))?$/i.exec(item.trim())!, fn = writtenFunction(text);
-      if (!fn) return [item];
-      const name = alias ?? Object.keys(fn)[0].slice(1);
-      named.set(name, fn);
-      return [{ [name]: fn }];
-    }
-    if (isFunction(item)) { const name = Object.keys(item)[0].slice(1), fn = repaired(item); named.set(name, fn); return [{ [name]: fn }]; }
-    return Object.entries(item).map(([name, given]) => {
-      // A field under another name is written without the sign that it has inside a function.
-      const value = typeof given === "string" && /^\$[a-z_][\w.]*$/i.test(given) && !writtenFunction(given) ? given.slice(1) : given;
-      if (typeof value === "string" && !writtenFunction(value)) aliases.set(name, value);
-      const fn = typeof value === "string" ? writtenFunction(value) : isFunction(value) ? repaired(value) : null;
-      if (fn) named.set(name, fn);
-      return { [name]: fn ?? value };
-    });
-  });
-  // Grouped with nothing added up is a count that was forgotten; without it, a model makes the numbers up.
-  const said: string[] = [], labelOf = (item: Expression) => (typeof item === "string" ? item : Object.keys(item)[0]);
-  if (group_by?.length && ![...named.values()].some(addsUp)) { said.push("Nothing was added up, so a count was added."); named.set("count", { $count: "$id" }); ready.push({ count: { $count: "$id" } }); }
-  const adds = [...named.values()].some(addsUp);
-  const known = (item: Expression): Expression => (typeof item === "string" ? named.get(item) ?? aliases.get(item) ?? item : isFunction(item) ? repaired(item) : item);
-  const wanted = (group_by ?? []).map(known), groups = wanted.filter((g) => !addsUp(g)), more: string[] = [];
-  if (groups.length < wanted.length) said.push("A total cannot be grouped by, so it was left out of the grouping.");
-  if (adds) for (const item of ready) {
-    const part = typeof item === "string" ? item : Object.values(item)[0];
-    const group = typeof part === "string" ? part.replace(/^\$/, "") : (part as Record<string, unknown>);
-    if (!addsUp(group) && !groups.some((g) => JSON.stringify(g) === JSON.stringify(group))) { groups.push(group); more.push(labelOf(item)); }
-  }
-  if (more.length) said.push(`Grouped by ${more.join(", ")}${wanted.length ? " as well" : ""}, because it stands beside a total.`);
-  // Grouped by the entry itself, shown by its name: an id means nothing to a person. Asked for beside the name, it is the id that is wanted.
-  const link = (item: Expression) => table === "transactions" && (item === "account" || item === "category" || item === "payee") && !ready.includes(`${item}.name`);
-  const { select: shown, added } = withNames(table, ready.map((item) => (link(item) ? `${item as string}.name` : item)).filter((item, i, all) => typeof item !== "string" || all.indexOf(item) === i));
-  if (groups.length) for (const item of [...shown, ...added]) if (typeof item === "string" && !groups.includes(item)) groups.push(item);
-  const orders = (order_by ?? []).map((item): Expression => {
-    if (typeof item !== "string" && isFunction(item)) return repaired(item);
-    const [name, dir] = typeof item === "string" ? item.trim().split(/\s+/) : (Object.entries(item)[0] as [string, unknown]);
-    const fn = named.get(name) ?? writtenFunction(name), way = typeof dir === "string" ? dir.toLowerCase() : undefined;
-    return fn ? { ...fn, ...(way ? { $dir: way } : {}) } : way ? { [aliases.get(name) ?? name]: way } : aliases.get(name) ?? name;
-  });
-  return { select: shown, groupBy: groups, orderBy: orders, said };
-}
-
-const DATE_FIELDS = new Set(["date", "next_date"]);
-/** One condition on a date, with periods as people and models write them ("this-year", "2026", "2026-03%") turned into days. */
-function dateConditions(value: unknown, today: string, firstDayOfWeek: number): unknown[] {
-  if (Array.isArray(value)) return value.flatMap((v) => dateConditions(v, today, firstDayOfWeek));
-  if (typeof value === "string") return dateConditions({ $eq: value }, today, firstDayOfWeek);
-  if (!value || typeof value !== "object" || "$transform" in value) return [value];
-  return Object.entries(value as Record<string, unknown>).flatMap(([operator, given]): unknown[] => {
-    const text = typeof given === "number" ? String(given) : given;
-    if (typeof text !== "string" || !["$eq", "$gte", "$gt", "$lte", "$lt", "$like"].includes(operator)) return [{ [operator]: given }];
-    const days = daysPeriod(text.replace(/[-%]+$/, ""), today, firstDayOfWeek);
-    if (!days) return [];
-    if (operator === "$gte") return [{ $gte: days.from }];
-    if (operator === "$gt") return [{ $gt: days.to }];
-    if (operator === "$lte") return [{ $lte: days.to }];
-    if (operator === "$lt") return [{ $lt: days.from }];
-    return days.from === days.to ? [{ $eq: days.from }] : [{ $gte: days.from }, { $lte: days.to }];
-  });
-}
-
-export function readyFilter(filter: Record<string, unknown>, today: string, firstDayOfWeek = 0): Record<string, unknown> {
-  // Actual compares the values of $oneof as text, so a list of numbers would silently match nothing.
-  const lists: Record<string, unknown>[] = [];
-  const rest = Object.fromEntries(Object.entries(filter).flatMap(([key, value]): [string, unknown][] => {
-    const list = value && typeof value === "object" ? (value as { $oneof?: unknown }).$oneof : null;
-    const isDate = DATE_FIELDS.has(key);
-    if (Array.isArray(list) && list.length && (isDate || list.some((v) => typeof v === "number"))) {
-      const { $transform } = value as { $transform?: unknown };
-      lists.push({ $or: list.map((v) => { const wanted = isDate && typeof v === "number" ? String(v) : v; return readyFilter({ [key]: $transform ? { $transform, $eq: wanted } : wanted }, today, firstDayOfWeek); }) });
-      return [];
-    }
-    if ((key === "$and" || key === "$or") && Array.isArray(value)) return [[key, value.map((v) => (v && typeof v === "object" && !Array.isArray(v) ? readyFilter(v as Record<string, unknown>, today, firstDayOfWeek) : v))]];
-    if (!DATE_FIELDS.has(key) || value === null) return [[key, value]];
-    const conditions = dateConditions(value, today, firstDayOfWeek);
-    return conditions.length ? [[key, conditions.length === 1 ? conditions[0] : conditions]] : [];
-  }));
-  return lists.length ? { $and: [...(Object.keys(rest).length ? [rest] : []), ...lists] } : rest;
-}
-
-/** In Actual's budget tables a month is a number: 2026-05 is 202605. */
-const monthNumber = (day: string) => Number(day.slice(0, 7).replace("-", ""));
-/** Conditions on a month as people write them: "2026-05", "this-year" or 202605. What cannot be read is refused: left out, it would count every month. */
-function budgetMonths(filter: unknown, today: string): Record<string, unknown> {
-  const refused = (given: unknown) => new ToolError(`${JSON.stringify(given)} is not a month condition. Write {"month":"2026-05"}, {"month":{"$gte":"2026-01","$lte":"2026-06"}} or {"month":{"$oneof":["2026-05","2026-06"]}}, or use period.`);
-  const monthsOf = (given: unknown): { from: number; to: number } => {
-    const text = String(given).trim().replace(/[-%]+$/, "").replace(/^(\d{4})(\d{2})$/, "$1-$2");
-    const days = text && ["string", "number"].includes(typeof given) ? daysPeriod(text, today) : null;
-    if (!days) throw refused(given);
-    return { from: monthNumber(days.from), to: monthNumber(days.to) };
-  };
-  const eachMonth = (given: unknown): number[] => {
-    const { from, to } = monthsOf(given), all: number[] = [];
-    for (let month = from; month <= to; month += month % 100 === 12 ? 89 : 1) all.push(month);
-    return all;
-  };
-  const conditions = (value: unknown): Record<string, unknown>[] => {
-    if (Array.isArray(value)) return value.flatMap(conditions);
-    if (value === null) throw refused(value);
-    return Object.entries(typeof value === "object" ? value as Record<string, unknown> : { $eq: value }).flatMap(([operator, given]): Record<string, unknown>[] => {
-      if (operator === "$oneof" && Array.isArray(given)) return [{ $oneof: given.flatMap(eachMonth) }];
-      if (!["$eq", "$like", "$ne", "$gt", "$gte", "$lt", "$lte"].includes(operator)) throw refused(value);
-      const { from, to } = monthsOf(given);
-      if (operator === "$gte" || operator === "$lt") return [{ [operator]: from }];
-      if (operator === "$gt" || operator === "$lte") return [{ [operator]: to }];
-      if (operator === "$ne") { if (from !== to) throw refused(value); return [{ $ne: from }]; }
-      return from === to ? [{ $eq: from }] : [{ $gte: from }, { $lte: to }];
-    });
-  };
-  return Object.fromEntries(Object.entries(filter as Record<string, unknown>).map(([key, value]): [string, unknown] => {
-    if (key === "$and" || key === "$or") return [key, Array.isArray(value) ? value.map((v) => budgetMonths(v, today)) : budgetMonths(value, today)];
-    return [key, key === "month" ? conditions(value) : value];
-  }));
-}
-export const runQuery: Runner<"run_query"> = async (source, input) => {
-  const table = tableNamed(input.table);
-  if (!input.select?.length) {
-    if (input.filter || input.group_by || input.order_by || input.period?.trim() || input.account_types) throw new ToolError(`Say in select what to show, such as ${TABLES[table].examples[0]}. With only a table, its fields are given.`);
-    return { title: `Fields of ${table}`, text: describedTable(table) };
-  }
-  const { select, groupBy, orderBy, said } = readyQuery({ ...input, table, select: input.select }), safe = safeParts({ select, groupBy, orderBy });
-  const isTransactions = table === "transactions", isBudget = BUDGET_TABLES.has(table), whole = !!input.whole_splits;
-  if (input.account_types && !isTransactions) throw new ToolError("account_types works with the transactions table only. list_accounts lists accounts by type.");
-  if (whole && !isTransactions) throw new ToolError("whole_splits works with the transactions table only.");
-  // Account types are Bench's own, so Actual cannot filter on them: they become the accounts that have them.
-  const typed = input.account_types ? (await source.insights()).facts.accounts.filter((a) => input.account_types!.includes(a.accountClass)) : null;
-  if (typed && typed.length === 0) throw new ToolError(`No account has the type ${input.account_types!.join(" or ")}. list_accounts shows the types in use.`);
-  if (input.period?.trim() && !isTransactions && !isBudget) throw new ToolError("period works with transactions and the two budget tables only.");
-  const asked = input.period?.trim() ? daysPeriod(input.period, source.today, await weekStart(source, input.period)) : null;
-  // A budget is for whole months, and the period shown says so.
-  const days = asked && isBudget ? { from: `${asked.from.slice(0, 7)}-01`, to: lastDayOf(asked.to.slice(0, 7)) } : asked;
-  const filter = input.filter ? safeFilter(readyFilter(isBudget ? budgetMonths(input.filter, source.today) : input.filter, source.today, await weekStart(source, JSON.stringify(input.filter)))) : {};
-  checkFilter(table, filter); checkFields(table, { select, groupBy, orderBy });
-  const categories = isBudget ? (await source.categories()).categories : [];
-  const conditions = [...(Object.keys(filter).length ? [filter] : []), ...(days ? [isBudget ? { month: [{ $gte: monthNumber(days.from) }, { $lte: monthNumber(days.to) }] } : { date: [{ $gte: days.from }, { $lte: days.to }] }] : []), ...(typed ? [{ account: { $oneof: typed.map((a) => a.id) } }] : []),
-    // Actual keeps the lines of deleted categories, which its budget page does not count.
-    ...(isBudget ? [{ category: { $oneof: categories.map((c) => c.id) } }] : [])];
-  const from = { table, ...(isTransactions ? { options: { splits: whole ? "none" : "inline" } } : {}), ...(conditions.length ? { filter: conditions.length === 1 ? conditions[0] : { $and: conditions } } : {}) };
-  // Actual cannot count groups, so all of them are read; of other rows only those that are listed. Totals of everything are one row.
-  const grouped = groupBy.length > 0, single = !grouped && select.some((item) => typeof item !== "string" && addsUp(Object.values(item))), skip = single ? 0 : input.skip ?? 0;
-  let read: Record<string, unknown>[], count: number;
-  try {
-    read = safeRows(await source.query<Record<string, unknown>>({
-      ...from, select: safe.select, ...(safe.groupBy.length ? { groupBy: safe.groupBy } : {}), ...(safe.orderBy.length ? { orderBy: safe.orderBy } : {}),
-      limit: grouped ? MOST_GROUPS + 1 : input.limit + 1, ...(skip && !grouped ? { offset: skip } : {}),
-    }), safe.names);
-    if (grouped || (!skip && read.length <= input.limit)) count = read.length;
-    else count = (await source.query<{ count: number }>({ ...from, select: [{ count: { $count: "$id" } }] }))[0]?.count ?? 0;
-  } catch (error) {
-    // Not the query's fault, so nothing about it is there to correct.
-    if (failureOf(error).kind === "connection") throw error;
-    throw new ToolError(`Actual could not run this query: ${shorten(error instanceof Error ? error.message.replace(/^Direct ActualQL query failed: /, "").replace(/\.$/, "") : "unknown error", 300)}. This is not a limit of Bench: correct the query and call again now, do not give up. Counting looks like this: {"table":"transactions","select":["account.name",{"count":{"$count":"$id"}}],"group_by":["account.name"]}. A query with only a table gives its fields.`);
-  }
-  if (count > MOST_GROUPS && grouped) throw new ToolError(`This gives more than ${MOST_GROUPS.toLocaleString("en-US")} groups. Filter it, take a shorter period, or group by less.`);
-  const shown = grouped ? read.slice(skip, skip + input.limit) : read.slice(0, input.limit);
-  let result = queryTable(table, select, shown);
-  if (table === "reflect_budgets") { const names = new Map(categories.map((c) => [c.id, c.name])); result = withLookedUp(result, "category", (c) => (c === "category" ? "category.name" : `${c}_name`), (id) => names.get(id) ?? null); }
-  if (table === "notes" && result.columns.some((c) => c.path === "id")) result = withLookedUp(result, "id", () => "belongs to", await noteOwners(source));
-  // Listed accounts get their type beside them, by id where there is one: two accounts can share a name.
-  const own = isTransactions ? ["account", "account.name"] : table === "accounts" ? ["id", "name"] : [], typeBy = own.find((c) => shown.length && c in shown[0]);
-  const types = typeBy ? new Map((await source.insights()).facts.accounts.map((a) => [typeBy === own[0] ? a.id : a.name, accountClassLabel(a.accountClass)])) : null;
-  if (types) result = { columns: [...result.columns, { name: "account type", kind: "text" }], rows: result.rows.map((row, i) => [...row, types.get(String(shown[i][typeBy!])) ?? null]) };
-  const last = skip + shown.length, part = shown.length < count;
-  return {
-    title: `Query on ${table}${input.account_types ? ` in ${input.account_types.join(", ")} accounts` : ""}`, ...(days ? { period: days } : {}), ...writtenTable(result),
-    ...(part ? { listed: { shown: shown.length, of: count } } : {}),
-    notes: [
-      ...(part ? [shown.length ? `Rows ${skip + 1} to ${last} of ${count} are listed, so they do not add up to a total.` : `There are only ${count} rows, and the first ${skip} were left out.`] : []),
-      ...said,
-      ...(isBudget && (await source.budgetType() === "envelope") !== (table === "zero_budgets") ? [`This budget is ${table === "zero_budgets" ? "a tracking" : "an envelope"} budget, and this table belongs to the other kind: what is here is not in use. The one in use is ${table === "zero_budgets" ? "reflect_budgets" : "zero_budgets"}.`] : []),
-      ...(whole ? ["A split counts as one entry. It has no category of its own, only its parts have, so a filter on a category leaves it out."] : []),
-      ...(isTransactions ? ["Includes transfers, off-budget accounts and starting balances unless the filter leaves them out. Money out is negative."] : []),
-    ],
-    ...(part && last < count && shown.length ? { hints: [`For the next rows, call again with skip ${last}.`] } : {}),
-  };
-};
-
-/** More than anybody reads, and what one answer of Actual easily holds. */
-const MOST_GROUPS = 10_000;
-
-/** What a note is written on, from the id Actual keeps it under. */
-async function noteOwners(source: ToolSource): Promise<(id: string) => string | null> {
-  const [{ groups, categories }, accounts] = await Promise.all([source.categories(), source.accounts()]);
-  const names = new Map([...groups.map((g) => [g.id, `${g.name} (group)`] as const), ...categories.map((c) => [c.id, c.name] as const), ...accounts.map((a) => [toAccountNoteId(a.id), a.name] as const)]);
-  return (id) => names.get(id) ?? (/^budget-\d{4}-\d{2}$/.test(id) ? `Budget of ${id.slice(7)}` : null);
-}
 
 export const readGuide: Runner<"read_guide"> = async (_source, input) => {
   // Loaded when it is first asked for: the page and the server never need the texts otherwise.

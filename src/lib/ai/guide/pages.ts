@@ -44,7 +44,7 @@ Joins use a dot: payee.name, category.name, category.group.name, account.name, a
 Ids: select id, payee.id, category.id or account.id; the name comes beside it. Two fields are not available here: raw_synced_data and account_id, the bank's own record of an entry and its number for the account.
 Filters: {"field":value}, or with $eq $ne $gt $gte $lt $lte $oneof (a list) $like $notlike (% is any text, case ignored) $regexp. Combine with {"$and":[...]} and {"$or":[...]}. Two limits on one field: {"date":[{"$gte":"2026-01-01"},{"$lte":"2026-03-31"}]}.
 By month or year: {"date":{"$transform":"$month","$eq":"2026-03"}} (also $year).
-Select: "field", or {"alias":{"$sum":"$amount"}}. Functions: $sum $count $abs $neg $month (such as 2026-03) $year $day (the whole date) $substr $lower $idiv. There is no average, minimum or maximum: select the sum and the count and divide, or sort and take one row. Every selected field that is not added up goes in group_by.
+Select: "field", or {"alias":{"$sum":"$amount"}}. Functions: $sum $count $abs $neg $month (such as 2026-03) $year $day (the whole date) $substr $lower $idiv. Bench adds $avg $median $min $max, over the entries of each group or, around a total, over all rows: {"typical_month":{"$median":{"$sum":"$amount"}}} with group_by month. And beside a total $share (of all rows), $running (total so far) and $change (from the row before). They stand on their own, not inside another function. Every selected field that is not added up goes in group_by.
 Order: [{"date":"desc"}], or by a sum or count [{"$count":"$id","$dir":"desc"}].
 Money out only, without transfers: {"$and":[{"amount":{"$lt":0}},{"payee.transfer_acct":null}]}. Without off-budget accounts: {"account.offbudget":false}.
 Examples
