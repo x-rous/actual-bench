@@ -172,19 +172,25 @@ async function byPayee(source: ToolSource, { entries, wants }: Part, ledger: Led
   const add = (payeeId: string | null, amount: number, count: number) => { const t = totals.get(payeeId) ?? { amount: 0, count: 0 }; totals.set(payeeId, { amount: t.amount + sign * amount, count: t.count + count }); };
   const counts = (r: { categoryId: string | null; accountId: string }) => r.categoryId !== null && ledger.account.has(r.accountId) && facts.incomeCategories.has(r.categoryId) === (kind === "income") && (!wants || wants(r.categoryId));
   for (const r of await source.payeeRows(period.startDate, period.endDate, where)) if (counts(r)) add(r.payeeId, r.amountMinor, r.count);
-  // As everywhere on Financial Insights, an on-budget entry with no category counts by its sign.
-  const onBudget = new Set([...ledger.account.values()].filter((a) => !a.offBudget).map((a) => a.id)), loose = (!wants || wants(null)) && onBudget.size > 0;
-  if (loose) {
+  // As everywhere on Financial Insights, an on-budget entry with no category counts by its sign, and in savings off budget what came in is income.
+  const takes = (id: string | null) => !wants || wants(id);
+  const loose = new Set([...ledger.account.values()].filter((a) => (a.offBudget ? kind === "income" && offBudgetIncomeOf(a) && takes(SPECIAL_ROW_ID.offBudgetIncome) : takes(null))).map((a) => a.id));
+  if (loose.size) {
     const rows = await source.query<{ payee: string | null; total: number | null; count: number }>({
       table: "transactions", options: { splits: "inline" }, groupBy: ["payee"], select: ["payee", { total: { $sum: "$amount" } }, { count: { $count: "$id" } }],
-      filter: { $and: [...where, notStarting, { "payee.transfer_acct": null }, { category: null }, idIn("account", [...onBudget]), { amount: kind === "income" ? { $gt: 0 } : { $lt: 0 } }, { date: { $gte: period.startDate } }, { date: { $lte: period.endDate } }] },
+      filter: { $and: [...where, notStarting, { "payee.transfer_acct": null }, { category: null }, idIn("account", [...loose]), { amount: kind === "income" ? { $gt: 0 } : { $lt: 0 } }, { date: { $gte: period.startDate } }, { date: { $lte: period.endDate } }] },
     });
     for (const r of rows) if (r.count) add(r.payee, r.total ?? 0, r.count);
+  }
+  // What a lender charged to a tracked loan, which has no category either.
+  if (kind === "spending") for (const r of facts.loanCosts) {
+    if (!r.charged || r.categoryId !== null || r.month < period.startMonth || r.month > period.endMonth || !isLoanCostInSpent(ledger, r)) continue;
+    if (takes(r.kind === "fee" ? SPECIAL_ROW_ID.loanFees : SPECIAL_ROW_ID.loanInterest)) add(r.payeeId ?? null, r.amountMinor, 1);
   }
   // Entries that Assets records as something other than spending are taken out again, as on Financial Insights.
   for (const r of facts.reclassified) {
     if (r.month < period.startMonth || r.month > period.endMonth) continue;
-    if (counts(r) || (loose && r.categoryId === null && onBudget.has(r.accountId) && sign * r.amountMinor > 0)) add(r.payeeId, -r.amountMinor, -1);
+    if (counts(r) || (r.categoryId === null && loose.has(r.accountId) && sign * r.amountMinor > 0)) add(r.payeeId, -r.amountMinor, -1);
   }
   return [...totals].map(([id, v]) => ({ name: id === null ? "No payee" : names.get(id) ?? "Unknown payee", ...v })).sort((a, b) => b.amount - a.amount);
 }

@@ -1,7 +1,7 @@
 import { money } from "@/features/financial-insights/format";
 import { SPECIAL_ROW, SPECIAL_ROW_ID, type CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import { isUncategorized } from "./shared";
-import { categoryScope, eachName, fold, groupsApart, isWholeName, listed, notFound, payeesNamed } from "./names";
+import { categoryScope, eachName, fold, groupsApart, isWholeName, LIST_MARK, listed, notFound, payeesNamed } from "./names";
 import { ToolError, type EntryCondition, type ToolSource } from "./source";
 
 /**
@@ -48,7 +48,8 @@ const typedTag = (name: string) => name.trim().replace(/^#/, "");
 /** Tags as the budget writes them, for each way the text can be read. One that is not in Actual's list of tags can still be in a note. */
 async function tagsNamed(source: ToolSource, text: string): Promise<string[]> {
   const listedTags = (await source.tags()).map((t) => t.name), found = new Map<string, string[]>();
-  for (const typed of new Set([text, ...text.split(/[;\n]/), ...text.split(/[;,\n]/)].map(typedTag))) {
+  const lists = text.replaceAll(LIST_MARK, "\n");
+  for (const typed of new Set([text, ...lists.split(/[;\n]/), ...lists.split(/[;,\n]/)].map(typedTag))) {
     let same = listedTags.filter((t) => fold(t) === fold(typed));
     // A tag ends at a space or at the next #, so what has one inside is no tag.
     if (!same.length && typed && !/[\s#]/.test(typed)) {
@@ -189,7 +190,7 @@ export function chooseCategories(categories: ReadonlyMap<string, CategoryInfo>, 
   const special = withSpecial ? SPECIAL.filter((s) => kind === null || s.kind === kind) : [];
   const read = eachName(groupsApart(all, text), (n) => isWholeName(all, n), (name): { ids: (string | null)[]; label: string; notes: string[] } => {
     if (isUncategorized(name)) return { ids: [null], label: "no category", notes: [] };
-    const group = fold(name.replace(/\s*>\s*all\s*$/i, "")), asked = fold(name.replace(/\s*>\s*/, " > "));
+    const group = fold(name.replace(/\s*>+\s*all\s*$/i, "")), asked = fold(name.replace(/\s*>\s*/, " > "));
     // What Bench adds itself, such as loan interest, is no category of the budget. A group of the same name can hold both.
     const own = special.filter((s) => fold(s.name) === asked || fold(`${s.group} > ${s.name}`) === asked || fold(s.group) === group), byGroup = own.some((s) => fold(s.group) === group);
     const alike = all.some((c) => fits(c) && fold(byGroup ? c.groupName : c.name) === (byGroup ? group : asked));
