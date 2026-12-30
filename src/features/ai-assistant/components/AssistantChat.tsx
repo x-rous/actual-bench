@@ -13,9 +13,10 @@ import { selectActiveInstance, useConnectionStore } from "@/store/connection";
 import { selectHasChanges, useStagedStore } from "@/store/staged";
 import { useAiMemory, useAiSkills, useSaveAiMemory } from "../api";
 import { choiceOf, modelKey, readModelKey } from "../lib/choice";
-import { ideasFor } from "../lib/lookupInfo";
+import { startsFor } from "../lib/pageStarts";
+import { startWith } from "../lib/startWith";
 import type { AssistantSession } from "../lib/session";
-import { agree, hasAgreed, SETTINGS_HREF, useAssistantStore } from "../store";
+import { agree, hasAgreed, recordOf, SETTINGS_HREF, useAssistantStore } from "../store";
 import { ChangeCard } from "./ChangeCard";
 import { Conversation, type SourceView } from "./Conversation";
 import { ModelSelect } from "./ModelSelect";
@@ -28,7 +29,7 @@ export function WhatIsSent({ provider }: { provider?: AiProvider }) {
   return (
     <>
       <p>To answer, the assistant sends your question, the conversation so far, what you asked it to remember and the budget data it looks up to {provider ? <><span className="font-medium">{provider.label}</span>{to}</> : "the provider of the model you use"}.</p>
-      <p>That can include account names and balances, categories, payees, amounts, dates and notes, the budget, rules and schedules, your loans, credit cards, assets and cashflow plans, the name of the page you are on, and entries of a bank statement you attach. Your Actual password, encryption password and API keys are never sent.</p>
+      <p>That can include account names and balances, categories, payees, amounts, dates and notes, the budget, rules and schedules, your loans, credit cards, assets and cashflow plans, the name of the page you are on and of the loan, card or asset open there, and entries of a bank statement you attach. Your Actual password, encryption password and API keys are never sent.</p>
       <p>Conversations, prepared changes and what the assistant knows are saved on your Bench server, where you can delete them.</p>
     </>
   );
@@ -37,7 +38,9 @@ export function WhatIsSent({ provider }: { provider?: AiProvider }) {
 /** The open conversation with everything around it: what is still missing before a question can be asked, the model, and unsaved work. The page and the panel both show this. */
 export function AssistantChat({ session, providers, sources, onPage, onAsked }: { session: AssistantSession; providers: AiProvider[]; /** On the full page, where a new conversation starts in the middle. */ onPage?: boolean; onAsked?: () => void; /** Opens sources beside the conversation instead of under the answer. */ sources?: SourceView }) {
   const { providerId, model: picked, choose } = useAssistantStore();
-  const feature = getFeatureForPath(usePathname());
+  const here = usePathname(), path = useAssistantStore((s) => s.path), record = useAssistantStore(recordOf);
+  // Beside a page it is that page; on its own page, the one it was opened from.
+  const feature = getFeatureForPath(onPage ? path : here);
   const { provider, model } = choiceOf(providers, providerId, picked);
   const [agreed, setAgreed] = useState<string | null>(null);
   const unsaved = useStagedStore(selectHasChanges);
@@ -64,7 +67,7 @@ export function AssistantChat({ session, providers, sources, onPage, onAsked }: 
     : null;
 
   return (
-    <Conversation key={session.chat.id} session={session} sources={sources} onPage={onPage} onAsked={onAsked} renderChange={(id) => connection && <ChangeCard id={id} connection={connection} />} ideas={[...questions, ...ideasFor(feature?.href).filter((idea) => !questions.includes(idea))].slice(0, Math.max(5, questions.length + 2))} saved={saved} skills={library?.skills} connection={connection}
+    <Conversation key={session.chat.id} session={session} sources={sources} onPage={onPage} onAsked={onAsked} renderChange={(id) => connection && <ChangeCard id={id} connection={connection} />} starts={startWith({ saved: questions, skills: library?.skills, here: startsFor(feature?.href, record), onPage })} saved={saved} skills={library?.skills} connection={connection}
       blocked={blocked && <div className="space-y-3 text-[13px]">{blocked}</div>}
       notice={unsaved || unsavedBudget ? "You have unsaved changes. Answers use only what is saved." : null}
       picker={anyOn ? <><div className="flex max-w-72 min-w-0"><ModelSelect quiet ariaLabel="Model" providers={providers} value={provider && model ? modelKey(provider.id, model) : ""} onChange={(key) => { const next = readModelKey(key); if (next) choose(next.providerId, next.model); }} /></div>{provider && providers.filter((p) => p.enabled).length > 1 && <span className="hidden max-w-28 shrink-0 truncate pl-1 text-xs text-muted-foreground sm:block" title={provider.label}>{provider.label}</span>}</> : null} />

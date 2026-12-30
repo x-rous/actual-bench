@@ -37,6 +37,7 @@ import { DataTable, Stack, Text, type Column, type SortState } from "@/features/
 import { useConnectionStore, selectActiveInstance, type ConnectionInstance } from "@/store/connection";
 import { useStagedStore } from "@/store/staged";
 import { useAccountClasses } from "@/features/accounts/hooks/useAccountClasses";
+import { useAssistantRecord } from "@/features/ai-assistant/store";
 import { getTransport } from "@/lib/actual";
 import { ASSET_TYPES, eligibility, ownershipAt, type Asset, type Registry } from "@/lib/asset-registry/models";
 import { readBook, sumMinor } from "@/lib/asset-registry/ledger";
@@ -124,6 +125,7 @@ function ConnectedAssets({ connection, assetId }: { connection: ConnectionInstan
   })) });
   const repayments = Object.fromEntries(linkedDebtIds.map((id, index) => [id, summaryQueries[index]?.isSuccess ? summaryQueries[index].data.regularRepaymentMinor : summaryQueries[index]?.isError ? null : undefined]));
   const asset = registry.assets.find((a) => a.id === assetId);
+  useAssistantRecord(asset?.name);
   const currentQuery = asset ? books.get(asset.actualAccountId) : undefined;
   const snapshot = currentQuery?.isSuccess ? currentQuery.data : undefined;
   const book = snapshot ? attributedBook(snapshot, registry) : undefined;

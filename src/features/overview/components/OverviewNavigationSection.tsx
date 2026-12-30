@@ -4,7 +4,7 @@ import Link from "next/link";
 import { BotMessageSquare } from "lucide-react";
 import { FeatureLinks, FeatureMaturity } from "@/components/layout/FeatureInformation";
 import { useAiProviders } from "@/features/ai-assistant/api";
-import { DOCS_BASE_URL, FEATURE_SECTIONS, type FeatureDefinition } from "@/lib/features/catalogue";
+import { ASSISTANT_FEEDBACK_URL, DOCS_BASE_URL, FEATURE_SECTIONS, type FeatureDefinition } from "@/lib/features/catalogue";
 
 /** Not in the catalogue, because the sidebar lists it above the groups. Here it is the last box of its group. */
 const ASSISTANT: FeatureDefinition = {
@@ -17,6 +17,7 @@ const ASSISTANT: FeatureDefinition = {
   accessSummary: "Read-only budget data.",
   maturity: "experimental",
   docsUrl: `${DOCS_BASE_URL}user-guide/assistant/`,
+  feedbackUrl: ASSISTANT_FEEDBACK_URL,
   usesStagedActions: false,
   pendingChangesPanel: "none",
   requiresSavedData: false,

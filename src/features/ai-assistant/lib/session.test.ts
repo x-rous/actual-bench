@@ -11,7 +11,7 @@ const text = (value: string) => [{ type: "text-start", id: "t" }, { type: "text-
 function start(answers: (object[] | Response | (() => Promise<Response>))[], messages: AssistantMessage[] = [], reads = {} as ToolSource, prepare?: Parameters<typeof createSession>[0]["prepare"]) {
   const bodies: { messages: AssistantMessage[]; providerId: string; baseUrl: string }[] = [];
   const settled: AssistantMessage[][] = [], asked: string[][] = [];
-  const using = { providerId: "p", model: "m", baseUrl: "http://one" };
+  const using: { providerId: string; model: string; baseUrl: string; page?: string; record?: string } = { providerId: "p", model: "m", baseUrl: "http://one" };
   const session = createSession({
     id: "c", messages, today: () => "2026-06-15", source: () => reads, settings: () => ({ ...using, budgetName: "B", hasUnsavedChanges: false, ...(prepare ? { changes: true } : {}) }), ...(prepare ? { prepare } : {}), onSettled: (m) => settled.push(m), onAsked: (m) => asked.push(m.map((x) => x.role)),
     fetch: (async (_url: string, init: RequestInit) => {
@@ -37,6 +37,16 @@ it("runs the lookups, sends the results back and settles once, on the answer", a
   expect(settled[0]).toHaveLength(2);
   // The question alone was reported before anything was answered, and only once.
   expect(asked).toEqual([["user"]]);
+});
+
+it("keeps what was open when the question was asked for the whole answer", async () => {
+  const { session, bodies, settled, using } = start([() => { using.record = "Card B"; return Promise.resolve(stream(step(lookup("a", "1 + 1")))); }, step(...text("It is 2.00")), step(...text("Yes"))]);
+  Object.assign(using, { page: "Credit Cards", record: "Card A" });
+  void session.ask("What do I owe on this?");
+  await until(() => settled.length === 1);
+  void session.ask("And this?");
+  await until(() => settled.length === 2);
+  expect(bodies.map((b) => (b as { record?: string }).record)).toEqual(["Card A", "Card A", "Card B"]);
 });
 
 it("sends an answer with a figure from nowhere back once, and shows only the new one", async () => {

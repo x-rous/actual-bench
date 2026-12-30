@@ -17,7 +17,7 @@ export type SessionOptions = {
   id: string;
   messages?: AssistantMessage[];
   /** Read for every request, so unsaved work counts at once. The provider and the model stay those the question was asked with. */
-  settings: () => { providerId: string; model: string; /** Where the provider is, as the user agreed to it. */ baseUrl: string; budgetName: string; hasUnsavedChanges: boolean; /** The page that is open, by its name in the menu. */ page?: string; lead?: SpendingLead; /** Changes may be prepared. */ changes?: boolean };
+  settings: () => { providerId: string; model: string; /** Where the provider is, as the user agreed to it. */ baseUrl: string; budgetName: string; hasUnsavedChanges: boolean; /** The page that is open, by its name in the menu. */ page?: string; /** The one loan, card or asset open on it. */ record?: string; lead?: SpendingLead; /** Changes may be prepared. */ changes?: boolean };
   /** Prepares a change and keeps it for the user to decide on. Nothing is written to the budget. */
   prepare?: (tool: string, input: unknown, source: ToolSource, today: string, /** The changes prepared before in this conversation. */ earlier: string[]) => Promise<ToolAnswer>;
   /** What became of the changes with these ids, as far as it is known here. */
@@ -61,12 +61,13 @@ export function createSession(options: SessionOptions) {
   // Its answer was sent back once because of a figure that no result has, or because it names a tool. Once is enough: after that the page points the figure out.
   let sentBack = false;
   // Chosen when a question is asked: the rest of its answer never goes to a provider picked meanwhile, or to another address of the same one.
-  let asked = { providerId: "", model: "", baseUrl: "" };
+  // So are the page and what is open on it: "this" is what was open when it was asked.
+  let asked: { providerId: string; model: string; baseUrl: string; page?: string; record?: string } = { providerId: "", model: "", baseUrl: "" };
   const settle = (messages: AssistantMessage[]) => { if (working) { working = false; options.onSettled(messages, asked); } };
   const begin = () => {
     turn += 1; stopped = false; working = true; sentBack = false;
-    const { providerId, model, baseUrl } = options.settings();
-    asked = { providerId, model, baseUrl };
+    const { providerId, model, baseUrl, page, record } = options.settings();
+    asked = { providerId, model, baseUrl, page, record };
     // A lookup of an earlier question that never ends must not hold this one up.
     queue = Promise.resolve();
     today = options.today(); source = options.source(today);

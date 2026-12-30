@@ -46,22 +46,3 @@ export const LOOKUPS: Record<AiToolName | ChangeToolName | typeof PREPARE_TOOL, 
   change_dashboards: { doing: "Preparing a dashboard" },
   change_loans: { doing: "Preparing a loan change", page: { label: "Loans", href: "/loans" } },
 };
-
-const GENERAL = ["How did my spending change last month?", "Compare this year with last year", "What is due in the next 30 days?", "How long would my cash last?"];
-
-/** First questions that fit the page, by its address. */
-const IDEAS: Record<string, string[]> = {
-  "/budget-management": ["Which categories are overspent this month?", "Why does Budget Cockpit show more spent than Financial Insights?", "What have I budgeted for next month?"],
-  "/financial-insights": ["How has my net worth moved this year, and why?", "Show my income statement for last year", "Which payees did I spend the most on in the last 6 months?", "How long would my cash last?"],
-  "/loans": ["How much do I owe on all my loans?", "How much interest will I pay in the next 12 months?", "When will each loan be paid off?", "Put together what a lender asks for: income, debts, card limits and living costs over 12 months"],
-  "/credit-cards": ["What do I have to pay on my cards, and when?", "How much of my credit limits am I using?", "What did I spend on each credit card, by month, this year?"],
-  "/assets": ["What are my assets worth, less what I owe on them?", "What changed the value of my assets this year?"],
-  "/cashflow-planning": ["What is the lowest my cash will get in the next 12 months?", "What does my plan expect me to spend next March?", "Can I afford 1000 next month?"],
-  "/schedules": ["What is due in the next 30 days?", "What do my repeated payments cost in a year, and which went up?", "Which schedules were missed?"],
-  "/accounts": ["What do I have in each type of account?", "What is the difference between a type and on or off budget?"],
-  "/rules": ["Which rules set a category for my groceries?", "In what order do rules run?"],
-  "/payees": ["Which payees did I spend the most on in the last 6 months?", "How do I merge duplicate payees?"],
-  "/query": ["Write a query for my spending per month at one payee", "Which tables and fields can I query?"],
-};
-
-export const ideasFor = (href: string | undefined): string[] => [...(href ? IDEAS[href] ?? [] : []), ...GENERAL].filter((idea, i, all) => all.indexOf(idea) === i).slice(0, 5);

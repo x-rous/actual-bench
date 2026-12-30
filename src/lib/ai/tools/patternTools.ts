@@ -57,7 +57,8 @@ async function missing(source: ToolSource, from: string, to: string, asked: bool
     planned.set(key, { what: i.what, kind: i.kind === "bill" ? "payment" : i.kind === "loan" || i.kind === "card" ? `${i.kind} payment` : i.kind, amount: i.about ?? (i.minor === null ? null : money(i.minor)), minor: i.minor ?? 0, dates: [i.date], near: nearest(own, i.date, NEAR_DAYS), /* The newest is read first. */ last: own[0]?.date ?? null, from: i.kind === "loan" ? "Loans page" : i.kind === "card" ? "Credit Cards page" : "schedule", ended: false, payeeId: i.payeeId });
   }
   const isPlanned = (payeeId: string, date: string) => [...planned.values()].some((l) => l.payeeId === payeeId && l.dates.some((d) => Math.abs(Date.parse(d) - Date.parse(date)) <= NEAR_DAYS * 86_400_000));
-  const usual = ([["payment", out], ["income", back]] as const).flatMap(([kind, read]) => missedPayments(read.payments, from, to, upTo, isPlanned).map((m): Line => ({ what: m.payee, kind, amount: money(m.lastMinor), minor: m.lastMinor, dates: m.dates, near: m.instead, last: m.lastDate, from: `every ${m.every}`, ended: !m.nextDate })));
+  const found = ([["payment", out], ["income", back]] as const).map(([kind, read]) => ({ kind, all: missedPayments(read.payments, from, to, upTo, isPlanned) })), stopped = found.flatMap((f) => f.all.filter((m) => m.stopped));
+  const usual = found.flatMap(({ kind, all }) => all.filter((m) => m.dates.length).map((m): Line => ({ what: m.payee, kind, amount: money(m.lastMinor), minor: m.lastMinor, dates: m.dates, near: m.instead, last: m.lastDate, from: `every ${m.every}`, ended: !m.nextDate && !m.stopped })));
   const lines = [...planned.values(), ...usual].sort((a, b) => Number(b.kind === "income") - Number(a.kind === "income") || b.minor - a.minor), shown = cut(lines, 40), days = (d: string[]) => (d.length > 3 ? `${d.slice(0, 3).join(", ")} and ${d.length - 3} more` : d.join(", "));
   const ended = lines.filter((l) => l.ended).map((l) => l.what);
   return {
@@ -68,6 +69,7 @@ async function missing(source: ToolSource, from: string, to: string, asked: bool
       "Missing means: a schedule is overdue, or something that came in a rhythm did not come, with some days allowed for being late. It says only that no entry is in Actual. It may have been cancelled, have come under another payee, or not be imported yet.",
       ...(upTo < source.today ? [`The newest entry is of ${upTo}. What usually comes after that cannot be judged yet, apart from schedules.`] : []),
       ...(ended.length ? [`Missed more than once at the end, so it may have been stopped: ${listNames(ended)}.`] : []),
+      ...(stopped.length ? [`Did not come three times in a row or more, so taken as stopped, and not counted since then: ${listNames(stopped.map((m) => `${m.payee} (${money(m.lastMinor)} every ${m.every}, last on ${m.lastDate})`), 10)}.`] : []),
       ...(lines.length ? [] : ["Nothing is missing by this rule."]), ...(due.unclear.length ? [`The dates of ${listNames(due.unclear)} could not be worked out.`] : []), ...due.notes,
       ...(out.cutOff || back.cutOff ? ["There are too many entries to read them all, so something that comes once a year may not be noticed."] : []), LEFT_OUT,
     ],

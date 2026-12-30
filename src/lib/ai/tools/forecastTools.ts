@@ -48,7 +48,7 @@ export const getMonthForecast: Runner<"get_month_forecast"> = async (source, inp
     notes: [
       ...(scope?.notes ?? []),
       `An estimate: what is still to come is the average of what was spent after day ${Number(day)} in ${listNames(used.map(monthLabel))}. A bill paid earlier or later than usual makes it wrong.`,
-      `Likely left is the balance at the end of the month${tracking ? "" : ", with what was carried over"}. Below zero means ${tracking ? "over plan" : "overspent"}.`, budgetKind(type),
+      `Likely left is the balance at the end of the month${tracking ? "" : ", with what was carried over"}. Below zero means ${tracking ? "over plan" : "overspent"}.`, `${budgetKind(type)} Spent is as the budget counts it, to compare with what is budgeted: transfers with a category count, and entries without one do not. So it can differ from spent elsewhere.`,
       ...(short.length ? [`${short.length} ${short.length === 1 ? "category is" : "categories are"} likely to end below zero, ${money(-sum(short.map((l) => l.left)))} together. That is not how far the whole is over its budget: others have money left. Most short: ${short.slice(0, 5).map((l) => `${l.name} ${money(-l.left)}`).join("; ")}.`] : []),
     ],
     hints: [`Answer with this: likely ${money(total("end"))} spent against ${money(total("budgeted"))} budgeted, so ${over === 0 ? "exactly on budget" : `${money(Math.abs(over))} ${over > 0 ? "over" : "under"} budget`}.`],

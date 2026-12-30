@@ -10,6 +10,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { useConnectionStore, selectActiveInstance, type ConnectionInstance } from "@/store/connection";
 import { useAccountClasses } from "@/features/accounts/hooks/useAccountClasses";
+import { useAssistantRecord } from "@/features/ai-assistant/store";
 import { getTransport } from "@/lib/actual";
 import { creditCardStore, EMPTY_WORKSPACE } from "../lib/store/store";
 import { eligibleCardAccount } from "../lib/read/directory";
@@ -148,6 +149,7 @@ function ConnectedWorkspace({ connection }: { connection: ConnectionInstance }) 
     };
   });
   const current = card ? entries[cardIndex] : undefined;
+  useAssistantRecord(current?.name);
   const view = current?.view;
   const reviewing = card ? workspace.statements.find((entry) => entry.id === url.review && entry.cardId === card.id) : undefined;
   const reading = refreshing || directory.isFetching || activityQueries.some((entry) => entry.isFetching);

@@ -80,6 +80,7 @@ describe("the budget", () => {
     // Groceries: 100.00 spent and 550.00 usually to come, with 500.00 left. A refund is not counted on.
     expect(r.rows?.[0]).toEqual(["🛒 Groceries", "600.00", "100.00", "550.00", "650.00", "-50.00", "[L1] Living"]);
     expect(r.totals).toMatchObject({ spent_so_far: "300.00", likely_still_to_come: "550.00", likely_spent_at_month_end: "850.00", likely_under_budget_by: "950.00", categories_likely_short: 1 });
+    expect(r.notes?.join(" ")).toContain("Spent is as the budget counts it");
     // What is short in one category is never how far the whole is over.
     expect(r.notes?.join(" ")).toContain("1 category is likely to end below zero, 50.00 together.");
     expect(await failure("get_month_forecast", {})).toContain("no complete month");

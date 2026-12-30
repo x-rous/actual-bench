@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { create } from "zustand";
 import { SPENDING_LEADS, type SpendingLead } from "@/lib/ai/chatTypes";
 import type { StatementFile } from "@/lib/ai/statement";
@@ -20,6 +21,9 @@ type AssistantState = {
   draft: string;
   /** A statement attached to the question that is not asked yet. */
   file: StatementFile | null;
+  /** The last page of Bench that was open, other than the assistant's own, and the one loan, card or asset open on it. What a new conversation offers goes by these. */
+  path: string | null;
+  record: { path: string; name: string } | null;
   /** Of the panel beside the page, in pixels. Kept in this browser. */
   width: number;
   setWidth: (width: number) => void;
@@ -44,7 +48,7 @@ function savedWidth(): number {
 }
 
 export const useAssistantStore = create<AssistantState>((set, get) => ({
-  isOpen: false, providerId: "", model: "", session: null, connectionId: null, draft: "", toRun: "", file: null, width: PANEL_NORMAL,
+  isOpen: false, providerId: "", model: "", session: null, connectionId: null, draft: "", toRun: "", file: null, path: null, record: null, width: PANEL_NORMAL,
   // The saved width is read when the panel opens, not while the page is first drawn, when there is no storage to read.
   setOpen: (isOpen) => set(isOpen ? { isOpen, width: savedWidth() } : { isOpen }),
   setWidth: (width) => {
@@ -61,11 +65,21 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
     set({ connectionId, session });
   },
   leave: (connectionId) => {
+    // Also when no conversation was opened: what was open belongs to the budget that is left.
+    set({ record: null });
     if (get().connectionId !== connectionId) return;
     get().session?.stop();
     set({ session: null, connectionId: null, draft: "", toRun: "", file: null });
   },
 }));
+
+/** What is open on the last page, if that page said so. */
+export const recordOf = ({ path, record }: Pick<AssistantState, "path" | "record">): string | undefined => (record && record.path === path ? record.name : undefined);
+
+/** For a page that shows one loan, card or asset: its name, or nothing while none is open. Kept when the page is left, for the assistant's own page. */
+export function useAssistantRecord(name: string | null | undefined): void {
+  useEffect(() => { useAssistantStore.setState({ record: name ? { path: window.location.pathname, name } : null }); }, [name]);
+}
 
 const LEAD = "actual-bench:ai-spending-lead";
 /** Which figure an answer starts with when somebody asks what they spent. Kept in this browser. */

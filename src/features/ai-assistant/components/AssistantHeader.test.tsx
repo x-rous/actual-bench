@@ -13,7 +13,8 @@ it("has the same tabs on every page, with the open one marked and what is pendin
     const { unmount } = render(<AssistantHeader view={view} />), tabs = within(screen.getByRole("navigation", { name: "AI Assistant" }));
     expect(tabs.getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/assistant", "/assistant/skills", "/assistant/changes", "/assistant/settings"]);
     expect(tabs.getAllByRole("link").filter((l) => l.getAttribute("aria-current"))).toEqual([tabs.getByRole("link", { name })]);
-    expect(tabs.getByText("2")).toBeInTheDocument(); expect(screen.getByRole("button", { name: "Guide" })).toBeInTheDocument(); unmount();
+    expect(tabs.getByText("2")).toBeInTheDocument(); expect(screen.getByRole("button", { name: "Guide" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /feedback/ })).toHaveAttribute("href", "https://github.com/x-rous/actual-bench/issues/567"); unmount();
   }
 });
 

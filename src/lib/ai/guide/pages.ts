@@ -98,7 +98,7 @@ Each kind keeps its own amounts, so switching the kind in Actual shows other bud
 Fill keys: Alt+L last month, Alt+Y same month last year, Alt+A 3-month average.
 Months ahead can be budgeted too.
 To budget a month: 1. Budget Cockpit, choose Budget (V switches view). 2. Type in a cell, paste a range from a spreadsheet, or right-click for a bulk action such as 3-month average or Copy from another month. 3. Read the draft, then Save.
-To cover an overspent category: raise its budget, or lower another one to pay for it. Rollover (right-click a cell) carries the balance into the next month.`,
+To cover an overspent category: raise its budget, or lower another one to pay for it. Rollover carries the balance into the next month: in a tracking budget right-click the cell; in an envelope budget it is set in Actual, by clicking the balance, or the assistant can prepare it.`,
 
   "cashflow-planning": `A cashflow plan forecasts cash at the end of each month, from 6 months to 50 years. Past months come from Actual; future months come from each row's basis: an average of history, the budget, a schedule, a tracked loan, a repeating rule, or typed amounts.
 Sections: income, expenses, savings, debt. A plan can have a minimum cash level, goals (a balance by a month) and expected yearly growth of savings.
@@ -116,7 +116,8 @@ To add a card: 1. In Accounts, give the card's on-budget account the Credit Card
 To enter a statement: open the card, Statements, type the bank's figures, then answer Yes or No for each transaction until it says Matches bank.
 Tabs: Overview, Statements, Payments, Activity, Instalment Plans, Insights.
 Owed now includes purchases since the last statement and money moved into instalment plans. Left to pay is what remains of the last statement. A statement marked estimate has not been entered from the bank yet.
-Everything is kept in Bench; it never changes Actual.`,
+Everything is kept in Bench; it never changes Actual.
+How to budget for a card and record its payments is in card-paid-in-full, and in card-with-debt when it cannot be paid in full.`,
 
   assets: `Assets records things owned: home, car, gold, collectibles. Each follows an off-budget account in Actual, whose balance is its value.
 It adds what was paid, income and expenses, linked loans (equity = value less linked debt), depreciation and return.
@@ -162,4 +163,111 @@ Uncategorised transactions: the assistant can list them and prepare their catego
   "connections-and-privacy": `Bench opens a budget in one of two ways. Direct talks to the Actual server from the browser, with the server password or an Actual API key. HTTP API goes through a separate actual-http-api server.
 Saved connections are encrypted with the Bench password.
 The assistant sends the question and the budget data it looks up to the AI provider you chose, with your own key. Passwords and keys are never sent. It can prepare changes to the budget, transactions, names, schedules and rules, and to what Bench keeps: account types, the cash buffer, saved queries, automations, credit cards, cashflow plans, assets and loans; nothing is written until the user presses Apply on the card, and Undo takes it back, except merging payees, deleting an account, category, group or payee, closing an account that still holds money, a bank sync, and running an automation. The Changes tab of the assistant lists them all. Conversations are kept on your Bench server and can be deleted on the AI Assistant page. Assistant Settings, next to it, has five parts: Models (the providers, which can be switched off without losing the key, the default model, favourite models), Answers (whether spent or money out comes first, what the assistant knows, saved questions), Changes (whether changes may be prepared), Connected apps, and Privacy & data (what is sent).`,
+
+  "starting-out": `How to begin with Actual, and what Bench adds.
+In Actual:
+1. Choose the kind of budget. Envelope (the usual one) gives out only money you have. Tracking compares a plan with what happened. It can be changed later in Settings, and each kind keeps its own amounts.
+2. Add your accounts with the balance of the day you start; the first of this month is a good day. What you owe is negative. Bank accounts, cash and credit cards go on budget. Investments, loans, property and vehicles go off budget. Changing this later changes past months too. Savings can be either; on budget is usually easier.
+3. Make categories for what you spend on, and give each an amount for the month.
+4. Enter transactions, import a file from the bank, or link the bank. Give each a category.
+5. Record money between your own accounts as a transfer, also when you pay a credit card.
+Then in Bench:
+1. Accounts: give every account a class. Financial Insights, Cashflow Planning, Credit Cards and Assets need it.
+2. Add your cards in Credit Cards, your loans in Loans, and your home or car in Assets.
+3. After a month or two of entries, Financial Insights shows how you are doing, and Rules saves you repeated work.
+Daily entries are made in Actual. Bench is for setting up in bulk, looking back and planning ahead.`,
+
+  "card-paid-in-full": `For a card whose statement you pay in full every month. A purchase uses its category on the day you buy. Paying the bill only moves money between two accounts of yours.
+To set it up:
+1. Add the card as an on-budget account, in Actual or in Bench on Accounts, with what you owe today as a negative balance.
+2. In Bench, Accounts, give it the class Credit Card.
+3. In Bench, Credit Cards, Add card, to follow its statements and due dates.
+The card itself needs no budget category.
+Every month:
+1. In Actual, record each purchase in the card account, with its normal category such as Groceries. In an envelope budget, use only categories that still have money in them; then the money for the bill is there.
+2. When the statement comes, enter the bank's figures in Bench: Credit Cards, Statements. It shows what is left to pay and by when.
+3. In Actual, record the payment as a transfer from the bank account to the card. It has no category.
+Recording the payment as an expense instead would count the purchases twice.
+A refund goes into the card account with the category of the purchase. A fee or interest gets a category like any other cost.
+A payment the bank takes by itself can be a schedule, made as a transfer; change its amount to that of the statement.
+In a tracking budget the steps are the same, and you compare spending with the plan instead of using money set aside.
+If you cannot pay a statement in full, see the page on a card with debt.`,
+
+  "card-with-debt": `For a card you cannot pay off in full yet. The old debt gets a category of its own, so it is paid down on purpose, and new purchases stay in their normal categories. The steps are for an envelope budget.
+To set it up, in Actual:
+1. Keep the card on budget. In Bench, give it the class Credit Card and add it in Credit Cards.
+2. Make a category group Credit Card Debt, with one category for each card, such as Visa Debt.
+3. Click the balance of that category and choose Rollover overspending.
+4. Give the card's starting balance, all you owe today, the category Visa Debt. Its balance is then the debt, below zero.
+Every month:
+1. Budget the minimum payment to Visa Debt, and any extra you can spare after your other needs. With several cards, put the extra on the one with the highest rate.
+2. Record new purchases in the card account with their normal categories. It is safer to buy with another card, or none.
+3. When the statement comes, record its interest and fees in the card account, with the category Visa Debt.
+4. Pay what the card account owes less what Visa Debt is below zero. Example: the account owes 2,000 and Visa Debt is at -1,500, so pay 500. Never pay less than the minimum on the statement; if you have to pay more, budget more to Visa Debt.
+5. Record the payment as a transfer from the bank account to the card, without a category.
+If a purchase cannot be covered by any category, it is new debt: lower the budget of Visa Debt by that amount and raise the overspent category by the same.
+Bench helps: Payoff plan in Credit Cards compares paying the highest rate first with the smallest balance first, and the assistant can plan cards and loans together.
+In a tracking budget no money is set aside: record purchases, interest and payments the same way, with a normal category for interest, and plan the payoff in Bench.
+A card you will never use again and close once it is paid can be off budget instead. Bench then treats it as a loan, with the class Loan. Moving a card that is already in the budget changes past months and To Budget too, so it is simpler to leave that one on budget.`,
+
+  "transfers-and-savings": `Money moved between two of your accounts is a transfer: one entry in each account, linked to each other.
+To record one, in Actual: 1. Add a transaction in the account the money leaves. 2. As payee choose the other account, or Make Transfer. 3. Actual adds the other side by itself.
+Both sides already there, from the bank for example? In Actual open All accounts, tick both, and choose Make transfer. The amounts have to be the same.
+Category: none between two on-budget accounts, or two off-budget ones. Between on and off budget, the on-budget side needs one, because the money leaves the budget.
+Two ways to save:
+- Savings account on budget: move money freely, and use categories such as Holiday or Emergencies to say what it is for. Usually the easier way.
+- Savings or investments off budget: every deposit is a transfer with a category, such as Investing.
+How it is counted: the budget shows a transfer to an off-budget account as spent in its category. Financial Insights and the assistant do not: saving, investing and repaying a loan are not spending there, with or without a category.
+In Bench, give the account its class on Accounts: Savings, Fixed Deposit, Investment or Retirement.
+When an investment changes in value: in Actual open the account, press the lock, enter the new value, and choose Create reconciliation transaction. For something in Assets, use Update value there.
+Interest on savings is income: in an on-budget account, give it an income category.
+The two sides can have different dates, when the money takes a few days.`,
+
+  "refunds-and-lending": `Refund: record it as money in, in the account it is paid to, with the category of the purchase. It is not income; it gives the category its money back and lowers what was spent.
+Costs somebody pays back, such as work expenses:
+1. Make a category for them, such as Work Expenses, and use it for what you pay.
+2. Give the repayment the same category. At zero, everything has come back.
+3. In an envelope budget, either budget the money first, or choose Rollover overspending on the category so it can stay below zero until you are paid.
+A bill you share: split the transaction, your part to its normal category and the rest to the category for what is owed to you.
+Money you lend or borrow, two ways:
+- A small amount for a short time: a category such as Loan to Alex. Use it when the money leaves and when it comes back. Net worth is lower until then.
+- A larger amount: an off-budget account for the person, starting at 0. Lending is a transfer to it, and a repayment is a transfer back. Its balance is what is still owed, and net worth stays right. The on-budget side of each transfer needs a category.
+In Bench give such an account the class Other Asset when you are owed, or Other Liability when you owe. If it is repaid by a plan with interest, add it in Loans too. The class Loan is only for what you owe.`,
+
+  "overspending-and-rollover": `Overspent means that the balance of a category is below zero.
+In an envelope budget:
+- Cover it: in Bench, Budget Cockpit, right-click the cell, Cover Overspending, and choose where the money comes from. Then Save. In Actual, click the balance.
+- Leave it: at the end of the month the category goes back to zero, and the amount is taken from next month's To Budget.
+- Roll it over: with Rollover overspending the balance stays below zero in the next month. Use it for what is paid back later and for card debt, not for everyday categories.
+- Money left over always stays in the category.
+- Hold for next month puts money of To Budget aside, to live on last month's income. In Actual click To Budget; in Budget Cockpit use the To Budget cell.
+- A purchase on a credit card that is not covered means the card cannot be paid in full from the budget.
+In a tracking budget:
+- Over plan is only a comparison. Nothing is taken from next month. Raise the plan if it was too low.
+- Rollover carries what is left, or what is over, into the next month. Without it each month starts new.
+- To Budget and Hold do not exist.
+Rollover is set for one category, from a month on. In Actual click its balance. In Bench right-click the cell in Budget Cockpit, for a tracking budget only; it saves at once. The assistant can prepare it for both kinds.`,
+
+  "shared-accounts": `Two ways to budget with a partner.
+One budget together: both use the same budget file on an Actual server both can reach.
+1. Put the shared accounts in it, and decide what each of you pays in.
+2. Give the money each one pays in an income category, such as Contributions.
+3. Someone paid something personal from the shared account? Use a category such as Personal Alex with rollover, and the same category when it is paid back.
+Your own budget, with a shared account in it:
+1. Add the shared account on budget, and make a category group for shared costs.
+2. What you pay in is a transfer from your account, without a category.
+3. What your partner pays in gets an income category such as Partner Contribution. Or give it straight to the shared categories, split between them; then it lowers what you spent instead of counting as income.
+4. The money in the shared account and in the shared categories should be the same. Nothing checks this for you.
+In Bench: with a contribution as income, received and the savings rate in Financial Insights are higher than your own income alone. To copy the shared entries of one budget into another, use Cross Budget Sync.`,
+
+  reconciling: `Reconciling means checking that an account agrees with the bank.
+Two tools:
+- In Actual, for a quick check against the bank's balance: 1. Open the account and press the lock. 2. Enter the balance the bank shows (negative for a card or loan). 3. Mark as cleared what the bank has too, until the difference is zero. 4. Lock transactions.
+- In Bench, Bank Reconciliation, for a whole statement: it reads the file or PDF, matches every row, shows what is missing on either side, and changes Actual only on Apply. It marks entries as cleared and does not lock them; that is done in Actual.
+For a credit card, Credit Cards in Bench also compares each statement with your entries. It changes nothing in Actual.
+Cleared means that the bank has it too. Reconciled means checked and locked, so it is not changed by accident.
+If it does not agree, look for: an entry that is missing or there twice, a wrong amount, a transfer with only one side, a wrong starting balance, or entries the bank has not booked yet.
+Create reconciliation transaction adds the difference as one entry. That is right for the value of a house or an investment. For a bank account or a card, look for the cause first.
+The assistant can say why the bank shows another balance, and compare a statement file you attach.
+Once a month, when the statement comes, is a good rhythm.`,
 };

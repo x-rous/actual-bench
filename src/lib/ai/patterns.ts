@@ -104,7 +104,10 @@ export function nearest(payments: readonly Payment[], date: string, within: numb
   return payments.filter((p) => off(p) <= within).sort((a, b) => off(a) - off(b))[0] ?? null;
 }
 
-export type Missed = Repeated & { /** About when it should have come. */ dates: string[]; /** Something else with this payee around the first of these days. */ instead: Payment | null };
+export type Missed = Repeated & { /** About when it should have come. */ dates: string[]; /** Something else with this payee around the first of these days. */ instead: Payment | null; /** So many did not come at the end that it is over. `dates` then holds only what was missed before that. */ stopped: boolean };
+
+/** As many missed in a row at the end mean that it has stopped. One or two may be a bill that failed or an income that is late. */
+const STOPPED_AFTER = 3;
 
 /**
  * What came in a rhythm and then did not, between two days. `upTo` is the last day that is known about: a day after it, or one so
@@ -113,14 +116,15 @@ export type Missed = Repeated & { /** About when it should have come. */ dates: 
 export function missedPayments(payments: readonly Payment[], from: string, to: string, upTo: string, known: (payeeId: string, date: string) => boolean = () => false): Missed[] {
   const now = dayOf(upTo);
   return withRhythm(payments, now).flatMap(({ found, stream }): Missed[] => {
-    const rhythm = RHYTHMS.find((r) => r.every === found.every)!, late = lateOf(rhythm), dates: string[] = [];
+    const rhythm = RHYTHMS.find((r) => r.every === found.every)!, late = lateOf(rhythm), dates: string[] = [], atEnd: string[] = [];
     stream.forEach((p, i) => {
       const last = dayOf(p.date), next = stream[i + 1] ? dayOf(stream[i + 1].date) : null;
       const times = next === null ? Infinity : next - last > rhythm.to ? Math.round((next - last) / rhythm.days) - 1 : 0;
-      for (let n = 1; n <= times; n++) { const day = Math.round(last + n * rhythm.days); if (now - day <= late) break; dates.push(dateOf(day)); }
+      for (let n = 1; n <= times; n++) { const day = Math.round(last + n * rhythm.days); if (now - day <= late) break; (next === null ? atEnd : dates).push(dateOf(day)); }
     });
-    const missed = dates.filter((d) => d >= from && d <= to && !known(found.payeeId, d)), own = new Set(stream.map((p) => p.id));
-    return missed.length ? [{ ...found, dates: missed, instead: nearest(payments.filter((p) => p.payeeId === found.payeeId && !own.has(p.id)), missed[0], Math.ceil(late) + 3) }] : [];
+    const asked = (d: string) => d >= from && d <= to && !known(found.payeeId, d), stopped = atEnd.length >= STOPPED_AFTER, ending = atEnd.filter(asked);
+    const missed = [...dates.filter(asked), ...(stopped ? [] : ending)], own = new Set(stream.map((p) => p.id));
+    return missed.length || (stopped && ending.length) ? [{ ...found, dates: missed, stopped, instead: !missed.length ? null : nearest(payments.filter((p) => p.payeeId === found.payeeId && !own.has(p.id)), missed[0], Math.ceil(late) + 3) }] : [];
   }).sort((a, b) => b.lastMinor - a.lastMinor || a.payee.localeCompare(b.payee));
 }
 
