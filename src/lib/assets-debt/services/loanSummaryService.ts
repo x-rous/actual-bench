@@ -4,12 +4,12 @@ import { getEffectiveDebtAnchor } from "@/lib/app-db/debtAnchorRepository";
 import { getDebtDetail } from "./debtConfigService";
 import { projectStoredDebt } from "./projectionService";
 import type { OffsetHistorySnapshot } from "./offsetHistoryService";
-import { summarizeLoanEvents, type LoanSummary } from "./loanSummaryEvents";
+import { loanRows, summarizeLoanEvents, type LoanSummary } from "./loanSummaryEvents";
 
 export type { LoanSummary };
 
 /** Compact overview payload: forecast facts and confirmed history have separate sources. */
-export function summarizeStoredLoan(db: SqliteDatabase, id: string, input: { today: string; offsetHistories?: OffsetHistorySnapshot[] }) {
+export function summarizeStoredLoan(db: SqliteDatabase, id: string, input: { today: string; offsetHistories?: OffsetHistorySnapshot[]; /** Also every line of it. */ rows?: boolean }) {
   const detail = getDebtDetail(db, id);
   if (!detail) return { ok: false as const, notFound: true as const };
   const anchor = getEffectiveDebtAnchor(db, id);
@@ -25,5 +25,5 @@ export function summarizeStoredLoan(db: SqliteDatabase, id: string, input: { tod
     paidOffOn: paidOff?.paidDate ?? null,
     startingPrincipalMinor: anchor?.principalMinor ?? projected.model.terms.openingPrincipalMinor,
   });
-  return { ok: true as const, summary };
+  return { ok: true as const, summary, ...(input.rows ? { rows: loanRows(events, { today: input.today, paidOffOn: paidOff?.paidDate ?? null }) } : {}) };
 }

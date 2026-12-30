@@ -42,7 +42,7 @@ export function valueChangeRows(entries: readonly AssetEntry[], saved: readonly 
   return entries.flatMap((entry) => {
     const type = classificationOf(entry, byId);
     return type && VALUE_CHANGE_TYPES.has(type)
-      ? [{ id: entry.id, payeeId: entry.payeeId ?? null, month: entry.date.slice(0, 7), accountId: entry.accountId, categoryId: entry.categoryId, amountMinor: entry.amountMinor, to: "valueChange" as const }]
+      ? [{ id: entry.id, payeeId: entry.payeeId ?? null, date: entry.date, month: entry.date.slice(0, 7), accountId: entry.accountId, categoryId: entry.categoryId, amountMinor: entry.amountMinor, to: "valueChange" as const }]
       : [];
   });
 }

@@ -16,6 +16,8 @@ export function statementOf(source: ToolSource, { file, text }: Pick<StatementAs
   // Also by a part of its name, as everywhere else; one that fits several is asked about.
   if (file && attached.some((f) => fold(f.name).includes(fold(file)))) return { file: pick(attached, file, (f) => f.name, "attached file"), typed: false };
   if (text?.trim()) { try { return { file: readStatement(file ?? "Statement", text), typed: true }; } catch (error) { throw error instanceof StatementError ? new ToolError(error.message) : error; } }
+  // Only the AI Assistant takes files.
+  if (!source.statements) throw new ToolError("Give the statement's rows in text, as CSV, OFX or QIF.");
   if (!attached.length) throw new ToolError("No file is attached. Give the statement's rows in text, or ask the user to attach a CSV, OFX or QIF file with the paper clip beside the question.");
   return { file: file ? pick(attached, file, (f) => f.name, "attached file") : attached[attached.length - 1], typed: false };
 }

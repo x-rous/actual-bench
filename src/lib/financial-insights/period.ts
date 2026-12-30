@@ -32,6 +32,8 @@ export type ResolvedPeriod = {
   /** The end month is the current month, so it is incomplete. */
   partial: boolean;
   label: string;
+  /** Exact days instead of whole months: the first and the last month hold only the days from `startDate` to `endDate`. */
+  days?: true;
 };
 
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

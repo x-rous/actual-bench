@@ -1,3 +1,4 @@
+import { safeFilter } from "@/lib/ai/tools/querySafety";
 import type { RowState, TransactionPreflight } from "@/lib/actual/transactionStructure";
 import type { ActualBenchTransport, SyncSourceTransaction, TransportBudgetMonth, TransportBudgetMonthCategory } from "@/lib/actual/transport";
 import { toAccountNoteId, toBudgetNoteId } from "@/lib/api/noteIds";
@@ -109,7 +110,7 @@ export function createState(transport: ActualBenchTransport) {
     /** The entries of an account with this amount between two days, or with the bank's own number, right now. */
     alike: async (accountId: string, amount: number, { from, to, id }: { from: string; to: string; id?: string }): Promise<{ id: string; sameNumber: boolean }[]> => {
       const numbers = id ? [id, bankMarker(id)] : [];
-      const { data } = await transport.runQuery<{ data: { id: string; imported_id?: string | null }[] }>({ ActualQLquery: { table: "transactions", options: { splits: "all" }, filter: { $and: [{ account: accountId }, { is_child: false }, { $or: [{ $and: [{ amount }, { date: { $gte: from } }, { date: { $lte: to } }] }, ...(id ? [{ imported_id: { $oneof: numbers } }] : [])] }] }, select: ["id", "imported_id"] } });
+      const { data } = await transport.runQuery<{ data: { id: string; imported_id?: string | null }[] }>({ ActualQLquery: { table: "transactions", options: { splits: "all" }, filter: { $and: [{ account: accountId }, { is_child: false }, { $or: [{ $and: [{ amount }, { date: { $gte: from } }, { date: { $lte: to } }] }, ...(id ? [safeFilter({ imported_id: { $oneof: numbers } })] : [])] }] }, select: ["id", "imported_id"] } });
       return data.map((r) => ({ id: r.id, sameNumber: !!r.imported_id && numbers.includes(r.imported_id) }));
     },
     /** A write changed this much. */

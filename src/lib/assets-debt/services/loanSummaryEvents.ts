@@ -39,6 +39,20 @@ const isRepayment = (event: DebtProjectionEvent) => event.eventType === "repayme
 /** An assumed payment of overdue installments (a tracked loan's projection): still to come, even when dated today. */
 const isOverdueCollection = (event: DebtProjectionEvent) => event.diagnostics?.overdueCollection === true;
 
+/** One dated line of a loan, in the loan's own minor units: what was paid and what it did. */
+export type LoanRow = { date: string; paidMinor: number; interestMinor: number; feesMinor: number; /** How much less is owed; negative when more was borrowed or charged. */ principalMinor: number; balanceMinor: number; /** Still to come: a plan, not something that happened. */ ahead: boolean };
+
+/** The events as lines, split into what happened and what is to come by the same rule as `summarizeLoanEvents`, so they add up to its interest. */
+export function loanRows(events: readonly DebtProjectionEvent[], input: { today: string; paidOffOn: string | null }): LoanRow[] {
+  const { today } = input, paidOff = !!input.paidOffOn && input.paidOffOn <= today;
+  return events.flatMap((e): LoanRow[] => {
+    const ahead = e.date > today || isOverdueCollection(e);
+    if ((ahead && paidOff) || (!e.cashMovementMinor && !e.interestMinor && !e.feesMinor && !e.principalMovementMinor)) return [];
+    // Money lent out by the lender is no payment.
+    return [{ date: e.date, paidMinor: Math.max(0, -e.cashMovementMinor), interestMinor: e.interestMinor, feesMinor: e.feesMinor, principalMinor: 0 - e.principalMovementMinor, balanceMinor: e.balanceAfterMinor, ahead }];
+  });
+}
+
 export function summarizeLoanEvents(
   events: readonly DebtProjectionEvent[],
   input: { today: string; forecastFrom: string; paidOffOn: string | null; startingPrincipalMinor: number; overdueCount?: number }

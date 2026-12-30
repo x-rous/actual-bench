@@ -69,6 +69,17 @@ const task = (outputs: Record<string, unknown>) => jest.mocked(runKeptTask).mock
 const names = async (token: string) => (await resultOf(await send(token, "tools/list"))).tools.map((t: { name: string }) => t.name) as string[];
 const call = async (token: string, name: string, args: object) => { const r = await resultOf(await send(token, "tools/call", { name, arguments: args })); return { text: r.content[0].text as string, isError: !!r.isError }; };
 
+it("lists an app's own latest changes without an id, and nobody else's", async () => {
+  const { token, client } = connect("budget-a", "suggest");
+  expect((await call(token, "get_change", {})).text).toBe("This app has not prepared any change yet.");
+  const own = saveAiChange(getAppDb(), "b1", { ...plan(amount), title: "Mine" }, client), done = saveAiChange(getAppDb(), "b1", { ...plan(amount), title: "Done" }, client);
+  saveAiChange(getAppDb(), "b1", { ...plan(amount), title: "Of the assistant" }, null); saveAiChange(getAppDb(), "b1", { ...plan(amount), title: "Of another app" }, connect("budget-a", "suggest").client);
+  claimAiChange(getAppDb(), "b1", done.id, "decline");
+  const { text } = await call(token, "get_change", {});
+  expect(text).toContain(`${own.id}: Mine. Prepared ${dayIn("Asia/Dubai")}, waiting for the user in Actual Bench.`); expect(text).toContain("Done. Prepared"); expect(text).toContain("declined by the user"); expect(text).not.toContain("Of ");
+  expect((await call(token, "get_change", { id: own.id })).text).toContain("State: waiting");
+});
+
 it("lets an app that may suggest prepare a change, and nothing more", async () => {
   const { token } = connect("budget-a", "suggest");
   expect(await names(token)).toEqual(expect.arrayContaining(["change_budget", "get_change"]));
@@ -92,8 +103,8 @@ it("stays small, and gives the longer forms when they are asked for", async () =
   expect(runKeptTask).not.toHaveBeenCalled();
   // An object written as text is what some models send.
   task({ "mcp.prepare": { ok: true, budgetSyncId: "b1", plan: plan(amount) } });
-  await call(token, "prepare_change", { subject: "names", change: '{"items":[]}' });
-  expect(runKeptTask).toHaveBeenCalledWith("budget-a", "mcp.prepare", expect.objectContaining({ subject: "names", input: { items: [] } }));
+  await call(token, "prepare_change", { subject: "names", change: '{"items":[{"do":"delete","kind":"payee","name":"B"}]}' });
+  expect(runKeptTask).toHaveBeenCalledWith("budget-a", "mcp.prepare", expect.objectContaining({ subject: "names", input: { items: [{ do: "delete", kind: "payee", name: "B" }] } }));
 });
 
 it("names only the tools an app has", async () => {

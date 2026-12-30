@@ -9,8 +9,22 @@ it("finds what repeats and what it costs a year, says when the amount changed, a
     ...monthly("Stream", [1000, 1000, 1000, 1000, 1200, 1200]), ...monthly("Power", [9000, 10100, 8700, 9900, 9100, 10400]), ...monthly("Gym", [5000, 5000, 5000]),
     paid("Domain", "2025-05-02", 3000), paid("Domain", "2026-05-01", 3000),
   ], "2026-06-15");
-  expect(found.map((r) => [r.payee, r.every, r.yearMinor, r.nextDate !== null, r.changed?.fromMinor ?? null])).toEqual([["Power", "month", 124_800, true, null], ["Gym", "month", 60_000, false, null], ["Stream", "month", 14_400, true, 1000], ["Domain", "year", 3000, true, null]]);
+  expect(found.map((r) => [r.payee, r.every, r.yearMinor, r.nextDate !== null, r.changed?.fromMinor ?? null])).toEqual([["Power", "month", 114_400, true, null], ["Gym", "month", 60_000, false, null], ["Stream", "month", 14_400, true, 1000], ["Domain", "year", 3000, true, null]]);
   expect(found[2].changed!.date).toBe("2026-05-06");
+});
+
+it("takes a year from the price, or from the payments of a year where there is no price", () => {
+  const bills = (amounts: number[], day = 5) => amounts.map((a, i) => paid("Power", new Date(Date.UTC(2025, i, day + (i % 4))).toISOString().slice(0, 10), a));
+  const yearOf = (payments: Payment[], today = "2026-06-30") => repeatedPayments(payments, today).map((r) => [r.yearMinor, r.yearFrom]);
+  const varying = [10100, 16000, 12000, 13500, 11000, 15000, 14200, 10500, 12600, 13100, 11900, 15500, 10900, 14100, 12200, 13300, 11100, 14900], year = varying.slice(-12).reduce((a, b) => a + b, 0);
+  expect(yearOf(bills(varying))).toEqual([[year, "year"]]);
+  // The last bill, high or low, moves the year by no more than itself.
+  expect(yearOf(bills([...varying.slice(0, -1), 10_100]))).toEqual([[year - 14_900 + 10_100, "year"]]);
+  expect(yearOf(bills(varying.slice(0, 5)), "2025-06-01")).toEqual([[(10100 + 16000 + 12000 + 13500 + 11000) / 5 * 12, "average"]]);
+  // A price that went up counts from the first time, and one that went up twice as well.
+  expect(yearOf(bills([1000, 1000, 1000, 1000, 1200]), "2025-06-01")).toEqual([[14_400, "price"]]);
+  expect(yearOf(bills([1000, 1000, 1000, 1100, 1100, 1100, 1200]), "2025-08-01")).toEqual([[14_400, "price"]]);
+  expect(yearOf([paid("Domain", "2025-05-02", 3000), paid("Domain", "2026-05-01", 3300)])).toEqual([[3300, "price"]]);
 });
 
 it("finds a subscription among purchases, and takes no shop for one", () => {

@@ -13,6 +13,8 @@ export type BudgetPreferences = {
   budgetMode: PreferencesBudgetMode;
   /** Settings → Formatting → Date format, e.g. `dd/MM/yyyy`; how dates are typed and shown. */
   dateFormat: string;
+  /** Settings → Formatting → First day of the week: 0 is Sunday, which is also what Actual starts with. */
+  firstDayOfWeek: number;
 };
 
 export const DEFAULT_BUDGET_PREFERENCES: BudgetPreferences = {
@@ -20,6 +22,7 @@ export const DEFAULT_BUDGET_PREFERENCES: BudgetPreferences = {
   // Absence of a `budgetType` preference means an envelope (zero-based) budget.
   budgetMode: "envelope",
   dateFormat: DEFAULT_DATE_FORMAT,
+  firstDayOfWeek: 0,
 };
 
 export async function fetchBudgetPreferences(
@@ -55,5 +58,6 @@ export async function fetchBudgetPreferences(
       : DEFAULT_BUDGET_PREFERENCES.upcomingScheduledTransactionLength,
     budgetMode,
     dateFormat: normalizeDateFormat(map.get("dateFormat")),
+    firstDayOfWeek: /^[0-6]$/.test(map.get("firstDayOfWeekIdx") ?? "") ? Number(map.get("firstDayOfWeekIdx")) : DEFAULT_BUDGET_PREFERENCES.firstDayOfWeek,
   };
 }

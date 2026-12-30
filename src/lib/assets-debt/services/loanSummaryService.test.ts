@@ -23,6 +23,19 @@ afterEach(() => {
 });
 
 describe("summarizeStoredLoan", () => {
+  it("gives every line on request, and they add up to its own figures", () => {
+    const actual = jest.requireActual<typeof import("./projectionService")>("./projectionService");
+    jest.mocked(projectStoredDebt).mockImplementation(actual.projectStoredDebt);
+    const debt = createDebtConfiguration(db, saveInput({ config: debtConfig() }), directory()), today = "2025-02-15", result = summarizeStoredLoan(db, debt.debt.id, { today, rows: true });
+    if (!result.ok) throw new Error("Expected a schedule");
+    const { rows = [], summary } = result, interest = (ahead: boolean) => rows.filter((r) => r.ahead === ahead).reduce((a, r) => a + r.interestMinor, 0);
+    expect(rows.length).toBeGreaterThan(12); expect(rows.some((r) => !r.ahead)).toBe(true);
+    expect([interest(false), interest(false) + interest(true)]).toEqual([summary.interestToDateMinor, summary.totalInterestMinor]);
+    expect(rows.filter((r) => !r.ahead).at(-1)!.balanceMinor).toBe(summary.calculatedBalanceMinor);
+    expect(rows.find((r) => r.ahead)).toMatchObject({ date: summary.next!.date, paidMinor: summary.next!.amountMinor });
+    expect(summarizeStoredLoan(db, debt.debt.id, { today })).not.toHaveProperty("rows");
+  });
+
   it("includes interest on the 12-month cutoff date and excludes interest after it", () => {
     const debt = createDebtConfiguration(db, saveInput({ config: debtConfig() }), directory());
     const today = "2024-02-29";

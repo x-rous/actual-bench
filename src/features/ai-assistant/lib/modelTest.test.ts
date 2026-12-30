@@ -82,6 +82,20 @@ it("draws each result once and the two totals once, and suggests what was not as
   expect(followUps([cards])).toEqual(["What did I spend from my Credit Card accounts by month, this year?", "List the largest purchases from my Credit Card accounts from Jan 2026 to May 2026", "Which payees did I spend the most on from my Credit Card accounts from Jan 2026 to May 2026?"]);
 });
 
+it("asks on about several names in words", () => {
+  const next = (input: object) => followUps([{ id: "n", role: "assistant", parts: [{ type: "tool-get_spending", toolCallId: "n", state: "output-available", input, output: { title: "T" } }] } as unknown as AssistantMessage])[0];
+  // A semicolon can be part of a name, and a category can be called as its group is, so neither is written away.
+  expect(next({ category: ["Groceries", "Living > all"] })).toContain("on Groceries and the Living group by month"); expect(next({ category: "Groceries; Living > all" })).toContain("on Groceries; Living > all by month");
+  expect(next({ payee: "Fuel; Oil Shop" })).toContain("at Fuel; Oil Shop by month");
+  expect(next({ group: "Living" })).toContain("on the Living group by month"); expect(next({ payee: ["Shop", "Cafe"] })).toContain("at Shop and Cafe by month");
+});
+
+it("asks on about the same days, not about their whole month", () => {
+  const next = (period: object) => followUps([{ id: "w", role: "assistant", parts: [{ type: "tool-get_income_and_spending", toolCallId: "w", state: "output-available", input: {}, output: { title: "T", period } }] } as unknown as AssistantMessage])[0];
+  expect(next({ from: "2026-06-08", to: "2026-06-14" })).toBe("What did I spend the most on from 08 Jun 2026 to 14 Jun 2026?");
+  expect(next({ from: "2026-06-01", to: "2026-06-15", partial: true })).toBe("What did I spend the most on in Jun 2026?");
+});
+
 it("leaves out rows the model copied from the table under its answer, and nothing else", () => {
   const visuals = [{ result: { title: "Purchases", display: "table", columns: ["date", "payee", "amount"], rows: [["2026-05-02", "Shop", "-1,250.00"], ["2026-05-04", "Rent", "-900.00"]] } as ToolResult }];
   const header = "Date | Payee | Amount", first = "02 May 2026 | Shop | -1,250.00", second = "04 May 2026 | Rent | -900.00";

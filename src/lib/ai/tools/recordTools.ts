@@ -5,10 +5,10 @@ import { toAccountNoteId, toBudgetNoteId } from "@/lib/api/noteIds";
 import { monthLabel, monthOf } from "@/lib/financial-insights/period";
 import { shiftDate } from "@/lib/reconciliation/match/matcher";
 import type { ToolCell, ToolResult } from "./definitions";
-import { tagPattern } from "./detailTools";
+import { tagPattern } from "./narrow";
 import { matching, notFound, pick, pickCategory } from "./names";
 import { daysPeriod, oneMonth } from "./periods";
-import { budgetKind, cut, isLinked, listNames, pickAccounts, shorten, sum, type Runner } from "./shared";
+import { budgetKind, cut, dayOfStamp, isLinked, listNames, pickAccounts, shorten, sum, weekStart, type Runner } from "./shared";
 import { ToolError, type ToolSource } from "./source";
 
 /** What Actual keeps about one thing, and what an account holds on a day. Read from the entries themselves, not from a report. */
@@ -40,7 +40,7 @@ async function explained(source: ToolSource, accountId: string, on: string, diff
   add("not cleared yet", until.filter((e) => !e.cleared));
   return { rows, notes: [
     ...(uncleared !== 0 && uncleared === -difference ? ["The entries that are not cleared add up to exactly the difference: the bank has not booked them yet."] : []),
-    `Looked at ${LOOK_BACK_DAYS} days before. An entry that is missing in Actual cannot be seen from here: a statement file, compared in Bank Reconciliation or attached here, finds it.`,
+    `Looked at ${LOOK_BACK_DAYS} days before. An entry that is missing in Actual cannot be seen from here: comparing the bank statement finds it, here or in Bank Reconciliation.`,
   ] };
 }
 
@@ -53,12 +53,13 @@ export const getAccountBalance: Runner<"get_account_balance"> = async (source, i
 
   if (input.by && !input.period) throw new ToolError("by goes with period.");
   if (input.period) {
-    const days = daysPeriod(input.period, source.today), end = days?.to ?? source.today;
+    const firstDay = await weekStart(source, input.period, input.by);
+    const days = daysPeriod(input.period, source.today, firstDay), end = days?.to ?? source.today;
     // A few weeks are told by day, longer times by month.
     const by = input.by ?? (days && Date.parse(days.to) - Date.parse(days.from) <= 45 * 86_400_000 ? "day" : "month"), unit = by === "month" ? { $month: "$date" } : { $day: "$date" };
     const within = [mine, { date: { $lte: end } }, ...(days ? [{ date: { $gte: days.from } }] : [])];
     const flow = (sign: Record<string, number>) => source.query<{ at: string; total: number }>({ ...ENTRIES, filter: { $and: [...within, { amount: sign }] }, select: [{ at: unit }, { total: { $sum: "$amount" } }], groupBy: [unit], orderBy: [unit] });
-    const spot = (day: string) => (by === "week" ? shiftDate(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7)) : day);
+    const spot = (day: string) => (by === "week" ? shiftDate(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() - firstDay + 7) % 7)) : day);
     const added = (rows: { at: string; total: number }[]) => { const sums = new Map<string, number>(); for (const r of rows) sums.set(spot(r.at), (sums.get(spot(r.at)) ?? 0) + r.total); return sums; };
     const before = days ? (await read([{ date: { $lt: days.from } }]))[0]?.total ?? 0 : 0, came = added(await flow({ $gt: 0 })), went = added(await flow({ $lt: 0 }));
     // Money that only moved between own accounts is told apart, or a card payment would look like a cost.
@@ -137,7 +138,7 @@ export const getDetails: Runner<"get_details"> = async (source, { kind, name }):
     const account = pick(await source.accounts(), name, (a) => a.name, "account"), { facts } = await source.insights(), fact = facts.accounts.find((a) => a.id === account.id);
     const balance = await getAccountBalance(source, { account: account.name }), used = await usage(source, { account: account.id }, true);
     const [row] = await source.query<{ last_reconciled: string | null; last_sync?: string | null; account_sync_source?: string | null; account_id?: string | null }>({ table: "accounts", filter: { id: account.id }, select: ["last_reconciled", "last_sync", "account_sync_source", "account_id"] });
-    const dayOf = (at: string | null | undefined) => { const date = at ? new Date(Number(at)) : null; return date && !Number.isNaN(date.getTime()) ? date.toISOString().slice(0, 10) : "never"; };
+    const dayOf = (at: string | null | undefined) => dayOfStamp(at) ?? "never";
     return about(account.name, { ...balance.totals, transactions: used.count, last_date: used.totals.last_date ?? null }, [["type", fact ? accountClassLabel(fact.accountClass) : "not set"], ["placement", account.offBudget ? "off budget" : "on budget"], ["account group", fact?.groupName ?? "none"], ["open", account.closed ? "closed" : "open"], ["last reconciled in Actual", dayOf(row?.last_reconciled)], ["bank link", row && isLinked(row) ? `linked, last synced ${dayOf(row.last_sync)}` : "none"], ...(await users(source, account.id, "accountId"))], noteOf((await source.notes()).get(toAccountNoteId(account.id))));
   }
   if (kind === "payee") {

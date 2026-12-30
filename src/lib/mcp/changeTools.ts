@@ -1,18 +1,19 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { planResult } from "@/lib/ai/changes/plan";
+import { planResult, readChange } from "@/lib/ai/changes/plan";
 import { CHANGE_TOOLS } from "@/lib/ai/changes/tools";
-import { canUndo, CHANGE_SUBJECTS, waitsForPerson, type ChangeRecord, type ChangeSubject } from "@/lib/ai/changes/types";
+import { canUndo, waitsForPerson, type ChangeRecord, type ChangeSubject } from "@/lib/ai/changes/types";
 import { resultText } from "@/lib/ai/tools/readable";
-import { claimAiChange, endAiChange, finishAiChange, getAppChange, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
+import { claimAiChange, endAiChange, finishAiChange, getAppChange, listAppChanges, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
 import { getAppDb } from "@/lib/app-db/connection";
 import { AppDbValidationError } from "@/lib/app-db/errors";
 import { listMcpClients } from "@/lib/app-db/mcpClientRepository";
 import { logger } from "@/lib/logger";
 import { runKeptTask } from "@/lib/workers/keptWorkers";
-import { inTime, words } from "./answers";
-import { dayIn, type McpClient } from "./clients";
+import { checkedByBench, inTime, waitingFor, words } from "./answers";
+import { dayIn, type McpAccess, type McpClient } from "./clients";
 import { MCP_APPLY_TASK, MCP_PREPARE_TASK, type McpPrepared } from "./worker";
+import { IN_FULL, ON_REQUEST, wordsFor } from "./wording";
 
 /**
  * Changes for connected apps. An app describes what it wants in names and gets back what Bench would do; it never sends a write of
@@ -29,11 +30,21 @@ function recordText(record: ChangeRecord): string {
   return [`Change ${record.id}: ${record.plan.title}`, `State: ${STATES[record.state]}`, ...(items.length ? [`Done: ${items.filter((i) => i.ok).length} of ${items.length}`] : []), ...failed.slice(0, 30), ...notes.map((n) => `Note: ${n}`), ...(canUndo(record) ? ["It can be undone."] : [])].join("\n");
 }
 
-async function prepare(client: McpClient, subject: ChangeSubject, input: unknown) {
-  const outcome = await inTime(runKeptTask(client.connectionFingerprint, MCP_PREPARE_TASK, { connectionFingerprint: client.connectionFingerprint, today: dayIn(client.timeZone), timeZone: client.timeZone, subject, input }));
+const LATEST = 20;
+/** What this app prepared lately. Only its own: other apps and the assistant are not its business. */
+function latestText(client: McpClient): string {
+  const records = listAppChanges(getAppDb(), client.id, LATEST), at = (time: string) => dayIn(client.timeZone, new Date(time));
+  if (!records.length) return "This app has not prepared any change yet.";
+  return [`The latest changes prepared by this app, the newest first${records.length === LATEST ? ` (${LATEST} at most)` : ""}:`, ...records.map((r) => `${r.id}: ${r.plan.title}. Prepared ${at(r.createdAt)}, ${STATES[r.state]}${r.decidedAt ? ` ${at(r.decidedAt)}` : ""}.`), "Changes by the user, the assistant in Bench or other apps are not listed. Call get_change with an id for what was not done."].join("\n");
+}
+
+async function prepare(client: McpClient, subject: ChangeSubject, input: unknown, tools: readonly string[]) {
+  const given = readChange(subject, input);
+  if (!given.ok) return words(wordsFor(given.error, tools), true);
+  const outcome = await inTime(runKeptTask(client.connectionFingerprint, MCP_PREPARE_TASK, { connectionFingerprint: client.connectionFingerprint, today: dayIn(client.timeZone), timeZone: client.timeZone, subject, input }), `preparing ${subject}`, waitingFor(client.connectionFingerprint));
   if (!outcome.ok) return words(outcome.text, true);
   const prepared = outcome.output as McpPrepared;
-  if (!prepared.ok) return words(forApps(prepared.text), true);
+  if (!prepared.ok) return words(wordsFor(prepared.text, tools) || prepared.text, true);
   if (!listMcpClients(getAppDb()).some((c) => c.id === client.id)) return words("This app is not connected any more.", true);
   const record = saveAiChange(getAppDb(), prepared.budgetSyncId, prepared.plan, { id: client.id, label: client.label });
   const next = client.access === "change" && !waitsForPerson(record.plan) ? "Nothing is written yet. Show this to the user, and call apply_change with this id once they agree." : `Nothing is written yet.${client.access === "change" ? " An app may not apply this one: it cannot be undone, or it changes every month of the budget, a loan's payments, what the assistant knows, or an automation." : ""} The user applies or declines it in Actual Bench, under AI Assistant, Changes.`;
@@ -80,7 +91,7 @@ async function carryOut(client: McpClient, id: string, action: "apply" | "undo")
     recordLater(record);
     return { status: "failed" as const, message: "the work ended, but what came of it could not be recorded. Do not repeat it: look at it in Actual Bench, under AI Assistant, Changes, in about 10 minutes" };
   });
-  const outcome = await inTime(task, `This takes longer than usual and is still going on. Use get_change with ${id} to see what came of it; do not ${action} it again.`);
+  const outcome = await inTime(task, `${action} of a change`, () => `This takes longer than usual and is still going on. Use get_change with ${id} to see what came of it; do not ${action} it again.`);
   let now: ChangeRecord | null = null;
   // Not to be read is no reason to leave the app without the words above.
   try { now = getAppChange(db, client.id, id) ?? null; } catch (error) { if (outcome.ok) throw error; }
@@ -93,34 +104,38 @@ async function said<T>(work: () => Promise<T>) {
   try { return await work(); } catch (error) { if (error instanceof AppDbValidationError) return words(error.message, true); throw error; }
 }
 
-/** These go along in full. The forms of the others are long and seldom needed, so an app asks for one when it wants it. */
-const IN_FULL: readonly ChangeSubject[] = ["budget", "transactions"];
-const ON_REQUEST = CHANGE_SUBJECTS.filter((s) => !IN_FULL.includes(s));
-
-/** The AI Assistant has a tool for each subject. Here most of them are one tool, so what names another has to say that. */
-const forApps = (text: string) => text.replace(/\bchange_([a-z]+)\b/g, (tool, subject: ChangeSubject) => (ON_REQUEST.includes(subject) ? `prepare_change (subject ${subject})` : tool));
-
 /** How one kind of change is written, as the model would have been told with a tool of its own. */
-function formOf(subject: ChangeSubject): string {
+function formOf(subject: ChangeSubject, tools: readonly string[]): string {
   const form = { ...(z.toJSONSchema(CHANGE_TOOLS[subject].input, { io: "input" }) as Record<string, unknown>), $schema: undefined };
-  return `${forApps(CHANGE_TOOLS[subject].guidance)}\nCall prepare_change again with subject "${subject}" and change in this form (JSON Schema):\n${JSON.stringify(form).replaceAll('"additionalProperties":false,', "").replaceAll(',"additionalProperties":false', "")}`;
+  return `${wordsFor(CHANGE_TOOLS[subject].guidance, tools)}\nCall prepare_change again with subject "${subject}" and change in this form (JSON Schema):\n${JSON.stringify(form).replaceAll('"additionalProperties":false,', "").replaceAll(',"additionalProperties":false', "")}`;
 }
 /** Some models write an object inside an object as text. */
 function asObject(change: unknown): unknown { if (typeof change !== "string") return change; try { return JSON.parse(change); } catch { return change; } }
 
-export function registerChangeTools(server: McpServer, client: McpClient, everyday = false): void {
+/** The tools for changes an app with this right gets. */
+export const changeToolNames = (access: McpAccess, everyday: boolean): string[] => (access === "read" ? [] : [...IN_FULL.map((subject) => CHANGE_TOOLS[subject].name), ...(everyday ? [] : ["prepare_change"]), "get_change", ...(access === "change" ? ["apply_change", "undo_change"] : [])]);
+
+const preparedInput = z.strictObject({ subject: z.enum(ON_REQUEST as [ChangeSubject, ...ChangeSubject[]]), change: z.union([z.record(z.string(), z.unknown()), z.string().max(300_000)]).optional() });
+
+export function registerChangeTools(server: McpServer, client: McpClient, tools: readonly string[], everyday = false): void {
   for (const subject of IN_FULL) {
     const { name, title, description, guidance, input } = CHANGE_TOOLS[subject];
-    server.registerTool(name, { title, description: `${description} ${guidance}`, inputSchema: input as z.ZodObject, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } }, (value: unknown) => said(() => prepare(client, subject, value)));
+    server.registerTool(name, { title, description: wordsFor(`${description} ${guidance}`, tools), inputSchema: checkedByBench(input as z.ZodObject), annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } }, (value: unknown) => said(() => prepare(client, subject, value, tools)));
   }
   if (!everyday) server.registerTool("prepare_change", {
     title: "Prepare another change",
     description: "Prepare any other change. Call it with the subject alone first: it answers with the form. Then call it with change filled in. Nothing is written until it is applied. names: accounts, categories, groups, payees, tags, notes. schedules. rules. settings: account types, cash buffer, saved queries, facts to remember, automations. cards. plans: cashflow plans. assets. loans. tidy: categories, payees and rules cleaned up in one go.",
-    inputSchema: z.strictObject({ subject: z.enum(ON_REQUEST as [ChangeSubject, ...ChangeSubject[]]), change: z.union([z.record(z.string(), z.unknown()), z.string().max(300_000)]).optional() }),
+    inputSchema: checkedByBench(preparedInput),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  }, (value) => said(async () => (value.change === undefined ? words(formOf(value.subject)) : prepare(client, value.subject, asObject(value.change)))));
+  }, (value) => said(async () => {
+    // An empty change is a question for the form.
+    const given = preparedInput.safeParse(Object.fromEntries(Object.entries(value).filter(([, v]) => v !== null && v !== "")));
+    if (!given.success) return words(`Invalid input. Call prepare_change with subject, one of ${ON_REQUEST.join(", ")}, and then with change as well, in the form it answers with.`, true);
+    const { subject, change } = given.data;
+    return change === undefined ? words(formOf(subject, tools)) : prepare(client, subject, asObject(change), tools);
+  }));
   const id = z.strictObject({ id: z.string().min(1).max(100).describe("The change id you were given") });
-  server.registerTool("get_change", { title: "See what became of a change", description: "Whether a prepared change was applied, declined or still waits, and what was not done.", inputSchema: id, annotations: { readOnlyHint: true, openWorldHint: false } }, (value) => said(async () => words(recordText(ownChange(client, value.id)))));
+  server.registerTool("get_change", { title: "See what became of a change", description: "Whether a prepared change was applied, declined or still waits, and what was not done. Without id: your latest changes.", inputSchema: id.partial(), annotations: { readOnlyHint: true, openWorldHint: false } }, (value) => said(async () => words(value.id ? recordText(ownChange(client, value.id)) : latestText(client))));
   if (client.access !== "change") return;
   server.registerTool("apply_change", { title: "Apply a change", description: "Write a prepared change to the budget, after the user agreed to it. Values that were changed meanwhile are left alone and reported.", inputSchema: id, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } }, (value) => said(() => carryOut(client, value.id, "apply")));
   server.registerTool("undo_change", { title: "Undo a change", description: "Take back a change that was applied. What was changed again since then stays.", inputSchema: id, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } }, (value) => said(() => carryOut(client, value.id, "undo")));

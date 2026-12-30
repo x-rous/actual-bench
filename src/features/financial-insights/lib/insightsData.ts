@@ -5,7 +5,7 @@ import { registryRequest } from "@/features/asset-registry/api";
 import { ASSET_ROW_LIMIT, valueChangeRows, type AssetEntry, type SavedClassification } from "@/lib/financial-insights/assetReview";
 import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import type { AccountFact, DatedAmount, FinancialFacts, LoanCostRow, MovementRow, ReclassifiedRow } from "@/lib/financial-insights/measures";
-import { readAssetEntries, readLinkedSales, readLoanCostRows, readMovement, readStartingBalances, readTransfersIn, readUncategorizedIn } from "@/lib/financial-insights/reads";
+import { readAssetEntries, readLinkedSales, readLoanCostRows, readMovement, readStartingBalances, readTransfersIn, readUncategorizedIn, type EntryCondition } from "@/lib/financial-insights/reads";
 import type { ConnectionInstance } from "@/store/connection";
 import { readLoanSchedules, type LoanSchedules } from "./loanSchedules";
 
@@ -104,5 +104,25 @@ export function factsFromInsightsData(raw: InsightsData, accounts: readonly Acco
     accounts, excluded: new Set(excludedIds), incomeCategories: new Set(raw.incomeCategories), movement: raw.movement, startingBalances: raw.startingBalances,
     uncategorizedIn: raw.uncategorizedIn, transfersIn: raw.transfersIn, loanCosts: raw.loanCosts,
     reclassified: [...raw.linkedSales, ...(raw.assetEntries ? valueChangeRows(raw.assetEntries, raw.savedClassifications) : [])],
+  };
+}
+
+/**
+ * The same facts with only the entries of some days, for a week or any other stretch that is not whole months. Read by the same
+ * queries, so every calculator can work on them unchanged and the days of a month add up to that month. Balances are not in them.
+ * With `where`, only the entries that fit it, such as those of one payee.
+ */
+export async function readFactsBetween(connection: ConnectionInstance, facts: FinancialFacts, from: string, to: string, where: readonly EntryCondition[] = []): Promise<FinancialFacts> {
+  const within = (r: { date?: string }) => !!r.date && r.date >= from && r.date <= to;
+  // Both are set against the movement below, so read with it: `facts` can be older, and an amount changed since would count as it was.
+  const costs = facts.loanCosts.filter(within).flatMap(({ id, loanAccountId = "", kind, charged }) => (id ? [{ id, loanAccountId, kind, charged }] : []));
+  const loanCosts = costs.length ? (await readLoanCostRows(connection, costs, to, where)).filter(within) : [];
+  const kinds = new Map(facts.reclassified.filter(within).map((r) => [r.id, r.to]));
+  const reclassified = kinds.size ? (await readLinkedSales(connection, [...kinds.keys()], to, where)).filter(within).map((r) => ({ ...r, to: kinds.get(r.id)! })) : [];
+  return {
+    ...facts,
+    movement: await readMovement(connection, to, from, where), startingBalances: await readStartingBalances(connection, to, from, where),
+    uncategorizedIn: await readUncategorizedIn(connection, to, from, where), transfersIn: await readTransfersIn(connection, to, from, where),
+    loanCosts, reclassified,
   };
 }

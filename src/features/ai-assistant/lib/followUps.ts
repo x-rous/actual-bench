@@ -1,5 +1,6 @@
 import type { ToolResult } from "@/lib/ai/tools/definitions";
 import { readableDates } from "@/lib/ai/tools/readable";
+import { lastDayOf } from "@/lib/financial-insights/period";
 import { lookupName, lookupsOf, textOf, type AssistantMessage } from "./session";
 
 /**
@@ -9,6 +10,8 @@ import { lookupName, lookupsOf, textOf, type AssistantMessage } from "./session"
 function periodOf(result: ToolResult): string {
   if (!result.period) return "in this period";
   const from = result.period.from.slice(0, 7), to = result.period.to.slice(0, 7), year = from.slice(0, 4);
+  // A week or other exact days stay what they are.
+  if (!result.period.from.endsWith("-01") || (!result.period.partial && result.period.to !== lastDayOf(to))) return result.period.from === result.period.to ? `on ${readableDates(result.period.from)}` : `from ${readableDates(result.period.from)} to ${readableDates(result.period.to)}`;
   if (from === to) return `in ${readableDates(from)}`;
   return from === `${year}-01` && (to === `${year}-12` || (result.period.partial && to.startsWith(year))) ? `in ${year}` : `from ${readableDates(from)} to ${readableDates(to)}`;
 }
@@ -19,13 +22,20 @@ function accountsOf(result: ToolResult): string | null {
   return !label ? null : / accounts$/.test(label) ? `my ${label}` : label;
 }
 
+/** Names as they were asked for, one or several, in words that can be asked with. A semicolon stays: it can be part of a name. A whole group is called one, because a category can have the same name. */
+const namesOf = (value: unknown, group = false): string => (Array.isArray(value) ? value.map(String) : [String(value)]).map((n) => n.trim()).filter(Boolean).map((n) => {
+  const whole = n.replace(/\s*>\s*all$/i, "");
+  return n.includes(";") ? (group ? `the groups ${n}` : n) : whole !== n || (group && !n.includes(">")) ? `the ${whole} group` : n;
+}).join(" and ");
+const categoriesOf = ({ category, group }: Input): string => (category ? namesOf(category) : namesOf(group, true));
+
 const ADD_MISSING = "Add what is missing";
 
 type Input = Record<string, unknown>;
 const NEXT: Record<string, (input: Input, result: ToolResult, period: string) => string[]> = {
   get_spending: (input, result, period) => {
     if (input.kind === "income") return [`Compare my income ${period} with the period before`, `How much of it did I keep ${period}?`];
-    if (input.payee || input.category || input.group) return [`Show my spending ${input.payee ? `at ${input.payee as string}` : `on ${(input.category ?? input.group) as string}`} by month for the last 12 months as a chart`, `List the largest transactions${input.payee ? ` at ${input.payee as string}` : ` in ${(input.category ?? input.group) as string}`} ${period}`];
+    if (input.payee || input.category || input.group) return [`Show my spending ${input.payee ? `at ${namesOf(input.payee)}` : `on ${categoriesOf(input)}`} by month for the last 12 months as a chart`, `List the largest transactions${input.payee ? ` at ${namesOf(input.payee)}` : ` in ${categoriesOf(input)}`} ${period}`];
     const from = accountsOf(result);
     if (from) return [
       ...(input.group_by === "account" || input.group_by === "month" ? [`Which categories did I spend the most on from ${from} ${period}?`] : [`What did I spend from ${from} by month, this year?`]),
@@ -40,7 +50,7 @@ const NEXT: Record<string, (input: Input, result: ToolResult, period: string) =>
   compare_periods: () => ["Which payees explain the largest change?", "Show my spending by month for the last 12 months as a chart"],
   get_net_worth: () => ["What do I owe in total, and on what?", "What are my assets worth, less what I owe on them?"],
   get_cash_buffer: () => ["What is due in the next 30 days?", "What is the lowest my cash will get in the next 12 months?"],
-  get_budget: (input, _r, period) => (input.category || input.group ? [`What did I spend on ${(input.category ?? input.group) as string} by month for the last 12 months, against the budget?`, `List the largest transactions in ${(input.category ?? input.group) as string} ${period}`]
+  get_budget: (input, _r, period) => (input.category || input.group ? [`What did I spend on ${categoriesOf(input)} by month for the last 12 months, against the budget?`, `List the largest transactions in ${categoriesOf(input)} ${period}`]
     : [...(input.only === "overspent" ? [] : [`Which categories are overspent ${period}?`]), `Why does the budget show another total than Financial Insights ${period}?`]),
   plan_debts: (input) => [...(input.extra ? [] : ["Which debt first if I pay 200 more each month?"]), "How much interest will I pay in the next 12 months?"],
   get_month_forecast: () => ["What have I spent the most on this month?", "Which categories still have money left?"],

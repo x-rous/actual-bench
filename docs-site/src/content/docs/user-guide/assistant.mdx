@@ -66,7 +66,7 @@ the average of up to 6 complete months before this one, and lists what needs a l
 
 - a budget with no new payments for more than a week, so the figures are behind
 - payments that should have been made and are not recorded
-- more to pay before your next scheduled income than you have in bank and cash accounts
+- more to pay from your bank and cash accounts before your next scheduled income than you have in them
 - overspent categories
 - a payment that may have been made twice, or one far above what that payee usually gets
 - entries with no category
@@ -90,19 +90,22 @@ Actual has [two kinds of budget](https://actualbudget.org/docs/getting-started/t
 | About | For example |
 |---|---|
 | Spending and income | "Compare this year with last year" · "What did I spend on groceries in October?" · "How much did I spend at one shop this year?" |
+| Only a part of it | "What did May cost me without rent and #holiday?" · "Groceries and fuel together, last quarter" · "What did I spend in restaurants without my credit cards?" · "What have I spent over 100 that is not reconciled?" |
 | Your accounts | "What did I spend on each credit card, by month, this year?" · "How did spending from my savings accounts change?" |
 | One account | "What was in my checking account on 30 September?" · "My bank says 1,250.00. Why does Actual show something else?" · "Which transactions are not cleared?" |
 | Balances and net worth | "Why did my net worth change in July?" · "What do I have in savings accounts?" |
-| The budget | "What is budgeted for Fuel in October, November and December?" · "Budget against actual for this year" · "Will I stay within budget this month?" · "Which categories are overspent, and by how much?" · "What have I budgeted for next month?" |
-| What is coming | "What is due in the next 30 days?" · "What does my plan expect me to spend next March?" |
+| The budget | "What is budgeted for Fuel in October, November and December?" · "Budget against actual for this year" · "Will I stay within budget this month?" · "Am I on target for my goals?" · "Which categories are overspent, and by how much?" · "What have I budgeted for next month?" |
+| What is coming | "What is due in the next 30 days?" · "Will I have enough before payday?" · "What does my plan expect me to spend next March?" |
 | [Loans](../assets-debt/), [Credit Cards](../credit-cards/), [Assets](../asset-registry/) | "How much interest will I pay in the next 12 months?" · "What do I still have to pay on my cards?" · "Which debt should I pay off first if I add 200 a month?" |
-| Repeated payments | "What do my subscriptions cost in a year, and which went up?" · "Which payments may have been made twice?" |
+| Repeated payments | "What do my subscriptions cost in a year, and which went up?" · "Which payments may have been made twice?" · "Did my salary come?" |
+| Loans, cards and savings | "How much interest did I pay on my loans last year?" · "What did my cards cost me this year?" · "What did I put into my investments, and what is it worth now?" · "How long would my cash last without eating out?" |
 | A purchase you have in mind | "Can I afford 2,000 in March?" · "What if I pay 150 more every month?" It is tried in your [cashflow plan](../cashflow-planning/), which is not changed |
 | Single entries | "Show my five largest purchases this month" · "What is tagged #holiday?" |
 | Anything in Actual | "What does the note on Groceries say?" · "When did I last use this payee, and which rules mention it?" |
 | What needs tidying | "Which rules are broken?" · "Which payees are the same shop?" · "Did my backup work last night?" |
 | Bench itself | "Where do I set an account's type?" · "How do I link a loan to Actual?" |
-| Anything else | It can write and run its own read-only [ActualQL](../actualql/) query, which can also use your account types |
+| Anything else | It can write and run its own read-only [ActualQL](../actualql/) query, which can also use your account types, the amounts and goals budgeted each month, and the reports saved in Actual. It can work out averages, medians, shares, running totals and changes from month to month. Open the source of the answer to see that query in ActualQL Queries |
+| "Run my Holidays filter for last year" | It runs a filter saved in Actual, or a query saved in Bench, by its name. Connected apps can use the filters, but not the saved queries, because all your budgets share those |
 
 You do not need the exact name. "Fuel" finds a category called "T:Fuel", and the name of a category group works where a
 category does. The closest match wins: with both a "Fuel" and
@@ -282,6 +285,15 @@ Below the answer are a few questions that follow from it. Select one to ask it.
 - **Your budget can show another total.** It counts every transfer with a category to an off-budget account.
   When it differs, the source says what your budget shows and why. See [Why My budget can differ](../financial-insights/#why-my-budget-can-differ).
 - When a year or a longer period includes the current month, comparisons use complete months only.
+- Spending and income can be asked for any days: "last week", "since 5 March", "last quarter". A week starts on the day set in
+  Actual under **Settings**, and **last week** is the last complete one. Net worth is known at the end of each month.
+- You can name several accounts, categories, payees or tags at once, or an account group or category group, and say what to leave
+  out. The answer tells you what was left out and how much it was. A name that fits nothing is never counted as zero. For a part of
+  the budget you get what was spent, not money out, which is known for the whole budget only.
+- Spending can be split by tag. An entry with two tags is under both but in the total once, and the source says so. A comparison
+  can be by category, group, payee or account: "Which payees explain why May cost more than April?"
+- **Tags on split transactions.** Actual counts the parts of a split, and each part has its own notes. When you tag only the whole
+  transaction, its parts are not counted under that tag, and the source says how much that is. Tag the parts to have them counted.
 - Bench compares the amounts, percentages and dates in an answer with the data that was looked up. An
   answer with one it cannot find goes back to the model once, and what is then still not found is pointed out below the answer. This does not prove an answer right: a true figure can
   still be used in the wrong place, so open the sources before you act on it.
@@ -311,7 +323,8 @@ To answer, Bench sends your question and the results of its lookups to the provi
 include account names and balances, categories, payees, amounts, dates and notes, your
 budget, rules, schedules, loans, credit cards, assets and cashflow plans, the name of the page you are
 on, and the facts you asked it to remember. A file you attach is read in your browser and kept with the
-conversation. The provider gets its name, dates and totals, and the entries that a lookup lists. Passwords and keys for Actual are never sent. You are asked to agree before your first question to each provider.
+conversation. The provider gets its name, dates and totals, and the entries that a lookup lists. Passwords and keys for Actual are never sent. Neither are two bank fields that Actual keeps: the bank's
+full record of a transaction and its own number for your account. Everything else in your budget, ids included, can be asked for. You are asked to agree before your first question to each provider.
 
 Your provider key is encrypted on your Bench server and is never sent back to the browser.
 Conversations, prepared changes, saved questions and what the assistant knows are kept on your Bench server, separately for each budget. Delete one conversation

@@ -5,7 +5,7 @@ import { FigureCheck } from "@/lib/ai/figures";
 import { CHANGE_TOOLS, isChangeTool, PREPARE_TOOL } from "@/lib/ai/changes/tools";
 import type { ChangeState } from "@/lib/ai/changes/types";
 import { AI_TOOLS, type ToolResult } from "@/lib/ai/tools/definitions";
-import { runAiTool } from "@/lib/ai/tools/run";
+import { runAiTool, type ToolAnswer } from "@/lib/ai/tools/run";
 import type { ToolSource } from "@/lib/ai/tools/source";
 import { STATEMENT_PART, type StatementFile } from "@/lib/ai/statement";
 import { messagesToSend } from "@/lib/ai/window";
@@ -18,7 +18,7 @@ export type SessionOptions = {
   /** Read for every request, so unsaved work counts at once. The provider and the model stay those the question was asked with. */
   settings: () => { providerId: string; model: string; /** Where the provider is, as the user agreed to it. */ baseUrl: string; budgetName: string; hasUnsavedChanges: boolean; /** The page that is open, by its name in the menu. */ page?: string; lead?: SpendingLead; /** Changes may be prepared. */ changes?: boolean };
   /** Prepares a change and keeps it for the user to decide on. Nothing is written to the budget. */
-  prepare?: (tool: string, input: unknown, source: ToolSource, today: string) => ReturnType<typeof runAiTool>;
+  prepare?: (tool: string, input: unknown, source: ToolSource, today: string) => Promise<ToolAnswer>;
   /** What became of the changes with these ids, as far as it is known here. */
   stateOf?: (ids: string[]) => { title: string; state: ChangeState }[];
   today: () => string;
