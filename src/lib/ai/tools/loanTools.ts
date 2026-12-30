@@ -99,10 +99,23 @@ function mustBePaid(label: string, sim: SimulationState, events: Outcome["run"][
   return held;
 }
 
+/**
+ * Whether a repayment given for the day of a new rate lets the refused offset be calculated. It is tried, not guessed: the contract can
+ * have the repayment worked out again on the same day, which a given one does not stop.
+ */
+function ownRepaymentHelps(sim: SimulationState, trial: LoanTrial, reason: string): boolean {
+  const date = sim.rates.slice(1).map((r) => r.paymentEffectiveFrom ?? r.accrualEffectiveFrom).find((day) => reason.includes(day)), usual = date ? trial.run(trial.simulation) : null;
+  const paid = usual?.ok ? usual.events.find((e) => e.eventType === "repayment" && e.date >= trial.changesFrom) : undefined;
+  if (!date || !paid) return false;
+  const given: SimAssumption = { key: simKey(TRIED), kind: "payment-change", effectiveFrom: date, recurrence: null, amountMinor: -paid.cashMovementMinor, feeTreatment: null, offsetAccountId: null, note: null };
+  return trial.run(chosenRepaymentStays({ ...sim, assumptions: [...sim.assumptions, given] })).ok;
+}
+
 /** Counted from `since` on: only what is still to come of a loan there is, all of a new one. */
 function outcome(label: string, sim: SimulationState, trial: LoanTrial, since: string | null): Outcome {
   const run = trial.run(sim);
-  if (!run.ok) throw new ToolError(`${label === AS_IS ? "This loan" : `"${label}"`} cannot be calculated: ${run.reason.replace(/\.$/, "")}.`);
+  const dated = sim.profile.repaymentDerivation === "dated-cashflow-annuity" && sim.offsets.length > 0;
+  if (!run.ok) throw new ToolError(`${label === AS_IS ? "This loan" : `"${label}"`} cannot be calculated: ${run.reason.replace(/\.$/, "")}.${label !== AS_IS && dated ? ` An extra repayment can be tried instead${ownRepaymentHelps(sim, trial, run.reason) ? ", or the offset with a repayment of its own from that day on" : ""}.` : ""}`);
   const held = mustBePaid(label, sim, run.events);
   const cents = (minor: number) => Math.round(minor * 10 ** (2 - sim.minorDigits)), today = since ?? "0001-01-01";
   const summary = summarizeLoanEvents(run.events, { today, forecastFrom: sim.startDate, paidOffOn: null, startingPrincipalMinor: sim.principalMinor ?? 0 });
@@ -183,7 +196,7 @@ export const simulateLoan: Runner<"simulate_loan"> = async (source, input): Prom
       ...all.flatMap((o) => (o.last ? [`${single ? "The" : `${o.label}: the`} last payment is ${money(o.last.amount)} on ${formatDay(o.last.date)}, far above the usual one.`] : [])),
       ...all.flatMap((o) => o.held),
       ...(early.length ? [`${early.join(", ")}: an extra payment up to the day of the first repayment lowers the regular repayment instead of ending the loan sooner, as on the Loans page.`] : []),
-      ...(did("offset") ? ["Money in an offset lowers the interest and still belongs to the user; an extra repayment is gone from their cash."] : []), ...(did("extra") || did("repayment") ? ["Some lenders charge for paying early, which is not counted."] : []),
+      ...(did("offset") ? [...(asked.some((a) => a.sim.profile.repaymentDerivation === "dated-cashflow-annuity" && a.changes.some((c) => c.do === "offset")) ? ["The regular repayment stays as it is without the offset; the offset lowers only the interest."] : []), "Money in an offset lowers the interest and still belongs to the user; an extra repayment is gone from their cash."] : []), ...(did("extra") || did("repayment") ? ["Some lenders charge for paying early, which is not counted."] : []),
       ...(did("rate") ? ["A new rate changes the repayment as the loan's settings say. Costs of changing the loan or the lender are not counted."] : []),
     ],
   };

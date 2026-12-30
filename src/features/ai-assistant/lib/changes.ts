@@ -6,6 +6,7 @@ import { hasUnsavedPlans, useCashflowStore } from "@/features/cashflow-planning/
 import { creditCardStore } from "@/features/credit-cards/lib/store/store";
 import { getTransport } from "@/lib/actual";
 import { applyItems, NotBegun } from "@/lib/ai/changes/apply";
+import { chosen, type Choice } from "@/lib/ai/changes/entries";
 import { createBench } from "@/lib/ai/changes/bench";
 import { planChange, planResult, NOT_DONE } from "@/lib/ai/changes/plan";
 import { createState } from "@/lib/ai/changes/state";
@@ -25,7 +26,7 @@ export const hasUnsavedChanges = () => { const { edits, holds } = useBudgetEdits
 type Answer = { ok: true; result: ToolResult } | { ok: false; error: string };
 
 /** What the model's call to a change tool does: it says how, or prepares the change and keeps it. It writes nothing to the budget. */
-export async function prepareChange(connection: ConnectionInstance, queryClient: QueryClient, { tool, input, source, today }: { tool: string; input: unknown; source: ToolSource; today: string }): Promise<Answer> {
+export async function prepareChange(connection: ConnectionInstance, queryClient: QueryClient, { tool, input, source, today, earlier = [] }: { tool: string; input: unknown; source: ToolSource; today: string; /** The changes this conversation has already. */ earlier?: readonly string[] }): Promise<Answer> {
   if (tool === PREPARE_TOOL) {
     const asked = PREPARE.input.safeParse(input);
     return asked.success ? { ok: true, result: { title: `How to prepare a change: ${asked.data.subject}`, text: prepareText(asked.data.subject) } } : { ok: false, error: `Give subject: ${CHANGE_SUBJECTS.join(", ")}.` };
@@ -35,11 +36,13 @@ export async function prepareChange(connection: ConnectionInstance, queryClient:
   const answer = await planChange({ today, source, state: createState(getTransport(connection)), bench: createBench(connection.budgetSyncId) }, subject, input);
   if (!answer.ok) return answer;
   try {
-    const { change } = await aiApi.saveChange(connection.budgetSyncId, answer.plan);
+    const { change } = await aiApi.saveChange(connection.budgetSyncId, answer.plan, earlier);
+    // One of them may have been replaced by this one.
+    for (const id of earlier) void queryClient.invalidateQueries({ queryKey: changeKey(connection.budgetSyncId, id) });
     queryClient.setQueryData(changeKey(connection.budgetSyncId, change.id), { change });
     void queryClient.invalidateQueries({ queryKey: changesKey(connection.budgetSyncId) });
     void queryClient.invalidateQueries({ queryKey: waitingKey(connection.budgetSyncId) });
-    return { ok: true, result: { ...planResult(answer.plan, "prepared, not applied: the user decides"), hints: [NOT_DONE], change: change.id } };
+    return { ok: true, result: { ...planResult(change.plan, "prepared, not applied: the user decides"), hints: [NOT_DONE], change: change.id } };
   } catch (error) {
     return { ok: false, error: `The change could not be kept, so it cannot be applied. ${(error as Error).message}` };
   }
@@ -105,17 +108,17 @@ async function refreshPages(budget: string): Promise<void> {
  * Applies a change or takes it back. The server lets only one tab take it up, and what came of it is recorded there. Unsaved edits
  * have to be saved or discarded first: everything is read again afterwards, and they could be about the same things.
  */
-export async function carryOut(connection: ConnectionInstance, queryClient: QueryClient, record: ChangeRecord, action: "apply" | "undo", { withoutRecoveryPoint = false, onProgress }: { withoutRecoveryPoint?: boolean; onProgress?: (done: number, of: number) => void } = {}): Promise<{ change: ChangeRecord; recoveryPoint: string | null }> {
+export async function carryOut(connection: ConnectionInstance, queryClient: QueryClient, record: ChangeRecord, action: "apply" | "undo", { withoutRecoveryPoint = false, choice, onProgress }: { withoutRecoveryPoint?: boolean; /** What the user takes of it, when that is not all as it was prepared. */ choice?: Choice; onProgress?: (done: number, of: number) => void } = {}): Promise<{ change: ChangeRecord; recoveryPoint: string | null }> {
   const budget = connection.budgetSyncId;
   if (hasUnsavedChanges()) throw new Error("You have unsaved changes in Bench. Save or discard them first.");
-  const risk = riskOf(record.plan.items);
+  const risk = riskOf(choice ? chosen(record.plan, choice).items : record.plan.items);
   let recoveryPoint: string | null = null;
   if (action === "apply" && !withoutRecoveryPoint && shouldTakeRecoveryPoint(risk)) {
     const outcome = await takeRecoveryPoint(describeRiskyChange(risk), connection);
     if (outcome.status === "failed") throw new NoRecoveryPoint(outcome.message);
     if (outcome.status === "taken" || outcome.status === "reused" || outcome.status === "unavailable") recoveryPoint = outcome.message;
   }
-  const { change: taken } = await aiApi.decideChange(budget, record.id, action);
+  const { change: taken } = await aiApi.decideChange(budget, record.id, action, choice);
   const items = action === "apply" ? taken.plan.items : taken.outcome?.undo ?? [];
   const run = taken.decidedAt!, { report, mayWrite, end } = reporter(budget, record.id, run);
   const recorded = async (outcome: ChangeOutcome) => {

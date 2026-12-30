@@ -86,7 +86,7 @@ import {
 import { KDF_VERSION_META_KEY, SALT_META_KEY, VERIFIER_META_KEY } from "./vaultMetaKeys";
 import { AppDbUnavailableError } from "./errors";
 
-export const LATEST_SCHEMA_VERSION = 81;
+export const LATEST_SCHEMA_VERSION = 82;
 
 type Migration = {
   version: number;
@@ -762,6 +762,8 @@ const MIGRATIONS: readonly Migration[] = [
   { version: 80, apply: (db) => { if (tableExists(db, "mcp_clients")) { addColumnIfMissing(db, "mcp_clients", "address", "text"); for (const sql of MCP_SIGN_IN_STATEMENTS) db.exec(sql); } } },
   // The user's own skills for the AI Assistant and connected apps, and which skills are off. New tables only.
   { version: 81, statements: AI_SKILL_STATEMENTS },
+  // The user's own skills: the heading each stands under. Additive; the skills there are stay under "Your own".
+  { version: 82, apply: (db) => { if (tableExists(db, "ai_skills")) addColumnIfMissing(db, "ai_skills", "group_name", "text"); } },
 ];
 
 const CLOSING_DAYS_BEFORE_DUE_COLUMN =

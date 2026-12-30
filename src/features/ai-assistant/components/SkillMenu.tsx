@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Sparkles } from "lucide-react";
+import { SquareSlash } from "lucide-react";
 import type { Skill, SkillRun } from "@/lib/ai/skills/skill";
 import { cn } from "@/lib/utils";
 
@@ -32,7 +32,7 @@ export function SkillMenu({ skills, active, onPick, onPoint }: { skills: Skill[]
 export function SkillQuestion({ text, skill, large }: { text: string; skill: SkillRun; large?: boolean }) {
   return (
     <div className={cn("w-fit max-w-[85%] rounded-2xl bg-muted px-3.5 py-2 break-words", large ? "text-sm" : "text-[13px]")}>
-      <p className="flex items-start gap-1.5 whitespace-pre-wrap"><Sparkles className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />{text}</p>
+      <p className="flex items-start gap-1.5 whitespace-pre-wrap"><SquareSlash className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />{text}</p>
       <details className="text-xs text-muted-foreground">
         <summary className="w-fit cursor-pointer rounded-sm py-0.5 focus-visible:outline-2 focus-visible:outline-ring">What this skill asks</summary>
         <p className="pt-1 whitespace-pre-wrap">{skill.request}</p>

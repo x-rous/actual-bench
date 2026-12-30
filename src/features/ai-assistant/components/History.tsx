@@ -28,6 +28,9 @@ export function useDeleteConversations(budget: string, onDeleted: (id: string | 
 /** The day that many days before another. */
 const daysBefore = (day: string, count: number) => new Date(Date.parse(`${day}T00:00:00Z`) - count * 86_400_000).toISOString().slice(0, 10);
 
+/** The year is left out while it is this one, so the title has more room. */
+const shortDay = (day: string, today: string) => (day.slice(0, 4) === today.slice(0, 4) ? formatDay(day).slice(0, -5) : formatDay(day));
+
 type Saved = AiConversationSummary & { day: string };
 function grouped(rows: Saved[], today: string): { label: string; dated: boolean; rows: Saved[] }[] {
   const yesterday = daysBefore(today, 1), week = daysBefore(today, 7), rest = rows.filter((c) => !c.pinned);
@@ -85,7 +88,7 @@ export function History({ budgetSyncId, currentId, onOpen, onDeleted }: { budget
                     {renaming === c.id ? <TitleField title={c.title} onDone={(title) => { setRenaming(null); if (title) change.mutate({ id: c.id, title }); }} /> : <>
                     <button type="button" aria-current={c.id === currentId ? "true" : undefined} onClick={() => onOpen(c.id)} className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-md px-2 text-left text-[13px] focus-visible:outline-2 focus-visible:outline-ring">
                       <span className="min-w-0 flex-1"><span className="block truncate" title={c.title}>{c.title}</span>{said.has(c.id) && <span className="block truncate pb-1 text-xs font-normal text-muted-foreground" title={said.get(c.id)}>{said.get(c.id)}</span>}</span>
-                      {group.dated && <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">{formatDay(c.day)}</span>}
+                      {group.dated && <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums" title={formatDay(c.day)}>{shortDay(c.day, today)}</span>}
                     </button>
                     {/* Over the end of the row, so the title stays where it is. Without a mouse there is no hovering: there they have a place of their own. */}
                     <div className={cn("absolute inset-y-0 right-0 flex items-center rounded-md px-1 opacity-0 group-hover/row:opacity-100 group-has-focus-visible/row:opacity-100 pointer-coarse:static pointer-coarse:opacity-100", /* The same colour as the row, but solid, to cover the title. */ c.id === currentId ? "bg-accent" : "bg-background bg-linear-to-r from-accent/50 to-accent/50 pointer-coarse:bg-none")}>

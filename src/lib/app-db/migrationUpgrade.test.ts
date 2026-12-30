@@ -1385,6 +1385,20 @@ function dumpTables(db: SqliteDatabase, tables: string[]): Record<string, unknow
   return Object.fromEntries(tables.map((t) => [t, db.prepare(`SELECT * FROM "${t}" ORDER BY rowid`).all()]));
 }
 
+it("v82 gives the skills there are room for a group and leaves them as they were", () => {
+  const root = mkdtempSync(join(tmpdir(), "actual-bench-v82-"));
+  try {
+    const db = getAppDb(join(root, "metadata.sqlite"));
+    db.exec("ALTER TABLE ai_skills DROP COLUMN group_name"); db.exec("UPDATE app_meta SET value = '81' WHERE key = 'schema_version'");
+    db.exec("INSERT INTO ai_skills (budget_sync_id, name, title, description, text, updated_at) VALUES ('b1', 'mine', 'Mine', 'It looks', 'Look.', '2026-12-01T00:00:00.000Z')");
+    expect(runMigrations(db).schemaVersion).toBe(LATEST_SCHEMA_VERSION);
+    expect(db.prepare("SELECT name, text, group_name FROM ai_skills").all()).toEqual([{ name: "mine", text: "Look.", group_name: null }]);
+  } finally {
+    resetAppDbForTests();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 describe("v38 Assets & Debt configuration through v43 observations", () => {
   afterEach(() => {
     resetAppDbForTests();
@@ -1394,7 +1408,7 @@ describe("v38 Assets & Debt configuration through v43 observations", () => {
     const root = mkdtempSync(join(tmpdir(), "actual-bench-fresh-v42-"));
     try {
       const db = getAppDb(join(root, "metadata.sqlite"));
-      expect(LATEST_SCHEMA_VERSION).toBe(81);
+      expect(LATEST_SCHEMA_VERSION).toBe(82);
       expect(runMigrations(db).schemaVersion).toBe(LATEST_SCHEMA_VERSION);
       const tables = objectNames(db, "table");
       for (const t of V43_TABLES) expect(tables).toContain(t);

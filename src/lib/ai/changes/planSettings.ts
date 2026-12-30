@@ -92,9 +92,9 @@ export async function planSettings(reader: ChangeReader, input: ChangeInput<"set
   if (input.save_skill) {
     const { title, description, text, ask_for, changes, replace } = input.save_skill, all = await store.skills(), own = all.filter((s) => !s.builtIn);
     const wanted = replace?.replace(/^(\/|skill:)/, ""), old = wanted === undefined ? null : own.find((s) => s.name === wanted) ?? pick(own, wanted, (s) => s.title, "own skill");
-    const parsed = skillInput.safeParse({ name: old?.name ?? freeCommand(title, all), title, description, text, ...(ask_for ? { input: { label: ask_for, needed: text.includes(INPUT_MARK) } } : {}), changes: changes ?? false, auto: old?.auto ?? true });
+    const parsed = skillInput.safeParse({ name: old?.name ?? freeCommand(title, all), title, description, text, ...(ask_for ? { input: { label: ask_for, needed: text.includes(INPUT_MARK) } } : {}), changes: changes ?? false, auto: old?.auto ?? true, ...(old?.group ? { group: old.group } : {}) });
     if (!parsed.success) throw new ToolError(parsed.error.issues[0].message);
-    if (!old && own.length >= MAX_SKILLS) throw new ToolError(`Bench keeps up to ${MAX_SKILLS} own skills for a budget. Replace one, or let the user delete some on the Assistant Skills page.`);
+    if (!old && own.length >= MAX_SKILLS) throw new ToolError(`Bench keeps up to ${MAX_SKILLS} own skills for a budget. Replace one, or let the user delete some under Skills in the AI Assistant.`);
     const skill = parsed.data, say = (s: SkillInput) => `/${s.name}: ${s.description}${s.input ? `\nAsks for: ${s.input.label}` : ""}${s.changes ? "\nMay prepare changes" : ""}\n\n${s.text}`, before = old && inputOfSkill(old);
     if (JSON.stringify(before) !== JSON.stringify(skill)) items.push(item(`Skill ${skill.title}`, before ? say(before) : null, say(skill), bench("skill", skill.name, before, skill)));
   }

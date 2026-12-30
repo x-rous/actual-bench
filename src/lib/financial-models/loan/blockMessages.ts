@@ -32,6 +32,9 @@ function scrub(message: string): string {
     .replace(/\.\./g, ".");
 }
 
+/** As the calculation refuses a level repayment over exact dates that would have to allow for an offset or an interest-only time. */
+export const DATED_REPAYMENT_REFUSED = "Dated cash-flow annuity derivation does not approximate offsets or interest-only phases.";
+
 const on = (date: string | null) => (date ? ` on ${date}` : "");
 
 export function explainBlock(reason: Pick<BlockReason, "code" | "message" | "date">): PlainBlock {
@@ -58,6 +61,7 @@ export function explainBlock(reason: Pick<BlockReason, "code" | "message" | "dat
       return { category: "fix", text: "The loan needs a first repayment date and a repayment amount (or enough terms to work them out) before it can be scheduled." };
     case "unsupported-profile":
     case "inconsistent-profile":
+      if (message === DATED_REPAYMENT_REFUSED) return { category: "unsupported", text: `This loan's repayment is worked out over its exact dates. Bench cannot work it out${on(date)} while the loan has an offset or an interest-only time.` };
       if (/business-day/i.test(message)) return { category: "switch", text: "Moving repayment dates to business days needs interest to be worked out day by day." };
       if (/semi-monthly|custom/i.test(message)) return { category: "unsupported", text: "Repayments that are not on a regular weekly, fortnightly, monthly, quarterly or yearly schedule cannot be calculated yet." };
       return { category: "unsupported", text: `This combination of calculation settings is not supported yet. ${scrub(message)}`.trim() };

@@ -1,4 +1,4 @@
-import { explainBlock, explainBlocks } from "./blockMessages";
+import { DATED_REPAYMENT_REFUSED, explainBlock, explainBlocks } from "./blockMessages";
 
 const reason = (code: Parameters<typeof explainBlock>[0]["code"], message: string, date: string | null = null) => ({ code, message, date });
 
@@ -24,6 +24,11 @@ describe("explainBlock", () => {
     expect(explainBlock(reason("rate-gap", "No rate applies on 2024-01-01.", "2024-01-01")).category).toBe("fix");
     expect(explainBlock(reason("unsupported-profile", "Generated semi-monthly repayments are not supported in configuration version 1; supply the dates as repayment events.")).category).toBe("unsupported");
     expect(explainBlock(reason("unsupported-profile", "Business-day adjustment of scheduled dates needs daily accrual.")).category).toBe("switch");
+  });
+
+  it("says which repayment cannot be worked out with an offset, without the name of the method", () => {
+    const plain = explainBlock(reason("unsupported-profile", DATED_REPAYMENT_REFUSED, "2026-02-01"));
+    expect(plain.category).toBe("unsupported"); expect(plain.text).toContain("on 2026-02-01"); expect(plain.text).not.toMatch(/annuity|derivation|phase/i);
   });
 
   it("never shows an engine's internal names, even for a reason it has no wording for", () => {

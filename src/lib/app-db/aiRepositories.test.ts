@@ -45,6 +45,16 @@ describe("skills", () => {
     changeAiSkills(db, "b1", { do: "remove", name: "groceries", expected: next }); expect(own()).toEqual([]);
   });
 
+  it("keeps the group of a skill, and takes in several at once or none", () => {
+    changeAiSkills(db, "b1", { do: "save", skill: { ...skill, group: "  Every   week " } }); expect(own()).toMatchObject([{ group: "Every week" }]);
+    const before = { ...skill, group: "Every week" }, two = { ...skill, name: "two" }, three = { ...skill, name: "three", group: "Look back" };
+    // The second cannot be saved, so the first is not either.
+    expect(() => changeAiSkills(db, "b1", { do: "import", skills: [{ skill: two }, { skill }] })).toThrow("/groceries already"); expect(own()).toHaveLength(1);
+    expect(() => changeAiSkills(db, "b1", { do: "import", skills: [{ skill: two }, { skill, was: "groceries", expected: skill }] })).toThrow("changed meanwhile"); expect(own()).toHaveLength(1);
+    changeAiSkills(db, "b1", { do: "import", skills: [{ skill: two }, { skill: three }, { skill: { ...skill, text: "New" }, was: "groceries", expected: before }] });
+    expect(own().map((s) => [s.name, s.text, s.group]).sort()).toEqual([["groceries", "New", undefined], ["three", skill.text, "Look back"], ["two", skill.text, undefined]]);
+  });
+
   it("never writes one skill over another, and cannot delete one of Bench's", () => {
     changeAiSkills(db, "b1", { do: "save", skill }); changeAiSkills(db, "b1", { do: "save", skill: { ...skill, name: "other" } });
     expect(() => changeAiSkills(db, "b1", { do: "save", skill })).toThrow("/groceries already");
@@ -178,6 +188,28 @@ describe("prepared changes", () => {
     expect(() => claimAiChange(db, "b1", id, "decline")).toThrow("being applied already");
     expect(finishAiChange(db, "b1", id, { items: [{ ok: true }, { ok: true }], undo: [item("b"), item("a")], wrote: true, notes: [] })).toMatchObject({ state: "applied" });
     expect(() => finishAiChange(db, "b1", id, { items: [], undo: [], wrote: false, notes: [] })).toThrow("not being worked on");
+  });
+
+  const entry = (amount: number, categoryId: string | null = null) => ({ what: `${amount}`, now: null, next: "x", steps: [{ do: "addEntry", ref: `new:${amount}`, accountId: "bank", values: { date: "2026-01-05", amount, payeeId: null, categoryId, notes: null, cleared: false } }] });
+  const three = { title: "Add 3 transactions", items: [entry(-1), entry(-2), entry(-3)], warnings: [] };
+
+  it("applies only what was chosen, and offers all of it again when nothing was begun", () => {
+    const { id } = saveAiChange(db, "b1", three, null);
+    expect(() => claimAiChange(db, "b1", id, "apply", undefined, { left: [0, 1, 2] })).toThrow(); expect(getAiChange(db, "b1", id)!.state).toBe("waiting");
+    const taken = claimAiChange(db, "b1", id, "apply", undefined, { left: [1], picks: [{ at: 2, categoryId: "food", what: "w", now: null, next: "n" }] })!;
+    expect(taken.plan).toMatchObject({ title: "Add 2 transactions", items: [{ what: "-1" }, { what: "w", steps: [{ values: { categoryId: "food" } }] }], left: { items: [{ at: 1 }] } });
+    longAgo(id);
+    expect(getAiChange(db, "b1", id)!.plan.items.map((i) => i.next)).toHaveLength(3); expect(getAiChange(db, "b1", id)).toMatchObject({ state: "waiting", plan: { title: "Add 3 transactions" } });
+  });
+
+  it("lets a later version take the place of the one before, in the same conversation only", () => {
+    const first = saveAiChange(db, "b1", three, null).id, app = saveAiChange(db, "b1", three, { id: "app1", label: "Desk app" }).id, two = { ...three, items: three.items.slice(1) };
+    saveAiChange(db, "b1", two, null); expect(getAiChange(db, "b1", first)!.state).toBe("waiting");
+    const last = saveAiChange(db, "b1", { ...three, items: [entry(-1, "food"), entry(-2, "food"), entry(-3)] }, null, [first, app, "gone"]);
+    expect(getAiChange(db, "b1", first)!.state).toBe("replaced"); expect(getAiChange(db, "b1", app)!.state).toBe("waiting"); expect(last.plan.warnings).toEqual([]);
+    expect(() => claimAiChange(db, "b1", first, "apply")).toThrow("replaced by a later one");
+    // What it shares with one that stays is said.
+    expect(saveAiChange(db, "b1", { ...three, items: [entry(-3), entry(-8), entry(-9)] }, null, [last.id]).plan.warnings).toHaveLength(1); expect(getAiChange(db, "b1", last.id)!.state).toBe("waiting");
   });
 
   it("keeps what could not be undone, to try again", () => {

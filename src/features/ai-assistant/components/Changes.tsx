@@ -20,11 +20,11 @@ import { changeTime, ChangeDetails, shortTime, StateBadge, useUnrecorded } from 
 import { SplitHandle, useSplit } from "./SplitHandle";
 
 const STEP = 100;
-const FILTERS = { all: null, pending: ["waiting", "applying", "undoing"], applied: ["applied"], incomplete: ["partly", "failed"], declined: ["declined"], undone: ["undone"] } satisfies Record<string, ChangeState[] | null>;
+const FILTERS = { all: null, pending: ["waiting", "applying", "undoing"], applied: ["applied"], incomplete: ["partly", "failed"], declined: ["declined", "replaced"], undone: ["undone"] } satisfies Record<string, ChangeState[] | null>;
 const isOver = (c: ChangeRecord) => !["waiting", "applying", "undoing"].includes(c.state);
 type Filter = keyof typeof FILTERS;
 const fits = (c: ChangeRecord, filter: Filter) => (FILTERS[filter] as ChangeState[] | null)?.includes(c.state) ?? true;
-const says = (c: ChangeRecord, text: string) => !text || [c.plan.title, readableDates(c.plan.title), c.app ?? "AI Assistant", ...c.plan.items.map((i) => i.what)].some((t) => t.toLowerCase().includes(text));
+const says = (c: ChangeRecord, text: string) => !text || [c.plan.title, readableDates(c.plan.title), c.app ?? "AI Assistant", ...c.plan.items.flatMap((i) => [i.what, i.now ?? "", i.next ?? ""])].some((t) => t.toLowerCase().includes(text));
 
 /** The conversation a change was prepared in, while that is still saved. */
 function ConversationLink({ budget, id }: { budget: string; id: string }) {

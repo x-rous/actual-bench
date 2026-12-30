@@ -22,7 +22,7 @@ import { IN_FULL, ON_REQUEST, wordsFor } from "./wording";
  */
 
 const STATES: Record<ChangeRecord["state"], string> = {
-  waiting: "waiting for the user in Actual Bench", applying: "being applied", applied: "applied", partly: "partly applied", failed: "not applied", declined: "declined by the user", undoing: "being undone", undone: "undone",
+  waiting: "waiting for the user in Actual Bench", applying: "being applied", applied: "applied", partly: "partly applied", failed: "not applied", declined: "declined by the user", replaced: "replaced by a later one", undoing: "being undone", undone: "undone",
 };
 
 function recordText(record: ChangeRecord): string {

@@ -74,7 +74,7 @@ async function categorise(reader: ChangeReader, dir: Directory, left: ReadonlySe
     const before = entryOf(now), { after, stuck } = rules.run({ ...before, accountId: now.row.accountId, importedPayee: now.row.importedPayee ?? null, reconciled: now.row.reconciled });
     const found = !stuck && usable(after.categoryId) ? { id: after.categoryId!, why: "by your rules" } : usual(now.row.payeeId);
     if (!found || !usable(found.id)) { unknown += 1; continue; }
-    items.push(item(`${dir.payeeName(now.row.payeeId)}, ${now.row.date}, ${money(now.row.amount)}, in ${dir.accountName(now.row.accountId)}`, "no category", `${dir.categoryName(found.id)} (${found.why})`, { do: "editEntry", id, accountId: now.row.accountId, before, after: { categoryId: found.id } }));
+    items.push({ note: found.why, ...item(`${dir.payeeName(now.row.payeeId)}, ${now.row.date}, ${money(now.row.amount)}, in ${dir.accountName(now.row.accountId)}`, "no category", `${dir.categoryName(found.id)} (${found.why})`, { do: "editEntry", id, accountId: now.row.accountId, before, after: { categoryId: found.id } }) });
   }
   if (unknown) warnings.push(`${plural(unknown, "transaction")} without a category ${unknown === 1 ? "has" : "have"} no payee with a usual one, and ${unknown === 1 ? "is" : "are"} left for you.`);
   if (open.length === MAX_ITEMS) warnings.push(`Only the latest ${MAX_ITEMS} transactions without a category were looked at.`);

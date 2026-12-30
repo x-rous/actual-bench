@@ -5,14 +5,14 @@ import type { SkillInput } from "./skill";
 export const SKILL_FILE_MAX_BYTES = 200_000;
 
 /** What the format has no line of its own for. It allows any names under `metadata`, with text as values. */
-const TITLE = "title", INPUT = "input", INPUT_NEEDED = "input-needed", CHANGES = "prepares-changes";
+const TITLE = "title", INPUT = "input", INPUT_NEEDED = "input-needed", CHANGES = "prepares-changes", GROUP = "group";
 /** As other apps write it for a skill that the model does not choose by itself. */
 const ONLY_BY_HAND = "disable-model-invocation";
 
-export function skillFile({ name, title, description, text, input, changes, auto }: SkillInput): string {
+export function skillFile({ name, title, description, text, input, changes, auto, group }: SkillInput): string {
   const said = (value: string) => JSON.stringify(value);
   return [
-    "---", `name: ${name}`, `description: ${said(description)}`, ...(auto ? [] : [`${ONLY_BY_HAND}: true`]), "metadata:", `  ${TITLE}: ${said(title)}`,
+    "---", `name: ${name}`, `description: ${said(description)}`, ...(auto ? [] : [`${ONLY_BY_HAND}: true`]), "metadata:", `  ${TITLE}: ${said(title)}`, ...(group ? [`  ${GROUP}: ${said(group)}`] : []),
     ...(input ? [`  ${INPUT}: ${said(input.label)}`, `  ${INPUT_NEEDED}: "${input.needed}"`] : []), `  ${CHANGES}: "${changes}"`,
     "---", "", text, "",
   ].join("\n");
@@ -49,9 +49,9 @@ export function readSkillFile(content: string): SkillInput {
   const text = content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   const [, head = "", body = text] = /^\s*---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n([\s\S]*))?$/.exec(text) ?? [];
   const lines = namedLines(head), meta = (key: string) => lines.get(`metadata.${key}`), name = lines.get("name") ?? "";
-  const spoken = name.replace(/[-_]+/g, " ").trim(), label = meta(INPUT);
+  const spoken = name.replace(/[-_]+/g, " ").trim(), label = meta(INPUT), group = meta(GROUP);
   return {
     name, title: meta(TITLE) ?? (spoken && spoken[0].toUpperCase() + spoken.slice(1)), description: (lines.get("description") ?? "").replace(/\s+/g, " "), text: (head ? body ?? "" : text).trim(),
-    ...(label ? { input: { label, needed: meta(INPUT_NEEDED) === "true" } } : {}), changes: meta(CHANGES) === "true", auto: lines.get(ONLY_BY_HAND) !== "true",
+    ...(label ? { input: { label, needed: meta(INPUT_NEEDED) === "true" } } : {}), changes: meta(CHANGES) === "true", auto: lines.get(ONLY_BY_HAND) !== "true", ...(group ? { group } : {}),
   };
 }

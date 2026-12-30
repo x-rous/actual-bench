@@ -111,10 +111,10 @@ export const projectAfterAnchor = (loan: Pick<TrackedLoan, "simulation" | "histo
  * The whole loan as the Loans page composes it: the contract before the tracking start, what really happened from the
  * ledger, then the projection after the plan's anchor.
  */
-export function trackedLoanEvents(loan: TrackedLoan, today: string): { ok: true; events: DebtProjectionEvent[]; /** What the offset accounts hold from the anchor on. */ offsetStates: OffsetStatePoint[] } | { ok: false; reason: string } {
+export function trackedLoanEvents(loan: TrackedLoan, today: string, /** The terms the past is taken from: what is tried from today on does not change it. */ agreed: TrackedLoan["simulation"] = loan.simulation): { ok: true; events: DebtProjectionEvent[]; /** What the offset accounts hold from the anchor on. */ offsetStates: OffsetStatePoint[] } | { ok: false; reason: string } {
   const after = project(loan, "projection");
   if (!after.ok) return after;
-  const contract = project(loan, "contract");
+  const contract = project({ ...loan, simulation: agreed }, "contract");
   if (!contract.ok) return contract;
   const history = trackedHistory(loan.plan, loan.debt.trackingStartDueDate, today);
   return {
