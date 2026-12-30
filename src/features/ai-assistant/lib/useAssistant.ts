@@ -9,12 +9,18 @@ import { getFeatureForPath } from "@/lib/features/catalogue";
 import { generateId } from "@/lib/uuid";
 import type { ConnectionInstance } from "@/store/connection";
 import { aiApi, conversationsKey, PROVIDERS_KEY, type ProvidersAnswer } from "../api";
-import { ASSISTANT_HREF, conversationHref, mayPrepareChanges, spendingLead, useAssistantStore } from "../store";
+import { ASSISTANT_HREF, conversationHref, mayPrepareChanges, recordOf, spendingLead, useAssistantStore } from "../store";
 import { createBudgetSource } from "./budgetSource";
 import { hasUnsavedChanges, knownStates, prepareChange } from "./changes";
 import { choiceOf } from "./choice";
 import { createSession, titleOf, toSave, type AssistantMessage } from "./session";
 
+
+/** The page the question is asked beside, and what is open on it. Nothing on the assistant's own page. */
+function openPage(): { page?: string; record?: string } {
+  const path = window.location.pathname, page = getFeatureForPath(path)?.label;
+  return page ? { page, record: recordOf({ path, record: useAssistantStore.getState().record })?.slice(0, 100) } : {};
+}
 
 /** The open conversation of this budget, shared by the page and the panel. `active`: it is on screen, so there has to be one. */
 export function useAssistant(connection: ConnectionInstance, active: boolean) {
@@ -61,7 +67,7 @@ export function useAssistant(connection: ConnectionInstance, active: boolean) {
     };
     const session = createSession({
       id, messages, today: () => localToday(), source: (today) => createBudgetSource(connection, today, queryClient),
-      settings: () => ({ ...using(), budgetName: connection.label, budgetSyncId: budget, hasUnsavedChanges: hasUnsavedChanges(), lead: spendingLead(), changes: mayPrepareChanges(), page: getFeatureForPath(window.location.pathname)?.label }),
+      settings: () => ({ ...using(), budgetName: connection.label, budgetSyncId: budget, hasUnsavedChanges: hasUnsavedChanges(), lead: spendingLead(), changes: mayPrepareChanges(), ...openPage() }),
       prepare: (tool, input, source, today, earlier) => prepareChange(connection, queryClient, { tool, input, source, today, earlier }), stateOf: (ids) => knownStates(queryClient, budget, ids),
       onAsked: save, onSettled: save,
     });

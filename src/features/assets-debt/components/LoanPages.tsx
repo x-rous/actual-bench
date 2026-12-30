@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { selectActiveInstance, useConnectionStore } from "@/store/connection";
+import { useAssistantRecord } from "@/features/ai-assistant/store";
 import type { DebtDetail } from "@/lib/assets-debt/services/debtConfigService";
 import { archiveDebt, createDebt, DebtApiError, deleteDebtPermanently, getDebt, listDebts, recordDebtObservation, updateDebt } from "../lib/debtsApi";
 import { detailToStates, linkedOffsetAccountNames, newSimulation, newTracking, statesToSaveInput, summarizeProfile, type SaveIssue, type SimulationState, type TrackingState } from "../lib/simulatorModel";
@@ -277,6 +278,7 @@ function LoanEditor({ id }: { id: string }) {
   }
   useLeaveGuard(dirty);
   const detail = debt.data;
+  useAssistantRecord(detail?.debt.name);
   const offsetTracking = useOffsetHistory(sim, tracking, detail?.debt.budgetSyncId ?? null, directory.data);
   const offsetAccountNames = useMemo(() => (sim && tracking ? linkedOffsetAccountNames(sim, tracking, directory.data?.accounts ?? []) : {}), [sim, tracking, directory.data]);
   const readOnly = detail?.debt.status === "archived";

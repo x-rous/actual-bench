@@ -62,7 +62,9 @@ function EndWithBudget({ connectionId }: { connectionId: string }) {
 export function AssistantDock({ connection }: { connection: ConnectionInstance }) {
   const { data } = useAiProviders();
   const isOpen = useAssistantStore((s) => s.isOpen);
-  const onPage = isAssistantPage(usePathname());
+  const path = usePathname(), onPage = isAssistantPage(path);
+  // The assistant's own page offers what fits the page it was opened from.
+  useEffect(() => { if (!onPage) useAssistantStore.setState({ path }); }, [path, onPage]);
   if (!data?.available || !connection.budgetSyncId) return null;
   return <><EndWithBudget connectionId={connection.id} />{isOpen && !onPage && <AssistantPanel key={connection.id} connection={connection} providers={data.providers} />}</>;
 }

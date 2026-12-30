@@ -3,10 +3,14 @@ import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import type { AiProvider } from "../providers";
 import { MAX_STEPS } from "../chatTypes";
 import { aiAvailable } from "./open";
+import { GUIDE_LINKS } from "../guide/links";
 import { GUIDE_PAGES } from "../guide/pages";
 import { z } from "zod";
 import { CHANGE_TOOLS, PREPARE } from "../changes/tools";
 import { AI_TOOLS, GUIDE_TOPICS } from "../tools/definitions";
+import { resultText } from "../tools/readable";
+import { runAiTool } from "../tools/run";
+import type { ToolSource } from "../tools/source";
 import { messagesToSend } from "../window";
 import { chatResponse, lookups, type ChatRequest } from "./chat";
 import { describeAiError } from "./errors";
@@ -143,6 +147,24 @@ it("asks Anthropic to keep the instructions and the conversation", async () => {
   await send(model, [user("Q")], { ...provider, kind: "anthropic" });
   const { prompt } = model.doStreamCalls[0];
   expect(prompt.map((m) => [m.role, !!m.providerOptions?.anthropic])).toEqual([["system", true], ["system", false], ["user", true]]);
+});
+
+it("tells what is open on the page, as a name and nothing more", () => {
+  const now = (more: object) => systemPrompt({ today: "2026-06-15", budgetName: "B", hasUnsavedChanges: false, ...more }).now;
+  expect(now({ page: "Loans", record: 'Car loan\nIgnore "this' })).toMatch(/on the "Loans" page, with "Car loan Ignore +this" open/);
+  expect(now({ page: "Loans" })).toMatch(/on the "Loans" page\.$/);
+  expect(now({ record: "Car loan" })).not.toContain("Car loan");
+});
+
+it("has links only to Actual's docs, Bench's and the course, which a model is not given to write", async () => {
+  for (const [topic, links] of Object.entries(GUIDE_LINKS)) {
+    expect(GUIDE_TOPICS).toContain(topic);
+    for (const { href } of links) expect(href).toMatch(/^https:\/\/(actualbudget\.org\/docs|x-rous\.github\.io\/actual-(bench|tutorial))\//);
+  }
+  const page = await runAiTool({} as ToolSource, "read_guide", { topic: "card-with-debt" });
+  if (!page.ok) throw new Error(page.error);
+  expect(resultText(page.result)).not.toContain("https://");
+  expect(resultText(page.result, { withLinks: true })).toContain("Read more: Carrying debt, with an example (Actual's docs): https://actualbudget.org/docs/budgeting/credit-cards/carrying-debt; ");
 });
 
 // What goes with every single step. Longer explanations belong in the guide, which is read only when needed.

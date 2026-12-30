@@ -31,6 +31,7 @@ export const chatRequest = z.object({
   budgetSyncId: z.string().max(200).default(""),
   hasUnsavedChanges: z.boolean().default(false),
   page: z.string().max(100).optional(),
+  record: z.string().max(100).optional(),
   lead: z.enum(SPENDING_LEADS).optional(),
   /** Whether changes may be prepared, and what became of those of this conversation. */
   changes: z.boolean().default(false),

@@ -37,6 +37,8 @@ export type FeatureGroupId = (typeof FEATURE_GROUPS)[number]["id"];
 
 export const DOCS_BASE_URL = "https://x-rous.github.io/actual-bench/";
 const ISSUE_BASE_URL = "https://github.com/x-rous/actual-bench/issues/";
+/** The assistant is beside every page and not a feature in this list. */
+export const ASSISTANT_FEEDBACK_URL = `${ISSUE_BASE_URL}567`;
 
 /** Array order is the fixed navigation/directory order within each group. */
 export const FEATURES: readonly FeatureDefinition[] = [

@@ -3,10 +3,11 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookOpen } from "lucide-react";
+import { BookOpen, MessageSquare } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { ConfirmDialog, type ConfirmState } from "@/components/ui/confirm-dialog";
+import { ASSISTANT_FEEDBACK_URL } from "@/lib/features/catalogue";
 import { cn } from "@/lib/utils";
 import { selectActiveInstance, useConnectionStore } from "@/store/connection";
 import { usePendingChanges } from "../api";
@@ -55,6 +56,7 @@ export function AssistantHeader({ view, start, actions, onAsk }: { /** A questio
       </nav>
       <div className="ml-auto flex h-12 min-w-0 items-center gap-2">
         {actions}
+        <a href={ASSISTANT_FEEDBACK_URL} target="_blank" rel="noopener noreferrer" aria-label="AI Assistant feedback (opens in a new tab)" title="Tell us what works and what does not" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "hidden shrink-0 sm:inline-flex")}><MessageSquare className="size-3.5" aria-hidden /><span className="hidden xl:inline">Feedback</span></a>
         <Button size="sm" variant="outline" className="shrink-0" onClick={() => setGuide("start")}><BookOpen className="size-3.5" aria-hidden />Guide</Button>
       </div>
       {guide && <AssistantGuide section={guide} onSection={setGuide} onClose={() => setGuide(null)} onAsk={ask} />}

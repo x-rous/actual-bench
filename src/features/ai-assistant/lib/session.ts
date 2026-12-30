@@ -17,7 +17,7 @@ export type SessionOptions = {
   id: string;
   messages?: AssistantMessage[];
   /** Read for every request, so unsaved work counts at once. The provider and the model stay those the question was asked with. */
-  settings: () => { providerId: string; model: string; /** Where the provider is, as the user agreed to it. */ baseUrl: string; budgetName: string; hasUnsavedChanges: boolean; /** The page that is open, by its name in the menu. */ page?: string; lead?: SpendingLead; /** Changes may be prepared. */ changes?: boolean };
+  settings: () => { providerId: string; model: string; /** Where the provider is, as the user agreed to it. */ baseUrl: string; budgetName: string; hasUnsavedChanges: boolean; /** The page that is open, by its name in the menu. */ page?: string; /** The one loan, card or asset open on it. */ record?: string; lead?: SpendingLead; /** Changes may be prepared. */ changes?: boolean };
   /** Prepares a change and keeps it for the user to decide on. Nothing is written to the budget. */
   prepare?: (tool: string, input: unknown, source: ToolSource, today: string, /** The changes prepared before in this conversation. */ earlier: string[]) => Promise<ToolAnswer>;
   /** What became of the changes with these ids, as far as it is known here. */

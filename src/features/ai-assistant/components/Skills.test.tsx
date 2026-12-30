@@ -20,7 +20,7 @@ beforeEach(() => { useAssistantStore.setState({ draft: "", file: null }); push.m
 
 function box() {
   const ask = jest.fn();
-  render(<Conversation session={{ chat: {}, ask, wasStopped: () => false, isRunning: () => false } as unknown as AssistantSession} blocked={null} ideas={[]} skills={all} />);
+  render(<Conversation session={{ chat: {}, ask, wasStopped: () => false, isRunning: () => false } as unknown as AssistantSession} blocked={null} starts={[]} skills={all} />);
   const field = screen.getByLabelText("Your question"), type = (value: string) => fireEvent.change(field, { target: { value } }), key = (name: string) => fireEvent.keyDown(field, { key: name });
   return { ask, field, type, key };
 }
@@ -118,7 +118,7 @@ it("keeps what was written when neither the save nor the refresh after it works"
 it("runs what was chosen on the page of skills once, in a new conversation", async () => {
   useAssistantStore.setState({ toRun: "/groceries " });
   const ask = jest.fn();
-  render(<Conversation onPage session={{ chat: {}, ask, wasStopped: () => false, isRunning: () => false } as unknown as AssistantSession} blocked={null} ideas={[]} skills={all} />);
+  render(<Conversation onPage session={{ chat: {}, ask, wasStopped: () => false, isRunning: () => false } as unknown as AssistantSession} blocked={null} starts={[]} skills={all} />);
   await waitFor(() => expect(ask).toHaveBeenCalledTimes(1)); expect(useAssistantStore.getState().toRun).toBe("");
 });
 

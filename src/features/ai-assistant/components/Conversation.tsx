@@ -9,16 +9,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import type { ConnectionInstance } from "@/store/connection";
 import { MAX_STEPS } from "@/lib/ai/chatTypes";
+import type { GuideLink, ToolResult } from "@/lib/ai/tools/definitions";
 import { runTitle, runTyped, skillRun, skillsTyped, type Skill, type SkillRun } from "@/lib/ai/skills/skill";
 import { hasRoomFor, type StatementFile } from "@/lib/ai/statement";
 import { toast } from "sonner";
-import { startWith } from "../lib/startWith";
+import type { Start } from "../lib/startWith";
 import { mayPrepareChanges, useAssistantStore } from "../store";
 import { answerText, downloadText, fileName } from "../lib/exports";
 import { followUps } from "../lib/followUps";
 import { visualText, visualsOf, withoutDrawnRows } from "../lib/visuals";
 import { PREPARE_TOOL } from "@/lib/ai/changes/tools";
-import { changeOf, checkFigures, filesOf, isLookup, lookupName, lookupsOf, skillOf, stepFollows, textOf, type AssistantMessage, type AssistantSession } from "../lib/session";
+import { changeOf, checkFigures, filesOf, isLookup, lookupName, lookupsOf, skillOf, stepFollows, textOf, type AssistantMessage, type AssistantSession, type LookupPart } from "../lib/session";
 import { Answer } from "./Answer";
 import { AttachButton, FileChip, takeFile } from "./AttachedFile";
 import { Visual } from "./ResultView";
@@ -87,6 +88,12 @@ function Question({ text, files, large, onEdit, save, skill }: { text: string; /
   );
 }
 
+/** Where the guide pages behind an answer say to read more. */
+function linksOf(lookups: readonly LookupPart[]): GuideLink[] {
+  const all = lookups.flatMap((p) => (p.state === "output-available" ? (p.output as ToolResult).links ?? [] : []));
+  return all.filter((l, i) => all.findIndex((other) => other.href === l.href) === i).slice(0, 5);
+}
+
 type RenderChange = (id: string) => React.ReactNode;
 
 function AssistantTurn({ message, active, newest, large, unmatched, sources, onAgain, onSave, onKeep, renderChange }: { /** Makes a skill of what was just done. */ onKeep?: () => void; /** Saves this answer and its question as a file. */ onSave?: () => void; renderChange?: RenderChange; sources?: SourceView; message: AssistantMessage; active: boolean; /** Its actions are always shown. */ newest: boolean; /** On the full page. */ large?: boolean; unmatched: string[] | undefined; /** Asks the same question again; only for the last one. */ onAgain?: () => void }) {
@@ -97,6 +104,7 @@ function AssistantTurn({ message, active, newest, large, unmatched, sources, onA
   const usage = usageText(message);
   // Drawn once there is something to read above it, so the page does not jump while the answer is still being looked up.
   const visuals = !active || written ? visualsOf(message) : [];
+  const links = active ? [] : linksOf(all);
   const text = withoutDrawnRows(written, visuals, active);
   const steps = message.parts.filter((p) => p.type === "step-start").length;
   return (
@@ -113,6 +121,12 @@ function AssistantTurn({ message, active, newest, large, unmatched, sources, onA
       {!active && !all.length && text && <p className="text-xs text-muted-foreground">Nothing was looked up in your budget for this answer.</p>}
       {!active && message.metadata?.cutShort && <p role="note" className="text-xs text-muted-foreground">The model reached its limit on length, so this answer is not complete. Ask again, or ask for less at once.</p>}
       {!active && steps >= MAX_STEPS && <p className="text-xs text-muted-foreground">This answer reached the limit of {MAX_STEPS} steps, so it may be incomplete.</p>}
+      {links.length > 0 && (
+        <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+          <span className="text-muted-foreground">Read more</span>
+          {links.map((l) => <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-primary">{l.label}<span className="sr-only"> (opens in a new tab)</span></a>)}
+        </p>
+      )}
       {lookups.length > 0 && (
         <div className="flex flex-wrap items-start gap-1.5">
           {!active && lookups.some((p) => p.state === "output-available") && <p className="py-1.5 text-[11px] text-muted-foreground">Sources</p>}
@@ -132,7 +146,7 @@ function AssistantTurn({ message, active, newest, large, unmatched, sources, onA
   );
 }
 
-export function Conversation({ session, blocked, notice, ideas, saved, skills = [], connection, picker, sources, onPage = false, onAsked, renderChange }: { /** Draws a change the assistant prepared, with the buttons to decide on it. */ renderChange?: RenderChange; /** On the full page: a new conversation starts in the middle, ready to type. */ onPage?: boolean; /** A question was sent. */ onAsked?: () => void; /** Picks the model, beside the question. */ picker?: React.ReactNode; sources?: SourceView; /** The open budget. */ connection?: ConnectionInstance | null; /** Whether a question is saved, and what changes that; nothing when it cannot be. */ saved?: (question: string) => { on: boolean; toggle: () => void } | undefined; /** Questions to start with. */ ideas: string[]; /** What can be run with / in the question box. */ skills?: readonly Skill[]; session: AssistantSession; /** Why a question cannot be asked yet; the composer is off while set. */ blocked: React.ReactNode | null; notice?: string | null }) {
+export function Conversation({ session, blocked, notice, starts, saved, skills = [], connection, picker, sources, onPage = false, onAsked, renderChange }: { /** Draws a change the assistant prepared, with the buttons to decide on it. */ renderChange?: RenderChange; /** On the full page: a new conversation starts in the middle, ready to type. */ onPage?: boolean; /** A question was sent. */ onAsked?: () => void; /** Picks the model, beside the question. */ picker?: React.ReactNode; sources?: SourceView; /** The open budget. */ connection?: ConnectionInstance | null; /** Whether a question is saved, and what changes that; nothing when it cannot be. */ saved?: (question: string) => { on: boolean; toggle: () => void } | undefined; /** What a new conversation offers. */ starts: Start[]; /** What can be run with / in the question box. */ skills?: readonly Skill[]; session: AssistantSession; /** Why a question cannot be asked yet; the composer is off while set. */ blocked: React.ReactNode | null; notice?: string | null }) {
   const { messages, status, error } = useChat({ chat: session.chat });
   const { draft, setDraft, toRun, setToRun, file, setFile } = useAssistantStore();
   const [stopped, setStopped] = useState(session.wasStopped);
@@ -233,11 +247,16 @@ export function Conversation({ session, blocked, notice, ideas, saved, skills = 
   const empty = messages.length === 0, centred = empty && onPage && !blocked;
   const lastQuestion = messages.findLast((m) => m.role === "user")?.id;
   const caution = <p className="text-center text-[11px] text-muted-foreground">AI can make mistakes. Check the sources before you act.</p>;
-  /** Skills to begin with: the user's own first. */
-  const chip = "h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal";
-  const starters = centred
-    ? <div role="group" aria-label="Suggestions" className="flex flex-wrap justify-center gap-1.5">{startWith(ideas.filter((idea) => saved?.(idea)?.on), skills, ideas).map((s) => ("skill" in s ? <Button key={`skill:${s.skill.name}`} variant="outline" size="sm" className={chip} title={s.skill.description} onClick={() => pick(s.skill)}>{s.skill.title}</Button> : <Button key={`question:${s.question}`} variant="outline" size="sm" className={chip} onClick={() => ask(s.question)}>{s.question}</Button>))}</div>
-    : <div className="flex flex-col items-start gap-1.5">{ideas.map((idea) => <Button key={idea} variant="outline" size="sm" className={chip} onClick={() => ask(idea)}>{idea}</Button>)}</div>;
+  const starters = (
+    <div role="group" aria-label="Suggestions" className={cn("flex gap-1.5", centred ? "flex-wrap justify-center" : "flex-col items-start")}>
+      {starts.map((s) => {
+        const chip = "h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal";
+        return "skill" in s
+          ? <Button key={`skill:${s.skill.name}`} variant="outline" size="sm" className={chip} title={s.skill.description} onClick={() => pick(s.skill)}>{s.skill.title}</Button>
+          : <Button key={`question:${s.question}`} variant="outline" size="sm" className={chip} onClick={() => ask(s.question)}>{s.question}</Button>;
+      })}
+    </div>
+  );
 
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col", centred && "overflow-y-auto [justify-content:safe_center] py-6")}>
