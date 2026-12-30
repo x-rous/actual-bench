@@ -97,8 +97,9 @@ it("writes a skill of the user's own, replaces it, and leaves both to a person",
   await applied("settings", first);
   // Bench has one with that command, so it gets another.
   expect(await own()).toMatchObject([{ name: "check-my-debts", text, input: { label: "Which card", needed: true }, changes: false, auto: true, on: true }]);
+  getAppDb().prepare("UPDATE ai_skills SET group_name = 'Every week'").run();
   await applied("settings", { save_skill: { title: "Check my debts", description: "Mine", text: "Shorter", replace: "check-my-debts" } });
-  expect(await own()).toMatchObject([{ name: "check-my-debts", text: "Shorter" }]); expect((await own())[0].input).toBeUndefined();
+  expect(await own()).toMatchObject([{ name: "check-my-debts", text: "Shorter", group: "Every week" }]); expect((await own())[0].input).toBeUndefined();
   await applied("settings", { save_skill: { title: "Debt check", description: "Mine", text } });
   expect((await own()).map((s) => s.name)).toEqual(["check-my-debts", "debt-check-2"]);
   await expect(plan("settings", { save_skill: { title: "X", description: "Y", text: "Z", replace: "tidy-up" } })).rejects.toThrow("own skill");

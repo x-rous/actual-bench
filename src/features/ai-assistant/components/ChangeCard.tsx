@@ -130,6 +130,6 @@ export function ChangeDetails({ record, connection, tall, link }: { record: Chan
 /** The same, for a change in a conversation: what became of it is read from the server, so it is right in an old conversation too. */
 export function ChangeCard({ id, connection }: { id: string; connection: ConnectionInstance }) {
   const { data, error } = useQuery({ queryKey: changeKey(connection.budgetSyncId, id), queryFn: () => aiApi.change(connection.budgetSyncId, id), staleTime: 0, retry: false, /* Another tab or an app may decide it. */ refetchInterval: 60_000, refetchOnWindowFocus: "always" });
-  if (data) return <ChangeDetails record={data.change} connection={connection} link={<Link href={`${CHANGES_HREF}?id=${encodeURIComponent(id)}`} className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "text-muted-foreground")}>Open in Assistant Changes<ArrowRight aria-hidden /></Link>} />;
+  if (data) return <ChangeDetails record={data.change} connection={connection} link={<Link href={`${CHANGES_HREF}?id=${encodeURIComponent(id)}`} className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "text-muted-foreground")}>Open in Changes<ArrowRight aria-hidden /></Link>} />;
   return <p className="rounded-lg border border-border px-3 py-2 text-xs text-muted-foreground">{error ? error.message : "Loading the change…"}</p>;
 }

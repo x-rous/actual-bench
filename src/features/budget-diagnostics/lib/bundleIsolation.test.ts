@@ -21,6 +21,8 @@ const FFLATE_ALLOWED_PREFIXES = [
   "src/features/bundle/",
   "src/lib/backup/",
   "src/lib/benchData/",
+  // Skills as one zip. Loaded on demand, which the second test below holds it to.
+  "src/features/ai-assistant/lib/skillFiles.",
 ];
 const ALLOWED_TYPE_DECLARATIONS = new Set(["src/types/sqlite-wasm.d.ts"]);
 
@@ -61,5 +63,11 @@ describe("budget diagnostics bundle isolation", () => {
     });
 
     expect(offenders).toEqual([]);
+  });
+
+  it("loads ZIP code for skills only when an archive is read or written", () => {
+    const source = readFileSync(join(SRC_DIR, "features/ai-assistant/lib/skillFiles.ts"), "utf8");
+    expect(source).toContain('import("fflate")');
+    expect(source).not.toMatch(/from\s+["']fflate["']/);
   });
 });

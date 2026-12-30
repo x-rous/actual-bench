@@ -27,7 +27,7 @@ It is off until you connect an AI provider, and it is marked experimental while 
 ## Choose a provider
 
 The AI Assistant uses a model from a provider you pick, on your own account with it. On the
-AI Assistant page, open **Assistant Settings** below the list of conversations, choose **Add provider** under **Models**, enter its key, then choose a **Default model**. Bench
+AI Assistant page, open the **Settings** tab, choose **Add provider** under **Models**, enter its key, then choose a **Default model**. Bench
 then checks the model with one small question that contains no budget data.
 
 | Provider | What you need | Good to know |
@@ -51,7 +51,7 @@ given, pick another one.
   choice lasts until you reload Bench; after that the default model is used again.
 - **Ask again** under the last answer puts the same question to the model picked there, which is a quick way to
   compare two.
-- **Favourites**, under **Models** in Assistant Settings, are listed first wherever you pick a model.
+- **Favourites**, under **Models** in the **Settings** tab, are listed first wherever you pick a model.
 - **Compare models**, in the same place, puts 17 questions about a made-up budget to a model and checks the answers.
   Test two models to see which is right more often, and what each costs. Nothing of yours is sent.
 - Switch a provider off with the switch in its row. Nothing is sent to it while it is off, and its key, name and
@@ -160,7 +160,7 @@ Credit card payments are in neither, because the purchases are already counted. 
 an account that took over a card balance, such as an instalment plan. Money moved to savings or investments is
 shown apart, and money moved to another account of yours is named in the source.
 
-Choose which figure comes first in **Assistant Settings**, under **Answers**. You can also ask for money out by month, or
+Choose which figure comes first in the **Settings** tab, under **Answers**. You can also ask for money out by month, or
 by category, where each loan is a row of its own.
 
 ## Make changes
@@ -212,10 +212,10 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 - Recording loan payments takes the payments that are in Actual already and splits each into principal and interest, with the
   loan's own calculation, like **Apply** on its Repayments tab. The loan has to be linked to Actual. Payments that need a
   decision, and payments that were not found, are named.
-- **Assistant Changes**, below the list of conversations, lists everything prepared for this budget and what became of it,
+- The **Changes** tab lists everything prepared for this budget and what became of it,
   including what [connected apps](../mcp-server/) suggested. Search the list, or show only what is pending, applied, not completed,
   declined or undone. **Open the conversation** goes back to where a change was prepared, while that is saved.
-- To keep the assistant to questions only, switch off **Let the assistant prepare changes** in **Assistant Settings**, under **Changes**.
+- To keep the assistant to questions only, switch off **Let the assistant prepare changes** in the **Settings** tab, under **Changes**.
 
 Some steps stay on their own pages: instalment plans and statement reviews in Credit Cards, buying and selling in Assets,
 and linking a loan to its payments in Loans. The assistant tells you where to go.
@@ -274,9 +274,15 @@ For a PDF, for entries it is not sure about, or to mark a statement as reconcile
 ## Tell it what it should know
 
 Some things are not in your data: the school fee is paid three times a year, or the rent on one account is not yours. Add
-them in **Assistant Settings**, under **Answers**, at **What the assistant knows**, or say "remember that…" in a conversation and press **Apply**.
+them in the **Settings** tab, under **Answers**, at **What the assistant knows**, or say "remember that…" in a conversation and press **Apply**.
 Each is one short sentence, for this budget only, and goes with every question. [Connected apps](../mcp-server/) get them
 too. An app can suggest one, but only you can accept it. Remove one in the same place at any time.
+
+## The guide
+
+**Guide**, at the top of every tab, explains how to start and how skills work. Under **What it can look up and change** it lists every
+lookup and every kind of change, with a search and a question to try for each. Choose a question to put it in the question
+box. It is not sent, so you can change it first.
 
 ## Skills
 
@@ -288,11 +294,11 @@ Bench brings seventeen of them:
 | Looking back | How does my month look?, Review my week, Review my month, Look back at my year |
 | Deciding and planning | Can I afford it?, Plan next month's budget, Find what I could spend less on, Check my subscriptions, Check my debts, How long would my money last?, Get ready for a loan application |
 | Keeping it in order | Close the month, Why does the bank show another balance?, Work through a bank statement, Tidy up my budget |
-| Making your own | Design a dashboard in Actual, Write a skill with me |
+| Creating something | Design a dashboard in Actual, Write a skill with me |
 
 **To run one,** type `/` in the question box and choose it, with the arrow keys and **Enter** or with the mouse. Add what it
 should know after the command, such as `/can-i-afford a laptop for 1500` or `/monthly-review March`. You can also open
-**Assistant Skills** below the list of conversations and press **Run**. Under your question, **What this skill asks** shows
+the **Skills** tab and press **Run**. Under your question, **What this skill asks** shows
 exactly what was sent.
 
 **The assistant can also choose one itself.** Ask "what should I do about my debts?" and it can read the skill first; the skill is
@@ -303,22 +309,31 @@ tokens. A skill that is switched off is left out, and so is one of your own that
 
 - **Let the assistant write it.** After an answer you would like again, press **Make a skill** under it. Or choose **Write a skill
   with me** and say what you want. The assistant prepares the skill as a change: read it, then press **Apply**.
-- **Copy one of Bench's.** Open it in **Assistant Skills** and choose **Copy and edit**.
+- **Copy one of Bench's.** Open it in the **Skills** tab and choose **Copy and edit**.
 - **Write it yourself** with **New skill**. Put `{input}` where something changes each time, and say what to ask for.
 
 For each of your skills you decide whether it **may prepare changes**. If not, the assistant prepares none when you run the skill. When it uses the skill by itself, it prepares only what your question asks for. Either way
 nothing is written until you press **Apply**, and a skill can never do more than the assistant can.
 
-**Export** saves a skill as a `SKILL.md` file, the format other AI apps use, and **Import** reads one. You see the whole text
-before it is saved. Read it: the assistant follows it. Only the text is used, and scripts that belong to a skill are never run.
+**Naming lookups is optional.** The assistant chooses what it needs. **Add a lookup** under the instructions opens the list of
+everything it can look up and puts the name of your choice where the cursor is, such as `check_payments`. That helps a smaller
+model take the same steps each time. It does not keep the assistant from using others.
 
-Your skills belong to one budget, up to 50 of them. To use one in another budget, export it, open that budget and import it. [Connected apps](../mcp-server/) list
+**Groups.** Give a skill a **Group** to choose the heading it stands under: one of Bench's, or a new one that you type. Without
+one it is under **Your own**.
+
+**Export** saves a skill as a `SKILL.md` file, the format other AI apps use, and **Export all** saves your own skills in one zip.
+**Import** reads one or several of these files, or a zip with several. You see the whole text before anything is saved. Read it: the
+assistant follows it. Only the text is used, and scripts that belong to a skill are never run. With several, choose for each
+whether it is added, takes the place of yours with the same command, or is left out.
+
+Your skills belong to one budget, up to 50 of them. To use one in another budget, export it or all of them, open that budget and import them. [Connected apps](../mcp-server/) list
 the same skills. An app can suggest a skill, but only you can accept it.
 
 ## Saved questions
 
 **Save** beside your last question keeps it for next time. Saved questions come first when you start a conversation. Add or
-remove them in **Assistant Settings**, under **Answers**.
+remove them in the **Settings** tab, under **Answers**.
 
 You can also ask from any page: press Ctrl+K (Cmd+K on a Mac), type your question and choose **Ask the AI Assistant**. It is
 put in the question box, so you can still change it before you send it.
@@ -400,8 +415,8 @@ full record of a transaction and its own number for your account. Everything els
 
 Your provider key is encrypted on your Bench server and is never sent back to the browser.
 Conversations, prepared changes, saved questions and what the assistant knows are kept on your Bench server, separately for each budget. Delete one conversation
-from the list, or all of them in **Assistant Settings**, under **Privacy & data**. That does not delete prepared changes: remove those
-that are over with **Clear finished** on the **Assistant Changes** page. One that still waits has to be applied or declined first.
+from the list, or all of them in the **Settings** tab, under **Privacy & data**. That does not delete prepared changes: remove those
+that are over with **Clear finished** in the **Changes** tab. One that still waits has to be applied or declined first.
 
 Bench cannot control what a provider does with what it receives. Read its privacy terms, and use a model
 on your own computer if the data should not leave your network.

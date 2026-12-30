@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
-import { AlertTriangle, ArrowDown, ArrowUp, Check, Copy, Download, Loader2, Pencil, RotateCcw, Sparkles, Square, Star } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, Check, Copy, Download, Loader2, Pencil, RotateCcw, Sparkles, Square, SquareSlash, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { localToday } from "@/features/assets-debt/lib/calendarDate";
 import { Textarea } from "@/components/ui/textarea";
@@ -54,6 +54,9 @@ function GrowingField({ value, className, ...props }: React.ComponentProps<typeo
 }
 /** As wide as a chart or a table can use. What is written stays narrower, so its lines are easy to read. */
 const COLUMN = "max-w-[60rem]";
+/** What a row of a new conversation holds, above it. */
+const StartLabel = ({ children }: { children: string }) => <h2 className="w-full pb-0.5 text-center text-xs font-medium text-muted-foreground">{children}</h2>;
+
 /** Of Bench's skills, those a new conversation offers. */
 const FIRST_SKILLS = ["monthly-review", "can-i-afford", "subscription-audit", "plan-next-month", "tidy-up"];
 /** Asked when a file is sent without words. */
@@ -237,8 +240,8 @@ export function Conversation({ session, blocked, notice, ideas, saved, skills = 
   const caution = <p className="text-center text-[11px] text-muted-foreground">AI can make mistakes. Check the sources before you act.</p>;
   /** Skills to begin with: the user's own first. */
   const first = skills.filter((s) => s.on && !s.builtIn).concat(skills.filter((s) => s.on && s.builtIn && FIRST_SKILLS.includes(s.name))).slice(0, 5);
-  const skillStarters = first.length > 0 && <div role="group" aria-label="Skills" className="flex flex-wrap items-center justify-center gap-1.5">{first.map((s) => <Button key={s.name} variant="secondary" size="sm" className="h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-xs font-normal" title={s.description} onClick={() => pick(s)}><Sparkles className="text-muted-foreground" aria-hidden />{s.title}</Button>)}<Link href={SKILLS_HREF} className="px-2 text-xs text-muted-foreground underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">All skills</Link></div>;
-  const starters = <div className={cn("flex flex-wrap gap-1.5", centred ? "justify-center" : "flex-col items-start")}>{ideas.map((idea) => <Button key={idea} variant="outline" size="sm" className="h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal" onClick={() => ask(idea)}>{idea}</Button>)}</div>;
+  const skillStarters = first.length > 0 && <div role="group" aria-label="Skills" className="flex flex-wrap items-center justify-center gap-1.5"><StartLabel>Skills</StartLabel>{first.map((s) => <Button key={s.name} variant="secondary" size="sm" className="h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-xs font-normal" title={s.description} onClick={() => pick(s)}><SquareSlash className="text-muted-foreground" aria-hidden />{s.title}</Button>)}<Link href={SKILLS_HREF} className="px-2 text-xs text-muted-foreground underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">All skills</Link></div>;
+  const starters = <div role="group" aria-label="Questions" className={cn("flex flex-wrap gap-1.5", centred ? "items-center justify-center" : "flex-col items-start")}>{centred && ideas.length > 0 && <StartLabel>Questions</StartLabel>}{ideas.map((idea) => <Button key={idea} variant="outline" size="sm" className="h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal" onClick={() => ask(idea)}>{idea}</Button>)}</div>;
 
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col", centred && "overflow-y-auto [justify-content:safe_center] py-6")}>
@@ -287,7 +290,7 @@ export function Conversation({ session, blocked, notice, ideas, saved, skills = 
           <GrowingField aria-label="Your question" placeholder={file ? FILE_QUESTION : `${empty ? "Ask about your budget" : "Ask another question"}${skills.some((s) => s.on) ? ", or type / for a skill" : ""}`} aria-autocomplete="list" aria-controls={offered?.length ? SKILL_MENU : undefined} aria-activedescendant={offered?.length ? skillOptionId(offered[active].name) : undefined} value={draft} disabled={!!blocked} onChange={(e) => type(e.target.value)} onKeyDown={(e) => { if (choose(e)) return; if (sends(e)) { e.preventDefault(); ask(draft); } }} />
           {typed && !offered && <p className="px-3 pb-1 text-left text-xs text-muted-foreground"><span className="font-medium text-foreground">{typed.skill.title}</span>{typed.skill.input ? ` ${typed.skill.input.label}${typed.skill.input.needed ? "" : " (optional)"}` : " Add anything it should know, or just send it."}</p>}
           <div className="flex items-center justify-between gap-2 p-2 pt-1">
-            <div className="flex min-w-0 flex-1 items-center gap-1"><AttachButton disabled={!!blocked} onPick={(picked) => void attach(picked)} />{skills.some((s) => s.on) && <Button type="button" variant="ghost" size="icon" className="shrink-0 rounded-full text-muted-foreground" aria-label="Skills" title="Skills" disabled={!!blocked || (!!draft && !offered)} onClick={() => { type(offered ? "" : "/"); fieldRef.current?.querySelector("textarea")?.focus(); }}><Sparkles className="h-4 w-4" aria-hidden /></Button>}{picker}</div>
+            <div className="flex min-w-0 flex-1 items-center gap-1"><AttachButton disabled={!!blocked} onPick={(picked) => void attach(picked)} />{skills.some((s) => s.on) && <Button type="button" variant="ghost" size="icon" className="shrink-0 rounded-full text-muted-foreground" aria-label="Skills" title="Skills" disabled={!!blocked || (!!draft && !offered)} onClick={() => { type(offered ? "" : "/"); fieldRef.current?.querySelector("textarea")?.focus(); }}><SquareSlash className="h-4 w-4" aria-hidden /></Button>}{picker}</div>
             {busy
               ? <Button type="button" size="icon" variant="outline" className="rounded-full" aria-label="Stop" title="Stop" onClick={() => { setStopped(true); session.stop(); }}><Square className="h-3.5 w-3.5" /></Button>
               : <Button type="submit" size="icon" className="rounded-full" aria-label="Ask" title="Ask" disabled={!(draft.trim() || file) || !!blocked}><ArrowUp className="h-4 w-4" /></Button>}

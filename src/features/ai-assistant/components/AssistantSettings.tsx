@@ -240,7 +240,7 @@ export function AssistantSettings({ connection, providers }: { connection: Conne
           {section === "changes" && <div className="space-y-2">
             <SettingsHead title="Changes" about="The assistant can prepare changes to your budget. It never applies one itself." />
             <SettingsRow label="Let the assistant prepare changes" about="You see every line before and after, and press Apply yourself. This switch is kept in this browser."><Switch checked={prepares} onCheckedChange={(on) => { setMayPrepareChanges(on); setPrepares(on); }} aria-label="Let the assistant prepare changes" /></SettingsRow>
-            <SettingsRow label="Prepared changes" about="Everything that was prepared, applied and undone for this budget."><Link href={CHANGES_HREF} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>Open Assistant Changes<ArrowRight aria-hidden /></Link></SettingsRow>
+            <SettingsRow label="Prepared changes" about="Everything that was prepared, applied and undone for this budget."><Link href={CHANGES_HREF} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>Open Changes<ArrowRight aria-hidden /></Link></SettingsRow>
           </div>}
           {section === "apps" && <ConnectedApps connection={connection} />}
           {section === "privacy" && <div className="space-y-8">

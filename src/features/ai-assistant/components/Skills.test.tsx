@@ -120,3 +120,45 @@ it("runs what was chosen on the page of skills once, in a new conversation", asy
   render(<Conversation onPage session={{ chat: {}, ask, wasStopped: () => false, isRunning: () => false } as unknown as AssistantSession} blocked={null} ideas={[]} skills={all} />);
   await waitFor(() => expect(ask).toHaveBeenCalledTimes(1)); expect(useAssistantStore.getState().toRun).toBe("");
 });
+
+/** The page over a server that keeps what is sent to it in `sent`. */
+async function page(skills: Skill[]) {
+  const sent: { do: string; skill?: Skill; skills?: { skill: Skill; was?: string }[] }[] = [];
+  global.fetch = jest.fn(async (_url: string, init?: RequestInit) => { if (init?.method === "PATCH") sent.push(JSON.parse(init.body as string)); return { ok: true, json: async () => ({ skills }) } as Response; }) as typeof fetch;
+  render(<QueryClientProvider client={new QueryClient()}><Skills connection={{ budgetSyncId: "b1" } as ConnectionInstance} /></QueryClientProvider>);
+  await screen.findAllByRole("article");
+  return sent;
+}
+
+it("lists skills under their group, the user's own groups first and beside Bench's where the name is the same", async () => {
+  const mine = all[0];
+  await page([mine, { ...mine, name: "b", title: "In a new one", group: "Every week" }, { ...mine, name: "c", title: "With Bench's", group: "look back" }, { ...mine, name: "d", title: "Typed by hand", group: "your own" }, ...all.slice(1)]);
+  const groups = screen.getAllByRole("region").map((g) => g.getAttribute("aria-label")).filter((l) => l && !/told/.test(l));
+  expect(groups).toEqual(["Your own", "Every week", "Look back", "Decide and plan", "Keep it in order", "Create"]);
+  expect(within(screen.getByRole("region", { name: "Look back" })).getByRole("button", { name: /With Bench's/ })).toHaveTextContent("Yours");
+  expect(screen.getByText("None. The assistant chooses.")).toBeInTheDocument();
+});
+
+it("puts the name of a lookup where the cursor was, and offers changes only to a skill that may prepare them", async () => {
+  const sent = await page(all);
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const field = await screen.findByLabelText<HTMLTextAreaElement>("Instructions");
+  fireEvent.change(field, { target: { value: "First then answer." } }); field.setSelectionRange(5, 5); fireEvent.blur(field);
+  fireEvent.click(screen.getByRole("button", { name: "Add a lookup" })); expect(screen.queryByText("Changes it can prepare")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Add Check payments" }));
+  expect(field).toHaveValue("First `check_payments` then answer."); expect(field.selectionStart).toBe("First `check_payments`".length);
+  fireEvent.change(screen.getByLabelText("Group"), { target: { value: "Every week" } }); fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sent[0]?.skill).toMatchObject({ text: "First `check_payments` then answer.", group: "Every week" }));
+});
+
+it("shows several files before anything is saved, and saves those that were chosen", async () => {
+  const sent = await page(all), given = (name: string, content: string) => ({ name, size: content.length, text: async () => content }) as unknown as File;
+  const text = (name: string, says: string) => `---\nname: ${name}\ndescription: About ${name}\n---\n${says}`;
+  fireEvent.change(screen.getByLabelText("Skill files"), { target: { files: [given("a.md", text("groceries", "Look newer.")), given("b.md", text("rent", "Look at rent.")), given("c.md", "Only words")] } });
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText("/groceries-2")).toBeInTheDocument(); expect(dialog.getByText("Look newer.")).toBeInTheDocument(); expect(dialog.getByText("Cannot be added")).toBeInTheDocument(); expect(sent).toEqual([]);
+  fireEvent.click(dialog.getByRole("button", { name: "Rent" })); expect(dialog.getByText("Look at rent.")).toBeInTheDocument();
+  fireEvent.click(dialog.getByRole("button", { name: "Save 2 skills" }));
+  await waitFor(() => expect(sent).toEqual([{ do: "import", skills: [{ skill: expect.objectContaining({ name: "groceries-2" }) }, { skill: expect.objectContaining({ name: "rent" }) }] }]));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});

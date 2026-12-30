@@ -45,6 +45,16 @@ describe("skills", () => {
     changeAiSkills(db, "b1", { do: "remove", name: "groceries", expected: next }); expect(own()).toEqual([]);
   });
 
+  it("keeps the group of a skill, and takes in several at once or none", () => {
+    changeAiSkills(db, "b1", { do: "save", skill: { ...skill, group: "  Every   week " } }); expect(own()).toMatchObject([{ group: "Every week" }]);
+    const before = { ...skill, group: "Every week" }, two = { ...skill, name: "two" }, three = { ...skill, name: "three", group: "Look back" };
+    // The second cannot be saved, so the first is not either.
+    expect(() => changeAiSkills(db, "b1", { do: "import", skills: [{ skill: two }, { skill }] })).toThrow("/groceries already"); expect(own()).toHaveLength(1);
+    expect(() => changeAiSkills(db, "b1", { do: "import", skills: [{ skill: two }, { skill, was: "groceries", expected: skill }] })).toThrow("changed meanwhile"); expect(own()).toHaveLength(1);
+    changeAiSkills(db, "b1", { do: "import", skills: [{ skill: two }, { skill: three }, { skill: { ...skill, text: "New" }, was: "groceries", expected: before }] });
+    expect(own().map((s) => [s.name, s.text, s.group]).sort()).toEqual([["groceries", "New", undefined], ["three", skill.text, "Look back"], ["two", skill.text, undefined]]);
+  });
+
   it("never writes one skill over another, and cannot delete one of Bench's", () => {
     changeAiSkills(db, "b1", { do: "save", skill }); changeAiSkills(db, "b1", { do: "save", skill: { ...skill, name: "other" } });
     expect(() => changeAiSkills(db, "b1", { do: "save", skill })).toThrow("/groceries already");

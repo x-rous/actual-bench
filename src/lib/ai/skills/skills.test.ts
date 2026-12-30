@@ -22,7 +22,7 @@ it("brings skills that are valid and name only lookups there are", () => {
 });
 
 it("comes back from its own file as it was", () => {
-  const own = { name: "one-two", title: 'Say "hi": now # here', description: "First\\second: third", text: "Line\n\n---\nname: not-this\n---\n\n- a\n- b", input: { label: "Which month?", needed: true }, changes: true, auto: true };
+  const own = { name: "one-two", title: 'Say "hi": now # here', description: "First\\second: third", text: "Line\n\n---\nname: not-this\n---\n\n- a\n- b", input: { label: "Which month?", needed: true }, changes: true, auto: true, group: "Work: \"mine\"" };
   expect(readSkillFile(skillFile(own))).toEqual(own); expect(readSkillFile(skillFile(own).replaceAll("\n", "\r\n"))).toEqual(own);
   for (const s of BUILT_IN_SKILLS) expect(readSkillFile(skillFile(s))).toEqual(inputOfSkill(s));
 });
