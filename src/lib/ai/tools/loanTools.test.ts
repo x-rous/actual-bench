@@ -174,6 +174,11 @@ describe("a loan whose repayment is worked out over its exact dates", () => {
     const paid = (a: ReturnType<typeof runTerms>) => { if (!a.ok) throw new Error(a.reason); return a.events.filter((e) => e.cashMovementMinor).map((e) => [e.date, e.cashMovementMinor, e.interestMinor, e.balanceAfterMinor]); };
     expect(paid(runWithOffset(empty, dated()))).toEqual(paid(runTerms(dated())));
   });
+  it("does not limit a repayment twice", async () => {
+    const capped = dated({ rates: [...dated().rates, { ...openingRate("2026-09-01"), annualRateDecimal: "0.05", paymentCap: { kind: "previous-payment-factor", factor: "0.95" } }] });
+    const alone = (await got(capped, { do: "extra", amount: "0.01" })).totals!, later = (await got(capped, { ...OFFSET, date: "2026-10-15" })).totals!;
+    expect(alone["as it is: repayment"]).toContain("then"); expect(later["tried: repayment"]).toBe(alone["as it is: repayment"]);
+  });
   it("goes with an extra repayment, and with a new rate from before the offset", async () => {
     const both = (await got(dated(), OFFSET, { do: "extra", amount: "5000" })).totals!, one = (await got(dated(), OFFSET)).totals!;
     expect(cents(both["tried: interest saved"])).toBeGreaterThan(cents(one["tried: interest saved"]));
@@ -203,6 +208,9 @@ describe("a loan whose repayment is worked out over its exact dates", () => {
     expect(error).toContain("cannot work it out on 2027-01-01"); expect(error).toContain("a repayment of its own from that day on"); expect(error).not.toMatch(/annuity|derivation|phase/i);
     // What it names works.
     expect((await got(dated(), OFFSET, rate, { do: "repayment", amount: "1500", date: "2027-01-01" })).totals!["tried: repayment"]).toContain("then 1,500.00 from 01 Jan 2027");
+    // On a day the contract names, a repayment of its own would be worked out again too.
+    const named = await trying(dated({ paymentRecasts: [{ date: "2027-01-01", note: null }] }, { recast: "on-contract-date" }), OFFSET, rate), both = named.ok ? "" : named.error;
+    expect(both).toContain("2027-01-01"); expect(both).not.toContain("repayment of its own");
     const yearly = await trying(dated({}, { recast: "annual" }), OFFSET), said = yearly.ok ? "" : yearly.error;
     expect(said).toContain("extra repayment can be tried"); expect(said).not.toContain("repayment of its own");
     expect((await got(dated({}, { recast: "annual" }), { do: "extra", amount: "5000" })).totals!["tried: paid off on"]).toBeTruthy();

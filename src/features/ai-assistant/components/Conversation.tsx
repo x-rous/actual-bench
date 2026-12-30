@@ -236,7 +236,7 @@ export function Conversation({ session, blocked, notice, ideas, saved, skills = 
   /** Skills to begin with: the user's own first. */
   const chip = "h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal";
   const starters = centred
-    ? <div role="group" aria-label="Suggestions" className="flex flex-wrap justify-center gap-1.5">{startWith(ideas.filter((idea) => saved?.(idea)?.on), skills, ideas).map((s) => ("skill" in s ? <Button key={`/${s.skill.name}`} variant="outline" size="sm" className={chip} title={s.skill.description} onClick={() => pick(s.skill)}>{s.skill.title}</Button> : <Button key={s.question} variant="outline" size="sm" className={chip} onClick={() => ask(s.question)}>{s.question}</Button>))}</div>
+    ? <div role="group" aria-label="Suggestions" className="flex flex-wrap justify-center gap-1.5">{startWith(ideas.filter((idea) => saved?.(idea)?.on), skills, ideas).map((s) => ("skill" in s ? <Button key={`skill:${s.skill.name}`} variant="outline" size="sm" className={chip} title={s.skill.description} onClick={() => pick(s.skill)}>{s.skill.title}</Button> : <Button key={`question:${s.question}`} variant="outline" size="sm" className={chip} onClick={() => ask(s.question)}>{s.question}</Button>))}</div>
     : <div className="flex flex-col items-start gap-1.5">{ideas.map((idea) => <Button key={idea} variant="outline" size="sm" className={chip} onClick={() => ask(idea)}>{idea}</Button>)}</div>;
 
   return (

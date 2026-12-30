@@ -52,8 +52,9 @@ export function runWithOffset(simulation: SimulationState, agreed: SimulationSta
   if (again) return { ok: false, reason: explainBlocks([{ code: "unsupported-profile", date: again.date, message: DATED_REPAYMENT_REFUSED }]).texts.join(" ") };
   const days = new Set(recasts.map((e) => e.date));
   const kept = recasts.map((e): SimAssumption => ({ key: `kept-${e.date}`, kind: "payment-change", effectiveFrom: e.date, recurrence: null, amountMinor: Number(e.diagnostics?.paymentMinor), feeTreatment: null, offsetAccountId: null, note: null }));
+  // A limit on what a new rate does to the repayment is in the kept ones already.
   const run = runTerms({
-    ...simulation, contractualPaymentMinor: Number(first.diagnostics?.levelPaymentMinor), profile: { ...simulation.profile, repaymentDerivation: "contractual-fixed", presetId: null },
+    ...simulation, rates: simulation.rates.map((r) => ({ ...r, paymentCap: null })), contractualPaymentMinor: Number(first.diagnostics?.levelPaymentMinor), profile: { ...simulation.profile, repaymentDerivation: "contractual-fixed", presetId: null },
     assumptions: [...simulation.assumptions.filter((a) => a.kind !== "payment-change" || !days.has(a.effectiveFrom)), ...kept],
   }, histories);
   // Up to the offset it is the loan as it was, with how its repayments came about.

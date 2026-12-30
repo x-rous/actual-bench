@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fieldAt, TABLES, TABLE_NAMES } from "./queryFields";
+import { writtenTable, type QueryColumn } from "./queryTable";
 import { readableLabel } from "./readable";
 import { runAiTool } from "./run";
 import type { ToolSource } from "./source";
@@ -127,6 +128,13 @@ describe("budget tables", () => {
     expect(columns).toEqual(["Category ID", "Category", "Amount"]);
     const averaged = (await ask({ table: "transactions", select: ["category", "category.name", { usual: { $avg: "$amount" } }], group_by: ["category", "category.name"] })).columns!.map(readableLabel);
     expect(averaged).toEqual(["Category ID", "Category", "Usual"]);
+  });
+  it("calls only an id one, once, and never two columns alike", () => {
+    const named = (...columns: QueryColumn[]) => writtenTable({ columns, rows: [] }).columns, name = (n: string): QueryColumn => ({ name: n, kind: "text" });
+    expect(named({ name: "account_group_id", kind: "id" }, name("account_group_id.name")).map(readableLabel)).toEqual(["Account group ID", "Account group"]);
+    // A count somebody called "category".
+    expect(named({ name: "category", kind: "other" }, name("category.name"))).toEqual(["category", "category.name"]);
+    expect(named({ name: "category", kind: "id" }, name("category.name"), { name: "category id", kind: "amount" })).toEqual(["category id 2", "category.name", "category id"]);
   });
 });
 
