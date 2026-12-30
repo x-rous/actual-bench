@@ -1,3 +1,4 @@
+import { localToday } from "@/features/assets-debt/lib/calendarDate";
 import type { ToolResult } from "@/lib/ai/tools/definitions";
 import type { AiProvider } from "@/lib/ai/providers";
 import { choiceOf, modelOptions, readModelKey } from "./choice";
@@ -52,6 +53,12 @@ it("goes on after one failure of the provider, and does not count it as a wrong 
   await testModel({ providerId: "p", model: "m", baseUrl: "http://x" }, new AbortController().signal, (o) => outcomes.push(o), (async () => ((asked += 1) === 3 ? new Response('{"error":"Down"}', { status: 502 }) : say("I do not know"))) as typeof fetch);
   expect(outcomes).toHaveLength(SAMPLES.length);
   expect(outcomes.filter((o) => o.unanswered)).toEqual([expect.objectContaining({ about: SAMPLES[2].about, problem: "Down" })]);
+});
+
+it("sends the real day for the usage, and the day of the sample for the questions", async () => {
+  const sent: { today: string; sentOn: string }[] = [];
+  await testModel({ providerId: "p", model: "m", baseUrl: "http://x" }, new AbortController().signal, () => {}, (async (_, init) => { sent.push(JSON.parse(String(init!.body))); return say("I do not know"); }) as typeof fetch, SAMPLES.slice(3, 4));
+  expect(sent[0]).toMatchObject({ today: "2026-06-15", sentOn: localToday() });
 });
 
 it("ends when the provider fails three times in a row, and can ask only some of the questions", async () => {

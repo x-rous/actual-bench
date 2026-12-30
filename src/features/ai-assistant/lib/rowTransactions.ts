@@ -1,11 +1,21 @@
 import { SPECIAL_ROW } from "@/lib/financial-insights/breakdowns";
-import { EACH_GROUP } from "@/lib/ai/tools/names";
+import { EACH_GROUP, fold, LIST_MARK } from "@/lib/ai/tools/names";
+import type { ToolSource } from "@/lib/ai/tools/source";
 import { readInput, type ToolCell, type ToolResult } from "@/lib/ai/tools/definitions";
 
 /** From a row of an answer to the transactions behind it: what to search for. No model is asked. */
 
 export type RowSpan = { label: string; from: string; to: string; /** As the row says. */ figure: ToolCell };
-export type RowTransactions = { label: string; spans: RowSpan[]; search: Record<string, unknown> };
+export type RowTransactions = { label: string; spans: RowSpan[]; search: Record<string, unknown>; /** The row is one account or payee, found by its name. */ one?: "account" | "payee" };
+
+/** Whether several accounts or payees have the name of the row. The answer cannot always tell: the other one may be in "All 4 others". */
+export async function sharesName({ one, search }: RowTransactions, source: Pick<ToolSource, "accounts" | "payees">): Promise<boolean> {
+  if (!one) return false;
+  const name = fold(String(search[one]));
+  return (await (one === "account" ? source.accounts() : source.payees())).filter((p) => fold(p.name) === name).length > 1;
+}
+/** Whether a list of names has the whole of a group in it. */
+const hasWhole = (names: string, group: string) => names.split(LIST_MARK).flatMap((n) => n.split(";")).some((n) => [`${group} > all`, `${group}${EACH_GROUP}`].some((g) => fold(g) === fold(n)));
 
 const TOOLS = new Set(["get_spending", "compare_periods", "get_budget"]);
 const FILTERS = ["category", "account", "payee", "tag", "notes", "state", "min_amount", "max_amount", "without"] as const;
@@ -30,7 +40,12 @@ export function transactionsOf(tool: string, given: unknown, result: ToolResult,
   // One payee or several compared: the row is all of them together, under their name.
   const together = tool === "compare_periods" && !!input.payee && (by === "category" || by === "group");
   if (by === "category" && !together) search.category = loose || typeof inGroup !== "string" ? name : `${inGroup} > ${name}`;
-  else if (by === "group" && !together) search.category = loose ? name : `${name}${EACH_GROUP}`;
+  else if (by === "group" && !together) {
+    // Narrowed to some categories, a group's figure holds only those of them that are in it: one group is all that was asked for.
+    if (loose) search.category = name;
+    else if (!input.category || hasWhole(input.category, name)) search.category = `${name}${EACH_GROUP}`;
+    else if (result.rows?.length !== 1) return null;
+  }
   else if (by === "payee" || by === "account") search[by] = name;
   else if (by === "tag") search.tag = name === "No tag" ? "none" : name;
   else if (by !== "month" && !together) return null;
@@ -48,7 +63,8 @@ export function transactionsOf(tool: string, given: unknown, result: ToolResult,
     if (compared) return { label: "", search, spans: compared.map((c, i) => within(monthAfter(c.from, monthsBetween(whole.from, name)), c, row[i + 1] ?? null)) };
     return { label: "", search, spans: [within(name, whole, figure)] };
   }
+  const one = by === "account" || by === "payee" ? { one: by } as const : {};
   const label = typeof inGroup === "string" && !loose ? `${inGroup} > ${name}` : name;
-  if (compared) return { label, search, spans: compared.map((c, i) => ({ ...c, figure: row[i + 1] ?? null })) };
-  return period ? { label, search, spans: [{ label: "", from: period.from, to: period.to, figure }] } : null;
+  if (compared) return { label, search, ...one, spans: compared.map((c, i) => ({ ...c, figure: row[i + 1] ?? null })) };
+  return period ? { label, search, ...one, spans: [{ label: "", from: period.from, to: period.to, figure }] } : null;
 }

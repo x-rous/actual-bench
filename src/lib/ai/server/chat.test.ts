@@ -12,7 +12,7 @@ import { resultText } from "../tools/readable";
 import { runAiTool } from "../tools/run";
 import type { ToolSource } from "../tools/source";
 import { messagesToSend } from "../window";
-import { chatResponse, lookups, type ChatRequest } from "./chat";
+import { chatRequest, chatResponse, lookups, type ChatRequest } from "./chat";
 import { describeAiError } from "./errors";
 import { testModel } from "./model";
 import { systemPrompt } from "./prompt";
@@ -21,6 +21,8 @@ const provider: AiProvider = { id: "p", kind: "openrouter", label: "OpenRouter",
 const usage = { inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 20, text: 20, reasoning: 0 }, raw: { cost: 0.002 } };
 const user = (text: string, id = text) => ({ id, role: "user" as const, parts: [{ type: "text", text }] });
 const lookup = (n: number) => [{ type: "step-start" }, { type: "tool-get_net_worth", toolCallId: `t${n}`, state: "output-available", input: {}, output: { title: "Net worth" } }];
+const goodDay = (sentOn: string) => chatRequest.safeParse({ ...ask([{ id: "1", role: "user", parts: [] }]), sentOn }).success;
+it("takes only a real day for the usage", () => expect([goodDay("2026-02-28"), goodDay("2026-99-15"), goodDay("2026-02-30")]).toEqual([true, false, false]));
 const ask = (messages: ChatRequest["messages"]): ChatRequest => ({ providerId: "p", baseUrl: provider.baseUrl, model: "m", messages, today: "2026-06-15", budgetName: "Test", budgetSyncId: "b1", hasUnsavedChanges: false, changes: false, prepared: [] });
 
 const scripted = (chunks: unknown[]) => new MockLanguageModelV4({ doStream: async () => ({ stream: simulateReadableStream({ chunks: chunks as never[] }) }) });

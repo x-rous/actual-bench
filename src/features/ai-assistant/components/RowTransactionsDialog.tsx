@@ -12,11 +12,12 @@ import { readableCell, readableDates } from "@/lib/ai/tools/readable";
 import { runAiTool } from "@/lib/ai/tools/run";
 import { selectActiveInstance, useConnectionStore } from "@/store/connection";
 import { createBudgetSource } from "../lib/budgetSource";
-import type { RowTransactions } from "../lib/rowTransactions";
+import { sharesName, type RowTransactions } from "../lib/rowTransactions";
 import { minorOf } from "../lib/visuals";
 import { ResultTable, SaveCsv } from "./ResultView";
 
 const PAGE = 50;
+class SameName extends Error {}
 
 /** The transactions behind one row of an answer, read from the budget as it is now. */
 export function RowTransactionsDialog({ row, onClose }: { row: RowTransactions; onClose: () => void }) {
@@ -25,7 +26,9 @@ export function RowTransactionsDialog({ row, onClose }: { row: RowTransactions; 
   const list = useInfiniteQuery({
     queryKey: ["aiRowTransactions", connection?.id, row.search, span.from, span.to], enabled: !!connection, retry: false, gcTime: 0, initialPageParam: 0,
     queryFn: async ({ pageParam }): Promise<ToolResult> => {
-      const answer = await runAiTool(createBudgetSource(connection!, localToday(), queryClient), "search_transactions", { ...row.search, period: `${span.from} to ${span.to}`, limit: PAGE, ...(pageParam ? { skip: pageParam } : {}) });
+      const source = createBudgetSource(connection!, localToday(), queryClient);
+      if (await sharesName(row, source)) throw new SameName();
+      const answer = await runAiTool(source, "search_transactions", { ...row.search, period: `${span.from} to ${span.to}`, limit: PAGE, ...(pageParam ? { skip: pageParam } : {}) });
       if (!answer.ok) throw new Error(answer.error);
       return answer.result;
     },
@@ -49,7 +52,7 @@ export function RowTransactionsDialog({ row, onClose }: { row: RowTransactions; 
           </div>
         </div>
         {list.isPending ? <p className="flex items-center gap-1.5 p-4 text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />Reading the transactions…</p>
-          : list.error && !first ? <p role="alert" className="p-4">These transactions could not be listed. The name may have changed since this was looked up. Ask the question again to see it as it is now.</p>
+          : list.error && !first ? <p role="alert" className="p-4">{list.error instanceof SameName ? `There are several ${row.one}s with this name, so their transactions cannot be told apart here. Give them different names in Actual, then ask the question again.` : "These transactions could not be listed. The name may have changed since this was looked up. Ask the question again to see it as it is now."}</p>
           : <>
             <div className="shrink-0 space-y-1 border-b border-border px-4 py-2">
               <p>{count === 1 ? "1 transaction" : `${count.toLocaleString("en-US")} transactions`}, <span className="font-medium tabular-nums">{readableCell(total)}</span> together.</p>

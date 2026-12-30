@@ -1,6 +1,6 @@
 import type { ToolResult } from "@/lib/ai/tools/definitions";
 import { readInput } from "@/lib/ai/tools/definitions";
-import { transactionsOf } from "./rowTransactions";
+import { sharesName, transactionsOf } from "./rowTransactions";
 
 const period = { from: "2026-05-01", to: "2026-06-15", partial: true };
 const spending: ToolResult = { title: "Spending", period, columns: ["category", "amount", "share", "group"], rows: [] };
@@ -46,6 +46,24 @@ it("opens neither of two accounts with the same name, which a search cannot tell
   const two: ToolResult = { ...spending, columns: ["account", "amount"], rows: [["Bank", "1.00"], ["Bank", "2.00"], ["Visa", "3.00"]] };
   expect(of({ group_by: "account" }, two, ["Bank", "1.00"])).toBeNull();
   expect(of({ group_by: "account" }, two, ["Visa", "3.00"])).not.toBeNull();
+});
+
+it("notices a second account of the name that the answer does not list", async () => {
+  const found = of({ group_by: "account", limit: 1 }, { ...spending, columns: ["account", "amount"], rows: [["Bank", "100.00"], ["All 2 others", "70.00"]] }, ["Bank", "100.00"])!;
+  const source = (...names: string[]) => ({ accounts: async () => names.map((name, i) => ({ id: String(i), name })), payees: async () => [] }) as unknown as Parameters<typeof sharesName>[1];
+  expect(await sharesName(found, source("Bank", "Visa", "bank"))).toBe(true);
+  expect(await sharesName(found, source("Bank", "Visa", "Bank 2"))).toBe(false);
+  expect(await sharesName(of({}, spending, ["Food", "1.00", "1%", "Daily"])!, source("Food", "Food"))).toBe(false);
+});
+
+it("does not open a whole group when only some of its categories were asked about", () => {
+  const groups = (...names: string[]): ToolResult => ({ ...spending, columns: ["group", "amount", "share"], rows: names.map((n) => [n, "5.00", "1%"]) });
+  const search = (category: string, ...names: string[]) => of({ category, group_by: "group" }, groups(...names), [names[0], "5.00", "1%"])?.search;
+  expect(search("Daily > Food", "Daily")).toEqual({ category: "Daily > Food" });
+  // Which of the names are in which group cannot be told, so nothing is opened rather than too much.
+  expect(search("Food; Rent", "Daily", "Home")).toBeUndefined();
+  expect(search("Daily > all; Rent", "Daily", "Home")).toEqual({ category: "Daily >> all" });
+  expect(search("Food; Uncategorized", "Uncategorized", "Daily")).toEqual({ category: "Uncategorized", direction: "purchase" });
 });
 
 it("opens nothing for a row or a lookup that no single search stands for", () => {

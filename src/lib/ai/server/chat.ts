@@ -1,5 +1,6 @@
 import { convertToModelMessages, jsonSchema, createUIMessageStreamResponse, InvalidToolInputError, NoSuchToolError, streamText, tool, toUIMessageStream, type LanguageModel, type ToolSet, type UIMessage, type UIMessageChunk } from "ai";
 import { z } from "zod";
+import { isIsoDate } from "@/lib/financial-models/calendar/dates";
 import { CHANGE_TOOLS, isChangeTool, PREPARE, PREPARE_TOOL, subjectOfTool, subjectsIn } from "../changes/tools";
 import { CHANGE_STATES } from "../changes/types";
 import type { Skill } from "../skills/skill";
@@ -29,7 +30,7 @@ export const chatRequest = z.object({
   messages: z.array(z.looseObject({ id: z.string(), role: z.enum(["user", "assistant"]), parts: z.array(z.looseObject({ type: z.string() })) })).min(1).max(1000),
   today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   /** The day this one request is sent, for the usage: a question can go on past midnight. */
-  sentOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  sentOn: z.string().refine(isIsoDate).optional(),
   budgetName: z.string().max(300).default(""),
   budgetSyncId: z.string().max(200).default(""),
   hasUnsavedChanges: z.boolean().default(false),
