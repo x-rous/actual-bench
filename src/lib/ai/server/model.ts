@@ -5,6 +5,7 @@ import { z } from "zod";
 import { readBoundedBody } from "@/lib/http/boundedBody";
 import { guardedFetch } from "@/lib/security/outboundGuard";
 import type { AiModel, AiProvider } from "../providers";
+import type { ModelUse } from "../usage";
 import { describeAiError, statusOf } from "./errors";
 
 /** Requests to AI providers. Node-only: the key is used here and nowhere else. */
@@ -87,7 +88,8 @@ export async function listModels(provider: AiProvider, apiKey: string | null): P
 export type AiTestResult = { ok: true } | { ok: false; code: string; message: string };
 
 /** One small real request that has to use a tool: a model that cannot look things up is no use here, and only trying tells. No budget data is sent. */
-export async function testModel(provider: AiProvider, apiKey: string | null, modelId: string, model: LanguageModel = languageModel(provider, apiKey, modelId)): Promise<AiTestResult> {
+export async function testModel(provider: AiProvider, apiKey: string | null, modelId: string, model: LanguageModel = languageModel(provider, apiKey, modelId), onUse?: (use: ModelUse) => void): Promise<AiTestResult> {
+  const began = Date.now();
   try {
     const result = await generateText({
       model, maxRetries: 0, maxOutputTokens: 2000, abortSignal: AbortSignal.timeout(90_000),
@@ -95,6 +97,8 @@ export async function testModel(provider: AiProvider, apiKey: string | null, mod
       prompt: "What is the stock level of the item called blue? Look it up with the tool.",
       tools: { look_up_stock: tool({ description: "Returns the stock level of an item", inputSchema: z.object({ item: z.string().describe("The item's name") }) }) },
     });
+    const used = result.usage, reported = used.raw?.cost;
+    onUse?.({ inputTokens: used.inputTokens ?? 0, outputTokens: used.outputTokens ?? 0, cachedTokens: used.inputTokenDetails?.cacheReadTokens ?? 0, cost: typeof reported === "number" ? reported : null, tookMs: Date.now() - began });
     const call = result.toolCalls.find((c) => c.toolName === "look_up_stock");
     if (call && !call.invalid && /blue/i.test(JSON.stringify(call.input))) return { ok: true };
     return { ok: false, code: "NO_TOOLS", message: "The model answered, but did not use the lookup it was given, so it cannot read your budget reliably. Choose another model." };

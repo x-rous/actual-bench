@@ -7,6 +7,7 @@ import { AI_TOOLS, isAiToolName, optionsOf, tidied, type AiToolName, type ToolRe
 import { resultText } from "../tools/readable";
 import { MAX_STEPS, SPENDING_LEADS, type AssistantMetadata } from "../chatTypes";
 import type { AiProvider } from "../providers";
+import type { ModelUse } from "../usage";
 import { messagesToSend } from "../window";
 import { describeAiError, detailOf } from "./errors";
 import { supportsToolChoice, tellingWhatFailed } from "./model";
@@ -119,8 +120,9 @@ function toolMistake(error: unknown): string | null {
   return `The input was not valid.${options}`;
 }
 
-export async function chatResponse(input: ChatRequest & { /** What the user wants known about this budget. */ facts?: readonly string[]; skills?: readonly Skill[] }, provider: AiProvider, model: LanguageModel, signal: AbortSignal, timeout: { totalMs: number; chunkMs?: number } = TIME_LIMITS): Promise<Response> {
+export async function chatResponse(input: ChatRequest & { /** What the user wants known about this budget. */ facts?: readonly string[]; skills?: readonly Skill[]; /** Told once what a request used, when the provider says so. */ onUse?: (use: ModelUse, isQuestion: boolean) => void }, provider: AiProvider, model: LanguageModel, signal: AbortSignal, timeout: { totalMs: number; chunkMs?: number } = TIME_LIMITS): Promise<Response> {
   const messages = messagesToSend(input.messages) as unknown as UIMessage[], tools = toolsFor({ changes: input.changes, messages: messages as unknown as ChatRequest["messages"] });
+  const began = Date.now();
   const lastStep = stepsTaken(input.messages) >= MAX_STEPS - 1;
   const before = usageSoFar(input.messages);
   const prompt = systemPrompt(input);
@@ -150,11 +152,13 @@ export async function chatResponse(input: ChatRequest & { /** What the user want
         // From the first moment on, so the page can put the new answer in the place of the one before.
         if (part.type === "start" && isRewrite(input)) return { ...before, model: input.model, rewritten: stepsTaken(input.messages) };
         if (part.type !== "finish") return undefined;
-        const cost = part.totalUsage.raw?.cost;
+        const reported = part.totalUsage.raw?.cost;
+        const use = { inputTokens: part.totalUsage.inputTokens ?? 0, outputTokens: part.totalUsage.outputTokens ?? 0, cachedTokens: part.totalUsage.inputTokenDetails?.cacheReadTokens ?? 0, cost: typeof reported === "number" ? reported : null };
+        if (part.finishReason !== "error" || use.inputTokens || use.outputTokens || use.cost) input.onUse?.({ ...use, tookMs: Date.now() - began }, stepsTaken(input.messages) === 0);
         return {
-          model: input.model, inputTokens: before.inputTokens + (part.totalUsage.inputTokens ?? 0), outputTokens: before.outputTokens + (part.totalUsage.outputTokens ?? 0),
-          cachedTokens: (before.cachedTokens ?? 0) + (part.totalUsage.inputTokenDetails?.cacheReadTokens ?? 0),
-          cost: typeof cost === "number" ? (before.cost ?? 0) + cost : before.cost,
+          model: input.model, inputTokens: before.inputTokens + use.inputTokens, outputTokens: before.outputTokens + use.outputTokens,
+          cachedTokens: (before.cachedTokens ?? 0) + use.cachedTokens,
+          cost: use.cost !== null ? (before.cost ?? 0) + use.cost : before.cost,
           cutShort: part.finishReason === "length",
         };
       },

@@ -8,6 +8,7 @@ import { useBudgetOverview } from "../hooks/useBudgetOverview";
 import { useOverviewHeaderState } from "../hooks/useOverviewHeaderState";
 import { OverviewHeader } from "./OverviewHeader";
 import { OverviewNavigationSection } from "./OverviewNavigationSection";
+import { OverviewPinned } from "./OverviewPinned";
 import { OverviewStatsSection } from "./OverviewStatsSection";
 
 export function BudgetOverviewView() {
@@ -49,6 +50,8 @@ export function BudgetOverviewView() {
             </p>
           )}
         </div>
+
+        <OverviewPinned />
 
         <OverviewNavigationSection />
       </div>

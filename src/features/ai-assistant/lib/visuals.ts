@@ -34,21 +34,21 @@ function sameLookup(part: LookupPart, result: ToolResult): string {
 }
 
 /** What Bench draws under an answer: each result once, the latest where the same thing was looked up twice, and the same totals only once. */
-export function visualsOf(message: AssistantMessage): { id: string; result: ToolResult; withTotals: boolean; withKept: boolean }[] {
-  const found = new Map<string, { id: string; result: ToolResult }>();
+export function visualsOf(message: AssistantMessage): { id: string; tool: string; input: unknown; result: ToolResult; withTotals: boolean; withKept: boolean }[] {
+  const found = new Map<string, { id: string; tool: string; input: unknown; result: ToolResult }>();
   for (const part of lookupsOf(message)) {
     const result = part.state === "output-available" ? (part.output as ToolResult | undefined) : undefined;
     if (!result?.display) continue;
     const key = sameLookup(part, result);
-    found.delete(key); found.set(key, { id: part.toolCallId, result });
+    found.delete(key); found.set(key, { id: part.toolCallId, tool: lookupName(part), input: part.input, result });
   }
   const seen = new Set<string>();
-  return [...found.values()].slice(-MAX_VISUALS).map(({ id, result }) => {
+  return [...found.values()].slice(-MAX_VISUALS).map(({ result, ...lookup }) => {
     const sum = JSON.stringify([result.period, moneyOutLine(result)]), withTotals = !seen.has(sum);
     // Two accounts can have no money out each, and still have kept different amounts.
     const line = JSON.stringify([result.period, "kept", keptLine(result)]), withKept = !seen.has(line);
     seen.add(sum); seen.add(line);
-    return { id, result, withTotals, withKept };
+    return { ...lookup, result, withTotals, withKept };
   }).filter((v) => v.result.display !== "figures" || v.withTotals || (v.withKept && !!keptLine(v.result)));
 }
 

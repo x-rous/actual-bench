@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMutation } from "@tanstack/react-query";
-import { ArrowRight, CheckCircle2, Cpu, ListChecks, Loader2, MessageSquareText, Pencil, Plug, Plus, Shield, Trash2, X } from "lucide-react";
+import { ArrowRight, ChartColumn, CheckCircle2, Cpu, ListChecks, Loader2, MessageSquareText, Pencil, Plug, Plus, Shield, Trash2, X } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ConfirmDialog, type ConfirmState } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -28,6 +28,7 @@ import { useConversations, useDeleteConversations } from "./History";
 import { ModelSelect } from "./ModelSelect";
 import { ModelTest } from "./ModelTest";
 import { SettingsGroup, SettingsHead, SettingsRow } from "./SettingsParts";
+import { UsageSettings } from "./UsageSettings";
 
 const errorLine = (error: Error | null) => error && <p role="alert" className="text-xs text-destructive">{error.message}</p>;
 
@@ -196,7 +197,7 @@ function Memory({ connection }: { connection: ConnectionInstance }) {
   );
 }
 
-const SECTIONS = [["models", "Models", Cpu], ["answers", "Answers", MessageSquareText], ["changes", "Changes", ListChecks], ["apps", "Connected apps", Plug], ["privacy", "Privacy & data", Shield]] as const;
+const SECTIONS = [["models", "Models", Cpu], ["answers", "Answers", MessageSquareText], ["changes", "Changes", ListChecks], ["apps", "Connected apps", Plug], ["usage", "Usage", ChartColumn], ["privacy", "Privacy & data", Shield]] as const;
 
 /** Which providers and models the assistant uses, what it sends, and what is kept. The address names the open section. */
 export function AssistantSettings({ connection, providers }: { connection: ConnectionInstance; providers: AiProvider[] }) {
@@ -243,6 +244,7 @@ export function AssistantSettings({ connection, providers }: { connection: Conne
             <SettingsRow label="Prepared changes" about="Everything that was prepared, applied and undone for this budget."><Link href={CHANGES_HREF} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>Open Changes<ArrowRight aria-hidden /></Link></SettingsRow>
           </div>}
           {section === "apps" && <ConnectedApps connection={connection} />}
+          {section === "usage" && <UsageSettings />}
           {section === "privacy" && <div className="space-y-8">
             <SettingsHead title="Privacy & data" about="What leaves your Bench server, and what is kept on it." />
             <SettingsGroup title="What is sent when you ask"><div className="max-w-[76ch] space-y-2 text-[13px]"><WhatIsSent /></div></SettingsGroup>

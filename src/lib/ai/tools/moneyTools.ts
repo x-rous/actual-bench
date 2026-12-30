@@ -489,6 +489,7 @@ export const comparePeriods: Runner<"compare_periods"> = async (source, input): 
   const head = {
     title: `${what}${byMonth || single ? "" : ` by ${input.group_by}`}, ${periodLabel(later)} compared with ${periodLabel(earlier)}`,
     totals: { [`total ${periodLabel(later)}`]: money(totalNow), [`total ${periodLabel(earlier)}`]: money(totalWas), change: money(totalNow - totalWas), change_percent: change(totalNow, totalWas), ...both },
+    compared: [later, earlier].map((p) => ({ label: periodLabel(p), from: p.startDate, to: p.endDate })),
   };
   if (byMonth) return {
     ...head, columns: ["month", periodLabel(later), periodLabel(earlier), "change", "change %"],

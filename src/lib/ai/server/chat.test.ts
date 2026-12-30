@@ -48,6 +48,15 @@ it("adds up what the steps of one answer used", async () => {
   expect(body).toContain('"inputTokens":150,"outputTokens":25,"cachedTokens":0,"cost":0.003');
 });
 
+it("tells once what a request used, and whether it began a question", async () => {
+  const used = async (messages: ChatRequest["messages"], model = says("Done")) => { const onUse = jest.fn(); await (await chatResponse({ ...ask(messages), onUse }, provider, model, new AbortController().signal)).text(); return onUse.mock.calls; };
+  expect(await used([user("Q")])).toEqual([[{ inputTokens: 100, outputTokens: 20, cachedTokens: 0, cost: 0.002, tookMs: expect.any(Number) }, true]]);
+  // What the steps before it used was counted with them.
+  expect(await used([user("Q"), { id: "a", role: "assistant", metadata: { inputTokens: 50 }, parts: lookup(1) }])).toEqual([[expect.objectContaining({ inputTokens: 100 }), false]]);
+  const nothing = { inputTokens: { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: undefined, text: undefined, reasoning: undefined } };
+  expect(await used([user("Q")], scripted([{ type: "stream-start", warnings: [] }, { type: "finish", finishReason: { unified: "error", raw: "error" }, usage: nothing }]))).toEqual([]);
+});
+
 it("says when an answer was cut short by the model's limit on length", async () => {
   const cut = scripted([{ type: "stream-start", warnings: [] }, { type: "text-start", id: "1" }, { type: "text-delta", id: "1", delta: "You sp" }, { type: "text-end", id: "1" }, { type: "finish", finishReason: { unified: "length", raw: "length" }, usage }]);
   expect(await send(cut, [user("Q")])).toContain('"cutShort":true');

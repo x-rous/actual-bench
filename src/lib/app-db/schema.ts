@@ -1551,6 +1551,34 @@ export const AI_SKILL_STATEMENTS = [
   )`,
 ] as const;
 
+/** What the assistant used, by month and model, and the lookups pinned to Overview. */
+export const AI_USAGE_AND_PIN_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS ai_usage (
+    month text NOT NULL,
+    provider_id text NOT NULL,
+    provider text NOT NULL,
+    model text NOT NULL,
+    questions integer NOT NULL DEFAULT 0,
+    requests integer NOT NULL DEFAULT 0,
+    input_tokens integer NOT NULL DEFAULT 0,
+    output_tokens integer NOT NULL DEFAULT 0,
+    cached_tokens integer NOT NULL DEFAULT 0,
+    cost real NOT NULL DEFAULT 0,
+    costed_requests integer NOT NULL DEFAULT 0,
+    took_ms integer NOT NULL DEFAULT 0,
+    PRIMARY KEY (month, provider_id, model)
+  )`,
+  `CREATE TABLE IF NOT EXISTS ai_pins (
+    id text PRIMARY KEY,
+    budget_sync_id text NOT NULL,
+    title text NOT NULL,
+    tool text NOT NULL,
+    input text NOT NULL,
+    created_at text NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS ai_pins_budget ON ai_pins (budget_sync_id, created_at)",
+] as const;
+
 export const MCP_CLIENT_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS mcp_clients (
     id text PRIMARY KEY,

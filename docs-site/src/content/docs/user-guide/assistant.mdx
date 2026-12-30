@@ -381,6 +381,20 @@ figures come straight from the data that was looked up, so it cannot mistype the
 
 Below the answer are a few questions that follow from it. Select one to ask it.
 
+### See the transactions behind a figure
+
+Names with a dotted underline, in a chart or a table, open the transactions behind them. This works for spending, income,
+comparisons and the budget, by category, group, payee, account, tag or month. A comparison lets you switch between its two
+periods. Bench reads the list from your budget itself, so it uses no tokens. If the list adds up to something else than the
+figure, it says so: a loan repayment with a category, for example, is listed but does not count as spending.
+
+### Pin a chart or table to Overview
+
+Select the pin above a chart or table to keep it on **Overview**, under **Pinned**. Bench keeps what was looked up, not the
+figures: they are read again from your budget each time you open Overview, without a model and without tokens.
+A question about "last month" or "this year" moves on with the calendar; one about "May 2026" stays on that month. Each budget has
+room for 8 pins. Remove one with the same button, here or on Overview.
+
 ## Your conversations
 
 - **Edit** under your last question changes it and asks it again. The answer to it is replaced.
@@ -438,6 +452,11 @@ Most providers charge much less for the part they already know, shown as reused.
 results are sent as short text, tables from earlier questions are shortened, and the AI Assistant reads up on a
 page or on ActualQL only when a question needs it. Starting a new conversation for a new subject also helps.
 
+**Settings**, **Usage** adds it up by month and by model: cost, questions, requests, tokens and time, for all budgets on your
+Bench server. The cost is what the provider reports, in US dollars. OpenRouter reports it; for Anthropic and OpenAI, look at your
+account there. An answer you stopped, or that failed, may be missing. Connected apps are not included, because they run on
+their own account.
+
 ## What is sent, and what is kept
 
 To answer, Bench sends your question and the results of its lookups to the provider you chose. That can
@@ -448,7 +467,7 @@ conversation. The provider gets its name, dates and totals, and the entries that
 full record of a transaction and its own number for your account. Everything else in your budget, ids included, can be asked for. You are asked to agree before your first question to each provider.
 
 Your provider key is encrypted on your Bench server and is never sent back to the browser.
-Conversations, prepared changes, saved questions and what the assistant knows are kept on your Bench server, separately for each budget. Delete one conversation
+Conversations, prepared changes, saved questions, pins and what the assistant knows are kept on your Bench server, separately for each budget. The counts under **Usage** are kept too, without what was asked. Delete one conversation
 from the list, or all of them in the **Settings** tab, under **Privacy & data**. That does not delete prepared changes: remove those
 that are over with **Clear finished** in the **Changes** tab. One that still waits has to be applied or declined first.
 

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { aiUnavailableResponse, openProvider, providerOffResponse } from "@/lib/ai/server/open";
+import { aiUnavailableResponse, keepUse, openProvider, providerOffResponse } from "@/lib/ai/server/open";
 import { CHAT_MAX_BYTES, chatRequest, chatResponse } from "@/lib/ai/server/chat";
 import { languageModel } from "@/lib/ai/server/model";
 import { readAiMemory } from "@/lib/app-db/aiMemoryRepository";
@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     // Changed in another tab, also between two steps of one answer: nothing goes to an address nobody agreed to.
     if (input.baseUrl !== opened.provider.baseUrl) return NextResponse.json({ error: `The address of ${opened.provider.label} was changed. Reload the page and ask again.` }, { status: 409 });
     const db = getAppDb();
-    return await chatResponse({ ...input, facts: readAiMemory(db, input.budgetSyncId).facts, skills: input.runsSkill ? [] : listAiSkills(db, input.budgetSyncId) }, opened.provider, languageModel(opened.provider, opened.apiKey, input.model), request.signal);
+    return await chatResponse({ ...input, facts: readAiMemory(db, input.budgetSyncId).facts, skills: input.runsSkill ? [] : listAiSkills(db, input.budgetSyncId), onUse: (use, isQuestion) => keepUse(opened.provider, input.model, input.today, use, isQuestion) }, opened.provider, languageModel(opened.provider, opened.apiKey, input.model), request.signal);
   } catch (error) {
     return appDbErrorResponse(error);
   }
