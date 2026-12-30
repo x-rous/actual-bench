@@ -334,7 +334,9 @@ export function SearchableCombobox({
                     setSearch(e.target.value);
                     // The list underneath just changed, so the old highlight no
                     // longer refers to the same row.
-                    setActiveIndex(0);
+                    // What was searched for is offered, not the row that clears the
+                    // field, or Enter would clear it by surprise.
+                    setActiveIndex(allowNone && e.target.value.trim() ? 1 : 0);
                   }}
                   onKeyDown={handleKeyDown}
                   placeholder="Search…"

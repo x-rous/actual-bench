@@ -174,7 +174,7 @@ function planSplit(dir: Directory, found: EntryNow[], lines: Lines): ChangeItem 
   return item(nameOf(dir, entry), dir.categoryName(row.categoryId), splitText(dir, split), { do: "split", id: row.id, accountId: row.accountId, before: rowStateOf(row), lines: split });
 }
 
-function planDelete(dir: Directory, found: EntryNow[], warnings: string[]): ChangeItem[] {
+export function planDelete(dir: Directory, found: EntryNow[], warnings: string[]): ChangeItem[] {
   if (found.some((e) => e.parent)) throw new ToolError("Some of these are lines of a split. Delete the whole transaction, by its date and full amount.");
   if (found.some((e) => e.row.reconciled)) throw new ToolError("Some of these are reconciled. Those cannot be deleted here.");
   const pairs = new Set<string>();

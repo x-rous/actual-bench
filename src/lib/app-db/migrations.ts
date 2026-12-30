@@ -74,6 +74,7 @@ import {
   AI_MEMORY_STATEMENTS,
   AI_SKILL_STATEMENTS,
   AI_USAGE_AND_PIN_STATEMENTS,
+  TRANSACTION_WORKSPACE_STATEMENTS,
   MCP_CALL_STATEMENTS,
   MCP_SIGN_IN_STATEMENTS,
   MCP_CLIENT_STATEMENTS,
@@ -87,7 +88,7 @@ import {
 import { KDF_VERSION_META_KEY, SALT_META_KEY, VERIFIER_META_KEY } from "./vaultMetaKeys";
 import { AppDbUnavailableError } from "./errors";
 
-export const LATEST_SCHEMA_VERSION = 83;
+export const LATEST_SCHEMA_VERSION = 84;
 
 type Migration = {
   version: number;
@@ -767,6 +768,8 @@ const MIGRATIONS: readonly Migration[] = [
   { version: 82, apply: (db) => { if (tableExists(db, "ai_skills")) addColumnIfMissing(db, "ai_skills", "group_name", "text"); } },
   // What the AI Assistant used by month and model, and the lookups pinned to Overview. New tables only.
   { version: 83, statements: AI_USAGE_AND_PIN_STATEMENTS },
+  // The Transactions page: saved views, decisions about findings and its change history. New tables only.
+  { version: 84, statements: TRANSACTION_WORKSPACE_STATEMENTS },
 ];
 
 const CLOSING_DAYS_BEFORE_DUE_COLUMN =

@@ -114,6 +114,7 @@ private:
 - Loans (terms, rates, payments and the links to your Actual accounts), assets (values, ownership,
   depreciation) and credit cards (limits, statement figures, payment plans and review decisions).
 - Cashflow plans, Financial Insights settings and scenarios.
+- Saved views of the Transactions page, what you dismissed there, and the last 500 changes made from it for each budget: the entries before and after, so they can be undone.
 - Bank reconciliation sessions, including the statement rows you imported (see
   [section 7](#7-bank-statement-processing)), and saved PDF layouts.
 - Cross Budget Sync flows, the record of which items were copied where, and exchange rates with the

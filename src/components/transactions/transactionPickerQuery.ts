@@ -28,6 +28,8 @@ export type PickerConstraints = {
   namedIds?: string[];
   /** Transactions that never appear (a few, each becomes a condition). */
   excludeIds?: string[];
+  /** Splits whose own text has the search words: all their lines count as found. */
+  searchParentIds?: string[];
 };
 
 export type DatePreset = "30d" | "90d" | "this-year" | "last-year" | "all" | "custom";
@@ -149,7 +151,7 @@ export function buildSearchFilter(state: PickerFilterState, constraints: PickerC
     const like = `%${term}%`; const parsed = parseSearchTerm(term);
     and.push({ $or: [{ "payee.name": { $like: like } }, { "category.name": { $like: like } }, { "account.name": { $like: like } }, { notes: { $like: like } },
       ...(parsed.amountMinor !== null ? [{ amount: parsed.amountMinor }, { amount: -parsed.amountMinor }].filter((c) => !parsed.signed || (/^-/.test(term.trim()) ? c.amount < 0 : c.amount > 0)) : []),
-      ...(parsed.datePrefix ? [dateMatch(parsed.datePrefix)] : [])] });
+      ...(parsed.datePrefix ? [dateMatch(parsed.datePrefix)] : []), ...(constraints.searchParentIds?.length ? [{ parent_id: { $oneof: constraints.searchParentIds } }] : [])] });
   }
   return { $and: and };
 }

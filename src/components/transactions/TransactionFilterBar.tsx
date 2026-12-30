@@ -1,5 +1,5 @@
 "use client";
-import { type RefObject } from "react";
+import { type ReactNode, type RefObject } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ComboboxOption } from "@/components/ui/combobox";
@@ -33,12 +33,14 @@ export type FilterReference = {
  * The picker's filters: a wide search box, one chip per facet and the rules the screen has set. Every change applies
  * at once. Reusable on its own wherever a list of transactions needs narrowing.
  */
-export function TransactionFilterBar({ state, onChange, onClear, offered, constraints, lockedLabels, reference, searchRef, advancedOpen, onAdvancedOpen, extraActive }: {
+export function TransactionFilterBar({ state, onChange, onClear, offered, constraints, lockedLabels, reference, searchRef, advancedOpen, onAdvancedOpen, extraActive, extra }: {
   state: PickerFilterState; onChange: (next: PickerFilterState) => void; onClear: () => void; offered: PickerFilterKey[];
   constraints?: PickerConstraints; lockedLabels?: Partial<Record<LockedKey, string>>; reference: FilterReference;
   searchRef?: RefObject<HTMLInputElement | null>; advancedOpen: boolean; onAdvancedOpen: (open: boolean) => void;
   /** Something outside these filters narrows the list too (a chart selection), so Clear all is offered. */
   extraActive?: boolean;
+  /** Filters only the calling page has, after the shared ones. */
+  extra?: ReactNode;
 }) {
   const set = (patch: Partial<PickerFilterState>) => onChange({ ...state, ...patch });
   const locked = lockedChipsFor(constraints, lockedLabels);
@@ -55,6 +57,7 @@ export function TransactionFilterBar({ state, onChange, onClear, offered, constr
       {has("payees") && <FacetChip name="Payee" plural="payees" options={reference.payeeOptions} value={state.payees} onChange={(v) => set({ payees: { ...state.payees, ...v } })} onReset={() => set({ payees: { ids: [], not: false, none: false } })} nameOf={reference.names.payee} extra={{ label: "No payee", checked: state.payees.none, onChange: (none) => set({ payees: { ...state.payees, none } }) }} />}
       {has("tags") && <TagsChip options={reference.tagOptions} value={state.tags} onChange={(tags) => set({ tags })} />}
       {has("transfers") && !constraints?.excludeTransfers && !constraints?.excludeTransferPayees && !constraints?.transfersOnly && <TransfersChip value={state.transfers} onChange={(transfers) => set({ transfers })} />}
+      {extra}
       {locked.map((l) => <LockedChip key={`${l.key}:${l.label}`} label={l.label} reason={l.reason} />)}
       <span className="ml-auto flex items-center gap-1">
         {has("advanced") && <Button size="xs" variant="ghost" aria-expanded={advancedOpen} onClick={() => { const open = !advancedOpen; onAdvancedOpen(open); set({ advanced: open ? (state.advanced ?? { match: "all", conditions: [newCondition()] }) : null }); }}>Advanced</Button>}

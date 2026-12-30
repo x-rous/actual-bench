@@ -48,8 +48,7 @@ describe("AccountPicker", () => {
     expect(screen.queryByRole("option", { name: "Checking" })).toBeNull();
     expect(screen.queryByText("Off budget")).toBeNull();
     expect(screen.getByRole("option", { name: "Visa" })).toBeInTheDocument();
-    // The "All accounts" row is first; Down moves to Visa.
-    fireEvent.keyDown(search, { key: "ArrowDown" });
+    // The "All accounts" row is first, but Enter takes what was searched for.
     fireEvent.keyDown(search, { key: "Enter" });
     expect(onChange).toHaveBeenCalledWith("a2");
   });

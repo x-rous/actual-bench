@@ -35,7 +35,7 @@
 
 ## 1. Experience principles
 
-Actual Bench is a **desktop-first, data-dense companion to Actual Budget**. It is a workbench for reviewing, configuring, modelling and safely operating on financial data — not a marketing dashboard or a replacement for routine transaction entry.
+Actual Bench is a **desktop-first, data-dense companion to Actual Budget**. It is a workbench for reviewing, configuring, modelling and safely operating on financial data — not a marketing dashboard.
 
 ### 1.1 Design priorities (in order)
 

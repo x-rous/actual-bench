@@ -7,8 +7,8 @@ import { chosen } from "./entries";
 import { planChange } from "./plan";
 import { readDirectory } from "./directory";
 import { tryRules } from "./planTry";
-import { createState } from "./state";
-import { MAX_ITEMS, waitsForPerson, type ChangeSubject } from "./types";
+import { createState, rowStateOf, splitStateOf } from "./state";
+import { isReversible, MAX_ITEMS, waitsForPerson, type ChangeSubject } from "./types";
 
 type Row = Record<string, unknown> & { id: string };
 
@@ -441,6 +441,30 @@ describe("entries that are there already", () => {
     expect(done.items).toEqual([{ ok: true }]); expect(b.db.entries).toHaveLength(2);
     expect((await b.apply(done.undo)).items).toEqual([{ ok: true }]);
     expect(b.db.entries).toEqual(before.slice(0, 1));
+  });
+
+  it("takes a split apart and makes it again with the payees of its lines", async () => {
+    const b = budget(), row = b.db.entries[0], line = (id: string, amount: number, categoryId: string | null, payeeId: string, transferId: string | null = null) => ({ id, amount, categoryId, notes: null, payeeId, transferId });
+    let asked: string[] = [];
+    const split = (lines: object[]) => Object.assign(row, { isParent: true, categoryId: null, splitLines: lines });
+    split([line("l1", -1500, "food", "shop2"), line("l2", -1000, null, "t-bank", "far")]);
+    const transport = { ...b.transport,
+      restoreSplit: async ({ restoreTo, counterpartAccountIds }: { restoreTo: Row; counterpartAccountIds: string[] }) => { asked = counterpartAccountIds; Object.assign(row, { isParent: false, categoryId: restoreTo.categoryId, splitLines: [] }); return { differences: [], leftovers: [] }; },
+      restructureTransactionAsSplit: async ({ children }: { children: { amount: number; categoryId: string | null; notes: null; payeeId: string }[] }) => { split(children.map((c, i) => line(`m${i}`, c.amount, c.categoryId, c.payeeId, c.payeeId === "t-bank" ? "far2" : null))); },
+    } as unknown as ActualBenchTransport;
+    const { row: now } = (await createState(transport).entry("e1"))!;
+    const step = { do: "unsplit" as const, id: "e1", accountId: "card", before: splitStateOf(now), restoreTo: { ...rowStateOf(now), isParent: false, childCount: 0, categoryId: "fun" }, counterparts: ["bank"] };
+    const item = (again?: true) => ({ what: "Shop", now: "split", next: "Fun", steps: [{ ...step, ...(again ? { again } : {}) }] });
+    expect([isReversible({ items: [item()] }), isReversible({ items: [item(true)] })]).toEqual([false, true]);
+    const done = await applyItems(transport, [item(true)]);
+    expect([done.items, asked, row.categoryId]).toEqual([[{ ok: true }], ["bank"], "fun"]);
+    const back = await applyItems(transport, done.undo);
+    expect(back.items).toEqual([{ ok: true }]); expect((row.splitLines as object[])).toMatchObject([{ amount: -1500, categoryId: "food", payeeId: "shop2" }, { amount: -1000, payeeId: "t-bank" }]);
+    // The way back from that knows where the other side of the transfer is.
+    expect(back.undo[0].steps).toMatchObject([{ do: "unsplit", counterparts: ["bank"] }]);
+    // Somebody changed a line since: it is left alone.
+    (row.splitLines as { amount: number }[])[0].amount = -1400;
+    expect((await applyItems(transport, back.undo)).items[0].ok).toBe(false); expect(row.isParent).toBe(true);
   });
 
   it("joins the other side when the bank brought it already, which waits for a person", async () => {

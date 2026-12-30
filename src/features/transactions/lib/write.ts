@@ -1,0 +1,88 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { ASSISTANT_KEYS } from "@/features/ai-assistant/api";
+import { getTransport } from "@/lib/actual";
+import { applyItems } from "@/lib/ai/changes/apply";
+import type { ChangeItem, ChangeOutcome, Step } from "@/lib/ai/changes/types";
+import { fetchEntries, type LedgerEntry } from "@/lib/transactions/ledger";
+import type { HistoryRecord } from "@/lib/transactions/views";
+import { selectActiveInstance, useConnectionStore, type ConnectionInstance } from "@/store/connection";
+import { historyApi, historyKey, OWN_KEYS } from "./api";
+
+/**
+ * Every write of the Transactions page. Each entry is compared with what the page showed, written and read back, one after another, by
+ * the same writer the AI Assistant's changes go through. What was done is kept with its way back.
+ */
+
+export type WriteResult = { outcome: ChangeOutcome; /** Null when Bench could not keep it, so it cannot be undone later. */ record: HistoryRecord | null };
+export type WriteOptions = { onProgress?: (done: number) => void; /** Lines not begun yet are left when it is aborted. */ signal?: AbortSignal };
+
+const idsOf = (step: Step): string[] => ("id" in step && typeof step.id === "string" && (step.do === "editEntry" || step.do === "deleteEntry" || step.do === "split" || step.do === "unsplit" || step.do === "toTransfer" || step.do === "fromTransfer") ? [step.id, ...(step.do === "fromTransfer" ? [step.other.id] : [])] : step.do === "mergeEntries" ? step.ids.filter((id) => !id.startsWith("new:")) : []);
+/** The entries a change is about, with those it made: the way back names them. */
+export const entriesOf = (items: readonly ChangeItem[]): string[] => [...new Set(items.flatMap((i) => i.steps.flatMap(idsOf)))];
+
+export const ledgerKey = (connection: Pick<ConnectionInstance, "id">, ...more: unknown[]) => ["ledger", connection.id, ...more];
+export const findingsKey = (connection: Pick<ConnectionInstance, "id">) => ["ledgerFindings", connection.id];
+/** Names, which an entry's change leaves as they are. They are read again only when a payee was made. */
+const NAME_KEYS: readonly unknown[] = ["accounts", "payees", "categoryGroups", "rules", "schedules", "tags", "transactionPickerReference", "budgetPreferences"];
+
+async function refresh(connection: ConnectionInstance, client: QueryClient, items: readonly ChangeItem[], undo: readonly ChangeItem[]): Promise<void> {
+  const names = items.some((i) => i.steps.some((s) => s.do === "create"));
+  void client.invalidateQueries({ predicate: ({ queryKey: [key] }) => key !== "ledger" && key !== "ledgerFindings" && !ASSISTANT_KEYS.includes(key) && !OWN_KEYS.includes(key) && (names || !NAME_KEYS.includes(key)) });
+  await Promise.all([client.invalidateQueries({ queryKey: ledgerKey(connection) }), refreshFindings(connection, client, [...new Set([...entriesOf(items), ...entriesOf(undo)])])]);
+}
+/** The checks look at a year of entries: only those that were written are read again. */
+async function refreshFindings(connection: ConnectionInstance, client: QueryClient, ids: string[]): Promise<void> {
+  if (!client.getQueryData(findingsKey(connection))) return;
+  try {
+    const now = await fetchEntries(connection, ids), others = now.flatMap((e) => [e, ...e.lines]).flatMap((e) => (e.transferId && !ids.includes(e.transferId) ? [e.transferId] : [])), sides = others.length ? await fetchEntries(connection, others) : [];
+    client.setQueryData<{ entries: LedgerEntry[]; more: boolean }>(findingsKey(connection), (kept) => {
+      if (!kept) return kept;
+      const read = new Map([...now, ...sides].map((e) => [e.id, e])), gone = new Set([...ids, ...others, ...read.keys()]);
+      return { ...kept, entries: [...kept.entries.filter((e) => !gone.has(e.id)), ...read.values()].sort((a, b) => b.date.localeCompare(a.date)) };
+    });
+  } catch { void client.invalidateQueries({ queryKey: findingsKey(connection) }); }
+}
+
+let last: Promise<unknown> = Promise.resolve();
+/** Writes wait for each other: two at once could be about the same entry. */
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const next = last.then(work, work);
+  last = next.catch(() => undefined);
+  return next;
+}
+
+async function carry(connection: ConnectionInstance, items: readonly ChangeItem[], { onProgress, signal }: WriteOptions): Promise<ChangeOutcome> {
+  const mayWrite = () => {
+    if (signal?.aborted) throw new Error("you stopped it.");
+    if (selectActiveInstance(useConnectionStore.getState())?.id !== connection.id) throw new Error("another budget was opened.");
+  };
+  // Nothing is begun, and nothing is fetched, for a budget that is not open any more.
+  mayWrite();
+  return applyItems(getTransport(connection), items, { mayWrite, onProgress: (p) => onProgress?.(p.items.length) });
+}
+
+export function writeItems(connection: ConnectionInstance, client: QueryClient, title: string, items: readonly ChangeItem[], options: WriteOptions = {}): Promise<WriteResult> {
+  return inTurn(async () => {
+    const outcome = await carry(connection, items, options);
+    let record: HistoryRecord | null = null;
+    if (outcome.wrote) {
+      const lines = items.map(({ what, now, next }, i) => { const o = outcome.items[i]; return { what: what.slice(0, 1_000), now: now?.slice(0, 4_000) ?? null, next: next?.slice(0, 4_000) ?? null, ok: !!o?.ok, ...(o && !o.ok ? { reason: o.reason.slice(0, 1_000) } : {}) }; });
+      record = await historyApi.add(connection.budgetSyncId, { title: title.slice(0, 300), lines, undo: outcome.undo, entryIds: [...new Set([...entriesOf(items), ...entriesOf(outcome.undo)])] }).catch(() => null);
+      void client.invalidateQueries({ queryKey: historyKey(connection.budgetSyncId) });
+      await refresh(connection, client, items, outcome.undo);
+    }
+    return { outcome, record };
+  });
+}
+
+/** Takes a change back. Each entry has to be as the change left it, or it is left alone and reported. */
+export function undoChange(connection: ConnectionInstance, client: QueryClient, record: HistoryRecord): Promise<ChangeOutcome> {
+  return inTurn(async () => {
+    const outcome = await carry(connection, record.undo, {});
+    if (outcome.items.every((i) => i.ok)) await historyApi.undone(connection.budgetSyncId, record.id).catch(() => undefined);
+    void client.invalidateQueries({ queryKey: historyKey(connection.budgetSyncId) });
+    if (outcome.wrote) await refresh(connection, client, record.undo, outcome.undo);
+    return outcome;
+  });
+}
+export const reasonsOf = (outcome: ChangeOutcome): string[] => [...new Set(outcome.items.flatMap((i) => (i.ok ? [] : [i.reason])))];

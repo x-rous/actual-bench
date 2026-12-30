@@ -225,12 +225,12 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Exclude<
     case "deleteEntry": await t.deleteTransactionForSync({ transactionId: step.id }); return null;
     case "split": {
       if (!t.restructureTransactionAsSplit) throw new Refused("This connection cannot split a transaction.");
-      await t.restructureTransactionAsSplit({ accountId: step.accountId, transactionId: step.id, expected: step.before, children: step.lines.map((l) => ({ ...l, payeeId: step.before.payeeId })) });
+      await t.restructureTransactionAsSplit({ accountId: step.accountId, transactionId: step.id, expected: step.before, children: step.lines.map((l) => ({ ...l, payeeId: l.payeeId === undefined ? step.before.payeeId : l.payeeId })) });
       return null;
     }
     case "unsplit": {
       if (!t.restoreSplit) throw new Refused("This connection cannot put a split together again.");
-      const { differences, leftovers } = await t.restoreSplit({ ...step.before, restoreTo: step.restoreTo, counterpartAccountIds: [] });
+      const { differences, leftovers } = await t.restoreSplit({ ...step.before, restoreTo: step.restoreTo, counterpartAccountIds: step.counterparts ?? [] });
       if (differences.length || leftovers.length) throw new Error("The transaction is not split any more, but it is not quite as it was. Check it in Actual.");
       return null;
     }
@@ -283,6 +283,12 @@ const MAY_HAVE: Partial<Record<Extract<Step, { do: "create" }>["kind"], string[]
 /** All of an entity that somebody can edit, with what it does not have as null. */
 const editable = (kind: Extract<Step, { do: "create" }>["kind"], now: Values): Values => Object.fromEntries([...new Set([...Object.keys(now), ...(MAY_HAVE[kind] ?? [])])].filter((k) => !BY_ITSELF.has(k) && !(kind === "dashboardCard" && PLACED.has(k))).map((k) => [k, now[k] ?? null]));
 
+/** The accounts on the other side of the lines that are transfers. */
+export async function otherAccounts(state: BudgetState, lines: readonly { transferId: string | null; payeeId: string | null }[]): Promise<string[]> {
+  const found = await Promise.all(lines.filter((l) => l.transferId && l.payeeId).map(async (l) => ((await state.entity("payee", l.payeeId!)) as Payee | null)?.transferAccountId));
+  return [...new Set(found.filter((id) => typeof id === "string"))];
+}
+
 /** Whether a step's result is there, and how to take it back. `undo` null: it cannot be. */
 async function landed(state: BudgetState, step: Exclude<Step, BenchStep>, id: string | null): Promise<{ ok: boolean; reason?: string; undo: Step | null }> {
   const yes = (ok: boolean, undo: Step | null, reason?: string) => ({ ok, undo, reason });
@@ -322,10 +328,13 @@ async function landed(state: BudgetState, step: Exclude<Step, BenchStep>, id: st
     }
     case "deleteEntry": return yes(!(await state.entry(step.id)), recreated(step));
     case "split": {
-      const now = await state.entry(step.id), lines = now ? splitStateOf(now.row).children : [];
-      return yes(lines.length === step.lines.length && step.lines.every((l) => lines.some((n) => n.amount === l.amount && same(n.categoryId, l.categoryId))), lines.length ? { do: "unsplit", id: step.id, accountId: step.accountId, before: splitStateOf(now!.row), restoreTo: step.before } : null);
+      const now = await state.entry(step.id), lines = now ? splitStateOf(now.row).children : [], counterparts = await otherAccounts(state, lines);
+      return yes(lines.length === step.lines.length && step.lines.every((l) => lines.some((n) => n.amount === l.amount && same(n.categoryId, l.categoryId))), lines.length ? { do: "unsplit", id: step.id, accountId: step.accountId, before: splitStateOf(now!.row), restoreTo: step.before, ...(counterparts.length ? { counterparts } : {}) } : null);
     }
-    case "unsplit": return yes((await state.entry(step.id))?.row.isParent === false, null);
+    case "unsplit": {
+      const now = await state.entry(step.id), lines = step.before.children.map(({ amount, categoryId, notes, payeeId }) => ({ amount, categoryId, notes, payeeId }));
+      return yes(now?.row.isParent === false, step.again && now ? { do: "split", id: step.id, accountId: step.accountId, before: rowStateOf(now.row), lines } : null);
+    }
     case "toTransfer": {
       const now = await state.entry(step.id), other = now?.row.transferId ? await state.entry(now.row.transferId) : null;
       return yes(!!other && other.row.accountId === step.to, other && { do: "fromTransfer", id: step.id, accountId: step.accountId, before: rowStateOf(now!.row), other: rowStateOf(other.row), restoreTo: step.before });

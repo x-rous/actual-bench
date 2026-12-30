@@ -102,6 +102,7 @@ export default defineConfig({
 				{
 					label: 'Financial Management',
 					items: [
+						{ label: 'Transactions', link: '/user-guide/transactions/' },
 						{ label: 'Financial Insights', link: '/user-guide/financial-insights/' },
 						{ label: 'AI Assistant', link: '/user-guide/assistant/' },
 						{ label: 'Connect AI apps (MCP)', link: '/user-guide/mcp-server/' },

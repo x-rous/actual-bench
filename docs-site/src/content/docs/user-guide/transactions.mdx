@@ -1,0 +1,162 @@
+---
+title: Transactions
+description: Find, edit, split and check the transactions of all your accounts in one list, and change many of them at once with a preview.
+---
+
+Transactions puts the entries of all your accounts in one list that you can search, edit and tidy up.
+You can change a cell in its place, split an entry, change hundreds of entries at once after a
+preview, and go through what looks worth a second look, such as possible duplicates.
+
+Open it from **Financial Management → Transactions**. It is marked experimental while it is shaped by
+feedback.
+
+:::caution
+This page writes to Actual **at once**: there is no Save button to press later. Every change is
+compared with the entry as it is in Actual first, and most can be undone. See
+[Undo](#undo-and-the-list-of-changes).
+:::
+
+![The list of transactions for a demo household, with the details of one entry beside it.](../../../assets/screenshots/user-guide/transactions.png)
+
+*Every account in one list. The panel on the right belongs to the entry you are at.*
+
+## Find what you are looking for
+
+The search box looks in payees, notes, categories, accounts and amounts. The filters below it narrow
+the list by date, amount, account, category, payee, tag, transfer, state and more. **Advanced** takes
+conditions such as "notes contain". The line at the bottom shows how many entries match and what they
+add up to: in, out and net. With one account chosen it also shows its balance, cleared and not cleared.
+
+A **split** is one entry with its lines under it. Filters look at the lines: when you filter for one
+category, a split is shown because one of its lines matches, that line is open below it, and only its
+amount counts in the total.
+
+Closed accounts are left out until you ask for them.
+
+### Views
+
+**All**, **Uncategorized**, **Not cleared** and **Scheduled** are there from the start. **Save as a new
+view** keeps the filters, the order, the columns and the row height under a name, for this budget. A
+date such as "Last 90 days" moves along with time. When you change something in a saved view it says
+**(changed)**, and stays as it was saved until you choose **Save changes to this view**.
+
+**Columns** shows, hides and moves columns. **Charts** shows where the money of the list went, and
+over time; choose a bar to narrow the list to it.
+
+## Edit an entry
+
+Double-click a cell, or go to it with the arrow keys and press **Enter**.
+
+| Key | What it does |
+|---|---|
+| Arrow keys, Home, End, Page Up, Page Down | Move from cell to cell |
+| Enter or F2 | Edit the cell |
+| Tab, Shift+Tab | Save, and edit the next or previous cell |
+| Escape | Leave the cell as it was |
+| Space, Shift+Space | Select the entry, or all from the last one selected |
+| Ctrl/Cmd+A | Select all entries that are loaded |
+| + and - | Open and close a split |
+| A | Add an entry |
+| Delete | Delete the entry or the selection, after a preview |
+| Ctrl/Cmd+Z | Undo the last change |
+| Shift+Enter | Show or hide the details |
+
+When a saved entry no longer fits the filters, it leaves the list and you go on with the next one. That
+makes **Uncategorized** quick to work through.
+
+If the entry was changed somewhere else in the meantime, nothing is written over. What you typed is
+kept in a line above the list, where you can try again on the entry as it is now, or discard it.
+
+Some things stay as they are, and the page says why when you try:
+
+- the date, amount and state of a **reconciled** entry,
+- entries in a **closed** account,
+- the category of a transfer between two budget accounts, and of anything in an off-budget account.
+
+Actual keeps the two sides of a transfer alike: a new date, amount or note goes to both. Cleared is
+separate for each side.
+
+## Add an entry
+
+**Add** takes an account, date, amount, payee, category and notes. **Add and start another** keeps the
+account and the date. Choose a payee under Transfers to move money between two accounts. Actual's
+[rules](../rules/) run on what you add, as they do in Actual; when a rule changed something, the page
+says what.
+
+**Duplicate**, in the details, starts from a copy with today's date. What the bank sent with the
+original does not go with it.
+
+## Split an entry
+
+Choose **Split** in the details. Give each line a category and an amount; a line takes the sign of the
+entry, so type 30, not -30. **Fill in what is left** puts the rest in the empty lines. The split can only be saved
+when the lines add up to the entry to the cent. **Make it one entry again** takes the lines away and
+gives the entry one category.
+
+## Change many at once
+
+Select entries, then choose what to do with them: set a category or payee, change notes and tags, mark
+them as cleared, run your rules, make them transfers, merge two, or delete them. With more entries than
+are loaded, **Select all that match** takes up to 500.
+
+A preview always comes first. It lists every entry with what is there now and what it will be, how many
+are like that already, and which are left out and why. Take out lines you do not want. Before a deletion, a merge, or a change of
+25 entries or more, Bench takes a [recovery point](../backups/) if you have those switched on.
+
+If some entries fail, the result names each with the reason, and you can look at only those again.
+
+## To review
+
+Bench looks through the last year of entries for:
+
+| | |
+|---|---|
+| **Possible duplicates** | Two entries of one account with the same amount and payee, at most 3 days apart |
+| **Unlinked transfers** | Money that left one account and came into another at about the same time, where a text says transfer or names the account |
+| **Not cleared for long** | More than 30 days, while later entries of the account are cleared |
+| **Splits that do not add up** | The lines and the entry have different totals |
+| **Unusual amounts** | At least three times what this payee usually takes, and more than ever before |
+| **Price changes** | A monthly payment that took another amount than the last three times |
+| **Missed schedules** | Due more than 3 days ago, with no entry linked |
+
+Each says what it rests on. They are signs, not mistakes, and nothing is changed until you choose to.
+**Later** puts one off for 14 days. **Dismiss** puts it away until one of its entries changes. You find
+both again under **Dismissed or put off**.
+
+## Undo and the list of changes
+
+After each change there is an **Undo** at the bottom of the page. **Changes** lists what was done from this
+page, up to the last 500 for each budget, each with its own Undo. An undo first looks whether the entry is still as the change left
+it. If it was edited since, it is left alone and the page says so.
+
+Three things cannot be undone from here: a merge, joining two entries into one transfer, and taking a
+transfer apart. The preview says so.
+
+## Details of an entry
+
+- **Details:** what the bank sent, the schedule, the other side of a transfer, the lines of a split.
+- **Context:** what this payee usually takes, and its last entries.
+- **Rules:** which rules fit the entry, what running them would change, and a rule made from it.
+- **Changes:** what was changed from this page.
+
+## Come from another page
+
+A list of transactions on another page, such as those behind a figure in
+[Financial Insights](../financial-insights/), has **Open in Transactions**. It opens the same list here with
+a link back.
+
+## What it does not do
+
+- Move an entry to another account.
+- Import a statement or reconcile: **Import or reconcile** opens
+  [Bank Reconciliation](../bank-reconciliation/).
+- Post the next payment of a schedule. Do that in Actual.
+- Paste from a spreadsheet, or show a running balance.
+
+It works the same with a Direct connection and through an HTTP API server, except that **Sync banks** is
+only there when your connection can do it.
+
+## Privacy
+
+Saved views, what you dismissed and the list of changes are kept in Bench's own database. The list of
+changes holds the entries you changed, before and after; **Clear the list** removes it.
