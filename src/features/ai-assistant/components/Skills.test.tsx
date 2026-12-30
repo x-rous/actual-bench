@@ -73,7 +73,8 @@ it("keeps a switch as it was saved when an older read ends later, and holds the 
   fireEvent.click(screen.getByRole("switch", { name })); await waitFor(() => expect(held).toHaveLength(1));
   await act(async () => { held[0](all.map((s) => (s === own ? { ...s, on: false } : s))); });
   await waitFor(() => expect(screen.getByRole("switch", { name })).not.toBeChecked());
-  await act(async () => { reads[0](all); });
+  // Long enough for the older answer to be read and shown, if it were kept.
+  await act(async () => { reads[0](all); await new Promise((done) => setTimeout(done, 50)); });
   expect(screen.getByRole("switch", { name })).not.toBeChecked();
 
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
