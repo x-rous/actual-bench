@@ -42,6 +42,7 @@ export function useBudgetOverview(): UseBudgetOverviewResult {
     dataUpdatedAt: query.dataUpdatedAt || null,
     refresh: async (): Promise<OverviewRefreshResult> => {
       // What is pinned there is read again too, on its own time.
+      void queryClient.invalidateQueries({ queryKey: ["aiPins", connection?.budgetSyncId] });
       void queryClient.invalidateQueries({ queryKey: ["aiPinned", connection?.id] });
       const result = await query.refetch();
       const refreshedSnapshot = result.data ?? null;

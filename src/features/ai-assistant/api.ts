@@ -96,7 +96,7 @@ export function useSaveAiMemory(budget: string) {
 }
 
 /** What is pinned to the Overview of a budget. */
-export const useAiPins = (budget: string | null | undefined) => useQuery({ queryKey: pinsKey(budget ?? ""), queryFn: () => aiApi.pins(budget!), enabled: !!budget, retry: false });
+export const useAiPins = (budget: string | null | undefined) => useQuery({ queryKey: pinsKey(budget ?? ""), queryFn: () => aiApi.pins(budget!), enabled: !!budget, retry: false, /* Another tab can have pinned something. */ staleTime: 0, refetchOnMount: "always" });
 export function useChangeAiPins(budget: string) {
   const queryClient = useQueryClient();
   return useMutation({ scope: { id: `aiPins:${budget}` }, mutationFn: (change: PinChange) => aiApi.changePins(budget, change), onSuccess: (saved) => keepSaved(queryClient, pinsKey(budget), saved) });

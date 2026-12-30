@@ -38,7 +38,7 @@ export function UsageSettings() {
   const { data, error, isPending } = useAiUsage(), [chosen, setChosen] = useState("");
   const usage = data?.usage ?? [], months = [...new Set(usage.map((u) => u.month))], month = months.includes(chosen) ? chosen : months[0];
   const own = usage.filter((u) => u.month === month), sum = sumUsage(own);
-  const tiles: [string, string][] = [["Cost", costText(sum)], ["Questions", count(sum.questions)], ["Tokens", count(sum.inputTokens + sum.outputTokens)], ["Time to answer, on average", sum.questions ? seconds(sum.tookMs / sum.questions) : "-"]];
+  const tiles: [string, string][] = [["Cost", costText(sum)], ["Questions", count(sum.questions)], ["Tokens", count(sum.inputTokens + sum.outputTokens)], ["Time for a request, on average", sum.requests ? seconds(sum.tookMs / sum.requests) : "-"]];
   return (
     <div className="space-y-8">
       <SettingsHead title="Usage" about="What the assistant used, for all budgets on this Bench server. Connected apps are not in it: they run on their own account." />

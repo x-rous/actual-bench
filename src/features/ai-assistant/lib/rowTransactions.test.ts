@@ -15,7 +15,7 @@ it("searches for the category of a row in its own group, with everything the que
 it("takes what has no category or tag as such, and a whole group as a group", () => {
   expect(of({}, spending, ["Uncategorized", "5.00", "1%", "Uncategorized"])?.search).toEqual({ category: "Uncategorized", direction: "purchase" });
   expect(of({ group_by: "tag" }, { ...spending, columns: ["tag", "amount"] }, ["No tag", "5.00"])?.search).toEqual({ tag: "none", direction: "purchase" });
-  expect(of({ group_by: "group" }, { ...spending, columns: ["group", "amount", "share"] }, ["Daily", "5.00", "1%"])?.search).toEqual({ category: "Daily > all" });
+  expect(of({ group_by: "group" }, { ...spending, columns: ["group", "amount", "share"] }, ["Daily", "5.00", "1%"])?.search).toEqual({ category: "Daily >> all" });
   expect(of({ group_by: "account", kind: "income" }, { ...spending, columns: ["account", "amount"] }, ["Bank", "5.00"])?.search).toEqual({ account: "Bank", direction: "in" });
 });
 
@@ -24,6 +24,7 @@ it("opens a month within the time that was asked about", () => {
   expect(of({ group_by: "month" }, months, ["2026-06", "70.00", "30.00", "100.00"])).toEqual({ label: "", search: { direction: "purchase" }, spans: [{ label: "2026-06", from: "2026-06-01", to: "2026-06-15", figure: "70.00" }] });
   expect(of({ group_by: "month" }, months, ["2026-05", "1.00", null, "1.00"])?.spans[0]).toMatchObject({ from: "2026-05-01", to: "2026-05-31" });
   expect(of({ group_by: "category", monthly: true }, { ...spending, columns: ["month", "Food", "Rent", "total"] }, ["2026-05", "1.00", "2.00", "3.00"])?.spans[0].figure).toBe("3.00");
+  expect(of({ group_by: "category", monthly: true }, { ...spending, columns: ["month", "spent at shops", "Rent", "total"] }, ["2026-05", "1.00", "2.00", "3.00"])?.spans[0].figure).toBe("3.00");
 });
 
 it("gives both times of a comparison", () => {
@@ -33,6 +34,18 @@ it("gives both times of a comparison", () => {
   // Several payees asked about together stand under one name, which is no category.
   expect(of({ payee: "A; B" }, { title: "C", columns: ["category", "May", "Apr"], compared }, ["A and B", "9.00", "7.00"], "compare_periods")?.search).toHaveProperty("payee");
   expect(of({ payee: "A; B" }, { title: "C", columns: ["category", "May", "Apr"], compared }, ["A and B", "9.00", "7.00"], "compare_periods")?.search).not.toHaveProperty("category");
+});
+
+it("puts a month beside the matching one of the earlier period", () => {
+  const compared = [{ label: "Later", from: "2026-01-01", to: "2026-02-10" }, { label: "Earlier", from: "2025-11-01", to: "2025-12-10" }];
+  const found = of({ category: "Food" }, { title: "C", columns: ["month", "Later", "Earlier", "change", "change %"], compared }, ["2026-02", "9.00", "7.00", "2.00", "28.6%"], "compare_periods");
+  expect(found?.spans).toEqual([{ label: "2026-02", from: "2026-02-01", to: "2026-02-10", figure: "9.00" }, { label: "2025-12", from: "2025-12-01", to: "2025-12-10", figure: "7.00" }]);
+});
+
+it("opens neither of two accounts with the same name, which a search cannot tell apart", () => {
+  const two: ToolResult = { ...spending, columns: ["account", "amount"], rows: [["Bank", "1.00"], ["Bank", "2.00"], ["Visa", "3.00"]] };
+  expect(of({ group_by: "account" }, two, ["Bank", "1.00"])).toBeNull();
+  expect(of({ group_by: "account" }, two, ["Visa", "3.00"])).not.toBeNull();
 });
 
 it("opens nothing for a row or a lookup that no single search stands for", () => {

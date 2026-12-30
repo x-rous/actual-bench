@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     // Changed in another tab, also between two steps of one answer: nothing goes to an address nobody agreed to.
     if (input.baseUrl !== opened.provider.baseUrl) return NextResponse.json({ error: `The address of ${opened.provider.label} was changed. Reload the page and ask again.` }, { status: 409 });
     const db = getAppDb();
-    return await chatResponse({ ...input, facts: readAiMemory(db, input.budgetSyncId).facts, skills: input.runsSkill ? [] : listAiSkills(db, input.budgetSyncId), onUse: (use, isQuestion) => keepUse(opened.provider, input.model, input.today, use, isQuestion) }, opened.provider, languageModel(opened.provider, opened.apiKey, input.model), request.signal);
+    return await chatResponse({ ...input, facts: readAiMemory(db, input.budgetSyncId).facts, skills: input.runsSkill ? [] : listAiSkills(db, input.budgetSyncId), onUse: (use, isQuestion) => keepUse(opened.provider, input.model, input.sentOn ?? input.today, use, isQuestion) }, opened.provider, languageModel(opened.provider, opened.apiKey, input.model), request.signal);
   } catch (error) {
     return appDbErrorResponse(error);
   }

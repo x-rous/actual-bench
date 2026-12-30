@@ -53,7 +53,7 @@ export function RowTransactionsDialog({ row, onClose }: { row: RowTransactions; 
           : <>
             <div className="shrink-0 space-y-1 border-b border-border px-4 py-2">
               <p>{count === 1 ? "1 transaction" : `${count.toLocaleString("en-US")} transactions`}, <span className="font-medium tabular-nums">{readableCell(total)}</span> together.</p>
-              {differs && <p className="text-muted-foreground">The figure you opened is <span className="tabular-nums">{readableCell(span.figure)}</span>. It can differ because money moved to another account of yours, or received, may be listed here and is not counted there, or because the budget was changed since.</p>}
+              {differs && <p className="text-muted-foreground">The figure you opened is <span className="tabular-nums">{readableCell(span.figure)}</span>. It can differ because {row.search.direction === "purchase" ? "refunds are taken off there and are not listed here" : "money moved to another account of yours, or received, may be listed here and is not counted there"}, or because the budget was changed since.</p>}
             </div>
             <div className="flex min-h-0 flex-col overflow-auto">{rows.length ? <ResultTable result={all} full framed /> : <p className="p-4 text-muted-foreground">There is nothing here now.</p>}</div>
             {list.hasNextPage && <div className="flex shrink-0 items-center gap-3 border-t border-border px-4 py-2"><span className="text-muted-foreground">{rows.length} of {count.toLocaleString("en-US")} listed.</span><Button variant="outline" size="xs" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{list.isFetchingNextPage && <Loader2 className="animate-spin" />}Show more</Button></div>}

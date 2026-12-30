@@ -143,7 +143,9 @@ function SumLine({ sum }: { sum: SumPart[] }) {
 
 /** What Bench shows under an answer: the household's two totals where there are two, and the chart or the table. */
 export function Visual({ result, withTotals, withKept, about, onRow, action }: { /** What it covers, where no answer says so. */ about?: string; onRow?: OnRow; /** One more button, for what is drawn now. */ action?: (view: ToolResult["display"]) => React.ReactNode; result: ToolResult; /** False when an earlier one already gave the same totals. */ withTotals: boolean; /** The same for what was kept. */ withKept: boolean }) {
-  const [view, setView] = useState(result.display), [large, setLarge] = useState(false);
+  const [chosen, setView] = useState(result.display), [large, setLarge] = useState(false);
+  // Read again, a result can have too few rows left for a chart.
+  const view = chosen === "chart" && !result.chart ? "table" : chosen;
   const sum = withTotals ? moneyOutLine(result) : null, title = readableDates(result.title), apart = putAside(result), kept = withKept ? keptLine(result) : null;
   if (result.display === "figures" && !sum && !kept) return null;
   const drawn = result.display !== "figures";

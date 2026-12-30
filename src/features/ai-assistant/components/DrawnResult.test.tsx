@@ -71,6 +71,6 @@ it("shows what was used by month and model, and does not call an unknown cost no
   show(<UsageSettings />);
   expect(await screen.findByRole("region", { name: "Usage by model, June 2026" })).toHaveTextContent("Not reported");
   expect(screen.getByText("$0.50 or more", { selector: "dd" })).toBeInTheDocument();
-  expect(screen.getByText("20.0 s", { selector: "dd" })).toBeInTheDocument();
+  expect(screen.getByText("4.0 s", { selector: "dd" })).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Usage by month" })).toHaveTextContent("May 2026");
 });

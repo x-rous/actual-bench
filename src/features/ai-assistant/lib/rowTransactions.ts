@@ -1,4 +1,5 @@
 import { SPECIAL_ROW } from "@/lib/financial-insights/breakdowns";
+import { EACH_GROUP } from "@/lib/ai/tools/names";
 import { readInput, type ToolCell, type ToolResult } from "@/lib/ai/tools/definitions";
 
 /** From a row of an answer to the transactions behind it: what to search for. No model is asked. */
@@ -13,18 +14,23 @@ const OWN_ROW = /^(All \d+ others|No payee|Unknown payee|Not tied to .*|Loan pri
 const SPECIAL = Object.values(SPECIAL_ROW).map((r) => r.name as string);
 const lastDay = (month: string) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
 
+const monthsBetween = (from: string, to: string) => (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7));
+const monthAfter = (from: string, months: number) => new Date(Date.UTC(Number(from.slice(0, 4)), Number(from.slice(5, 7)) - 1 + months, 1)).toISOString().slice(0, 7);
+
 export function transactionsOf(tool: string, given: unknown, result: ToolResult, row: readonly ToolCell[]): RowTransactions | null {
   if (!TOOLS.has(tool)) return null;
   const read = readInput(tool as "get_spending", given), { columns = [], period, compared } = result, by = columns[0], name = typeof row[0] === "string" ? row[0] : "";
   if (!read.ok || !name || OWN_ROW.test(name) || SPECIAL.some((s) => name.endsWith(s))) return null;
   const input = read.data as Record<string, string | undefined>, group = columns.indexOf("group", 1), inGroup = group > 0 ? row[group] : null;
+  // Two accounts or payees of one name are two rows, and a search by name would list both.
+  if ((result.rows ?? []).filter((r) => r[0] === name && (group < 0 || r[group] === inGroup)).length > 1) return null;
   if (typeof inGroup === "string" && OWN_ROW.test(inGroup)) return null;
   const search: Record<string, unknown> = Object.fromEntries(FILTERS.flatMap((key) => (input[key] === undefined ? [] : [[key, input[key]]])));
   const income = input.kind === "income", loose = name === "Uncategorized";
   // One payee or several compared: the row is all of them together, under their name.
   const together = tool === "compare_periods" && !!input.payee && (by === "category" || by === "group");
   if (by === "category" && !together) search.category = loose || typeof inGroup !== "string" ? name : `${inGroup} > ${name}`;
-  else if (by === "group" && !together) search.category = loose ? name : `${name} > all`;
+  else if (by === "group" && !together) search.category = loose ? name : `${name}${EACH_GROUP}`;
   else if (by === "payee" || by === "account") search[by] = name;
   else if (by === "tag") search.tag = name === "No tag" ? "none" : name;
   else if (by !== "month" && !together) return null;
@@ -32,12 +38,15 @@ export function transactionsOf(tool: string, given: unknown, result: ToolResult,
   if (tool === "get_budget" && by === "month" && !search.category) return null;
   if (loose || !(search.category || search.payee)) search.direction = income ? "in" : "purchase";
 
-  const at = columns.findIndex((c, i) => i > 0 && /^(amount$|spent|received|total$)/.test(c)), figure = row[at > 0 ? at : 1] ?? null;
+  // Split by month, the columns have the names of categories or accounts, and the last one adds them up.
+  const at = by === "month" && columns.at(-1) === "total" ? columns.length - 1 : columns.findIndex((c, i) => i > 0 && /^(amount$|spent|received|total$)/.test(c)), figure = row[at > 0 ? at : 1] ?? null;
   if (by === "month") {
     const whole = compared?.[0] ?? period;
     if (!/^\d{4}-\d{2}$/.test(name) || !whole) return null;
-    const from = `${name}-01`, to = lastDay(name);
-    return { label: "", search, spans: [{ label: name, from: from < whole.from ? whole.from : from, to: to > whole.to ? whole.to : to, figure }] };
+    const within = (month: string, all: { from: string; to: string }, of: ToolCell): RowSpan => { const from = `${month}-01`, to = lastDay(month); return { label: month, from: from < all.from ? all.from : from, to: to > all.to ? all.to : to, figure: of }; };
+    // Compared, each month stands beside the matching one of the earlier period.
+    if (compared) return { label: "", search, spans: compared.map((c, i) => within(monthAfter(c.from, monthsBetween(whole.from, name)), c, row[i + 1] ?? null)) };
+    return { label: "", search, spans: [within(name, whole, figure)] };
   }
   const label = typeof inGroup === "string" && !loose ? `${inGroup} > ${name}` : name;
   if (compared) return { label, search, spans: compared.map((c, i) => ({ ...c, figure: row[i + 1] ?? null })) };
