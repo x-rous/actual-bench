@@ -15,8 +15,8 @@ import { BUILT_IN } from "../lib/startingViews";
 
 type Saving = { mode: "new" | "rename"; name: string };
 /** The views to choose from: those every budget starts with, and the ones that were saved. A changed view stays as it was saved until it is saved again. */
-export function ViewBar({ views, current, changed, uncategorized, onOpen, onSave, onRemove, onReset, busy, error }: {
-  views: SavedView[]; current: string; changed: boolean; uncategorized: number | undefined; onOpen: (id: string) => void; busy: boolean; error: string | null;
+export function ViewBar({ views, current, changed, uncategorized, onOpen, onSave, onRemove, onReset, busy, error, noNew }: {
+  views: SavedView[]; current: string; changed: boolean; uncategorized: number | undefined; onOpen: (id: string) => void; busy: boolean; error: string | null; /** Why what is shown cannot be saved as a view. */ noNew?: string;
   /** Without an id a new view is made. */ onSave: (view: { id: string | null; name: string; pinned: boolean }, keepDefinition?: boolean) => void; onRemove: (id: string) => void; onReset: () => void;
 }) {
   const [saving, setSaving] = useState<Saving | null>(null), [removing, setRemoving] = useState(false), own = views.find((v) => v.id === current), sorted = [...views].sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.name.localeCompare(b.name));
@@ -29,7 +29,7 @@ export function ViewBar({ views, current, changed, uncategorized, onOpen, onSave
     {changed && own && <Button size="xs" variant="outline" disabled={busy} onClick={() => onSave(own)}>Save changes to this view</Button>}
     {changed && <Button size="xs" variant="ghost" onClick={onReset}>Reset</Button>}
     <Popover open={!!saving} onOpenChange={(o) => { if (!o) setSaving(null); }}>
-      <PopoverTrigger render={<Button size="xs" variant="ghost" onClick={() => setSaving({ mode: "new", name: "" })} />}>Save as a new view</PopoverTrigger>
+      <PopoverTrigger render={<Button size="xs" variant="ghost" disabled={!!noNew} title={noNew} onClick={() => setSaving({ mode: "new", name: "" })} />}>Save as a new view</PopoverTrigger>
       <PopoverContent align="start" className="w-64 p-3"><form className="grid gap-2" onSubmit={(e) => { e.preventDefault(); if (!saving?.name.trim()) return; if (saving.mode === "rename" && own) onSave({ ...own, name: saving.name.trim() }, true); else onSave({ id: null, name: saving.name.trim(), pinned: false }); setSaving(null); }}><label className="grid gap-1 text-xs">Name<Input autoFocus maxLength={60} value={saving?.name ?? ""} onChange={(e) => setSaving((s) => (s ? { ...s, name: e.target.value } : s))} /></label><p className="text-[11px] text-muted-foreground">Keeps the filters, the order, the columns and the row height, for this budget.</p><Button size="sm" type="submit" disabled={!saving?.name.trim()}>{saving?.mode === "rename" ? "Rename" : "Save"}</Button></form></PopoverContent>
     </Popover>
     {own && <DropdownMenu><DropdownMenuTrigger render={<Button size="icon-xs" variant="ghost" aria-label={`More for the view ${own.name}`} />}><MoreHorizontal aria-hidden /></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuItem onClick={() => setSaving({ mode: "rename", name: own.name })}>Rename</DropdownMenuItem><DropdownMenuItem onClick={() => onSave({ ...own, pinned: !own.pinned }, true)}>{own.pinned ? "Do not pin" : "Pin to the front"}</DropdownMenuItem><DropdownMenuItem onClick={() => setRemoving(true)}>Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}

@@ -57,10 +57,13 @@ describe("tags in notes", () => {
     expect(editTags("two  spaces #a", ["a"])).toBe("two  spaces #a");
     expect(editTags("#a", [], ["#a"])).toBeNull();
     expect(editTags(null, ["#New"])).toBe("#New");
+    expect(editTags("Lunch (#work), late", [], ["work"])).toBe("Lunch (), late");
+    expect(editTags("a#work ##work", [], ["work"])).toBe("a#work ##work");
   });
 });
 
 it("reads an amount as it is typed, and refuses what is not one", () => {
   expect(["12", "-12.5", "1,234.56", "(3.20)", "+4", ".5"].map(typedAmount)).toEqual([1200, -1250, 123456, -320, 400, 50]);
+  expect(["(3.20", "3.20)", "-(3)", "(-3)"].map(typedAmount)).toEqual([null, null, null, null]);
   expect(["", "abc", "1.234", "12,5", "1,23", "--1", "99999999999999999"].map(typedAmount)).toEqual(Array(7).fill(null));
 });

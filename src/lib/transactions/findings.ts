@@ -24,17 +24,25 @@ export const LIMITS = { apartDays: 3, unclearedDays: 30, unusualDays: 60, unusua
 const DAY = 86_400_000;
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY);
 const show = (minor: number) => formatAmount(minor, 2);
-const median = (values: number[]) => { const s = [...values].sort((a, b) => a - b), at = Math.floor(s.length / 2); return s.length % 2 ? s[at] : Math.round((s[at - 1] + s[at]) / 2); };
+/** Of values in order. */
+const median = (s: readonly number[]) => { const at = Math.floor(s.length / 2); return s.length % 2 ? s[at] : Math.round((s[at - 1] + s[at]) / 2); };
+/** Puts a value where it belongs in values that are in order. */
+function insert(sorted: number[], value: number): void {
+  let low = 0, high = sorted.length;
+  while (low < high) { const mid = (low + high) >> 1; if (sorted[mid] < value) low = mid + 1; else high = mid; }
+  sorted.splice(low, 0, value);
+}
+function push<K>(groups: Map<K, LedgerEntry[]>, key: K, e: LedgerEntry): void { const group = groups.get(key); if (group) group.push(e); else groups.set(key, [e]); }
 const words = (text: string | null | undefined) => (text ?? "").toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-const finding = (detector: Detector, entries: LedgerEntry[], title: string, evidence: string): Finding => ({
+const finding = (detector: Detector, entries: LedgerEntry[], title: string, evidence: string, /** Other amounts it rests on. */ basis: readonly number[] = []): Finding => ({
   key: `${detector}:${entries.map((e) => e.id).sort().join("+")}`, detector, title, evidence, entryIds: entries.map((e) => e.id), accountIds: [...new Set(entries.map((e) => e.accountId))],
-  date: entries.map((e) => e.date).sort().at(-1)!, amountMinor: entries[0].amountMinor, fingerprint: entries.map((e) => [e.id, e.date, e.amountMinor, e.accountId, e.cleared].join("|")).sort().join(";"),
+  date: entries.map((e) => e.date).sort().at(-1)!, amountMinor: entries[0].amountMinor, fingerprint: entries.map((e) => [e.id, e.date, e.amountMinor, e.accountId, e.cleared, ...e.lines.map((l) => `${l.id}=${l.amountMinor}`).sort()].join("|")).sort().join(";") + (basis.length ? `;${basis.join(",")}` : ""),
 });
 const nameOf = (e: LedgerEntry) => e.payeeName || e.importedPayee || "No payee";
 
 function duplicates(entries: readonly LedgerEntry[]): Finding[] {
   const groups = new Map<string, LedgerEntry[]>(), found: Finding[] = [];
-  for (const e of entries) if (e.amountMinor && !e.scheduleId) { const key = `${e.accountId}|${e.amountMinor}`; groups.set(key, [...(groups.get(key) ?? []), e]); }
+  for (const e of entries) if (e.amountMinor && !e.scheduleId) push(groups, `${e.accountId}|${e.amountMinor}`, e);
   for (const group of groups.values()) {
     const rows = [...group].sort((a, b) => a.date.localeCompare(b.date)), used = new Set<string>();
     rows.forEach((a, i) => {
@@ -53,7 +61,7 @@ function duplicates(entries: readonly LedgerEntry[]): Finding[] {
 
 function transfers(entries: readonly LedgerEntry[], accounts: ReadonlyMap<string, Account>): Finding[] {
   const free = entries.filter((e) => !e.transferId && !e.isParent && e.amountMinor && !accounts.get(e.accountId)?.closed), into = new Map<number, LedgerEntry[]>(), found: Finding[] = [];
-  for (const e of free) if (e.amountMinor > 0) into.set(e.amountMinor, [...(into.get(e.amountMinor) ?? []), e]);
+  for (const e of free) if (e.amountMinor > 0) push(into, e.amountMinor, e);
   const named = (e: LedgerEntry, other: LedgerEntry) => { const text = words(`${e.payeeName ?? ""} ${e.importedPayee ?? ""} ${e.notes ?? ""}`), account = words(accounts.get(other.accountId)?.name ?? other.accountName); return /\b(transfer|xfer|trf|card payment|repayment|top up)\b/.test(text) || (account.length > 2 && ` ${text} `.includes(` ${account} `)); };
   const fits = (out: LedgerEntry) => (into.get(0 - out.amountMinor) ?? []).filter((e) => e.accountId !== out.accountId && Math.abs(daysBetween(out.date, e.date)) <= LIMITS.apartDays && (named(out, e) || named(e, out)));
   for (const out of free) {
@@ -81,19 +89,20 @@ const splits = (entries: readonly LedgerEntry[]) => entries.filter((e) => e.isPa
 /** Amounts out of line with what the same payee took before, and regular ones that took another amount. */
 function amounts(entries: readonly LedgerEntry[], today: string): Finding[] {
   const byPayee = new Map<string, LedgerEntry[]>(), found: Finding[] = [];
-  for (const e of entries) if (e.payeeId && !e.transferId && e.amountMinor < 0) byPayee.set(e.payeeId, [...(byPayee.get(e.payeeId) ?? []), e]);
+  for (const e of entries) if (e.payeeId && !e.transferId && e.amountMinor < 0) push(byPayee, e.payeeId, e);
   for (const group of byPayee.values()) {
-    const rows = [...group].sort((a, b) => a.date.localeCompare(b.date));
+    const rows = [...group].sort((a, b) => a.date.localeCompare(b.date)), before: number[] = [];
     rows.forEach((e, i) => {
+      if (i) insert(before, 0 - rows[i - 1].amountMinor);
       if (daysBetween(e.date, today) > LIMITS.unusualDays || e.date > today) return;
-      const before = rows.slice(0, i).map((r) => 0 - r.amountMinor), now = 0 - e.amountMinor, last = rows.slice(Math.max(0, i - 3), i);
-      const monthly = last.length === 3 && [...last, e].every((r, n, all) => { if (!n) return true; const gap = daysBetween(all[n - 1].date, r.date); return gap >= 25 && gap <= 35; }), was = before.at(-1)!;
+      const now = 0 - e.amountMinor, last = rows.slice(Math.max(0, i - 3), i);
+      const monthly = last.length === 3 && [...last, e].every((r, n, all) => { if (!n) return true; const gap = daysBetween(all[n - 1].date, r.date); return gap >= 25 && gap <= 35; }), was = i ? 0 - rows[i - 1].amountMinor : 0;
       if (monthly && last.every((r) => 0 - r.amountMinor === was) && now !== was) {
-        found.push(finding("price", [e], nameOf(e), `It was ${show(was)} the last ${last.length} times and is ${show(now)} now: ${show(Math.abs(now - was))} ${now > was ? "more" : "less"}, about ${((Math.abs(now - was) / was) * 100).toFixed(1)}%.`)); return;
+        found.push(finding("price", [e], nameOf(e), `It was ${show(was)} the last ${last.length} times and is ${show(now)} now: ${show(Math.abs(now - was))} ${now > was ? "more" : "less"}, about ${((Math.abs(now - was) / was) * 100).toFixed(1)}%.`, last.map((r) => r.amountMinor))); return;
       }
       if (before.length < LIMITS.sample) return;
-      const usual = median(before);
-      if (now >= usual * LIMITS.unusualTimes && now - usual >= LIMITS.unusualMinor && now > Math.max(...before)) found.push(finding("amount", [e], nameOf(e), `${show(now)}, where the ${before.length} entries before it are usually around ${show(usual)}, at most ${show(Math.max(...before))}.`));
+      const usual = median(before), highest = before[before.length - 1];
+      if (now >= usual * LIMITS.unusualTimes && now - usual >= LIMITS.unusualMinor && now > highest) found.push(finding("amount", [e], nameOf(e), `${show(now)}, where the ${before.length} entries before it are usually around ${show(usual)}, at most ${show(highest)}.`));
     });
   }
   return found;

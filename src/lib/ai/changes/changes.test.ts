@@ -5,6 +5,7 @@ import { checkStatement } from "@/lib/ai/tools/statementTools";
 import { applyItems, NotBegun } from "./apply";
 import { chosen } from "./entries";
 import { planChange } from "./plan";
+import { planToTransfer } from "./planEntries";
 import { readDirectory } from "./directory";
 import { tryRules } from "./planTry";
 import { createState, rowStateOf, splitStateOf } from "./state";
@@ -255,7 +256,7 @@ it("does not delete a group when moving a category out of it did not work", asyn
   b.transport.runQuery = (async () => ({ data: [{ count: 0 }] })) as never;
   const plan = await b.planned("names", { items: [{ do: "move", kind: "category", name: "Keep", to: "Living" }, { do: "delete", kind: "category-group", name: "Old" }] });
   b.db.failOn = "update category";
-  expect((await b.apply(plan.items)).items).toEqual([{ ok: false, reason: expect.any(String) }, { ok: false, reason: expect.stringContaining("Other categories") }]);
+  expect((await b.apply(plan.items)).items).toEqual([{ ok: false, reason: expect.any(String), unchanged: true }, { ok: false, reason: expect.stringContaining("Other categories") }]);
   expect(b.db.groups.some((g) => g.id === "old")).toBe(true);
 });
 
@@ -465,6 +466,37 @@ describe("entries that are there already", () => {
     // Somebody changed a line since: it is left alone.
     (row.splitLines as { amount: number }[])[0].amount = -1400;
     expect((await applyItems(transport, back.undo)).items[0].ok).toBe(false); expect(row.isParent).toBe(true);
+  });
+
+  it("marks the other side of a transfer line as cleared again when the split is made again", async () => {
+    const b = budget(), row = b.db.entries[0], line = (id: string, amount: number, payeeId: string, transferId: string | null) => ({ id, amount, categoryId: null, notes: null, payeeId, transferId });
+    Object.assign(row, { isParent: true, categoryId: null, splitLines: [line("l1", -1500, "shop", null), line("l2", -1000, "t-bank", "far")] });
+    const transport = { ...b.transport,
+      restoreSplit: async () => { Object.assign(row, { isParent: false, splitLines: [] }); return { differences: [], leftovers: [] }; },
+      restructureTransactionAsSplit: async () => { Object.assign(row, { isParent: true, splitLines: [line("m1", -1500, "shop", null), line("m2", -1000, "t-bank", "far2")] }); b.db.entries.push({ id: "far2", accountId: "bank", date: "2026-06-03", amount: 1000, payeeId: "t-card", categoryId: null, notes: null, cleared: false, transferId: "m2" }); },
+    } as unknown as ActualBenchTransport;
+    const { row: now } = (await createState(transport).entry("e1"))!;
+    const done = await applyItems(transport, [{ what: "Shop", now: "split", next: "one", steps: [{ do: "unsplit", id: "e1", accountId: "card", before: splitStateOf(now), restoreTo: { ...rowStateOf(now), isParent: false, childCount: 0 }, counterparts: ["bank"], again: true, cleared: ["l2"] }] }]);
+    expect((await applyItems(transport, done.undo)).items).toEqual([{ ok: true }]);
+    expect(b.db.entries.find((e) => e.id === "far2")!.cleared).toBe(true);
+  });
+
+  it("says that nothing was changed only when it could be read again, and never for a new entry", async () => {
+    const values = { date: "2026-06-03", amount: -500, payeeId: "shop", categoryId: "food", notes: null, cleared: false }, b = budget(), item = (step: object) => [{ what: "x", now: null, next: null, steps: [step] }] as never;
+    b.db.failOn = "create entry";
+    expect((await b.apply(item({ do: "addEntry", ref: "new:1", accountId: "card", values }))).items).toEqual([{ ok: false, reason: expect.any(String) }]);
+    b.db.failOn = "update entry"; const { row } = (await createState(b.transport).entry("e2"))!;
+    expect((await b.apply(item({ do: "editEntry", id: "e2", accountId: "card", before: { date: row.date, amount: row.amount, payeeId: row.payeeId, categoryId: row.categoryId, notes: row.notes, cleared: row.cleared }, after: { categoryId: "food" } }))).items).toEqual([{ ok: false, reason: expect.any(String), unchanged: true }]);
+  });
+
+  it("joins the other side a person chose where two could be it", async () => {
+    const b = budget(); b.db.entries.splice(1);
+    for (const id of ["in1", "in2"]) b.db.entries.push({ id, accountId: "bank", date: "2026-06-05", amount: 2500, payeeId: "shop2", categoryId: null, notes: null, cleared: true });
+    const reader = { today: "2026-06-15", source: b.source, state: createState(b.transport), bench: null }, dir = await readDirectory(reader), found = [(await reader.state.entry("e1"))!];
+    await expect(planToTransfer(reader, dir, found, "Bank", [])).rejects.toThrow("several entries");
+    const [item] = await planToTransfer(reader, dir, found, "Bank", [], "in2");
+    expect(item.steps[1]).toMatchObject({ do: "mergeEntries", ids: ["in2", expect.any(String)] });
+    await expect(planToTransfer(reader, dir, found, "Bank", [], "gone")).rejects.toThrow("just changed");
   });
 
   it("joins the other side when the bank brought it already, which waits for a person", async () => {

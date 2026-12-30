@@ -1,19 +1,22 @@
 import { NextResponse } from "next/server";
 import { getAppDb } from "@/lib/app-db/connection";
 import { appDbErrorResponse, readJsonBody } from "@/lib/app-db/routeResponses";
-import { addTransactionHistory, clearTransactionHistory, listTransactionHistory, markTransactionUndoStep, readTransactionHistory } from "@/lib/app-db/transactionWorkspaceRepository";
+import { addTransactionHistory, clearTransactionHistory, countTransactionHistory, listTransactionHistory, markTransactionUndoStep, readTransactionHistory } from "@/lib/app-db/transactionWorkspaceRepository";
+import { MAX_HISTORY } from "@/lib/transactions/views";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const param = (request: Request, name: string) => new URL(request.url).searchParams.get(name) ?? "";
 
-/** What was changed from the Transactions page, with `entryId` only what touched that entry, and with `id` one change. */
+const FIRST = 50;
+/** What was changed from the Transactions page, newest first and `limit` of them, with how many there are; with `entryId` only what touched that entry, and with `id` one change. */
 export function GET(request: Request) {
   try {
     const id = param(request, "id");
     if (id) return NextResponse.json({ record: readTransactionHistory(getAppDb(), param(request, "budgetSyncId"), id) });
-    return NextResponse.json({ history: listTransactionHistory(getAppDb(), param(request, "budgetSyncId"), param(request, "entryId") || null) });
+    const budget = param(request, "budgetSyncId"), limit = Number(param(request, "limit"));
+    return NextResponse.json({ history: listTransactionHistory(getAppDb(), budget, param(request, "entryId") || null, Number.isInteger(limit) && limit > 0 ? Math.min(limit, MAX_HISTORY) : FIRST), total: countTransactionHistory(getAppDb(), budget) });
   } catch (error) { return appDbErrorResponse(error); }
 }
 

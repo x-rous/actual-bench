@@ -38,9 +38,14 @@ export async function otherSides(connection: ConnectionInstance, rows: readonly 
 }
 
 /** Items for one entry as the page shows it, so that what was changed elsewhere meanwhile is noticed. */
-export async function editOne({ connection, names }: Context, row: LedgerRow, patch: Patch) {
+export async function editOne({ connection, names: known }: Context, row: LedgerRow, patch: Patch) {
+  const names = await namesNow(connection, known, patch.newPayee);
   const others = row.transferId && (patch.date !== undefined || patch.amount !== undefined) ? await otherSides(connection, [row]) : undefined;
   return planEdit(names, [row], knownPayee(names, patch), others);
+}
+/** The names with the payees there are now, for a change that makes one: a try before may have made it already. */
+export async function namesNow(connection: ConnectionInstance, names: Names, newPayee: string | undefined): Promise<Names> {
+  return newPayee ? { ...names, payees: new Map((await getTransport(connection).getPayees()).map((p) => [p.id, p])) } : names;
 }
 /** A payee that was made meanwhile is not made twice. */
 export function knownPayee(names: Names, patch: Patch): Patch {
@@ -53,7 +58,7 @@ const pick = (ids: readonly string[], only?: ReadonlySet<string>) => (only ? ids
 const whatIn = (names: Names, p: Patch) => p.categoryId !== undefined ? "the category" : p.payeeId !== undefined || p.newPayee ? "the payee" : p.cleared !== undefined ? "the cleared state" : "the notes";
 
 export const editJob = (context: Context, ids: readonly string[], patch: Patch): JobMaker => async (only) => {
-  const { connection, names } = context, wanted = knownPayee(names, patch), to = wanted.payeeId ? names.payees.get(wanted.payeeId)?.transferAccountId : null;
+  const { connection } = context, names = await namesNow(connection, context.names, patch.newPayee), wanted = knownPayee(names, patch), to = wanted.payeeId ? names.payees.get(wanted.payeeId)?.transferAccountId : null;
   // A transfer payee makes a transfer, which has another side.
   if (to) return transferJob(context, ids, to)(only);
   const rows = await readRows(connection, pick(ids, only)), others = patch.date !== undefined || patch.amount !== undefined ? await otherSides(connection, rows) : undefined;
@@ -89,10 +94,10 @@ export const mergeJob = (context: Context, ids: readonly string[]): JobMaker => 
   return { title: "Merge two entries", items: [planMerge(dir, found)], warnings: ["Actual cannot take merged entries apart again."], unchanged: 0, blocked };
 };
 
-export const transferJob = (context: Context, ids: readonly string[], accountId: string): JobMaker => async (only) => {
+export const transferJob = (context: Context, ids: readonly string[], accountId: string, /** The entry there that a person chose as the other side. */ side?: string): JobMaker => async (only) => {
   const { keep, blocked } = await allowed(context, pick(ids, only), () => null), account = context.names.accounts.get(accountId);
   if (!account || !keep.length) return { title: "Make a transfer", items: [], warnings: [], unchanged: 0, blocked };
-  const { found, dir, reader } = await planner(context, keep), warnings: string[] = [], items = await planToTransfer(reader, dir, found, account.name, warnings);
+  const { found, dir, reader } = await planner(context, keep), warnings: string[] = [], items = await planToTransfer(reader, dir, found, account.name, warnings, side);
   return { title: `Make ${entries(items.length)} a transfer with ${account.name}`, items, warnings, unchanged: 0, blocked };
 };
 
@@ -122,6 +127,11 @@ export const unlinkJob = (context: Context, id: string): JobMaker => async () =>
 export type DraftLine = { id?: string; amount: number; categoryId: string | null; notes: string | null; payeeId?: string | null };
 const lineText = (names: Names, lines: readonly DraftLine[]) => lines.map((l) => `${(l.amount / 100).toFixed(2)} ${l.payeeId && names.payees.get(l.payeeId)?.transferAccountId ? payeeLabel(names, l.payeeId) : names.categories.get(l.categoryId ?? "")?.name ?? "No category"}`).join("; ");
 
+/** A line as it was compared with the page. A second read must not put a later change in its place. */
+function asCompared(now: Parameters<typeof entryOf>[0] | null, was: LedgerRow): EntryValues {
+  if (!now) throw new Error("A line of this split is not in the budget any more.");
+  return { ...entryOf(now), amount: was.amountMinor, categoryId: was.categoryId, payeeId: was.payeeId, notes: was.notes };
+}
 /** Splits an entry, changes the split it is, or puts it together again with one category. Refuses when it is not what the page shows. */
 export async function splitItems({ connection, names }: Context, entry: LedgerEntry, wanted: DraftLine[] | { categoryId: string | null }): Promise<ChangeItem[]> {
   const state = createState(getTransport(connection)), found = await state.entry(entry.id);
@@ -133,14 +143,14 @@ export async function splitItems({ connection, names }: Context, entry: LedgerEn
   if (lines && (lines.length < 2 || lines.reduce((s, l) => s + l.amount, 0) !== entry.amountMinor)) throw new Error("The lines have to add up to the amount of the entry.");
   if (row.isParent && lines && lines.length === shown.length && lines.every((l) => shown.some((s) => s.id === l.id && s.amountMinor === l.amount && (l.payeeId === undefined || l.payeeId === s.payeeId)))) {
     // Only categories and notes: the lines stay the ones they are.
-    return Promise.all(lines.flatMap((l) => { const was = shown.find((s) => s.id === l.id)!, after: Partial<EntryValues> = { ...(l.categoryId !== was.categoryId ? { categoryId: l.categoryId } : {}), ...(l.notes !== was.notes ? { notes: l.notes } : {}) }; return Object.keys(after).length ? [state.entry(l.id!).then((e): ChangeItem => ({ what: `${what}, line of ${(l.amount / 100).toFixed(2)}`, now: names.categories.get(was.categoryId ?? "")?.name ?? "No category", next: names.categories.get(l.categoryId ?? "")?.name ?? "No category", steps: [{ do: "editEntry", id: l.id!, accountId: entry.accountId, before: entryOf(e!), after }] }))] : []; }));
+    return Promise.all(lines.flatMap((l) => { const was = shown.find((s) => s.id === l.id)!, after: Partial<EntryValues> = { ...(l.categoryId !== was.categoryId ? { categoryId: l.categoryId } : {}), ...(l.notes !== was.notes ? { notes: l.notes } : {}) }; return Object.keys(after).length ? [state.entry(l.id!).then((e): ChangeItem => ({ what: `${what}, line of ${(l.amount / 100).toFixed(2)}`, now: names.categories.get(was.categoryId ?? "")?.name ?? "No category", next: names.categories.get(l.categoryId ?? "")?.name ?? "No category", steps: [{ do: "editEntry", id: l.id!, accountId: entry.accountId, before: asCompared(e, was), after }] }))] : []; }));
   }
-  const next: SplitLine[] | null = lines?.map(({ amount, categoryId, notes, payeeId }) => ({ amount, categoryId, notes, payeeId: payeeId === undefined ? row.payeeId : payeeId })) ?? null;
+  const sides = row.isParent ? await otherSides(connection, entry.lines) : new Map<string, LedgerRow | null>(), cleared = [...sides].flatMap(([id, side]) => (side?.cleared ? [id] : []));
+  const next: SplitLine[] | null = lines?.map(({ id, amount, categoryId, notes, payeeId }) => ({ amount, categoryId, notes, payeeId: payeeId === undefined ? row.payeeId : payeeId, ...(id && cleared.includes(id) ? { cleared: true as const } : {}) })) ?? null;
   if (!row.isParent) return next ? [{ what, now: before, next: lineText(names, lines!), steps: [{ do: "split", id: row.id, accountId: row.accountId, before: rowStateOf(row), lines: next }] }] : [];
-  const others = [...(await otherSides(connection, entry.lines)).values()];
-  if (others.some((o) => o?.reconciled)) throw new Error("A line is a transfer whose other side is reconciled, so this split stays.");
+  if ([...sides.values()].some((o) => o?.reconciled)) throw new Error("A line is a transfer whose other side is reconciled, so this split stays.");
   const plain: RowState = { ...rowStateOf(row), isParent: false, childCount: 0, categoryId: Array.isArray(wanted) ? null : wanted.categoryId }, counterparts = await otherAccounts(state, now.children);
-  return [{ what, now: before, next: next ? lineText(names, lines!) : names.categories.get(plain.categoryId ?? "")?.name ?? "No category", steps: [{ do: "unsplit", id: row.id, accountId: row.accountId, before: now, restoreTo: plain, ...(counterparts.length ? { counterparts } : {}), again: true }, ...(next ? [{ do: "split" as const, id: row.id, accountId: row.accountId, before: plain, lines: next }] : [])] }];
+  return [{ what, now: before, next: next ? lineText(names, lines!) : names.categories.get(plain.categoryId ?? "")?.name ?? "No category", steps: [{ do: "unsplit", id: row.id, accountId: row.accountId, before: now, restoreTo: plain, ...(counterparts.length ? { counterparts } : {}), again: true, ...(cleared.length ? { cleared } : {}) }, ...(next ? [{ do: "split" as const, id: row.id, accountId: row.accountId, before: plain, lines: next }] : [])] }];
 }
 
 /** An entry that is being typed in. */

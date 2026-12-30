@@ -9,7 +9,7 @@ import type { Job } from "../lib/jobs";
 import { gridRows } from "../lib/rows";
 import { testBudget, testEntry, testSplit } from "../lib/testing";
 import { writeItems } from "../lib/write";
-import { AddDialog, allocated, lineAmount, shareRest, type TypedLine } from "./EntryDialog";
+import { AddDialog, allocated, lineAmount, shareRest, SplitDialog, typedLines, type TypedLine } from "./EntryDialog";
 import { grouped, PlanDialog, without } from "./PlanDialog";
 import { RegisterGrid, type Cell } from "./RegisterGrid";
 
@@ -52,6 +52,11 @@ describe("the grid", () => {
     press("ArrowRight"); press("ArrowRight"); press("Enter"); const field = screen.getByRole("textbox"); fireEvent.change(field, { target: { value: "1o" } }); fireEvent.keyDown(field, { key: "Enter" });
     expect(screen.getByRole("alert")).toHaveTextContent("Type an amount"); expect(commit).not.toHaveBeenCalled();
   });
+  it("keeps what cannot be read when another cell is clicked", () => {
+    const commit = jest.fn(); show(<Grid commit={commit} />);
+    press("ArrowRight"); press("ArrowRight"); press("Enter"); const field = screen.getByRole("textbox"); fireEvent.change(field, { target: { value: "1o" } }); fireEvent.blur(field);
+    fireEvent.click(screen.getByText("Uncategorized")); expect(screen.getByRole("textbox")).toHaveValue("1o"); expect(commit).not.toHaveBeenCalled();
+  });
   it("goes on at the same place when the entry leaves the list", async () => {
     const left = jest.fn(), { rerender } = show(<Grid left={left} />);
     press("ArrowDown"); rerender(<QueryClientProvider client={new QueryClient()}><Grid left={left} rows={[entries[0], entries[2]]} /></QueryClientProvider>);
@@ -66,6 +71,18 @@ describe("the lines of a split", () => {
     expect(allocated([line("70"), line("29.99")], -10_000)).toEqual({ sum: -9_999, rest: -1, complete: true });
     expect(allocated(shareRest([line(""), line(""), { ...line(""), key: "3" }], -10_000), -10_000)).toEqual({ sum: -10_000, rest: 0, complete: true });
     expect(shareRest([line("70"), line("20")], -10_000)[1].amount).toBe("-30.00");
+    // Money that comes back needs its sign, or it is read as money out.
+    const back = shareRest([line("120"), line("")], -10_000); expect(back[1].amount).toBe("+20.00"); expect(allocated(back, -10_000).rest).toBe(0);
+    const again = typedLines([{ ...testEntry("a"), amountMinor: -12_000 }, { ...testEntry("b"), amountMinor: 2_000 }], -10_000); expect(allocated(again, -10_000)).toEqual({ sum: -10_000, rest: 0, complete: true });
+  });
+});
+
+describe("leaving a split", () => {
+  it("asks first when a note was typed, and not when it was taken back", async () => {
+    const close = jest.fn(); show(<SplitDialog connection={connection} budget={testBudget} entry={testSplit("p")} onSaved={jest.fn()} onClose={close} />);
+    const note = screen.getByRole("textbox", { name: "Notes of line 1" }); fireEvent.change(note, { target: { value: "bread" } }); fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByText("Leave this split?")).toBeInTheDocument(); expect(close).not.toHaveBeenCalled(); fireEvent.click(screen.getByRole("button", { name: "Go on typing" }));
+    fireEvent.change(note, { target: { value: "" } }); fireEvent.click(screen.getByRole("button", { name: "Cancel", hidden: true })); expect(close).toHaveBeenCalled();
   });
 });
 

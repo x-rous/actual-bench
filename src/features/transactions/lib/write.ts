@@ -3,6 +3,8 @@ import { ASSISTANT_KEYS } from "@/features/ai-assistant/api";
 import { getTransport } from "@/lib/actual";
 import { applyItems } from "@/lib/ai/changes/apply";
 import type { ChangeItem, ChangeOutcome, ChangeProgress, Step } from "@/lib/ai/changes/types";
+import { addDays } from "@/components/transactions/transactionPickerQuery";
+import { localToday } from "@/features/assets-debt/lib/calendarDate";
 import { fetchEntries, type LedgerEntry } from "@/lib/transactions/ledger";
 import type { HistoryRecord } from "@/lib/transactions/views";
 import { selectActiveInstance, useConnectionStore, type ConnectionInstance } from "@/store/connection";
@@ -30,15 +32,20 @@ async function refresh(connection: ConnectionInstance, client: QueryClient, item
   void client.invalidateQueries({ predicate: ({ queryKey: [key] }) => key !== "ledger" && key !== "ledgerFindings" && !ASSISTANT_KEYS.includes(key) && !OWN_KEYS.includes(key) && (names || !NAME_KEYS.includes(key)) });
   await Promise.all([client.invalidateQueries({ queryKey: ledgerKey(connection) }), refreshFindings(connection, client, [...new Set([...entriesOf(items), ...entriesOf(undo)])])]);
 }
+/** How far back the checks look. */
+export const CHECKED_DAYS = 365;
 /** The checks look at a year of entries: only those that were written are read again. */
 async function refreshFindings(connection: ConnectionInstance, client: QueryClient, ids: string[]): Promise<void> {
-  if (!client.getQueryData(findingsKey(connection))) return;
+  const before = client.getQueryData<{ entries: LedgerEntry[] }>(findingsKey(connection));
+  if (!before) return;
   try {
-    const now = await fetchEntries(connection, ids), others = now.flatMap((e) => [e, ...e.lines]).flatMap((e) => (e.transferId && !ids.includes(e.transferId) ? [e.transferId] : [])), sides = others.length ? await fetchEntries(connection, others) : [];
+    // The other sides there were count too: one can be gone, or be an ordinary entry now.
+    const written = new Set(ids), now = await fetchEntries(connection, ids), were = before.entries.filter((e) => written.has(e.id) || e.lines.some((l) => written.has(l.id)));
+    const others = [...new Set([...now, ...were].flatMap((e) => [e, ...e.lines]).flatMap((e) => (e.transferId && !written.has(e.transferId) ? [e.transferId] : [])))], from = addDays(localToday(), -CHECKED_DAYS), sides = others.length ? await fetchEntries(connection, others) : [];
     client.setQueryData<{ entries: LedgerEntry[]; more: boolean }>(findingsKey(connection), (kept) => {
       if (!kept) return kept;
       const read = new Map([...now, ...sides].map((e) => [e.id, e])), gone = new Set([...ids, ...others, ...read.keys()]);
-      return { ...kept, entries: [...kept.entries.filter((e) => !gone.has(e.id)), ...read.values()].sort((a, b) => b.date.localeCompare(a.date)) };
+      return { ...kept, entries: [...kept.entries.filter((e) => !gone.has(e.id)), ...[...read.values()].filter((e) => e.date >= from)].sort((a, b) => b.date.localeCompare(a.date)) };
     });
   } catch { void client.invalidateQueries({ queryKey: findingsKey(connection) }); }
 }
@@ -87,13 +94,13 @@ export function undoChange(connection: ConnectionInstance, client: QueryClient, 
     try {
       const { undo } = await historyApi.one(budget, id), left = undo.flatMap(({ done, ...item }, at) => (done ? [] : [{ at, item }])), items = left.map((l) => l.item);
       if (!left.length) throw new Error("this was taken back already.");
-      let seen = 0, wayBack = 0, claimed = false;
+      let seen = 0, claimed = false;
       const outcome = await carry(connection, items, {}, async () => { await historyApi.step(budget, id, left[seen].at, true); claimed = true; }, async (p) => {
         if (p.items.length === seen) return;
-        const failed = !p.items[p.items.length - 1].ok, at = left[seen].at, nothing = p.undo.length === wayBack, held = claimed;
-        seen = p.items.length; wayBack = p.undo.length; claimed = false;
-        // One that failed after something was written stays claimed: whether it can be done again is not known.
-        if (failed && held && nothing) await historyApi.step(budget, id, at, false);
+        const last = p.items[p.items.length - 1], at = left[seen].at, held = claimed;
+        seen = p.items.length; claimed = false;
+        // One that failed stays claimed, unless Actual was read again and shows none of it: a payment could be added twice.
+        if (held && !last.ok && last.unchanged) await historyApi.step(budget, id, at, false);
       });
       if (outcome.wrote) await refresh(connection, client, items, outcome.undo);
       return outcome;

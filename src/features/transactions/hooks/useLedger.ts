@@ -9,7 +9,7 @@ import { useStagedStore } from "@/store/staged";
 import type { BaseEntity } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
 import { emptyFilter } from "../lib/startingViews";
-import { findingsKey, ledgerKey } from "../lib/write";
+import { CHECKED_DAYS, findingsKey, ledgerKey } from "../lib/write";
 
 const SETTLE_MS = 250;
 /** A value once it has stopped changing, so typing does not ask Actual for every letter. */
@@ -37,6 +37,7 @@ export function useLedger(connection: ConnectionInstance, wanted: LedgerFilter, 
   // The exact tests can leave nothing of a page, and an empty list is never scrolled.
   useEffect(() => { if (!entries.length) loadMore(); }, [entries.length, loadMore, list.data]);
   return {
+    /** The constraints are those of the filter as it is now, splits found by the search included: without them lines would be left out. */ isReady: ready && filter === wanted,
     entries, filter, constraints, totals: totals.data, totalsFailed: totals.isError, loadMore, hasMore: !!hasNextPage,
     isPending: list.isPending || (!!term && splits.isPending), isStale: list.isPlaceholderData || filter !== wanted, isFetching: list.isFetching, error: list.error ?? splits.error, updatedAt: list.dataUpdatedAt,
     retry: () => { void splits.refetch(); void list.refetch(); void totals.refetch(); },
@@ -47,8 +48,8 @@ export function useLedger(connection: ConnectionInstance, wanted: LedgerFilter, 
 export const useUncategorized = (connection: ConnectionInstance, today: string) => useQuery({ queryKey: ledgerKey(connection, "uncategorized"), queryFn: () => { const filter = emptyFilter({ uncategorized: true }); return fetchLedgerTotals(connection, filter.base, ledgerConstraints(filter), today); } });
 export const useBalance = (connection: ConnectionInstance, accountId: string | null) => useQuery({ queryKey: ledgerKey(connection, "balance", accountId), queryFn: () => fetchBalance(connection, accountId!), enabled: !!accountId });
 
-/** How far back the checks look, and at how many entries. */
-export const CHECKED_DAYS = 365, CHECKED_MOST = 30_000;
+/** At how many entries the checks look. */
+export const CHECKED_MOST = 30_000;
 export const useCheckedEntries = (connection: ConnectionInstance, today: string, enabled: boolean) => useQuery({
   queryKey: findingsKey(connection), enabled, retry: false,
   queryFn: () => { const base = emptyFilterState({ date: { preset: "custom", from: addDays(today, -CHECKED_DAYS) } }), filter = emptyFilter({ base }); return fetchLedger(connection, base, ledgerConstraints(filter), { key: "date", direction: "desc" }, CHECKED_MOST, today); },

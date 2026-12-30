@@ -13,7 +13,7 @@ import { withDates } from "../lib/dates";
 import type { Budget } from "../hooks/useLedger";
 import { cn } from "@/lib/utils";
 
-export type FindingActions = { show: (ids: string[], title: string) => void; merge: (ids: string[]) => void; link: (ids: [string, string], accountId: string) => void; clear: (ids: string[]) => void; split: (e: LedgerEntry) => void };
+export type FindingActions = { show: (ids: string[], title: string) => void; merge: (ids: string[]) => void; link: (ids: [string, string], accountId: string) => void; /* The second is the other side. */ clear: (ids: string[]) => void; split: (e: LedgerEntry) => void };
 const LATER_DAYS = 14, MOST_SHOWN = 100;
 
 /** What looks worth a look, each with what it rests on. Nothing here changes an entry by itself, and dismissing is kept in Bench only. */

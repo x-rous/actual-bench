@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Checkbox } from "@/components/ui/checkbox";
 import { selectActiveInstance, useConnectionStore } from "@/store/connection";
 import type { ComboboxOption } from "@/components/ui/combobox";
@@ -79,6 +79,12 @@ const SORT_PAGE_CAP = 40;
  * transfers, Advanced conditions) that apply at once, the screen's own rules as locked chips, and a virtualised, paged list
  * of whole Actual transactions. A split parent is never offered, only its real children. Selection survives filter changes.
  */
+/** The list is handed over in this tab, so this is no link: opened in another one it would show every transaction. */
+function OpenInTransactions({ onHand }: { onHand: () => void }) {
+  const router = useRouter();
+  return <button type="button" className="ml-auto underline underline-offset-2 hover:text-foreground" onClick={() => { onHand(); router.push("/transactions"); }}>Open in Transactions</button>;
+}
+
 export function TransactionPickerPanel({ constraints, lockedLabels, defaults, multiple = true, autoSelect = false, rowFilter, filters: offered = ALL_FILTERS, columns: shown = ALL_COLUMNS, emptyMessage, disabledReason, readOnly = false, loadAll = false, insights, noteColumn, fullDates = false, onListChange, onSelectionChange, onSubmit, today, linkTitle }: TransactionPickerPanelProps) {
   const base = useMemo(() => emptyFilterState(defaults), [defaults]);
   const [filters, setFilters] = useState<PickerFilterState>(base);
@@ -192,7 +198,7 @@ export function TransactionPickerPanel({ constraints, lockedLabels, defaults, mu
         </span>
       ))}
       {chartsOn && !showCharts && <button type="button" className="hover:text-foreground" onClick={() => setShowCharts(true)}>Show charts</button>}
-      {canOpen && <Link href="/transactions" className="ml-auto underline underline-offset-2 hover:text-foreground" onClick={() => useTransactionsLink.getState().hand({ budgetSyncId: connection.budgetSyncId, title: linkTitle ?? "the list you came from", base: { ...filters, search: searchDraft }, picks, constraints: baseConstraints, labels: lockedLabels, back: window.location.pathname + window.location.search })}>Open in Transactions</Link>}
+      {canOpen && <OpenInTransactions onHand={() => useTransactionsLink.getState().hand({ budgetSyncId: connection.budgetSyncId, title: linkTitle ?? "the list you came from", base: { ...filters, search: searchDraft }, picks, constraints: baseConstraints, labels: lockedLabels, back: window.location.pathname + window.location.search })} />}
       {!readOnly && <label className="ml-auto flex cursor-pointer items-center gap-1.5"><Checkbox checked={onlySelected} onCheckedChange={(c) => setOnlySelected(c === true)} aria-label="Show selected only" disabled={picked.length === 0 && !onlySelected} />Show selected only</label>}
     </div>
     {search.isError && <p role="alert" className="text-sm text-destructive">{search.error instanceof Error ? search.error.message : "The transaction query failed"}</p>}

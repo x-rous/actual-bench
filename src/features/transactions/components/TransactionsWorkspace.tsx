@@ -60,6 +60,7 @@ function readKept(): Kept {
   try { const kept = JSON.parse(localStorage.getItem(KEPT) ?? "{}") as Kept; return { ...(Array.isArray(kept.columns) && kept.columns.length && kept.columns.every((c) => COLUMNS.includes(c)) ? { columns: kept.columns } : {}), ...(kept.density === "comfortable" ? { density: "comfortable" } : {}), details: kept.details !== false }; } catch { return {}; }
 }
 const keep = (patch: Kept) => { try { localStorage.setItem(KEPT, JSON.stringify({ ...readKept(), ...patch })); } catch { /* A browser that keeps nothing still shows the page. */ } };
+/** Entries by id, and the lines of the splits among them. */
 const idsWhere = (ids: string[]) => ({ $or: [{ id: { $oneof: ids } }, { parent_id: { $oneof: ids } }] });
 
 export function TransactionsView() {
@@ -107,6 +108,10 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   const showIds = (ids: string[], title: string) => { setDef((d) => ({ ...d, filter: emptyFilter({ closed: true }) })); setViewId(""); setAdvanced(false); setGiven({ title, constraints: { where: idsWhere(ids) } }); setSelection(new Map()); setTab("list"); };
   const missing = useMemo(() => (own && reference.ready ? missingIn(def, { accounts: new Set(budget.accounts.map((a) => a.id)), categories: new Set(budget.categories.map((c) => c.id)), payees: new Set(budget.payees.map((p) => p.id)) }) : []), [own, reference.ready, def, budget]);
 
+  /** What is asked for and selected now, for answers that come later. */
+  const now = useRef({ filter: def.filter, given, selection });
+  useEffect(() => { now.current = { filter: def.filter, given, selection }; }, [def.filter, given, selection]);
+
   // ── Saving single cells ──
   const chains = useRef(new Map<string, { turn: object; ends: Promise<LedgerRow> }>()), latest = useRef(byId);
   useEffect(() => { latest.current = byId; }, [byId]);
@@ -122,6 +127,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
         const done = await saveCell(context, client, connection, from, patch);
         const last = isLast();
         setDrafts((d) => { const all = new Map(d), was = d.get(row.id), left = was && saved(was, patch, last); if (left) all.set(row.id, left); else all.delete(row.id); return all; });
+        if (done.changed) void recheck(done.row);
         if (done.changed) tell(done.record, `${done.title}: ${payeeLabel(budget.names, done.row.payeeId)}, ${done.row.date}. Saved${done.record ? "" : ", but Bench could not keep it to undo later"}.`);
         return done.row;
       } catch (error) {
@@ -131,6 +137,13 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
       } finally { if (isLast()) chains.current.delete(row.id); }
     })();
     chains.current.set(row.id, { turn, ends });
+  };
+  /** A selected entry that was just changed stays selected only while the filter still shows it. */
+  const recheck = async (row: LedgerRow) => {
+    if (!now.current.selection.has(row.id)) return;
+    const { filter: asked } = ledger, { constraints } = ledger, own = idsWhere([row.parentId ?? row.id]);
+    const found = await fetchLedger(connection, asked.base, { ...constraints, where: constraints.where ? { $and: [constraints.where, own] } : own }, def.sort, 1, today).then(({ entries: [e] }) => (e ? [e, ...e.lines.filter((l) => l.matched)].find((r) => r.id === row.id) ?? null : null), () => null);
+    setSelection((s) => { if (!s.has(row.id)) return s; const next = new Map(s); if (found) next.set(row.id, found); else next.delete(row.id); return next; });
   };
   const failed = [...drafts].filter(([, d]) => d.state === "failed"), waiting = [...drafts].some(([, d]) => d.state === "saving");
   const drop = (id: string) => setDrafts((d) => { const all = new Map(d); all.delete(id); return all; });
@@ -181,11 +194,16 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
     if (next.full) setNotice({ text: `${MOST} are selected, the most that can be changed at once.` });
     setSelection(next.selection);
   };
-  const gather = async (most: number) => fetchLedger(connection, ledger.filter.base, ledger.constraints, def.sort, most, today);
+  const gather = async (most: number) => { if (!ledger.isReady) throw new Error("The search is not finished yet. Try again in a moment."); return fetchLedger(connection, ledger.filter.base, ledger.constraints, def.sort, most, today); };
   const selectAll = async () => {
     setGathering(true);
-    try { const { entries: found, more } = await gather(MOST); setSelection(new Map(selectable(found).map((r) => [r.id, r]))); if (more) setNotice({ text: `The first ${MOST} are selected, the most that can be changed at once.` }); }
-    catch (error) { setNotice({ text: error instanceof Error ? error.message : "The entries could not be read.", bad: true }); } finally { setGathering(false); }
+    const asked = now.current;
+    try {
+      const { entries: found, more } = await gather(MOST), next = withPicked(new Map(), selectable(found), true, MOST);
+      // The filter or the selection was changed while it was read, so this is not what is wanted any more.
+      if (now.current !== asked) return;
+      setSelection(next.selection); if (more || next.full) setNotice({ text: `The first ${MOST} are selected, the most that can be changed at once.` });
+    } catch (error) { setNotice({ text: error instanceof Error ? error.message : "The entries could not be read.", bad: true }); } finally { setGathering(false); }
   };
   const saveFile = async (which?: LedgerRow[]) => {
     try {
@@ -223,7 +241,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   const onActive = useCallback((cell: Cell) => { setActive(cell); setEditing(false); }, []), onLeft = useCallback(() => undefined, []);
   const done = (record: HistoryRecord | null, title: string) => { if (record) tell(record, `${title}. Saved.`); setSelection(new Map()); };
 
-  const { totals } = ledger, money = (minor: number) => <span className="tabular-nums">{formatAmount(minor, 2)}</span>, insight = useMemo(() => ledgerConstraints({ ...ledger.filter, picks: emptyPicks() }, given?.constraints), [ledger.filter, given]);
+  const { totals } = ledger, money = (minor: number) => <span className="tabular-nums">{formatAmount(minor, 2)}</span>, insight = useMemo(() => ledgerConstraints({ ...ledger.filter, picks: emptyPicks() }, { ...given?.constraints, searchParentIds: ledger.constraints.searchParentIds }), [ledger.filter, ledger.constraints, given]);
   const offBudget = budget.accounts.some((a) => a.offBudget), extraActive = hasPicks(filter.picks) || filter.bank !== "any" || filter.scope !== "all" || filter.closed || filter.uncategorized || filter.scheduled;
   const inspector = at && <Inspector connection={connection} budget={budget} row={at.row} entry={at.entry} actions={actions} onClose={toggleDetails} />;
   const flag = (on: boolean, label: string, off: () => void) => on && <span className="inline-flex h-7 items-center gap-1 rounded-md border border-foreground/30 bg-accent/40 pl-2 text-xs">{label}<button type="button" aria-label={`Remove the filter ${label}`} onClick={off} className="mr-1 inline-flex size-5 items-center justify-center rounded hover:bg-muted"><X className="size-3" aria-hidden /></button></span>;
@@ -231,7 +249,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   // On a small screen the filters take most of it, so the whole page scrolls and the list keeps a height one can work with.
   const list = <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
     <div className="grid shrink-0 gap-2 border-b border-border px-4 py-2">
-      <ViewBar views={views.views} current={viewId} changed={changed} uncategorized={uncategorized.data?.entries} onOpen={openView} busy={views.save.isPending} error={(views.save.error ?? views.remove.error)?.message ?? (views.failed ? "The saved views could not be read." : null)} onReset={() => openView(viewId)}
+      <ViewBar views={views.views} current={viewId} changed={changed} uncategorized={uncategorized.data?.entries} onOpen={openView} busy={views.save.isPending} error={(views.save.error ?? views.remove.error)?.message ?? (views.failed ? "The saved views could not be read." : null)} onReset={() => openView(viewId)} noNew={given ? `A view cannot keep "Only: ${given.title}". Remove it to save the other filters.` : undefined}
         onSave={({ id, name, pinned }, keepDefinition) => views.save.mutate({ id, name, pinned, definition: keepDefinition && own ? own.definition : def }, { onSuccess: (r) => { if (!id) { setViewId(r.id); setGiven(null); } } })} onRemove={(id) => views.remove.mutate(id, { onSuccess: () => openView("all") })} />
       {missing.length > 0 && <p role="alert" className="text-xs text-destructive">This view names {missing.join(" and ")} that {missing.length === 1 && missing[0].startsWith("1 ") ? "is" : "are"} not in the budget any more, so it may show less than you expect. Correct the filters below and save it again.</p>}
       {given && <div className="flex flex-wrap items-center gap-2 text-xs"><span className="inline-flex h-7 max-w-full items-center gap-1 rounded-md border border-foreground/30 bg-accent/40 pl-2"><span className="truncate">Only: {given.title}</span><button type="button" aria-label="Show all entries again" onClick={() => openView("all")} className="mr-1 inline-flex size-5 items-center justify-center rounded hover:bg-muted"><X className="size-3" aria-hidden /></button></span>{given.back && <Link href={given.back} className="underline underline-offset-2">Go back</Link>}</div>}
@@ -245,8 +263,8 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
           {pickChips(filter.picks, (picks) => setFilter({ picks }), reference.names).map((c) => <span key={c.key}>{flag(true, c.label, c.remove)}</span>)}
         </>} />
     </div>
-    {charts && <div className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-border p-3"><PickerInsights options={{ kind: filter.base.type === "expenses" ? "spending" : filter.base.type === "income" ? "income" : "mixed" }} state={ledger.filter.base} constraints={insight} picks={filter.picks} onPicks={(picks) => setFilter({ picks })} reference={{ names: reference.names, groupOf: reference.groupOf }} today={today} onHide={() => setCharts(false)} /></div>}
-    {selection.size > 0 && <BulkBar rows={selectedRows} budget={budget} more={totals && totals.entries > selection.size && all.length === selection.size && selection.size < MOST ? totals.entries : null} most={MOST} onMore={() => void selectAll()} moreBusy={gathering} onClear={() => setSelection(new Map())}
+    {charts && <div className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-border p-3">{!ledger.isReady && !ledger.isStale ? <p role="status" className="text-xs text-muted-foreground">{ledger.error ? "The charts need the search, which could not be finished." : "Searching…"}</p> : <PickerInsights options={{ kind: filter.base.type === "expenses" ? "spending" : filter.base.type === "income" ? "income" : "mixed" }} state={ledger.filter.base} constraints={insight} picks={filter.picks} onPicks={(picks) => setFilter({ picks })} reference={{ names: reference.names, groupOf: reference.groupOf }} today={today} onHide={() => setCharts(false)} />}</div>}
+    {selection.size > 0 && <BulkBar rows={selectedRows} budget={budget} more={totals && totals.entries > selection.size && all.length === selection.size && selection.size < MOST ? totals.entries : null} most={MOST} onMore={() => void selectAll()} moreBusy={gathering || !ledger.isReady} onClear={() => setSelection(new Map())}
       onEdit={(patch) => plan(editJob(context, [...selection.keys()], patch), "Change")} onRules={() => actions.rules([...selection.keys()])} onTransfer={(to) => actions.transfer([...selection.keys()], to)} onMerge={() => plan(mergeJob(context, [...selection.keys()]), "Merge")} onDelete={() => actions.remove([...selection.keys()])} onExport={() => void saveFile(selectedRows)} />}
     {failed.length > 0 && <div role="alert" className="max-h-32 shrink-0 overflow-y-auto border-b border-destructive/40 bg-destructive/10 px-4 py-1.5 text-xs">{failed.map(([id, d]) => <div key={id} className="flex items-center gap-2 py-0.5"><span className="min-w-0 truncate"><span className="font-medium">Not saved: {d.row.payeeName ?? "No payee"}, {withDates(d.row.date, format)}.</span> {d.reason}</span><Button size="xs" variant="outline" className="ml-auto" onClick={() => { const now = latest.current.get(id)?.row; if (now) save(now, d.patch); else { drop(id); setNotice({ text: "That entry is not in this list any more, so nothing was saved.", bad: true }); } }}>Try again on the entry as it is now</Button><Button size="xs" variant="ghost" onClick={() => drop(id)}>Discard</Button></div>)}</div>}
     <div className="flex min-h-80 flex-1">
@@ -268,15 +286,15 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
 
   return <PageLayout scrollManaged header={<div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-4 py-2"><h1 className="mr-auto text-sm font-semibold">Transactions</h1>
     <PillGroup<Tab> value={tab} onChange={(t) => { setTab(t); if (t === "review") setReviewed(true); }} options={[{ value: "list", label: "List" }, { value: "review", label: "To review", ...(checked.data && choices.decisions ? { count: openOnes.length } : {}) }, { value: "changes", label: "Changes" }]} />
-    {tab === "list" && <><Button size="sm" variant="outline" aria-pressed={charts} onClick={() => setCharts(!charts)}><ChartNoAxesColumn aria-hidden />Charts</Button><ColumnsMenu definition={def} onChange={change} /><Button size="sm" variant="outline" aria-pressed={roomy ? details : sheet} disabled={!roomy && !at} onClick={toggleDetails}><PanelRight aria-hidden />Details</Button><Button size="sm" variant="outline" onClick={() => void saveFile()}>Export</Button></>}
+    {tab === "list" && <><Button size="sm" variant="outline" aria-pressed={charts} onClick={() => setCharts(!charts)}><ChartNoAxesColumn aria-hidden />Charts</Button><ColumnsMenu definition={def} onChange={change} /><Button size="sm" variant="outline" aria-pressed={roomy ? details : sheet} disabled={!roomy && !at} onClick={toggleDetails}><PanelRight aria-hidden />Details</Button><Button size="sm" variant="outline" disabled={!ledger.isReady} onClick={() => void saveFile()}>Export</Button></>}
     <Button size="icon-sm" variant="outline" aria-label="Refresh" disabled={ledger.isFetching} title={ledger.updatedAt ? `Refresh. Read at ${new Date(ledger.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : undefined} onClick={refresh}><RefreshCw aria-hidden /></Button>
     {bank.supported && <Button size="sm" variant="outline" disabled={bank.isSyncing} onClick={() => bank.syncBanks(accountId ?? undefined, { onSettled: refresh })}>{bank.isSyncing ? "Syncing…" : accountId ? "Sync this account" : "Sync banks"}</Button>}
     <Link href="/reconciliation" className="inline-flex h-7 items-center rounded-md border border-input px-2.5 text-xs font-medium whitespace-nowrap hover:bg-muted">Import or reconcile</Link>
     <Button size="sm" onClick={add}><Plus aria-hidden />Add</Button>
   </div>}>
     {tab === "list" ? list : tab === "changes" ? <HistoryPanel budget={budgetId} onUndo={(r) => void undo(r)} />
-      : <ReviewPanel findings={findings} open={openOnes} decisions={choices.decisions ?? []} entries={checkedById} budget={budget} today={today} more={!!checked.data?.more} pending={checked.isPending || (!choices.decisions && !choices.failed)} error={checked.error?.message ?? (choices.failed ? "What you decided before could not be read." : null)} onRetry={() => void checked.refetch()} deciding={choices.decide.isPending || choices.reopen.isPending} decideError={(choices.decide.error ?? choices.reopen.error)?.message ?? null}
-        onDecide={(d) => choices.decide.mutate(d)} onReopen={(key) => choices.reopen.mutate(key)} actions={{ show: showIds, merge: (ids) => plan(mergeJob(context, ids), "Merge"), link: ([out], to) => plan(transferJob(context, [out], to), "Link"), clear: (ids) => plan(editJob(context, ids.slice(0, MOST), { cleared: true }), "Clear"), split: (entry) => setOpen({ kind: "split", entry }) }} />}
+      : <ReviewPanel findings={findings} open={openOnes} decisions={choices.decisions ?? []} entries={checkedById} budget={budget} today={today} more={!!checked.data?.more} pending={checked.isPending || (!choices.decisions && !choices.failed)} error={checked.error?.message ?? (choices.failed ? "What you decided before could not be read." : null)} onRetry={() => { if (checked.isError) void checked.refetch(); if (choices.failed) choices.retry(); }} deciding={choices.decide.isPending || choices.reopen.isPending} decideError={(choices.decide.error ?? choices.reopen.error)?.message ?? null}
+        onDecide={(d) => choices.decide.mutate(d)} onReopen={(key) => choices.reopen.mutate(key)} actions={{ show: showIds, merge: (ids) => plan(mergeJob(context, ids), "Merge"), link: ([out, side], to) => plan(transferJob(context, [out], to, side), "Link"), clear: (ids) => plan(editJob(context, ids.slice(0, MOST), { cleared: true }), "Clear"), split: (entry) => setOpen({ kind: "split", entry }) }} />}
     {tab !== "list" && notice && <div role="status" className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-4 py-1.5 text-xs"><span className={notice.bad ? "text-destructive" : undefined}>{withDates(notice.text, format)}</span>{notice.record && <Button size="xs" variant="outline" onClick={() => void undo(notice.record!)}><Undo2 aria-hidden />Undo</Button>}</div>}
     {!roomy && <Sheet open={sheet && !!at} onOpenChange={setSheet}><SheetContent showCloseButton={false} className="w-full gap-0 p-0 sm:max-w-md"><SheetTitle className="sr-only">Details of the entry</SheetTitle>{inspector}</SheetContent></Sheet>}
     {open?.kind === "add" && <AddDialog connection={connection} budget={budget} start={open.start} onSaved={(record, what) => tell(record, `${what}.`)} onClose={() => setOpen(null)} />}

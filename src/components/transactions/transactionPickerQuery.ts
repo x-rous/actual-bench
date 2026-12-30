@@ -156,10 +156,10 @@ export function buildSearchFilter(state: PickerFilterState, constraints: PickerC
   return { $and: and };
 }
 /** The tests ActualQL cannot make exactly: complete tag tokens (Any / All / none / not) and the Advanced conditions. */
-export function rowMatchesState(row: PickedTransaction, state: PickerFilterState): boolean {
+export function rowMatchesState(row: PickedTransaction, state: PickerFilterState, /** The search words are in the split it is a line of. */ inSplit = false): boolean {
   // LIKE treats % and _ as wildcards, so a search containing one is checked again here against the text it should be in.
   const term = state.search.trim().toLocaleLowerCase();
-  if (/[%_]/.test(term) && ![row.payeeName, row.categoryName, row.accountName, row.notes].some((field) => field?.toLocaleLowerCase().includes(term))) return false;
+  if (!inSplit && /[%_]/.test(term) && ![row.payeeName, row.categoryName, row.accountName, row.notes].some((field) => field?.toLocaleLowerCase().includes(term))) return false;
   const { names, match, none, not } = state.tags;
   if (names.length || none) {
     const have = new Set(tagsOf(row.notes));
@@ -171,7 +171,7 @@ export function rowMatchesState(row: PickedTransaction, state: PickerFilterState
   return !advanced || ruleMatches(advanced, row);
 }
 export function buildPickerQuery(state: PickerFilterState, constraints: PickerConstraints = {}, today?: string, offset = 0, limit = PICKER_PAGE_SIZE) {
-  return { ActualQLquery: { table: "transactions", options: { splits: "inline" }, filter: buildSearchFilter(state, constraints, today), select: [...FIELDS], orderBy: [{ date: "desc" }, { id: "desc" }], limit, ...(offset ? { offset } : {}) } };
+  return { ActualQLquery: { table: "transactions", options: { splits: "inline" }, filter: buildSearchFilter(state, constraints, today), select: [...FIELDS, ...(constraints.searchParentIds?.length ? ["parent_id"] : [])], orderBy: [{ date: "desc" }, { id: "desc" }], limit, ...(offset ? { offset } : {}) } };
 }
 const text = (v: unknown) => (typeof v === "string" && v.length > 0 ? v : null);
 export function parsePickerRows(response: { data?: unknown } | null | undefined): PickedTransaction[] {
@@ -187,8 +187,9 @@ export function parsePickerRows(response: { data?: unknown } | null | undefined)
 }
 /** One page of matches. `fetched` is how many rows Actual returned (a full page means there may be more); `rows` are those that also pass the exact client-side tests. */
 export async function fetchPickerPage(connection: ConnectionInstance, state: PickerFilterState, constraints: PickerConstraints, today: string, offset: number, limit = PICKER_PAGE_SIZE): Promise<{ rows: PickedTransaction[]; fetched: number }> {
-  const all = parsePickerRows(await runQuery<{ data: unknown }>(connection, buildPickerQuery(state, constraints, today, offset, limit)));
-  return { rows: all.filter((r) => rowMatchesState(r, state)), fetched: all.length };
+  const response = await runQuery<{ data: unknown }>(connection, buildPickerQuery(state, constraints, today, offset, limit)), all = parsePickerRows(response);
+  const splits = new Set(constraints.searchParentIds), lines = new Set(splits.size ? (response.data as { id: string; parent_id?: string }[]).flatMap((r) => (r.parent_id && splits.has(r.parent_id) ? [r.id] : [])) : []);
+  return { rows: all.filter((r) => rowMatchesState(r, state, lines.has(r.id))), fetched: all.length };
 }
 /** Every `#tag` used in any transaction's Notes (lower case), read as the distinct Notes values so it stays small. */
 export async function fetchNoteTags(connection: ConnectionInstance): Promise<string[]> {

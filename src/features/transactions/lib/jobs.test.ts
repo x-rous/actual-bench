@@ -8,7 +8,8 @@ import { exportRows, linesOf } from "./exportRows";
 import { gridRows, selectable, withPicked } from "./rows";
 import { testBudget, testEntry, testSplit } from "./testing";
 
-jest.mock("@/lib/actual", () => ({ getTransport: () => ({}) }));
+const payees = jest.fn();
+jest.mock("@/lib/actual", () => ({ getTransport: () => ({ getPayees: () => payees() }) }));
 jest.mock("@/features/ai-assistant/lib/budgetSource", () => ({ createBudgetSource: jest.fn() }));
 jest.mock("@/lib/transactions/ledger", () => ({ ...jest.requireActual("@/lib/transactions/ledger"), fetchEntries: jest.fn() }));
 jest.mock("@/lib/ai/changes/state", () => ({ ...jest.requireActual("@/lib/ai/changes/state"), createState: jest.fn() }));
@@ -27,6 +28,11 @@ it("adds a transfer without a category, and makes a new payee only when there is
   expect(to.steps).toEqual([expect.objectContaining({ do: "addEntry", noCategory: true, values: expect.objectContaining({ categoryId: null }) })]);
   expect(knownPayee(names, { newPayee: " SHOP " })).toEqual({ payeeId: "shop", newPayee: undefined });
   expect(addItems(names, { accountId: "bank", values, newPayee: "Baker" })[0].steps.map((s) => s.do)).toEqual(["create", "addEntry"]);
+});
+
+it("does not make a payee again that a try before has made", async () => {
+  now.mockResolvedValue([testEntry("1")]); payees.mockResolvedValue([...testBudget.payees, { id: "baker", name: "Baker" }]);
+  expect((await editJob(context, ["1"], { newPayee: "Baker" })()).items[0].steps).toEqual([expect.objectContaining({ do: "editEntry", after: { payeeId: "baker" } })]);
 });
 
 it("says what Actual's rules made of a new entry", () => {
@@ -67,6 +73,12 @@ describe("splits", () => {
     const e = testSplit("p"); actual(e);
     expect((await splitItems(context, e, [{ id: "p-a", ...lines[0], amount: -6_000 }, { id: "p-b", ...lines[1], amount: -4_000 }]))[0].steps.map((s) => s.do)).toEqual(["unsplit", "split"]);
     expect((await splitItems(context, e, { categoryId: "fun" }))[0].steps).toEqual([expect.objectContaining({ do: "unsplit", again: true, restoreTo: expect.objectContaining({ categoryId: "fun", isParent: false }) })]);
+  });
+  it("keeps the other side of a transfer line cleared", async () => {
+    const e = testSplit("p"); e.lines[1] = { ...e.lines[1], payeeId: "to-card", transferId: "far", categoryId: null }; actual(e); now.mockResolvedValue([testEntry("far", { cleared: true })]);
+    jest.mocked(createState).mockReturnValue({ ...jest.mocked(createState)(undefined as never), entity: async () => ({ id: "to-card", transferAccountId: "card" }) } as never);
+    const [item] = await splitItems(context, e, [{ id: "p-a", ...lines[0], amount: -6_000 }, { id: "p-b", amount: -4_000, categoryId: null, notes: null, payeeId: "to-card" }]);
+    expect(item.steps).toMatchObject([{ do: "unsplit", cleared: ["p-b"] }, { do: "split", lines: [{ amount: -6_000 }, { amount: -4_000, cleared: true }] }]);
   });
   it("does not go over a change made elsewhere, or a reconciled entry", async () => {
     actual(testEntry("t", { notes: "changed" }));

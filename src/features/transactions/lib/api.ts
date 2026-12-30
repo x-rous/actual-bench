@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Decision } from "@/lib/transactions/findings";
 import type { HistoryRecord, HistoryRequest, SavedView, ViewRequest } from "@/lib/transactions/views";
 
@@ -32,6 +32,7 @@ export function useDecisions(budget: string) {
   const list = useQuery({ queryKey, queryFn: () => call<{ decisions: Decision[] }>("findings", budget), enabled: !!budget, retry: false });
   const decide = useMutation({ mutationFn: (d: Decision) => call<{ decisions: Decision[] }>("findings", budget, {}, "PUT", d), onSuccess: keep });
   const reopen = useMutation({ mutationFn: (key: string | null) => call<{ decisions: Decision[] }>("findings", budget, key ? { key } : {}, "DELETE"), onSuccess: keep });
-  return { decisions: list.data?.decisions, failed: list.isError, decide, reopen };
+  return { decisions: list.data?.decisions, failed: list.isError, retry: () => void list.refetch(), decide, reopen };
 }
-export const useHistory = (budget: string, entryId?: string) => useQuery({ queryKey: historyKey(budget, entryId), queryFn: () => call<{ history: HistoryRecord[] }>("history", budget, entryId ? { entryId } : {}).then((r) => r.history), enabled: !!budget, retry: false });
+/** The newest changes, and how many there are. */
+export const useHistory = (budget: string, entryId?: string, limit = 50) => useQuery({ queryKey: [...historyKey(budget, entryId), limit], queryFn: () => call<{ history: HistoryRecord[]; total: number }>("history", budget, { limit: String(limit), ...(entryId ? { entryId } : {}) }), enabled: !!budget, retry: false, placeholderData: keepPreviousData });

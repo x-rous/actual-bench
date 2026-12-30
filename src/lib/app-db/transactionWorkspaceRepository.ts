@@ -64,6 +64,8 @@ export function listTransactionHistory(db: SqliteDatabase, budgetSyncId: string,
     : db.prepare("SELECT id, created_at, title, body, undone_at FROM transaction_history WHERE budget_sync_id = ? ORDER BY created_at DESC, id LIMIT ?").all<HistoryRow>(budgetSyncId, limit);
   return rows.flatMap(toRecord);
 }
+/** How many there are to undo or look at. */
+export const countTransactionHistory = (db: SqliteDatabase, budgetSyncId: string): number => db.prepare("SELECT COUNT(*) AS n FROM transaction_history WHERE budget_sync_id = ?").get<{ n: number }>(budgetSyncId)!.n;
 export function addTransactionHistory(db: SqliteDatabase, budgetSyncId: string, request: unknown): HistoryRecord {
   const budget = requireBudget(budgetSyncId), { title, lines, undo, entryIds } = read(historyRequest, request, "The change"), id = randomUUID(), at = new Date().toISOString();
   return db.transaction(() => {

@@ -101,7 +101,8 @@ most 500 can be selected at a time; **Select all that match** also takes those t
 
 A preview always comes first. It lists every entry with what is there now and what it will be, how many
 are like that already, and which are left out and why. Take out lines you do not want. Before a deletion, a merge, or a change of
-25 entries or more, Bench takes a [recovery point](../backups/) if you have those switched on.
+25 entries or more, Bench takes a [recovery point](../backups/) if you have those switched on in
+Backups and a backup rule covers this budget. A recent one can be used again.
 
 If some entries fail, the result names each with the reason, and you can look at only those again.
 
@@ -120,7 +121,8 @@ Bench looks through the last year of entries for:
 | **Missed schedules** | Due more than 3 days ago, with no entry linked |
 
 Each says what it rests on. They are signs, not mistakes, and nothing is changed until you choose to.
-**Later** puts one off for 14 days. **Dismiss** puts it away until one of its entries changes. You find
+**Later** puts one off for 14 days. **Dismiss** puts it away until the date, amount, account or cleared state of one
+of its entries, or an amount it rests on, changes; notes and categories do not bring it back. You find
 both again under **Dismissed or put off**.
 
 ## Undo and the list of changes
@@ -130,8 +132,8 @@ page, up to the last 500 for each budget, each with its own Undo. An undo first 
 it. If it was edited since, it is left alone and the page says so. When only a part could be undone, **Undo
 the rest** tries what is left; nothing is ever undone twice.
 
-Three things cannot be undone from here: a merge, joining two entries into one transfer, and taking a
-transfer apart. The preview says so.
+Four things cannot be undone from here: a merge, joining two entries into one transfer, taking a
+transfer apart, and deleting a split that has a transfer among its lines. The preview says so.
 
 ## Details of an entry
 

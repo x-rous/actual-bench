@@ -50,17 +50,25 @@ it("reads only what was written again for the checks", async () => {
   expect(client.getQueryData<{ entries: { id: string; categoryId: string }[] }>(findingsKey(connection))!.entries.map((e) => [e.id, e.categoryId])).toEqual([["2", "food"], ["1", "fun"]]);
 });
 
+it("takes the other side of a deleted transfer out of the checks, and nothing older than they look at in", async () => {
+  const client = new QueryClient(); apply.mockResolvedValue(outcome(true)); client.setQueryData(findingsKey(connection), { entries: [testEntry("1", { transferId: "far" }), testEntry("far", { transferId: "1" }), testEntry("2")], more: false });
+  jest.mocked(fetchEntries).mockResolvedValueOnce([testEntry("1", { date: "2001-01-01" })]).mockResolvedValue([]);
+  await writeItems(connection, client, "x", [item("1")]);
+  expect(client.getQueryData<{ entries: { id: string }[] }>(findingsKey(connection))!.entries.map((e) => e.id)).toEqual(["2"]);
+});
+
 describe("taking a change back", () => {
   const record = (...done: boolean[]) => ({ id: "h", undo: done.map((d, i) => ({ ...item(String(i)), ...(d ? { done: true } : {}) })) }) as unknown as HistoryRecord;
   /** Applies like the writer does: asks before each line, and tells after it. */
-  const applying = (...results: ("ok" | "refused" | "failed" | "unread")[]) => apply.mockImplementation(async (_, given, options) => {
+  const applying = (...results: ("ok" | "refused" | "failed" | "unread" | "unknown")[]) => apply.mockImplementation(async (_, given, options) => {
     const items: ChangeOutcome["items"] = [], undo: ChangeItem[] = [], tell = () => options!.onProgress!({ items: [...items], undo: [...undo] });
     await tell();
     for (const [i, line] of given.entries()) {
+      const blank = results[i] === "failed";
       const r = results[i];
       if (r !== "refused") try { await options!.mayWrite!(); } catch (e) { items.push({ ok: false, reason: `Not begun: ${(e as Error).message}` }); await tell(); break; }
       if (r === "ok" || r === "unread") undo.push(line);
-      items.push(r === "ok" ? { ok: true } : { ok: false, reason: r }); await tell();
+      items.push(r === "ok" ? { ok: true } : { ok: false, reason: r!, ...(blank ? { unchanged: true as const } : {}) }); await tell();
     }
     return { items, undo, wrote: true, notes: [] };
   });
@@ -69,6 +77,11 @@ describe("taking a change back", () => {
     await undoChange(connection, new QueryClient(), { id: "h" });
     expect(apply.mock.calls[0][1].map((i) => i.what)).toEqual(["0", "2", "3", "4"]);
     expect(history.step.mock.calls.map(([, , at, done]) => [at, done])).toEqual([[0, true], [3, true], [3, false], [4, true]]);
+  });
+  it("does not let go of one that may have been written, such as an entry that is added again", async () => {
+    history.one.mockResolvedValue(record(false)); applying("unknown");
+    await undoChange(connection, new QueryClient(), { id: "h" });
+    expect(history.step.mock.calls.map(([, , at, done]) => [at, done])).toEqual([[0, true]]);
   });
   it("writes nothing that another tab has claimed", async () => {
     history.one.mockResolvedValue(record(false)); history.step.mockRejectedValue(new Error("this was taken back already.")); applying("ok");

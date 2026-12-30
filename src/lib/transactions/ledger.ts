@@ -76,14 +76,15 @@ export async function splitsWithText(connection: ConnectionInstance, search: str
   if (!term) return [];
   const like = `%${term}%`, { amountMinor, signed, datePrefix } = parseSearchTerm(term);
   const amounts = amountMinor === null ? [] : signed ? [{ amount: term.startsWith("-") ? -amountMinor : amountMinor }] : [{ amount: amountMinor }, { amount: -amountMinor }];
-  const found: string[] = [];
-  for (;;) {
-    const { data } = await query(connection, { table: "transactions", options: { splits: "all" }, filter: { $and: [{ is_parent: true }, { $or: [{ "payee.name": { $like: like } }, { notes: { $like: like } }, ...amounts, ...(datePrefix ? [dateMatch(datePrefix)] : [])] }] }, select: ["id"], orderBy: [{ date: "desc" }, { id: "desc" }], limit: LARGE_PAGE, ...(found.length ? { offset: found.length } : {}) });
-    const page = (data as { id: string }[]).map((r) => r.id);
-    found.push(...page);
+  // The query takes % and _ for any text, so a search with one is tested again as it was typed.
+  const found: string[] = [], wild = /[%_]/.test(term), wanted = term.toLocaleLowerCase();
+  for (let offset = 0; ; offset += LARGE_PAGE) {
+    const { data } = await query(connection, { table: "transactions", options: { splits: "all" }, filter: { $and: [{ is_parent: true }, { $or: [{ "payee.name": { $like: like } }, { notes: { $like: like } }, ...amounts, ...(datePrefix ? [dateMatch(datePrefix)] : [])] }] }, select: ["id", "notes", "payee.name"], orderBy: [{ date: "desc" }, { id: "desc" }], limit: LARGE_PAGE, ...(offset ? { offset } : {}) });
+    const page = data as { id: string; notes?: string | null; "payee.name"?: string | null }[];
+    found.push(...page.filter((r) => !wild || [r.notes, r["payee.name"]].some((t) => t?.toLocaleLowerCase().includes(wanted))).map((r) => r.id));
     if (page.length < LARGE_PAGE) return found;
     // All of them are named in the query that follows, which can only be so long. Leaving some out would show a wrong total.
-    if (found.length >= MOST_SPLITS) throw new Error("Too many splits have this text. Type more of it.");
+    if (offset + LARGE_PAGE >= MOST_SPLITS) throw new Error("Too many splits have this text. Type more of it.");
   }
 }
 
@@ -95,13 +96,14 @@ export async function fetchLedgerPage(connection: ConnectionInstance, state: Pic
     table: "transactions", options: { splits: "grouped" }, filter: { $and: [{ is_parent: false }, buildSearchFilter(state, constraints, day)] }, select: [...FIELDS],
     orderBy: [by, ...(sort.key === "date" ? [{ sort_order: sort.direction }] : [{ date: "desc" }, { sort_order: "desc" }]), { id: "desc" }], limit, ...(offset ? { offset } : {}),
   }));
-  return { entries: needsExactRows(state) ? exactly(entries, state) : entries, fetched: entries.length };
+  return { entries: needsExactRows(state) ? exactly(entries, state, constraints) : entries, fetched: entries.length };
 }
 /** Tags and conditions are only roughly tested by the query, so they are tested again here. */
-function exactly(entries: LedgerEntry[], state: PickerFilterState): LedgerEntry[] {
+function exactly(entries: LedgerEntry[], state: PickerFilterState, { searchParentIds }: PickerConstraints): LedgerEntry[] {
+  const found = new Set(searchParentIds);
   return entries.flatMap((e) => {
     if (!e.isParent) return rowMatchesState(e, state) ? [e] : [];
-    const lines = e.lines.map((l) => ({ ...l, matched: l.matched && rowMatchesState(l, state) }));
+    const lines = e.lines.map((l) => ({ ...l, matched: l.matched && rowMatchesState(l, state, found.has(e.id)) }));
     return lines.some((l) => l.matched) ? [{ ...e, lines }] : [];
   });
 }

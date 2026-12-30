@@ -57,6 +57,16 @@ it("looks for the words of a search in the split itself too", async () => {
   expect(JSON.stringify(run.mock.calls[0][1])).toContain('{"amount":-10000}');
 });
 
+it("takes a search with % or _ as it was typed, and keeps lines whose split has it", async () => {
+  run.mockResolvedValue({ data: [{ id: "p", notes: "50%_off" }, { id: "q", notes: "50 pens" }, { id: "r", notes: null, "payee.name": "50%_OFF shop" }] });
+  expect(await splitsWithText(connection, "50%_off")).toEqual(["p", "r"]);
+  run.mockResolvedValue({ data: [split, raw("x", -5, { notes: "50 xx off" })] });
+  const state = emptyFilterState({ search: "50%_off" }), page = (more: object) => fetchLedgerPage(connection, state, more, { key: "date", direction: "desc" }, "2026-12-01", 0).then((p) => p.entries.map((e) => e.id));
+  expect([await page({ searchParentIds: ["p"] }), await page({})]).toEqual([["p"], []]);
+  run.mockReset(); run.mockResolvedValueOnce({ data: [raw("b", -3_000, { parent_id: "p" }), raw("x", -5)] }).mockResolvedValueOnce({ data: [{ id: "b", parent_id: "p" }] });
+  expect(await fetchLedgerTotals(connection, state, { searchParentIds: ["p"] }, "2026-12-01")).toEqual({ inMinor: 0, outMinor: -3_000, lines: 1, entries: 1 });
+});
+
 it("reads all splits a search finds, and refuses rather than leave some out", async () => {
   const page = { data: Array.from({ length: 2_000 }, (_, i) => ({ id: `s${i}` })) };
   run.mockResolvedValueOnce(page).mockResolvedValueOnce({ data: [{ id: "last" }] });

@@ -51,7 +51,7 @@ function TextEditor({ row, column, label, onCommit, onCancel }: { row: LedgerRow
   };
   const hint = column === "date" ? `Type a date, as ${dateFormatHint(format)}.` : "Type an amount, such as -12.50.";
   return <div className="relative w-full">
-    <Input ref={ref} size="sm" aria-label={label} aria-invalid={wrong || undefined} title={wrong ? hint : undefined} className={column === "amount" ? "text-right tabular-nums" : undefined} value={text} onChange={(e) => { setText(e.target.value); setWrong(false); }} onKeyDown={onKeyDown} onBlur={() => { const patch = read(); if (patch === undefined) onCancel(); else onCommit(patch); }} />
+    <Input ref={ref} size="sm" aria-label={label} aria-invalid={wrong || undefined} title={wrong ? hint : undefined} className={column === "amount" ? "text-right tabular-nums" : undefined} value={text} onChange={(e) => { setText(e.target.value); setWrong(false); }} onKeyDown={onKeyDown} onBlur={() => keep("stay")} />
     {wrong && <p role="alert" className="absolute top-full left-0 z-20 mt-0.5 rounded border border-destructive bg-background px-1.5 py-0.5 text-[11px] whitespace-nowrap text-destructive">{hint}</p>}
   </div>;
 }

@@ -113,8 +113,15 @@ export function RegisterGrid(props: Props) {
       <button type="button" className={cn("inline-flex h-full items-center gap-1 rounded hover:text-foreground", on && "text-foreground")} onClick={() => onSort({ key: c, direction: next })}>{COLUMN_LABEL[c]}{on && <Icon className="size-3" aria-hidden />}</button>
     </div>;
   };
+  /** What was typed cannot be read yet, and going elsewhere would lose it. */
+  const held = () => {
+    const wrong = editing && scroll.current?.querySelector<HTMLInputElement>("input[aria-invalid=true]");
+    if (wrong) wrong.focus();
+    return !!wrong;
+  };
   const press = (event: MouseEvent, g: GridRow, i: number, c: ColumnKey) => {
     if (editing && active?.id === g.row.id && column === c) return;
+    if (held()) { event.preventDefault(); return; }
     if (event.shiftKey) { event.preventDefault(); select(i, true); } else anchor.current = i;
     onActive({ id: g.row.id, column: c }); scroll.current?.focus({ preventScroll: true });
   };
@@ -136,13 +143,13 @@ export function RegisterGrid(props: Props) {
                 <div role="gridcell" className={cn("flex items-center justify-center", line && "pl-3")}><Checkbox tabIndex={-1} aria-label={`Select ${row.payeeName ?? "no payee"}, ${row.date}${line ? ", line of a split" : ""}`} checked={on} onClick={(e) => { if (e.shiftKey) { e.preventDefault(); select(item.index, true); } }} onCheckedChange={() => select(item.index, false)} /></div>
                 {columns.map((c) => {
                   const here = isActive && column === c, edit = here && editing;
-                  return <div key={c} id={cellId(row.id, c)} role="gridcell" data-column={c} onClick={(e) => press(e, g, item.index, c)} onDoubleClick={() => { if (c !== "cleared") onEdit({ id: row.id, column: c }); }}
+                  return <div key={c} id={cellId(row.id, c)} role="gridcell" data-column={c} onClick={(e) => press(e, g, item.index, c)} onDoubleClick={() => { if (c !== "cleared" && !held()) onEdit({ id: row.id, column: c }); }}
                     className={cn("flex min-w-0 cursor-default items-center gap-1 px-2 select-none", edit && "px-0.5", here && "ring-1 ring-foreground/30 ring-inset group-focus/grid:ring-2 group-focus/grid:ring-ring")}>{cell(g, c)}</div>;
                 })}
                 <div role="gridcell" className="flex items-center justify-center">
                   {draft?.state === "saving" ? <LoaderCircle className="size-3.5 animate-spin text-muted-foreground motion-reduce:animate-none" aria-label="Saving" />
                     : draft ? <span title={draft.reason}><CircleAlert className="size-3.5 text-destructive" aria-label={`Not saved: ${draft.reason}`} /></span>
-                      : <button type="button" tabIndex={-1} aria-label={`Details of ${row.payeeName ?? "no payee"}, ${row.date}`} title="Details" onClick={() => { onActive({ id: row.id, column }); onDetails(row.id); }} className="inline-flex size-6 items-center justify-center rounded text-muted-foreground/60 hover:bg-muted hover:text-foreground"><PanelRight className="size-3.5" aria-hidden /></button>}
+                      : <button type="button" tabIndex={-1} aria-label={`Details of ${row.payeeName ?? "no payee"}, ${row.date}`} title="Details" onClick={() => { if (held()) return; onActive({ id: row.id, column }); onDetails(row.id); }} className="inline-flex size-6 items-center justify-center rounded text-muted-foreground/60 hover:bg-muted hover:text-foreground"><PanelRight className="size-3.5" aria-hidden /></button>}
                 </div>
               </div>
             );

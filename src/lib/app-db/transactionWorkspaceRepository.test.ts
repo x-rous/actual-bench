@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { plainView } from "@/features/transactions/lib/startingViews";
 import { MAX_HISTORY, missingIn, sameView } from "@/lib/transactions/views";
 import { getAppDb, resetAppDbForTests } from "./connection";
-import { addTransactionHistory, decideTransactionFinding, deleteTransactionView, listTransactionDecisions, listTransactionHistory, listTransactionViews, markTransactionUndoStep, reopenTransactionFindings, saveTransactionView } from "./transactionWorkspaceRepository";
+import { addTransactionHistory, countTransactionHistory, decideTransactionFinding, deleteTransactionView, listTransactionDecisions, listTransactionHistory, listTransactionViews, markTransactionUndoStep, reopenTransactionFindings, saveTransactionView } from "./transactionWorkspaceRepository";
 import type { SqliteDatabase } from "./types";
 
 let root: string, db: SqliteDatabase;
@@ -61,4 +61,5 @@ it("finds what touched an entry, undoes a change once, and keeps the latest", ()
   expect(listTransactionHistory(db, "b2", null)).toEqual([]);
   db.transaction(() => { for (let i = 0; i < MAX_HISTORY; i++) addTransactionHistory(db, "b1", { title: `n${i}`, lines: [], undo: [], entryIds: [] }); })();
   expect(listTransactionHistory(db, "b1", null, 1_000)).toHaveLength(MAX_HISTORY);
+  expect([countTransactionHistory(db, "b1"), countTransactionHistory(db, "b2")]).toEqual([MAX_HISTORY, 0]);
 });

@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useBudgetDateFormat } from "@/hooks/useBudgetDateFormat";
-import type { HistoryRecord } from "@/lib/transactions/views";
+import { MAX_HISTORY, type HistoryRecord } from "@/lib/transactions/views";
 import { historyApi, historyKey, useHistory } from "../lib/api";
 import { withDates } from "../lib/dates";
 import { count } from "../lib/jobs";
@@ -28,11 +28,12 @@ export function HistoryList({ records, onUndo, empty }: { records: HistoryRecord
 
 /** Everything that was changed from this page, newest first. */
 export function HistoryPanel({ budget, onUndo }: { budget: string; onUndo: (record: HistoryRecord) => void }) {
-  const { data = [], error, isPending } = useHistory(budget), client = useQueryClient(), [asking, setAsking] = useState(false), [failed, setFailed] = useState<string | null>(null);
+  const [shown, setShown] = useState(50), { data, error, isPending, isPlaceholderData } = useHistory(budget, undefined, shown), records = data?.history ?? [], total = data?.total ?? 0, client = useQueryClient(), [asking, setAsking] = useState(false), [failed, setFailed] = useState<string | null>(null);
   return <div className="min-h-0 flex-1 overflow-y-auto p-4"><div className="max-w-4xl">
-    <div className="mb-2 flex items-center gap-2"><p className="text-xs text-muted-foreground">What was changed from this page, with its way back. Undoing first looks whether the entry is still as the change left it.</p>{data.length > 0 && <Button size="xs" variant="ghost" className="ml-auto" onClick={() => setAsking(true)}>Clear the list</Button>}</div>
+    <div className="mb-2 flex items-center gap-2"><p className="text-xs text-muted-foreground">What was changed from this page, with its way back. Undoing first looks whether the entry is still as the change left it.</p>{total > 0 && <Button size="xs" variant="ghost" className="ml-auto" onClick={() => setAsking(true)}>Clear the list</Button>}</div>
     {(error || failed) && <p role="alert" className="text-xs text-destructive">{failed ?? error?.message}</p>}
-    {!error && <HistoryList records={data} onUndo={onUndo} empty={isPending ? "Reading…" : "Nothing was changed from this page yet."} />}
-    <ConfirmDialog open={asking} onOpenChange={setAsking} state={{ title: "Clear the list?", message: `${count(data.length, "change")} can no longer be undone from here. The entries in Actual stay as they are.`, destructiveLabel: "Clear", onConfirm: () => { setAsking(false); void historyApi.clear(budget).then(() => client.invalidateQueries({ queryKey: historyKey(budget) }), (e: Error) => setFailed(e.message)); } }} />
+    {!error && <HistoryList records={records} onUndo={onUndo} empty={isPending ? "Reading…" : "Nothing was changed from this page yet."} />}
+    {!error && total > shown && <Button size="sm" variant="outline" className="mt-2" disabled={isPlaceholderData} onClick={() => setShown((n) => Math.min(n + 100, MAX_HISTORY))}>Show older changes ({(total - shown).toLocaleString("en-US")} more)</Button>}
+    <ConfirmDialog open={asking} onOpenChange={setAsking} state={{ title: "Clear the list?", message: `${count(total, "change")} can no longer be undone from here. The entries in Actual stay as they are.`, destructiveLabel: "Clear", onConfirm: () => { setAsking(false); void historyApi.clear(budget).then(() => client.invalidateQueries({ queryKey: historyKey(budget) }), (e: Error) => setFailed(e.message)); } }} />
   </div></div>;
 }

@@ -27,7 +27,7 @@ const cleanTag = (tag: string) => `#${tag.trim().replace(/^#+/, "")}`;
 /** Notes with tags put on and taken off; every other word, space and tag stays where it is. */
 export function editTags(notes: string | null, add: readonly string[] = [], remove: readonly string[] = []): string | null {
   let text = notes ?? "";
-  for (const tag of remove.map(cleanTag)) text = text.replace(new RegExp(`(^|\\s)${tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "giu"), (_all, before: string) => (before === "\n" ? before : ""));
+  for (const tag of remove.map(cleanTag)) text = text.replace(new RegExp(`(\\s?)(?<![\\p{L}\\p{N}_#])${tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "giu"), (_all, before: string) => (before === "\n" ? before : ""));
   const have = new Set(tagsOf(text));
   for (const tag of add.map(cleanTag)) if (tag.length > 1 && !have.has(tag.toLocaleLowerCase())) { text = text ? `${text.trimEnd()} ${tag}` : tag; have.add(tag.toLocaleLowerCase()); }
   return remove.length && text !== notes ? text.trim() || null : text || null;
@@ -89,7 +89,7 @@ export function planEdit(names: Names, rows: readonly LedgerRow[], patch: Patch,
 
 /** Signed minor units from what a person types: `12`, `-12.50`, `1,234.5`. Null when it is not an amount. */
 export function typedAmount(text: string): number | null {
-  const plain = text.trim().replace(/\s/g, ""), negative = /^-|^\(.*\)$/.test(plain), digits = plain.replace(/^[-+]|^\(|\)$/g, "");
+  const plain = text.trim().replace(/\s/g, ""), inBrackets = /^\((.*)\)$/.exec(plain), negative = !!inBrackets || plain.startsWith("-"), digits = inBrackets ? inBrackets[1] : plain.replace(/^[-+]/, "");
   if (!/^(\d+|\d{1,3}(,\d{3})+)(\.\d{0,2})?$|^\.\d{1,2}$/.test(digits)) return null;
   const [whole, part = ""] = digits.replace(/,/g, "").split("."), minor = Number(whole || "0") * 100 + Number(part.padEnd(2, "0"));
   return Number.isSafeInteger(minor) ? (negative ? 0 - minor : minor) : null;

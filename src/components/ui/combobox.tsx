@@ -254,6 +254,8 @@ export function SearchableCombobox({
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    // A key that ends a composed word belongs to the word.
+    if (event.nativeEvent.isComposing) return;
     // A search that matches nothing leaves nothing to walk: moving would set an
     // index no option has, and point `aria-activedescendant` at an id that is
     // not on the page.
@@ -531,6 +533,8 @@ export function MultiSearchableCombobox({
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    // A key that ends a composed word belongs to the word.
+    if (event.nativeEvent.isComposing) return;
     // A search that matches nothing leaves nothing to walk: moving would set an
     // index no option has, and point `aria-activedescendant` at an id that is
     // not on the page.

@@ -39,6 +39,12 @@ describe("findings", () => {
     expect(kinds(find([entry("2026-10-01", -100, { cleared: false }), entry("2026-10-20", -200, { payeeId: "x" })]))).toEqual(["uncleared"]);
     expect(find([entry("2026-10-01", -100, { cleared: false }), entry("2026-10-20", -200, { cleared: false, payeeId: "x" })])).toEqual([]);
   });
+  it("opens a finding again when an amount it rests on changes, not for a note", () => {
+    const monthly = ["2026-08-30", "2026-09-30", "2026-10-30"].map((d) => entry(d, -3999)), rise = entry("2026-11-29", -4999), of = (earlier: number) => find([...monthly.map((e) => ({ ...e, amountMinor: earlier })), rise])[0].fingerprint;
+    expect(of(-3999)).not.toBe(of(-3000));
+    const whole = entry("2026-12-01", -10000, { isParent: true }), line = { ...entry("2026-12-01", -7000), parentId: whole.id }, sum = (l: object) => find([{ ...whole, lines: [{ ...line, ...l }] }])[0].fingerprint;
+    expect(sum({ amountMinor: -6000 })).not.toBe(sum({})); expect(sum({ notes: "x", categoryId: null })).toBe(sum({}));
+  });
   it("keeps what was put away until its day comes or what it rests on changes", () => {
     const pair = [entry("2026-12-01", -1200), entry("2026-12-03", -1200)], [f] = find(pair);
     const dismissed = { key: f.key, state: "dismissed" as const, fingerprint: f.fingerprint, until: null };
