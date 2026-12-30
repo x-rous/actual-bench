@@ -6,14 +6,14 @@ import type { HistoryRecord } from "@/lib/transactions/views";
 import { selectActiveInstance, type ConnectionInstance } from "@/store/connection";
 import { historyApi } from "./api";
 import { testEntry } from "./testing";
-import { entriesOf, findingsKey, undoChange, writeItems } from "./write";
+import { findingsKey, undoChange, writeItems } from "./write";
 
 jest.mock("@/lib/actual", () => ({ getTransport: () => ({}) }));
 jest.mock("@/features/ai-assistant/api", () => ({ ASSISTANT_KEYS: [] }));
 jest.mock("@/lib/ai/changes/apply", () => ({ applyItems: jest.fn() }));
 jest.mock("@/lib/transactions/ledger", () => ({ fetchEntries: jest.fn() }));
 jest.mock("@/store/connection", () => ({ useConnectionStore: { getState: () => ({}) }, selectActiveInstance: jest.fn() }));
-jest.mock("./api", () => ({ ...jest.requireActual("./api"), historyApi: { add: jest.fn(), undone: jest.fn() } }));
+jest.mock("./api", () => ({ ...jest.requireActual("./api"), historyApi: { add: jest.fn(), one: jest.fn(), step: jest.fn() } }));
 
 const connection = { id: "c", budgetSyncId: "b" } as ConnectionInstance, apply = jest.mocked(applyItems), open = jest.mocked(selectActiveInstance), history = jest.mocked(historyApi);
 const item = (id: string): ChangeItem => ({ what: id, now: "Food", next: "Fun", steps: [{ do: "editEntry", id, accountId: "bank", before: {} as never, after: { categoryId: "fun" } }] });
@@ -50,9 +50,33 @@ it("reads only what was written again for the checks", async () => {
   expect(client.getQueryData<{ entries: { id: string; categoryId: string }[] }>(findingsKey(connection))!.entries.map((e) => [e.id, e.categoryId])).toEqual([["2", "food"], ["1", "fun"]]);
 });
 
-it("counts a change as undone only when all of it was", async () => {
-  const record = { id: "h", undo: [item("1"), item("2")] } as HistoryRecord;
-  apply.mockResolvedValueOnce(outcome(true, false)); await undoChange(connection, new QueryClient(), record); expect(history.undone).not.toHaveBeenCalled();
-  apply.mockResolvedValueOnce(outcome(true, true)); history.undone.mockResolvedValue(undefined as never); await undoChange(connection, new QueryClient(), record); expect(history.undone).toHaveBeenCalledWith("b", "h");
-  expect(entriesOf(record.undo)).toEqual(["1", "2"]);
+describe("taking a change back", () => {
+  const record = (...done: boolean[]) => ({ id: "h", undo: done.map((d, i) => ({ ...item(String(i)), ...(d ? { done: true } : {}) })) }) as unknown as HistoryRecord;
+  /** Applies like the writer does: asks before each line, and tells after it. */
+  const applying = (...results: ("ok" | "refused" | "failed" | "unread")[]) => apply.mockImplementation(async (_, given, options) => {
+    const items: ChangeOutcome["items"] = [], undo: ChangeItem[] = [], tell = () => options!.onProgress!({ items: [...items], undo: [...undo] });
+    await tell();
+    for (const [i, line] of given.entries()) {
+      const r = results[i];
+      if (r !== "refused") try { await options!.mayWrite!(); } catch (e) { items.push({ ok: false, reason: `Not begun: ${(e as Error).message}` }); await tell(); break; }
+      if (r === "ok" || r === "unread") undo.push(line);
+      items.push(r === "ok" ? { ok: true } : { ok: false, reason: r }); await tell();
+    }
+    return { items, undo, wrote: true, notes: [] };
+  });
+  it("claims each step before it is written, and lets go only of one that wrote nothing", async () => {
+    history.one.mockResolvedValue(record(false, true, false, false, false)); applying("ok", "refused", "failed", "unread");
+    await undoChange(connection, new QueryClient(), { id: "h" });
+    expect(apply.mock.calls[0][1].map((i) => i.what)).toEqual(["0", "2", "3", "4"]);
+    expect(history.step.mock.calls.map(([, , at, done]) => [at, done])).toEqual([[0, true], [3, true], [3, false], [4, true]]);
+  });
+  it("writes nothing that another tab has claimed", async () => {
+    history.one.mockResolvedValue(record(false)); history.step.mockRejectedValue(new Error("this was taken back already.")); applying("ok");
+    expect((await undoChange(connection, new QueryClient(), { id: "h" })).items).toEqual([{ ok: false, reason: "Not begun: this was taken back already." }]);
+  });
+  it("runs once for two clicks, and not at all when nothing is left", async () => {
+    history.one.mockResolvedValue(record(false)); applying("ok");
+    await Promise.all([undoChange(connection, new QueryClient(), { id: "h" }), undoChange(connection, new QueryClient(), { id: "h" })]); expect(apply).toHaveBeenCalledTimes(1);
+    history.one.mockResolvedValue(record(true)); await expect(undoChange(connection, new QueryClient(), { id: "h" })).rejects.toThrow("already"); expect(apply).toHaveBeenCalledTimes(1);
+  });
 });

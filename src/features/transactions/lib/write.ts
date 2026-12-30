@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { ASSISTANT_KEYS } from "@/features/ai-assistant/api";
 import { getTransport } from "@/lib/actual";
 import { applyItems } from "@/lib/ai/changes/apply";
-import type { ChangeItem, ChangeOutcome, Step } from "@/lib/ai/changes/types";
+import type { ChangeItem, ChangeOutcome, ChangeProgress, Step } from "@/lib/ai/changes/types";
 import { fetchEntries, type LedgerEntry } from "@/lib/transactions/ledger";
 import type { HistoryRecord } from "@/lib/transactions/views";
 import { selectActiveInstance, useConnectionStore, type ConnectionInstance } from "@/store/connection";
@@ -51,14 +51,14 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
   return next;
 }
 
-async function carry(connection: ConnectionInstance, items: readonly ChangeItem[], { onProgress, signal }: WriteOptions): Promise<ChangeOutcome> {
+async function carry(connection: ConnectionInstance, items: readonly ChangeItem[], { onProgress, signal }: WriteOptions, claim?: () => Promise<void>, kept?: (p: ChangeProgress) => Promise<void>): Promise<ChangeOutcome> {
   const mayWrite = () => {
     if (signal?.aborted) throw new Error("you stopped it.");
     if (selectActiveInstance(useConnectionStore.getState())?.id !== connection.id) throw new Error("another budget was opened.");
   };
   // Nothing is begun, and nothing is fetched, for a budget that is not open any more.
   mayWrite();
-  return applyItems(getTransport(connection), items, { mayWrite, onProgress: (p) => onProgress?.(p.items.length) });
+  return applyItems(getTransport(connection), items, { mayWrite: claim ? async () => { mayWrite(); await claim(); } : mayWrite, onProgress: async (p) => { onProgress?.(p.items.length); await kept?.(p); } });
 }
 
 export function writeItems(connection: ConnectionInstance, client: QueryClient, title: string, items: readonly ChangeItem[], options: WriteOptions = {}): Promise<WriteResult> {
@@ -75,14 +75,31 @@ export function writeItems(connection: ConnectionInstance, client: QueryClient, 
   });
 }
 
-/** Takes a change back. Each entry has to be as the change left it, or it is left alone and reported. */
-export function undoChange(connection: ConnectionInstance, client: QueryClient, record: HistoryRecord): Promise<ChangeOutcome> {
-  return inTurn(async () => {
-    const outcome = await carry(connection, record.undo, {});
-    if (outcome.items.every((i) => i.ok)) await historyApi.undone(connection.budgetSyncId, record.id).catch(() => undefined);
-    void client.invalidateQueries({ queryKey: historyKey(connection.budgetSyncId) });
-    if (outcome.wrote) await refresh(connection, client, record.undo, outcome.undo);
-    return outcome;
-  });
+const undoing = new Map<string, Promise<ChangeOutcome>>();
+/**
+ * Takes a change back, or what is left of it. Each entry has to be as the change left it, or it is left alone and reported. Each step
+ * is claimed in Bench before it is written, so none is ever done twice: a deleted entry would be added again.
+ */
+export function undoChange(connection: ConnectionInstance, client: QueryClient, { id }: Pick<HistoryRecord, "id">): Promise<ChangeOutcome> {
+  const running = undoing.get(id);
+  if (running) return running;
+  const budget = connection.budgetSyncId, work = inTurn(async () => {
+    try {
+      const { undo } = await historyApi.one(budget, id), left = undo.flatMap(({ done, ...item }, at) => (done ? [] : [{ at, item }])), items = left.map((l) => l.item);
+      if (!left.length) throw new Error("this was taken back already.");
+      let seen = 0, wayBack = 0, claimed = false;
+      const outcome = await carry(connection, items, {}, async () => { await historyApi.step(budget, id, left[seen].at, true); claimed = true; }, async (p) => {
+        if (p.items.length === seen) return;
+        const failed = !p.items[p.items.length - 1].ok, at = left[seen].at, nothing = p.undo.length === wayBack, held = claimed;
+        seen = p.items.length; wayBack = p.undo.length; claimed = false;
+        // One that failed after something was written stays claimed: whether it can be done again is not known.
+        if (failed && held && nothing) await historyApi.step(budget, id, at, false);
+      });
+      if (outcome.wrote) await refresh(connection, client, items, outcome.undo);
+      return outcome;
+    } finally { void client.invalidateQueries({ queryKey: historyKey(budget) }); }
+  }).finally(() => undoing.delete(id));
+  undoing.set(id, work);
+  return work;
 }
 export const reasonsOf = (outcome: ChangeOutcome): string[] => [...new Set(outcome.items.flatMap((i) => (i.ok ? [] : [i.reason])))];

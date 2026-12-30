@@ -46,18 +46,22 @@ export function missingIn(def: ViewDefinition, there: { accounts: ReadonlySet<st
   look("payee", [...base.payees.ids, ...picks.payees, ...named("payee")], there.payees);
   return gone;
 }
-export const sameView = (a: ViewDefinition, b: ViewDefinition) => JSON.stringify(viewDefinition.parse(a)) === JSON.stringify(viewDefinition.parse(b));
+/** A condition that is still being typed is not valid yet, and is compared as it is. */
+const plain = (def: ViewDefinition) => { const read = viewDefinition.safeParse(def); return JSON.stringify(read.success ? read.data : def); };
+export const sameView = (a: ViewDefinition, b: ViewDefinition) => plain(a) === plain(b);
 
 export const decisionRequest = z.object({ key: z.string().min(1).max(2_000), state: z.enum(["dismissed", "deferred"]), fingerprint: z.string().max(4_000), until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable() }).refine((d) => (d.state === "deferred") === !!d.until);
 
 /** One line of what was done from the page. */
 export type HistoryLine = { what: string; now: string | null; next: string | null; ok: boolean; reason?: string };
-export type HistoryRecord = { id: string; at: string; title: string; lines: HistoryLine[]; /** The way back, empty when there is none. */ undo: ChangeItem[]; undoneAt: string | null };
+export type UndoItem = ChangeItem & { done?: true };
+export type HistoryRecord = { id: string; at: string; title: string; lines: HistoryLine[]; /** The way back, empty when there is none. `done`: taken back already, or begun, so it is never done twice. */ undo: UndoItem[]; undoneAt: string | null };
 export const historyRequest = z.object({
   title: z.string().min(1).max(300), lines: z.array(z.object({ what: z.string().max(1_000), now: z.string().max(4_000).nullable(), next: z.string().max(4_000).nullable(), ok: z.boolean(), reason: z.string().max(1_000).optional() })).max(1_000),
   undo: z.array(z.object({ what: z.string(), now: z.string().nullable(), next: z.string().nullable(), steps: z.array(z.looseObject({ do: z.string() })).max(20) })).max(1_000),
   entryIds: z.array(id).max(5_000),
 });
 export type HistoryRequest = Omit<z.infer<typeof historyRequest>, "undo"> & { undo: ChangeItem[] };
+export const undoStepRequest = z.object({ at: z.number().int().min(0), done: z.boolean() });
 /** Changes kept for a budget; the oldest go first. */
 export const MAX_HISTORY = 500;

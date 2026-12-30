@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Decision } from "@/lib/transactions/findings";
-import { decisionRequest, historyRequest, MAX_HISTORY, MAX_VIEWS, viewDefinition, viewRequest, type HistoryRecord, type SavedView, type ViewDefinition } from "@/lib/transactions/views";
+import { decisionRequest, historyRequest, MAX_HISTORY, MAX_VIEWS, undoStepRequest, viewDefinition, viewRequest, type HistoryRecord, type SavedView, type ViewDefinition } from "@/lib/transactions/views";
 import { AppDbConflictError, AppDbValidationError } from "./errors";
 import type { SqliteDatabase } from "./types";
 
@@ -72,8 +72,25 @@ export function addTransactionHistory(db: SqliteDatabase, budgetSyncId: string, 
     return { id, at, title, lines: lines as HistoryRecord["lines"], undo: undo as unknown as HistoryRecord["undo"], undoneAt: null };
   })();
 }
-/** Marks a change as taken back, once. */
-export function markTransactionHistoryUndone(db: SqliteDatabase, budgetSyncId: string, id: string): void {
-  if (!db.prepare("UPDATE transaction_history SET undone_at = ? WHERE budget_sync_id = ? AND id = ? AND undone_at IS NULL").run(new Date().toISOString(), requireBudget(budgetSyncId), id).changes) throw new AppDbConflictError("This change was taken back already.");
+export function readTransactionHistory(db: SqliteDatabase, budgetSyncId: string, id: string): HistoryRecord {
+  const row = db.prepare("SELECT id, created_at, title, body, undone_at FROM transaction_history WHERE budget_sync_id = ? AND id = ?").get<HistoryRow>(requireBudget(budgetSyncId), id), [record] = row ? toRecord(row) : [];
+  if (!record) throw new AppDbConflictError("This change is not in the list any more.");
+  return record;
+}
+/**
+ * Claims one step of the way back just before it is written, or lets go of it when nothing was written. A step is claimed once, so
+ * two tabs, or two clicks, never add a deleted entry twice. The change counts as undone when every step is.
+ */
+export function markTransactionUndoStep(db: SqliteDatabase, budgetSyncId: string, id: string, request: unknown): HistoryRecord {
+  const { at, done } = read(undoStepRequest, request, "The step");
+  return db.transaction(() => {
+    const record = readTransactionHistory(db, budgetSyncId, id), step = record.undo[at];
+    if (!step) throw new AppDbValidationError("The step is not valid");
+    if (done && step.done) throw new AppDbConflictError("this was taken back already.");
+    if (done) step.done = true; else delete step.done;
+    const undoneAt = record.undo.every((u) => u.done) ? new Date().toISOString() : null;
+    db.prepare("UPDATE transaction_history SET body = ?, undone_at = ? WHERE budget_sync_id = ? AND id = ?").run(JSON.stringify({ lines: record.lines, undo: record.undo }), undoneAt, budgetSyncId.trim(), id);
+    return { ...record, undoneAt };
+  })();
 }
 export function clearTransactionHistory(db: SqliteDatabase, budgetSyncId: string): void { db.prepare("DELETE FROM transaction_history WHERE budget_sync_id = ?").run(requireBudget(budgetSyncId)); }

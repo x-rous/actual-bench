@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { plainView } from "@/features/transactions/lib/startingViews";
 import { MAX_HISTORY, missingIn, sameView } from "@/lib/transactions/views";
 import { getAppDb, resetAppDbForTests } from "./connection";
-import { addTransactionHistory, decideTransactionFinding, deleteTransactionView, listTransactionDecisions, listTransactionHistory, listTransactionViews, markTransactionHistoryUndone, reopenTransactionFindings, saveTransactionView } from "./transactionWorkspaceRepository";
+import { addTransactionHistory, decideTransactionFinding, deleteTransactionView, listTransactionDecisions, listTransactionHistory, listTransactionViews, markTransactionUndoStep, reopenTransactionFindings, saveTransactionView } from "./transactionWorkspaceRepository";
 import type { SqliteDatabase } from "./types";
 
 let root: string, db: SqliteDatabase;
@@ -27,6 +27,11 @@ it("keeps a view with its relative dates, columns and density, for its own budge
   expect(deleteTransactionView(db, "b1", id)).toEqual([]);
 });
 
+it("compares a view while a condition of it is still being typed", () => {
+  const typing = plainView(); typing.filter.base.advanced = { match: "all", conditions: [{ field: "", operator: "", value: "" }] } as never;
+  expect([sameView(plainView(), typing), sameView(typing, structuredClone(typing))]).toEqual([false, true]);
+});
+
 it("names what a view needs that is gone", () => {
   const view = plainView(); view.filter.base.categories = { ids: ["a", "b"], not: false, uncategorized: false }; view.filter.base.accounts = { ids: ["x"], not: true };
   const there = { accounts: new Set(["x"]), categories: new Set(["a"]), payees: new Set<string>() };
@@ -47,8 +52,12 @@ it("finds what touched an entry, undoes a change once, and keeps the latest", ()
   addTransactionHistory(db, "b1", { title: "Other", lines: [line], undo: [], entryIds: ["t2", "t11"] });
   expect(listTransactionHistory(db, "b1", "t1").map((h) => h.title)).toEqual(["Change category"]);
   expect(first.undo[0].steps).toEqual([{ do: "editEntry", id: "t1" }]);
-  markTransactionHistoryUndone(db, "b1", first.id);
-  expect(() => markTransactionHistoryUndone(db, "b1", first.id)).toThrow(/already/);
+  const step = (at: number, done: boolean) => markTransactionUndoStep(db, "b1", first.id, { at, done }).undoneAt;
+  expect(step(0, true)).not.toBeNull();
+  expect(() => step(0, true)).toThrow(/already/);
+  expect(step(0, false)).toBeNull();
+  expect(() => step(1, true)).toThrow(/not valid/);
+  expect(() => markTransactionUndoStep(db, "b2", first.id, { at: 0, done: true })).toThrow(/not in the list/);
   expect(listTransactionHistory(db, "b2", null)).toEqual([]);
   db.transaction(() => { for (let i = 0; i < MAX_HISTORY; i++) addTransactionHistory(db, "b1", { title: `n${i}`, lines: [], undo: [], entryIds: [] }); })();
   expect(listTransactionHistory(db, "b1", null, 1_000)).toHaveLength(MAX_HISTORY);

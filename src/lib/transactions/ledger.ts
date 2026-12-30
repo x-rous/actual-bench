@@ -66,6 +66,7 @@ export function parseLedger(response: { data?: unknown } | null | undefined): Le
   });
 }
 
+const LARGE_PAGE = 2_000, MOST_SPLITS = 10_000;
 const query = async (connection: ConnectionInstance, asked: object) => (await runQuery<{ data: unknown }>(connection, { ActualQLquery: asked }));
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -75,8 +76,15 @@ export async function splitsWithText(connection: ConnectionInstance, search: str
   if (!term) return [];
   const like = `%${term}%`, { amountMinor, signed, datePrefix } = parseSearchTerm(term);
   const amounts = amountMinor === null ? [] : signed ? [{ amount: term.startsWith("-") ? -amountMinor : amountMinor }] : [{ amount: amountMinor }, { amount: -amountMinor }];
-  const { data } = await query(connection, { table: "transactions", options: { splits: "all" }, filter: { $and: [{ is_parent: true }, { $or: [{ "payee.name": { $like: like } }, { notes: { $like: like } }, ...amounts, ...(datePrefix ? [dateMatch(datePrefix)] : [])] }] }, select: ["id"], orderBy: [{ date: "desc" }], limit: 500 });
-  return (data as { id: string }[]).map((r) => r.id);
+  const found: string[] = [];
+  for (;;) {
+    const { data } = await query(connection, { table: "transactions", options: { splits: "all" }, filter: { $and: [{ is_parent: true }, { $or: [{ "payee.name": { $like: like } }, { notes: { $like: like } }, ...amounts, ...(datePrefix ? [dateMatch(datePrefix)] : [])] }] }, select: ["id"], orderBy: [{ date: "desc" }, { id: "desc" }], limit: LARGE_PAGE, ...(found.length ? { offset: found.length } : {}) });
+    const page = (data as { id: string }[]).map((r) => r.id);
+    found.push(...page);
+    if (page.length < LARGE_PAGE) return found;
+    // All of them are named in the query that follows, which can only be so long. Leaving some out would show a wrong total.
+    if (found.length >= MOST_SPLITS) throw new Error("Too many splits have this text. Type more of it.");
+  }
 }
 
 export const LEDGER_PAGE = 200;
@@ -122,7 +130,6 @@ async function parentsOf(connection: ConnectionInstance, filter: object) {
   return { lineToParent: new Map((data as { id: string; parent_id: string }[]).map((r) => [r.id, r.parent_id])) };
 }
 
-const LARGE_PAGE = 2_000;
 /** Every entry that fits, up to a number of them. */
 export async function fetchLedger(connection: ConnectionInstance, state: PickerFilterState, constraints: PickerConstraints, sort: LedgerSort, most: number, day = today()): Promise<{ entries: LedgerEntry[]; more: boolean }> {
   const entries: LedgerEntry[] = [];

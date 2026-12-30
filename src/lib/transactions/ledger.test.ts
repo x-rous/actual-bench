@@ -57,6 +57,15 @@ it("looks for the words of a search in the split itself too", async () => {
   expect(JSON.stringify(run.mock.calls[0][1])).toContain('{"amount":-10000}');
 });
 
+it("reads all splits a search finds, and refuses rather than leave some out", async () => {
+  const page = { data: Array.from({ length: 2_000 }, (_, i) => ({ id: `s${i}` })) };
+  run.mockResolvedValueOnce(page).mockResolvedValueOnce({ data: [{ id: "last" }] });
+  expect(await splitsWithText(connection, "gift")).toHaveLength(2_001);
+  expect(run.mock.calls[1][1]).toMatchObject({ ActualQLquery: { offset: 2_000 } });
+  run.mockResolvedValue(page);
+  await expect(splitsWithText(connection, "a")).rejects.toThrow("Too many splits");
+});
+
 it("reads many entries in parts", async () => {
   run.mockResolvedValue({ data: [] });
   await fetchEntries(connection, Array.from({ length: 301 }, (_, i) => `t${i}`));
