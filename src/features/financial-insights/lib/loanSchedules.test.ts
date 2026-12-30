@@ -4,6 +4,7 @@ import { addDays, addMonths } from "@/lib/financial-models/calendar/dates";
 import { sim } from "@/features/assets-debt/lib/simulatorTestKit";
 import { simulationToModel } from "@/features/assets-debt/lib/simulatorModel";
 import { summarizeLoanEvents } from "@/lib/assets-debt/services/loanSummaryEvents";
+import { countsFrom } from "@/features/assets-debt/lib/projectionInput";
 import { trackedLoanEvents, type TrackedLoan } from "@/features/assets-debt/lib/trackedLoan";
 import { runAiTool } from "@/lib/ai/tools/run";
 import type { ToolSource } from "@/lib/ai/tools/source";
@@ -73,6 +74,26 @@ describe("a tracked loan's repayments, from the real loan engine", () => {
     const owed = whole.events.filter((e) => e.date <= now).at(-1)!.balanceAfterMinor;
     for (const v of ["as it is", "extra"]) expect(cents(`${v}: still to pay in all`)).toBe(owed + cents(`${v}: interest still to come`));
     expect(cents("extra: interest saved")).toBeGreaterThan(0); expect(answer.result.notes!.join(" ")).toContain("goes on from the payments recorded in Actual");
+  });
+
+  it("tries another repayment from the day it really counts, after an installment that was paid early", async () => {
+    // The 36th is paid five days early, so what is dated in those days counts from the day after it falls due.
+    const now = addDays(dueOf36.date, -5), tracked = plan(36, (i) => (i === 35 ? now : dues[i].date), now), { anchor } = tracked.plan;
+    expect(anchor).toMatchObject({ date: now, restartDate: dueOf36.date });
+    const ask = async (simulation: typeof state, changes: { amount: string; date: string }[]) => {
+      const trial = { simulation, tracked: true, changesFrom: addDays(now, 1), countsFrom: (date: string) => countsFrom(date, anchor), run: (s: typeof state) => trackedLoanEvents({ ...tracked, simulation: s }, now) };
+      const source = { today: now, loans: async () => [{ id: "d", name: "Home", state: "active", lent: false, schedule: null }], loanTrial: async () => trial } as unknown as ToolSource;
+      return runAiTool(source, "simulate_loan", { loan: "Home", versions: [{ name: "more", changes: changes.map((c) => ({ do: "repayment", ...c })) }] });
+    };
+    const saved = { key: "saved", kind: "payment-change" as const, effectiveFrom: addDays(dueOf36.date, -2), recurrence: null, amountMinor: 1_100_000, feeTreatment: null, offsetAccountId: null, note: null };
+    const tried = { amount: "12000", date: addDays(dueOf36.date, -4) };
+    // The contract works the repayment out again on the next due date, before the tried one is ever paid.
+    const recast = { ...state, assumptions: [saved], profile: { ...state.profile, recast: "on-contract-date" as const }, paymentRecasts: [{ key: "r", date: dues[36].date, note: null }] };
+    const no = await ask(recast, [tried]);
+    expect(!no.ok && no.error).toContain("before the chosen one is ever paid");
+    // Without that it is the one that is paid, also instead of the saved one, and of two the later one is.
+    const one = await ask({ ...state, assumptions: [saved] }, [tried]), two = await ask(state, [{ amount: "13000", date: addDays(dueOf36.date, -1) }, tried]);
+    expect(one.ok && one.result.totals!["more: repayment"]).toBe("12,000.00"); expect(two.ok && two.result.totals!["more: repayment"]).toBe("13,000.00");
   });
 
   it("does not count an installment already paid, even when it was paid before its due date", () => {

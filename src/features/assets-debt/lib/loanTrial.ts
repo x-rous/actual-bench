@@ -6,7 +6,7 @@ import type { OffsetHistorySnapshot } from "@/lib/assets-debt/services/offsetHis
 import type { ConnectionInstance } from "@/store/connection";
 import { getDebt } from "./debtsApi";
 import { projectWithOffsetSeed } from "./offsetSeed";
-import { inputFor } from "./projectionInput";
+import { countsFrom, inputFor } from "./projectionInput";
 import { detailToStates, type SimulationState } from "./simulatorModel";
 import { offsetHistoriesOf, readTrackedLoan, trackedLoanEvents } from "./trackedLoan";
 
@@ -19,6 +19,8 @@ export type LoanTrial = {
   unread?: string;
   /** The first day on which something can still be changed. */
   changesFrom: string;
+  /** The day a change dated so really counts from, where a payment made early covers some days ahead. */
+  countsFrom?(date: string): string;
   run(simulation: SimulationState): TrialResult;
 };
 export type TrialResult = { ok: true; events: readonly DebtProjectionEvent[]; offsetStates: readonly OffsetStatePoint[] } | { ok: false; reason: string };
@@ -36,7 +38,7 @@ export async function readLoanTrial(connection: ConnectionInstance, debtId: stri
   let unread: string | undefined;
   if (detail.debt.trackingStartDueDate && detail.debt.status === "active") {
     const read = await readTrackedLoan(connection, detail, today);
-    if (read.state === "ready") return { simulation: read.loan.simulation, tracked: true, changesFrom: later(today, read.loan.plan.anchor.date), run: (simulation) => trackedLoanEvents({ ...read.loan, simulation }, today) };
+    if (read.state === "ready") return { simulation: read.loan.simulation, tracked: true, changesFrom: later(today, read.loan.plan.anchor.date), countsFrom: (date) => countsFrom(date, read.loan.plan.anchor), run: (simulation) => trackedLoanEvents({ ...read.loan, simulation }, today) };
     if (read.state === "unavailable") unread = read.reason;
   }
   const states = detailToStates(detail);
