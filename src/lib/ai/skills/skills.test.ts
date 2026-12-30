@@ -15,6 +15,8 @@ it("brings skills that are valid and name only lookups there are", () => {
     expect(skillInput.parse(inputOfSkill(s))).toEqual(inputOfSkill(s)); expect(s.text.length).toBeLessThan(2_200);
     expect((s.text.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? []).filter((name) => !known.has(name))).toEqual([]);
     if (s.text.includes("prepare_change")) expect(s.changes).toBe(true);
+    // The mark is filled in wherever it stands, so one is there only where what the user adds belongs.
+    if (s.text.includes("{input}")) expect(s.text).not.toMatch(/put \{input\}/i);
   }
   expect(new Set(BUILT_IN_SKILLS.map((s) => s.name)).size).toBe(BUILT_IN_SKILLS.length);
 });
@@ -64,5 +66,10 @@ it("tells the assistant of the skills it may use by itself, the user's own first
   const source = { skills: async () => all } as unknown as ToolSource, read = (topic: string) => runAiTool(source, "read_guide", { topic });
   expect(await read("skill:mine")).toMatchObject({ ok: true, result: { title: "Skill: Mine", text: expect.stringContaining("About (what the user's question names).") } });
   expect(await read("skill:off")).toMatchObject({ ok: false, error: expect.stringContaining("skill:mine") });
+  // One the user kept for themselves is not taken up, nor named.
+  const byHand = await read("skill:by-hand"), none = await read("skill:none");
+  expect(!byHand.ok && byHand.error).toContain("only when the user chooses it, with /by-hand"); expect(!none.ok && none.error).toContain("skill:mine"); expect(!none.ok && none.error).not.toContain("by-hand");
+  // Taken up for a question, it leaves room for a change that question asks for.
+  const mineRead = await read("skill:mine"); expect(mineRead.ok && mineRead.result.text).toContain("only if the user's question itself asks for one");
   expect(await read("loans")).toMatchObject({ ok: true });
 });

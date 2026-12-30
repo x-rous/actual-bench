@@ -51,6 +51,8 @@ function SkillEditor({ open, pending, error, onSave, onClose }: { open: Open; pe
   const changed = JSON.stringify(inputOfSkill(draft)) !== JSON.stringify(inputOfSkill(open.skill));
   const ready = !!(draft.title.trim() && draft.name.trim() && draft.description.trim() && draft.text.trim()) && draft.text.trim().length <= MAX_SKILL_TEXT;
   const close = () => {
+    // It closes by itself once it is saved.
+    if (pending) return;
     if (!changed && open.from !== "file") { onClose(); return; }
     setLeaving({ title: "Close without saving?", message: "What you wrote here is lost.", destructiveLabel: "Close without saving", cancelLabel: "Go on editing", onConfirm: onClose });
   };
@@ -61,7 +63,7 @@ function SkillEditor({ open, pending, error, onSave, onClose }: { open: Open; pe
           <SheetTitle>{was ? "Edit skill" : open.from === "file" ? "Check this skill" : "New skill"}</SheetTitle>
           <SheetDescription className="text-xs">{open.from === "file" ? "Read the instructions before you save: the assistant follows them. Only this text is used. Scripts and other files that came with it are never run." : "A request the assistant and connected apps can run again."}</SheetDescription>
         </SheetHeader>
-        <form id="skill" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4" onSubmit={(e) => { e.preventDefault(); if (ready && !pending) onSave(draft, was); }}>
+        <form id="skill" inert={pending} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4" onSubmit={(e) => { e.preventDefault(); if (ready && !pending) onSave(draft, was); }}>
           <div className="grid gap-4 sm:grid-cols-2">
             <FormField label="Name" htmlFor="skill-title" required><Input id="skill-title" value={draft.title} maxLength={80} placeholder="Check my groceries" onChange={(e) => change({ title: e.target.value, ...(ownCommand ? {} : { name: commandFrom(e.target.value) }) })} /></FormField>
             <FormField label="Command" htmlFor="skill-name" required help="Typed after / in the question box. Connected apps list the skill by this name. Small letters a to z, digits and hyphens.">
@@ -80,7 +82,7 @@ function SkillEditor({ open, pending, error, onSave, onClose }: { open: Open; pe
           </FormField>
           <label className="flex items-start gap-3 text-xs">
             <Switch checked={draft.changes} onCheckedChange={(changes) => change({ changes })} />
-            <span><span className="block text-[13px] font-medium">May prepare changes</span><span className="text-muted-foreground">Nothing is written until you press Apply. Off, the assistant prepares no change while this skill runs, and a connected app is asked not to.</span></span>
+            <span><span className="block text-[13px] font-medium">May prepare changes</span><span className="text-muted-foreground">Nothing is written until you press Apply. Off, the assistant prepares no change when you run this skill, and a connected app is asked not to. When the assistant uses it by itself, it prepares only what your question asks for.</span></span>
           </label>
           <label className="flex items-start gap-3 text-xs">
             <Switch checked={draft.auto} onCheckedChange={(auto) => change({ auto })} />
@@ -89,7 +91,7 @@ function SkillEditor({ open, pending, error, onSave, onClose }: { open: Open; pe
           {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
         </form>
         <SheetFooter className="flex-row justify-end border-t border-border">
-          <Button type="button" variant="outline" onClick={close}>Cancel</Button>
+          <Button type="button" variant="outline" disabled={pending} onClick={close}>Cancel</Button>
           <Button type="submit" form="skill" disabled={!ready || pending}>{pending && <Loader2 className="animate-spin" />}Save</Button>
         </SheetFooter>
         <ConfirmDialog open={!!leaving} onOpenChange={(next) => { if (!next) setLeaving(null); }} state={leaving} />

@@ -1,4 +1,4 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AiMemory, MemoryInput } from "@/lib/ai/memory";
 import type { Skill, SkillAction } from "@/lib/ai/skills/skill";
 import type { AiModel, AiProvider, AiProviderInput, AiProviderPatch } from "@/lib/ai/providers";
@@ -70,12 +70,18 @@ export const aiApi = {
   disconnectApp: (id: string) => call(`/api/mcp-clients/${encodeURIComponent(id)}`, "DELETE"),
 };
 
+/** Shows what was saved. A read that began before it is dropped: it would put back what was there. */
+async function keepSaved(queryClient: QueryClient, queryKey: readonly string[], saved: unknown) {
+  await queryClient.cancelQueries({ queryKey, exact: true });
+  queryClient.setQueryData(queryKey, saved);
+}
+
 /** What the assistant knows about a budget, and the saved questions. */
 export const useAiMemory = (budget: string | null | undefined) => useQuery({ queryKey: memoryKey(budget ?? ""), queryFn: () => aiApi.memory(budget!), enabled: !!budget, staleTime: 5 * 60_000 });
 export function useSaveAiMemory(budget: string) {
   const queryClient = useQueryClient();
   // One after the other, so an earlier answer never replaces a later one on the screen.
-  return useMutation({ scope: { id: `aiMemory:${budget}` }, mutationFn: (change: MemoryInput) => aiApi.saveMemory(budget, change), onSuccess: (saved) => queryClient.setQueryData(memoryKey(budget), saved) });
+  return useMutation({ scope: { id: `aiMemory:${budget}` }, mutationFn: (change: MemoryInput) => aiApi.saveMemory(budget, change), onSuccess: (saved) => keepSaved(queryClient, memoryKey(budget), saved) });
 }
 
 /** The skills of a budget: Bench's own and the user's. */
@@ -83,7 +89,7 @@ export const useAiSkills = (budget: string | null | undefined) => useQuery({ que
 export function useChangeAiSkills(budget: string) {
   const queryClient = useQueryClient();
   // One after the other, as with what the assistant knows.
-  return useMutation({ scope: { id: `aiSkills:${budget}` }, mutationFn: (action: SkillAction) => aiApi.changeSkills(budget, action), onSuccess: (saved) => queryClient.setQueryData(skillsKey(budget), saved) });
+  return useMutation({ scope: { id: `aiSkills:${budget}` }, mutationFn: (action: SkillAction) => aiApi.changeSkills(budget, action), onSuccess: (saved) => keepSaved(queryClient, skillsKey(budget), saved) });
 }
 
 export const useAiProviders = () => useQuery({ queryKey: PROVIDERS_KEY, queryFn: aiApi.providers, staleTime: 5 * 60_000 });

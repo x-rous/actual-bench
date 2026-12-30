@@ -1,5 +1,5 @@
 import { BUILT_IN_SKILLS } from "@/lib/ai/skills/builtIn";
-import { MAX_SKILLS, skillAction, type Skill } from "@/lib/ai/skills/skill";
+import { inputOfSkill, MAX_SKILLS, skillAction, type Skill, type SkillInput } from "@/lib/ai/skills/skill";
 import { AppDbConflictError, AppDbValidationError } from "./errors";
 import type { SqliteDatabase } from "./types";
 
@@ -30,8 +30,13 @@ export function changeAiSkills(db: SqliteDatabase, budgetSyncId: string, input: 
     db.prepare("DELETE FROM ai_skills WHERE budget_sync_id = ? AND name = ?").run(budget, name);
     db.prepare("DELETE FROM ai_skills_off WHERE budget_sync_id = ? AND name = ?").run(budget, name);
   };
+  const unchanged = (name: string, expected: SkillInput | undefined) => {
+    const now = expected && listAiSkills(db, budget).find((s) => !s.builtIn && s.name === name);
+    if (now && JSON.stringify(inputOfSkill(now)) !== JSON.stringify(inputOfSkill(expected))) throw new AppDbConflictError("This skill was changed meanwhile, so it stays as it is now.");
+  };
   return db.transaction(() => {
     if (action.do === "remove") {
+      unchanged(action.name, action.expected);
       if (isOwn(action.name)) forget(action.name);
     } else if (action.do === "switch") {
       if (!isOwn(action.name) && !isBuiltIn(action.name)) throw new AppDbConflictError("This skill was deleted in another tab");
@@ -40,6 +45,7 @@ export function changeAiSkills(db: SqliteDatabase, budgetSyncId: string, input: 
     } else {
       const { skill, was } = action;
       if (was !== undefined && !isOwn(was)) throw new AppDbConflictError("This skill was deleted in another tab. Save it as a new one.");
+      if (was !== undefined) unchanged(was, action.expected);
       if (skill.name !== was && (isOwn(skill.name) || isBuiltIn(skill.name))) throw new AppDbConflictError(`There is a skill with the command /${skill.name} already. Choose another command.`);
       if (was === undefined && db.prepare("SELECT count(*) AS n FROM ai_skills WHERE budget_sync_id = ?").get<{ n: number }>(budget)!.n >= MAX_SKILLS) throw new AppDbValidationError(`Bench keeps up to ${MAX_SKILLS} of your own skills for a budget`);
       const off = was !== undefined && !!db.prepare("SELECT 1 FROM ai_skills_off WHERE budget_sync_id = ? AND name = ?").get(budget, was);

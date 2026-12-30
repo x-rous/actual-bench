@@ -216,7 +216,8 @@ export function createBench(budgetSyncId: string) {
       case "buffer": await call("/api/cash-buffer-settings", "PUT", { budgetSyncId, settings: after }); return back();
       case "fact": await call(`/api/ai/memory?${query}`, "PATCH", { do: after === null ? "remove" : "add", list: "facts", text: id } satisfies MemoryInput); return back();
       case "skill": {
-        const action: SkillAction = after === null ? { do: "remove", name: id } : { do: "save", skill: after as SkillInput, ...(step.before === null ? {} : { was: id }) };
+        const expected = step.before === null ? {} : { expected: step.before as SkillInput };
+        const action: SkillAction = after === null ? { do: "remove", name: id, ...expected } : { do: "save", skill: after as SkillInput, ...(step.before === null ? {} : { was: id }), ...expected };
         await call(`/api/ai/skills?${query}`, "PATCH", action); return back();
       }
       // Turning it on again also forgets that it was paused after failures, as the page does.

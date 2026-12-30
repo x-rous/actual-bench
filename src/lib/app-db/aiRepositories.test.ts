@@ -35,6 +35,16 @@ describe("skills", () => {
     changeAiSkills(db, "b1", { do: "save", skill: { ...skill, name: "food" } }); expect(own()[0].on).toBe(true);
   });
 
+  it("leaves a skill that was changed after a prepared change was checked", () => {
+    changeAiSkills(db, "b1", { do: "save", skill }); changeAiSkills(db, "b1", { do: "save", skill: { ...skill, text: "By hand" }, was: "groceries" });
+    const next = { ...skill, text: "Prepared" };
+    expect(() => changeAiSkills(db, "b1", { do: "save", skill: next, was: "groceries", expected: skill })).toThrow("changed meanwhile");
+    expect(() => changeAiSkills(db, "b1", { do: "remove", name: "groceries", expected: skill })).toThrow("changed meanwhile");
+    expect(own()).toMatchObject([{ text: "By hand" }]);
+    changeAiSkills(db, "b1", { do: "save", skill: next, was: "groceries", expected: { ...skill, text: "By hand" } }); expect(own()).toMatchObject([{ text: "Prepared" }]);
+    changeAiSkills(db, "b1", { do: "remove", name: "groceries", expected: next }); expect(own()).toEqual([]);
+  });
+
   it("never writes one skill over another, and cannot delete one of Bench's", () => {
     changeAiSkills(db, "b1", { do: "save", skill }); changeAiSkills(db, "b1", { do: "save", skill: { ...skill, name: "other" } });
     expect(() => changeAiSkills(db, "b1", { do: "save", skill })).toThrow("/groceries already");
