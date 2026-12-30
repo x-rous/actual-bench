@@ -52,21 +52,27 @@ function withChange(sim: SimulationState, change: Change, trial: LoanTrial, earl
     return { ...sim, rates: [rates[0], ...rates.slice(1).sort((a, b) => a.accrualEffectiveFrom.localeCompare(b.accrualEffectiveFrom))] };
   }
   if (!change.amount || !toMinor(change.amount)) throw new ToolError(`${change.do} needs an amount above zero.`);
-  const add = (to: SimulationState, kind: SimAssumption["kind"], offsetAccountId: string | null = null): SimulationState => ({
+  const add = (to: SimulationState, kind: SimAssumption["kind"], offsetAccountId: string | null = null, effectiveFrom = date): SimulationState => ({
     ...to, assumptions: [...to.assumptions, {
-      key: simKey(TRIED), kind, effectiveFrom: date, amountMinor: own(change.amount!), feeTreatment: null, offsetAccountId, note: null,
+      key: simKey(TRIED), kind, effectiveFrom, amountMinor: own(change.amount!), feeTreatment: null, offsetAccountId, note: null,
       // Far beyond the end of any loan: the calculation stops when it is paid off.
       recurrence: change.every ? { frequency: EVERY[change.every], until: change.until ?? addMonths(date, 1200) } : null,
     }],
   });
   if (change.do === "extra") return add(sim, "extra-repayment");
-  // It takes the place of one that is there for the same day.
-  if (change.do === "repayment") return add({ ...sim, assumptions: sim.assumptions.filter((a) => a.kind !== "payment-change" || a.effectiveFrom !== date) }, "payment-change");
+  if (change.do === "repayment") {
+    // It takes the place of one that counts from the same day.
+    const counts = (day: string) => trial.countsFrom?.(day) ?? day, from = counts(date);
+    return add({ ...sim, assumptions: sim.assumptions.filter((a) => a.kind !== "payment-change" || counts(a.effectiveFrom) !== from) }, "payment-change", null, from);
+  }
   const there = sim.offsets.find((o) => o.effectiveTo === null || o.effectiveTo > date);
   if (there) return add(sim, "offset-deposit", there.placeholderAccountId);
   const made = addOffset(sim);
   return add(made.sim, "offset-deposit", made.offset.placeholderAccountId);
 }
+
+/** By date, so that of two that come to count from the same day the later one stays. Without a date it is from the first day on. */
+const inOrder = (changes: Change[]): Change[] => [...changes].sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
 
 /** A new rate works out the repayment again. One that is chosen here for the same day is meant to be the one that is paid, so that rate leaves it alone. */
 function chosenRepaymentStays(sim: SimulationState): SimulationState {
@@ -143,7 +149,7 @@ export const simulateLoan: Runner<"simulate_loan"> = async (source, input): Prom
     if (fact && own !== undefined) throw new ToolError(`${fact.name} has its amount and term already. Use changes: a new rate, another repayment, an extra one or an offset.`);
     if (own === undefined && !changes.length) throw new ToolError(`"${label}" changes nothing. Give it changes${fact ? "" : ", or another amount, rate_percent or term_months"}.`);
     const start = own === undefined ? trial.simulation : newLoan({ ...input, amount: amount ?? input.amount, rate_percent: rate_percent ?? input.rate_percent, term_months: term_months ?? input.term_months }, source.today).simulation;
-    return { label, sim: chosenRepaymentStays(changes.reduce((sim, c) => withChange(sim, c, trial, earliest), start)), changes };
+    return { label, sim: chosenRepaymentStays(inOrder(changes).reduce((sim, c) => withChange(sim, c, trial, earliest), start)), changes };
   });
   // Compared by one method: otherwise a part of the difference would come from how interest is counted.
   const daily = trial.simulation.profile.accrual === "per-period" && asked.some((a) => dailyEngineReason(a.sim) !== null), by = (sim: SimulationState) => (daily ? switchToDayByDay(sim) : sim);
