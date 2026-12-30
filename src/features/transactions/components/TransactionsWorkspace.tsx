@@ -29,7 +29,8 @@ import { useDecisions, useViews } from "../lib/api";
 import { withDates } from "../lib/dates";
 import { exportRows, linesOf } from "../lib/exportRows";
 import { count, deleteJob, editJob, mergeJob, rulesJob, transferJob, unlinkJob, type Context, type JobMaker } from "../lib/jobs";
-import { gridRows, selectable } from "../lib/rows";
+import { gridRows, selectable, withPicked } from "../lib/rows";
+import { begun, notSaved, saved, type Draft } from "../lib/drafts";
 import { saveCell } from "../lib/save";
 import { BUILT_IN, emptyFilter, plainView } from "../lib/startingViews";
 import { ledgerKey, reasonsOf, undoChange } from "../lib/write";
@@ -40,7 +41,7 @@ import { AddDialog, SplitDialog, type EntryStart } from "./EntryDialog";
 import { HistoryPanel } from "./HistoryPanel";
 import { Inspector, type EntryActions } from "./Inspector";
 import { PlanDialog } from "./PlanDialog";
-import { RegisterGrid, type Cell, type Draft } from "./RegisterGrid";
+import { RegisterGrid, type Cell } from "./RegisterGrid";
 import { ReviewPanel } from "./ReviewPanel";
 import { ColumnsMenu, ViewBar } from "./ViewBar";
 
@@ -113,18 +114,19 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   const tell = (record: HistoryRecord | null, text: string) => { if (record) lastRecord.current = record; setNotice({ text, record: record?.undo.length ? record : null }); };
   const save = (row: LedgerRow, patch: Patch) => {
     const before = chains.current.get(row.id)?.ends, turn = {}, isLast = () => chains.current.get(row.id)?.turn === turn;
-    setDrafts((d) => { const was = d.get(row.id); return new Map(d).set(row.id, { row, patch: was?.state === "saving" ? { ...was.patch, ...patch } : patch, state: "saving" }); });
+    setDrafts((d) => new Map(d).set(row.id, begun(d.get(row.id), row, patch)));
     const ends = (async () => {
       // A cell saved just before belongs to the same entry: this one starts from what that made of it.
       const from = before ? await before : row;
       try {
         const done = await saveCell(context, client, connection, from, patch);
-        if (isLast()) setDrafts((d) => { const all = new Map(d); all.delete(row.id); return all; });
+        const last = isLast();
+        setDrafts((d) => { const all = new Map(d), was = d.get(row.id), left = was && saved(was, patch, last); if (left) all.set(row.id, left); else all.delete(row.id); return all; });
         if (done.changed) tell(done.record, `${done.title}: ${payeeLabel(budget.names, done.row.payeeId)}, ${done.row.date}. Saved${done.record ? "" : ", but Bench could not keep it to undo later"}.`);
         return done.row;
       } catch (error) {
-        const reason = error instanceof Error ? error.message : "It could not be saved.";
-        setDrafts((d) => new Map(d).set(row.id, { row: from, patch, state: "failed", reason }));
+        const reason = error instanceof Error ? error.message : "It could not be saved.", last = isLast();
+        setDrafts((d) => new Map(d).set(row.id, notSaved(d.get(row.id) ?? begun(undefined, from, patch), from, patch, reason, last)));
         return from;
       } finally { if (isLast()) chains.current.delete(row.id); }
     })();
@@ -174,7 +176,11 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
 
   // ── Selection, export, checks ──
   const selected = useMemo(() => new Set(selection.keys()), [selection]), selectedRows = [...selection.values()], all = useMemo(() => selectable(entries), [entries]);
-  const pick = (picked: LedgerRow[], on: boolean) => setSelection((s) => { const next = new Map(s); for (const r of picked) if (on) next.set(r.id, r); else next.delete(r.id); return next; });
+  const pick = (picked: LedgerRow[], on: boolean) => {
+    const next = withPicked(selection, picked, on, MOST);
+    if (next.full) setNotice({ text: `${MOST} are selected, the most that can be changed at once.` });
+    setSelection(next.selection);
+  };
   const gather = async (most: number) => fetchLedger(connection, ledger.filter.base, ledger.constraints, def.sort, most, today);
   const selectAll = async () => {
     setGathering(true);
@@ -240,13 +246,13 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
         </>} />
     </div>
     {charts && <div className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-border p-3"><PickerInsights options={{ kind: filter.base.type === "expenses" ? "spending" : filter.base.type === "income" ? "income" : "mixed" }} state={ledger.filter.base} constraints={insight} picks={filter.picks} onPicks={(picks) => setFilter({ picks })} reference={{ names: reference.names, groupOf: reference.groupOf }} today={today} onHide={() => setCharts(false)} /></div>}
-    {selection.size > 0 && <BulkBar rows={selectedRows} budget={budget} more={totals && totals.entries > selection.size && all.length === selection.size ? Math.min(totals.entries, MOST) : null} onMore={() => void selectAll()} moreBusy={gathering} onClear={() => setSelection(new Map())}
+    {selection.size > 0 && <BulkBar rows={selectedRows} budget={budget} more={totals && totals.entries > selection.size && all.length === selection.size && selection.size < MOST ? totals.entries : null} most={MOST} onMore={() => void selectAll()} moreBusy={gathering} onClear={() => setSelection(new Map())}
       onEdit={(patch) => plan(editJob(context, [...selection.keys()], patch), "Change")} onRules={() => actions.rules([...selection.keys()])} onTransfer={(to) => actions.transfer([...selection.keys()], to)} onMerge={() => plan(mergeJob(context, [...selection.keys()]), "Merge")} onDelete={() => actions.remove([...selection.keys()])} onExport={() => void saveFile(selectedRows)} />}
     {failed.length > 0 && <div role="alert" className="max-h-32 shrink-0 overflow-y-auto border-b border-destructive/40 bg-destructive/10 px-4 py-1.5 text-xs">{failed.map(([id, d]) => <div key={id} className="flex items-center gap-2 py-0.5"><span className="min-w-0 truncate"><span className="font-medium">Not saved: {d.row.payeeName ?? "No payee"}, {withDates(d.row.date, format)}.</span> {d.reason}</span><Button size="xs" variant="outline" className="ml-auto" onClick={() => { const now = latest.current.get(id)?.row; if (now) save(now, d.patch); else { drop(id); setNotice({ text: "That entry is not in this list any more, so nothing was saved.", bad: true }); } }}>Try again on the entry as it is now</Button><Button size="xs" variant="ghost" onClick={() => drop(id)}>Discard</Button></div>)}</div>}
     <div className="flex min-h-80 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
         {ledger.error ? <div className="p-4 text-xs"><p role="alert" className="text-destructive">{ledger.error.message}</p><Button size="sm" variant="outline" className="mt-2" onClick={ledger.retry}>Try again</Button></div>
-          : <RegisterGrid rows={rows} columns={def.columns} density={def.density} budget={budget} sort={def.sort} onSort={(sort) => change({ sort })} selected={selected} onSelect={pick} onSelectAll={(on) => (on ? pick(all, true) : setSelection(new Map()))} allSelected={all.length > 0 && all.every((r) => selected.has(r.id))}
+          : <RegisterGrid rows={rows} columns={def.columns} density={def.density} budget={budget} sort={def.sort} onSort={(sort) => change({ sort })} selected={selected} onSelect={pick} onSelectAll={(on) => (on ? pick(all, true) : setSelection(new Map()))} allSelected={all.length > 0 && (selection.size >= MOST || all.every((r) => selected.has(r.id)))}
             active={active} onActive={onActive} editing={editing} onEdit={begin} onCommit={commit} drafts={drafts} onTurn={(id) => setTurned((t) => { const next = new Set(t); if (!next.delete(id)) next.add(id); return next; })} onDetails={() => { if (roomy) { setDetails(true); keep({ details: true }); } else setSheet(true); }} onNearEnd={ledger.loadMore} onKey={onKey} onLeft={onLeft} stale={ledger.isStale}
             empty={<div className="p-10 text-center text-muted-foreground">{ledger.isPending || ledger.hasMore ? "Reading the transactions…" : viewId === "uncategorized" && !changed ? "Everything has a category." : <>No results match your filters. <Button size="xs" variant="link" onClick={() => openView("all")}>Show all</Button></>}</div>} />}
         <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-4 py-1.5 text-xs text-muted-foreground">

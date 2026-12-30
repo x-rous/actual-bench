@@ -13,11 +13,10 @@ import type { ColumnKey, Density } from "@/lib/transactions/views";
 import { cn } from "@/lib/utils";
 import type { Budget } from "../hooks/useLedger";
 import { COLUMN_LABEL, gridTemplate, ROW_HEIGHT, type GridRow } from "../lib/rows";
+import type { Draft } from "../lib/drafts";
 import { CellEditor, type Move } from "./CellEditor";
 
 export type Cell = { id: string; column: ColumnKey };
-/** A change that is on its way, or could not be saved and is kept so that nothing typed is lost. */
-export type Draft = { row: LedgerRow; patch: Patch; state: "saving" | "failed"; reason?: string };
 type Props = {
   rows: GridRow[]; columns: ColumnKey[]; density: Density; budget: Budget; sort: LedgerSort; onSort: (sort: LedgerSort) => void;
   selected: ReadonlySet<string>; onSelect: (rows: LedgerRow[], on: boolean) => void; onSelectAll: (on: boolean) => void; allSelected: boolean;

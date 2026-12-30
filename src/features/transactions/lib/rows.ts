@@ -22,3 +22,11 @@ const COLUMN_LEAST: Record<ColumnKey, number> = { date: 120, account: 120, payee
 const SELECT = 36, DETAILS = 32;
 export const gridTemplate = (columns: readonly ColumnKey[]) => ({ gridTemplateColumns: `${SELECT}px ${columns.map((c) => COLUMN_WIDTH[c]).join(" ")} ${DETAILS}px`, minWidth: SELECT + DETAILS + columns.reduce((n, c) => n + COLUMN_LEAST[c], 0) });
 export const ROW_HEIGHT: Record<Density, number> = { compact: 30, comfortable: 38 };
+
+/** The selection with rows put in or taken out, never more than `most`. `full`: some did not fit. */
+export function withPicked(selection: ReadonlyMap<string, LedgerRow>, picked: readonly LedgerRow[], on: boolean, most: number): { selection: Map<string, LedgerRow>; full: boolean } {
+  const next = new Map(selection);
+  let full = false;
+  for (const row of picked) if (!on) next.delete(row.id); else if (next.has(row.id) || next.size < most) next.set(row.id, row); else full = true;
+  return { selection: next, full };
+}

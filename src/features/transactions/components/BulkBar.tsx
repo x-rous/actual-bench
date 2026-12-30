@@ -19,15 +19,15 @@ const MODES: { value: NoteMode; label: string }[] = [{ value: "tag", label: "Add
 const notePatch = (mode: NoteMode, text: string): Patch => mode === "tag" || mode === "untag" ? { [mode === "tag" ? "addTags" : "removeTags"]: text.split(/[\s,]+/).filter(Boolean) } : mode === "add" ? { addNote: text.trim() } : { notes: text.trim() || null };
 
 /** What can be done with everything that is selected. Each opens a preview first. */
-export function BulkBar({ rows, budget, more, onMore, moreBusy, onEdit, onRules, onTransfer, onMerge, onDelete, onExport, onClear }: {
-  rows: LedgerRow[]; budget: Budget; /** All that match, when not all of them are selected. */ more: number | null; onMore: () => void; moreBusy: boolean;
+export function BulkBar({ rows, budget, more, most, onMore, moreBusy, onEdit, onRules, onTransfer, onMerge, onDelete, onExport, onClear }: {
+  rows: LedgerRow[]; budget: Budget; /** All that match, when not all of them are selected. */ more: number | null; /** The most that can be selected. */ most: number; onMore: () => void; moreBusy: boolean;
   onEdit: (patch: Patch) => void; onRules: () => void; onTransfer: (accountId: string) => void; onMerge: () => void; onDelete: () => void; onExport: () => void; onClear: () => void;
 }) {
   const [notes, setNotes] = useState<{ mode: NoteMode; text: string } | null>(null), [asking, setAsking] = useState(false), { inMinor, outMinor } = sums(rows), accounts = new Set(rows.map((r) => r.accountId));
   const mergeable = rows.length === 2 && accounts.size === 1 && rows[0].amountMinor === rows[1].amountMinor && rows.every((r) => !r.parentId);
   return <div role="region" aria-label="Selected entries" className="flex flex-wrap items-center gap-2 border-b border-border bg-accent/40 px-4 py-1.5 text-xs">
     <span role="status" className="font-medium tabular-nums">{count(rows.length, "entry", "entries")} selected, {formatAmount(inMinor + outMinor, 2)}</span>
-    {more !== null && <Button size="xs" variant="link" disabled={moreBusy} onClick={onMore}>{moreBusy ? "Reading…" : `Select all ${more.toLocaleString("en-US")} that match`}</Button>}
+    {more !== null && <Button size="xs" variant="link" disabled={moreBusy} onClick={onMore}>{moreBusy ? "Reading…" : more > most ? `Select the first ${most} of ${more.toLocaleString("en-US")}` : `Select all ${more.toLocaleString("en-US")} that match`}</Button>}
     <span className="mx-1 h-4 w-px bg-border" aria-hidden />
     <div className="w-40"><CategoryPicker size="sm" ariaLabel="Category for the selected entries" placeholder="Set a category…" categories={budget.categories} groups={budget.groups} hidden="exclude" value="" extra={[{ id: "none", name: "No category" }]} onChange={(id) => { if (id) onEdit({ categoryId: id === "none" ? null : id }); }} /></div>
     <div className="w-40"><PayeePicker size="sm" ariaLabel="Payee for the selected entries" placeholder="Set a payee…" payees={budget.payees} transfers="exclude" value="" onChange={(id) => { if (id) onEdit({ payeeId: id }); }} footer={(search) => <NewPayee search={search} budget={budget} onNew={(newPayee) => onEdit({ newPayee })} />} /></div>

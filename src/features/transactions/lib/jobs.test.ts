@@ -5,7 +5,7 @@ import { fetchEntries, type LedgerRow } from "@/lib/transactions/ledger";
 import type { ConnectionInstance } from "@/store/connection";
 import { addItems, editJob, editOne, knownPayee, madeOtherwise, splitItems } from "./jobs";
 import { exportRows, linesOf } from "./exportRows";
-import { gridRows, selectable } from "./rows";
+import { gridRows, selectable, withPicked } from "./rows";
 import { testBudget, testEntry, testSplit } from "./testing";
 
 jest.mock("@/lib/actual", () => ({ getTransport: () => ({}) }));
@@ -83,4 +83,11 @@ it("opens a split of which only some lines match, and selects those", () => {
   expect(selectable([some, testSplit("q"), testEntry("t")]).map((r) => r.id)).toEqual(["p-b", "q", "t"]);
   // The file has the same amounts the total is made of.
   expect(exportRows(names, linesOf([some, testEntry("t")])).slice(1).map((r) => r[5])).toEqual(["-30.00", "-100.00"]);
+});
+
+it("never selects more than can be changed at once", () => {
+  const rows = ["1", "2", "3"].map((id) => testEntry(id)), two = withPicked(new Map(), rows, true, 2);
+  expect([[...two.selection.keys()], two.full]).toEqual([["1", "2"], true]);
+  expect(withPicked(two.selection, rows.slice(0, 2), true, 2).full).toBe(false);
+  expect([...withPicked(two.selection, [rows[0]], false, 2).selection.keys()]).toEqual(["2"]);
 });
