@@ -85,6 +85,22 @@ it("keeps a switch as it was saved when an older read ends later, and holds the 
   await waitFor(() => expect(screen.queryByLabelText("Instructions")).toBeNull());
 });
 
+it("does not save over a skill that another tab changed, and keeps what was written", async () => {
+  const own = all.find((s) => !s.builtIn)!, newer = all.map((s) => (s === own ? { ...s, text: "From the other tab" } : s)), sent: unknown[] = [];
+  let now = all;
+  global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return { ok: true, json: async () => ({ skills: now }) } as Response;
+    sent.push(JSON.parse(init.body as string)); now = newer;
+    return { ok: false, status: 409, json: async () => ({ error: "This skill was changed meanwhile" }) } as Response;
+  }) as typeof fetch;
+  render(<QueryClientProvider client={new QueryClient()}><Skills connection={{ budgetSyncId: "b1" } as ConnectionInstance} /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.change(await screen.findByLabelText("Instructions"), { target: { value: "Mine" } }); fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("changed meanwhile");
+  expect(sent).toEqual([{ do: "save", skill: expect.objectContaining({ text: "Mine" }), was: own.name, expected: expect.objectContaining({ text: own.text }) }]);
+  expect(screen.getByLabelText("Instructions")).toHaveValue("Mine"); expect(await screen.findByText("From the other tab")).toBeInTheDocument();
+});
+
 it("runs what was chosen on the page of skills once, in a new conversation", async () => {
   useAssistantStore.setState({ toRun: "/groceries " });
   const ask = jest.fn();

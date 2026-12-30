@@ -89,7 +89,9 @@ export const useAiSkills = (budget: string | null | undefined) => useQuery({ que
 export function useChangeAiSkills(budget: string) {
   const queryClient = useQueryClient();
   // One after the other, as with what the assistant knows.
-  return useMutation({ scope: { id: `aiSkills:${budget}` }, mutationFn: (action: SkillAction) => aiApi.changeSkills(budget, action), onSuccess: (saved) => keepSaved(queryClient, skillsKey(budget), saved) });
+  return useMutation({ scope: { id: `aiSkills:${budget}` }, mutationFn: (action: SkillAction) => aiApi.changeSkills(budget, action), onSuccess: (saved) => keepSaved(queryClient, skillsKey(budget), saved),
+    // Refused when it was changed or deleted elsewhere: then what is there now is shown.
+    onError: () => queryClient.invalidateQueries({ queryKey: skillsKey(budget) }) });
 }
 
 export const useAiProviders = () => useQuery({ queryKey: PROVIDERS_KEY, queryFn: aiApi.providers, staleTime: 5 * 60_000 });
