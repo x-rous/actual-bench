@@ -32,7 +32,7 @@ export function changeAiSkills(db: SqliteDatabase, budgetSyncId: string, input: 
   };
   const unchanged = (name: string, expected: SkillInput | undefined) => {
     const now = expected && listAiSkills(db, budget).find((s) => !s.builtIn && s.name === name);
-    if (now && JSON.stringify(inputOfSkill(now)) !== JSON.stringify(inputOfSkill(expected))) throw new AppDbConflictError("This skill was changed meanwhile, so it stays as it is now.");
+    if (now && JSON.stringify(inputOfSkill(now)) !== JSON.stringify(inputOfSkill(expected))) throw new AppDbConflictError("This skill was changed meanwhile, so it stays as it is now. Open it again to see it.");
   };
   return db.transaction(() => {
     if (action.do === "remove") {
