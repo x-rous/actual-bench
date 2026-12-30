@@ -130,7 +130,7 @@ export function registerChangeTools(server: McpServer, client: McpClient, tools:
   }
   if (!everyday) server.registerTool("prepare_change", {
     title: "Prepare another change",
-    description: "Prepare any other change. Call it with the subject alone first: it answers with the form. Then call it with change filled in. Nothing is written until it is applied. names: accounts, categories, groups, payees, tags, notes. schedules. rules. settings: account types, cash buffer, saved queries, facts to remember, automations. cards. plans: cashflow plans. assets. loans. tidy: categories, payees and rules cleaned up in one go.",
+    description: "Prepare any other change. Call it with the subject alone first: it answers with the form. Then call it with change filled in. Nothing is written until it is applied. names: accounts, categories, groups, payees, tags, notes. schedules. rules. settings: account types, cash buffer, saved queries, facts to remember, skills, automations. cards. plans: cashflow plans. assets. loans. tidy: categories, payees and rules cleaned up in one go.",
     inputSchema: checkedByBench(preparedInput),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, (value) => said(async () => {

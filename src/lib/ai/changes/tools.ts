@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { CARD_KIND_NAMES, PERIOD_WORDS } from "../dashboard";
 import { factText } from "../memory";
+import { MAX_SKILL_TEXT } from "../skills/skill";
 import { upTo } from "../text";
 import { ACCOUNT_CLASSES } from "@/lib/account-class";
 import { CHANGE_SUBJECTS, type ChangeSubject } from "./types";
@@ -114,7 +116,7 @@ export const CHANGE_TOOLS = {
   settings: {
     name: "change_settings",
     title: "Prepare Bench settings",
-    description: "Prepare account types, what Financial Insights leaves out, the cash buffer, a saved query, what to remember about this budget, when bank syncs run, or an automation to run or turn off. Shows before and after; nothing is written until the user applies it.",
+    description: "Prepare account types, what Financial Insights leaves out, the cash buffer, a saved query, what to remember about this budget, a skill, when bank syncs run, or an automation to run or turn off. Shows before and after; nothing is written until the user applies it.",
     input: z.strictObject({
       account_types: z.array(z.strictObject({ account: name.optional(), account_group: name.optional(), type: z.enum([...ACCOUNT_CLASSES, "none"]) })).max(100).optional().describe("bank is a checking account"),
       leave_out: z.array(z.strictObject({ account: name.optional(), account_group: name.optional(), out: z.boolean() })).max(100).optional().describe("Leave off-budget accounts out of Financial Insights, or count them again"),
@@ -122,6 +124,7 @@ export const CHANGE_TOOLS = {
       cash_buffer: z.strictObject({ goal_months: z.number().int().min(0).max(120).optional().describe("Months of spending to keep; 0 for no goal"), typical_month: z.enum(["3", "6", "12"]).optional().describe("Months a typical month is taken over"), typical_by: z.enum(["average", "median"]).optional(), count: z.enum(["cash", "cash-and-savings"]).optional() }).optional(),
       save_query: z.strictObject({ name: z.string().trim().min(1).max(120), query: z.string().max(20_000).describe("ActualQL as JSON text") }).optional(),
       remember: z.array(factText).max(10).optional().describe("Facts to know in later conversations, one short sentence each"), forget: z.array(z.string().max(300)).max(40).optional().describe("Kept facts that no longer hold, word for word"),
+      save_skill: z.strictObject({ title: upTo(80, 1), description: upTo(300, 1).describe("What it does and when to use it"), text: upTo(MAX_SKILL_TEXT, 1).describe("The instructions, as Markdown"), ask_for: upTo(120, 1).optional().describe("What to ask before it runs; {input} in the text"), changes: z.boolean().optional().describe("It may prepare changes"), replace: upTo(64, 1).optional().describe("The own skill it takes the place of") }).optional(),
       automations: z.array(z.strictObject({ automation: name, do: z.enum(["run", "turn-on", "turn-off"]) })).max(20).optional().describe("Backups, bank syncs and budget syncs, by the name check_upkeep gives"),
       bank_sync_schedule: z.strictObject({ at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM").optional(), days: z.array(z.enum(DAYS)).max(7).optional().describe("With at; every day if left out"), every_hours: z.number().int().min(1).max(168).optional().describe("Instead of at") }).optional().describe("When Bench fetches from the linked banks by itself; sets it up if there is none"),
     }),
@@ -188,6 +191,24 @@ export const CHANGE_TOOLS = {
     }),
     guidance: "add needs amount, rate_percent, term_months and start_date, and makes an ordinary loan with a level monthly repayment; other kinds are set up on the Loans page. record takes the payments that are in Actual already and splits each into principal and interest, or makes it a transfer to the loan; it needs a loan whose payments Bench follows. Ask for what is missing, never guess terms.",
   },
+  dashboards: {
+    name: "change_dashboards",
+    title: "Prepare a dashboard in Actual",
+    description: "Prepare a new dashboard on Actual's Reports page, or other cards on one there is. Shows every card; nothing is written until the user applies it.",
+    input: z.strictObject({
+      dashboard: name.optional().describe("Its name; may be left out if there is only one"), create: z.boolean().optional().describe("Make a new one with this name"), rename: name.optional(), delete: z.boolean().optional(),
+      cards: z.array(z.strictObject({
+        do: z.enum(["add", "change", "remove"]).optional().describe("add if left out"), card: upTo(80, 1).describe("Its title"), rename: upTo(80, 1).optional(), kind: z.enum(CARD_KIND_NAMES).optional().describe("Needed for add"),
+        period: upTo(40).optional().describe(PERIOD_WORDS), size: z.enum(["small", "medium", "half", "wide", "full"]).optional().describe("Share of the row's width"),
+        accounts: z.array(name).max(50).optional(), categories: z.array(name).max(50).optional().describe("Or category groups"), payees: z.array(name).max(50).optional(),
+        direction: z.enum(["in", "out"]).optional().describe("total: money in or out"), show: z.enum(["sum", "per-month", "per-year", "per-entry"]).optional().describe("total: sum if left out"),
+        compare: z.enum(["last-month", "last-year", "budget", "average-3", "average-6", "average-12"]).optional().describe("spending: with what"),
+        text: upTo(2000).optional().describe("text: as Markdown, such as ## Money now"), report: name.optional().describe("report: a custom report of Actual"),
+      })).max(24).optional().describe("In the order they should stand"),
+      arrange: z.boolean().optional().describe("Lay all cards out again without gaps"),
+    }),
+    guidance: "Bench places the cards: rows are filled from left to right. A good dashboard answers a few questions: a row of 3 or 4 totals first, then charts two in a row, a short text card as a heading only where it helps, 6 to 12 cards in all. total is one figure; spending is this month day by day beside another; calendar shows each day. Look up the user's own accounts and categories first and use those that matter. budget, money-flow and forecast need an experimental feature of Actual. get_details with kind dashboard shows the cards there are.",
+  },
   tidy: {
     name: "change_tidy",
     title: "Prepare tidying up",
@@ -206,7 +227,7 @@ export const CHANGE_TOOLS = {
  */
 export const PREPARE_TOOL = "prepare_change";
 export const PREPARE = {
-  description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes. settings: account types, cash buffer, saved queries, what to remember, automations. cards, plans (cashflow), assets, loans: those pages. tidy: clean up categories, payees and rules.",
+  description: "Call this first when the user asks to change, add or delete something. budget: amounts, moves, rollover. transactions: add, edit, split, delete, bank sync. names: accounts, categories, groups, payees, tags, notes. settings: account types, cash buffer, queries, memory, skills, automations. cards, plans (cashflow), assets, loans: those pages. dashboards (Actual). tidy: categories, payees, rules.",
   input: z.strictObject({ subject: z.enum(CHANGE_SUBJECTS) }),
 };
 export const prepareText = (subject: ChangeSubject): string => `${CHANGE_TOOLS[subject].guidance} Look up the exact names or transactions first if you do not have them, then call ${CHANGE_TOOLS[subject].name} in this answer. If the user asked to pay somebody, say first that Bench cannot pay anyone.`;

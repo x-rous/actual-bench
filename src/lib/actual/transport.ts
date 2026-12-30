@@ -465,6 +465,8 @@ export interface ActualBenchTransport {
    * A Direct export runs in-process and finishes once started.
    */
   exportBudget?(options?: { signal?: AbortSignal }): Promise<Uint8Array>;
+  /** Writes to the dashboards of Actual's Reports page. Only Direct has it: the HTTP API server has no way to. They are read by a query. */
+  dashboards?: import("@/lib/ai/dashboard").DashboardWrites;
   /** Read source transactions with split lines inline and names resolved. */
   listTransactionsForSync(
     input: ListTransactionsForSyncInput

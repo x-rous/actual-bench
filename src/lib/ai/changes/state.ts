@@ -1,6 +1,7 @@
 import { safeFilter } from "@/lib/ai/tools/querySafety";
 import type { RowState, TransactionPreflight } from "@/lib/actual/transactionStructure";
 import type { ActualBenchTransport, SyncSourceTransaction, TransportBudgetMonth, TransportBudgetMonthCategory } from "@/lib/actual/transport";
+import { readDashboards, readFlags, readReports } from "@/lib/ai/dashboard";
 import { toAccountNoteId, toBudgetNoteId } from "@/lib/api/noteIds";
 import type { BaseEntity } from "@/types/entities";
 import type { EntityKind, EntryValues, SplitLine, SplitState, Step, Turns, Values } from "./types";
@@ -57,6 +58,8 @@ export function createState(transport: ActualBenchTransport) {
   };
   const month = (m: string) => once(`month:${m}`, () => transport.getBudgetMonth(m)) as Promise<TransportBudgetMonth>;
   const categories = () => once("categories", () => transport.getCategoryGroups());
+  const query = async <T>(asked: Record<string, unknown>): Promise<T[]> => (await transport.runQuery<{ data: T[] }>({ ActualQLquery: asked })).data;
+  const dashboards = () => once("dashboards", () => readDashboards(query));
   const READ: Record<EntityKind, () => Promise<readonly BaseEntity[]>> = {
     account: () => once("account", () => transport.getAccounts()),
     accountGroup: () => once("accountGroup", async () => (await transport.getAccountGroups?.()) ?? []),
@@ -66,6 +69,8 @@ export function createState(transport: ActualBenchTransport) {
     tag: () => once("tag", () => transport.getTags()),
     rule: () => once("rule", () => transport.getRules()),
     schedule: () => once("schedule", () => transport.getSchedules()),
+    dashboard: dashboards,
+    dashboardCard: async () => (await dashboards()).flatMap((d) => d.cards),
   };
   const cell = async (m: string, id: string): Promise<TransportBudgetMonthCategory | null> => (await month(m)).categoryGroups.flatMap((g) => g.categories).find((c) => c.id === id) ?? null;
 
@@ -82,6 +87,10 @@ export function createState(transport: ActualBenchTransport) {
     },
     entity: async (kind: EntityKind, id: string) => ((await READ[kind]()).find((e) => e.id === id) as (BaseEntity & Values) | undefined) ?? null,
     entities: (kind: EntityKind) => READ[kind](),
+    /** Whether this connection can change dashboards, what Actual can show on them, and its custom reports. */
+    writesDashboards: !!transport.dashboards, flags: () => once("flags", () => readFlags(query)), reports: () => once("reports", () => readReports(query)),
+    /** The month of the first entry there is. */
+    firstMonth: () => once("firstMonth", async () => (await query<{ date: string }>({ table: "transactions", select: ["date"], orderBy: [{ date: "asc" }], limit: 1 }))[0]?.date.slice(0, 7) ?? null),
     /** Hundredths, as Actual adds them up. */
     balance: async (accountId: string) => Math.round(((await once("balances", () => transport.getAccountBalances())).get(accountId) ?? 0) * 100),
     entry: (id: string) => once(`entry:${id}`, async () => indexed(await transport.queryTransactionsForSync!({ ids: [id], resolveNames: false })).get(id) ?? null),

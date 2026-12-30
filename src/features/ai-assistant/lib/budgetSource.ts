@@ -9,6 +9,7 @@ import { getTransport } from "@/lib/actual";
 import { isAccountGroupsUnsupported } from "@/lib/api/accountGroups";
 import { fetchBudgetPreferences } from "@/lib/api/preferences";
 import { getAllTransactionCounts, runQuery } from "@/lib/api/query";
+import type { Skill } from "@/lib/ai/skills/skill";
 import type { BenchStatus } from "@/lib/ai/status";
 import type { PayeeCleanupSuppressionRecord, RuleDiagnosticsDismissalRecord } from "@/lib/app-db/types";
 import { accountFacts, type AccountFlagRecordLike, type InsightsSnapshot, type ToolSource } from "@/lib/ai/tools/source";
@@ -135,6 +136,7 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
       ]);
       return { categories, groups, payeeMetadata, uses, dismissals, suppressions };
     }),
+    skills: async () => (await readBench<{ skills: Skill[] }>("/api/ai/skills", connection.budgetSyncId)).skills,
     savedQueries: () => once("savedQueries", async () => (await readBench<{ savedQueries: { name: string; query: string }[] }>("/api/saved-queries", connection.budgetSyncId)).savedQueries),
     planNames: () => plans.names(),
     plan: (name) => once(`plan:${name}`, () => plans.compute(name)),

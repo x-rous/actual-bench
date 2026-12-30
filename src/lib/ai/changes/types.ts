@@ -8,7 +8,7 @@ import type { Rule } from "@/types/entities";
  * does, and so also how it is undone. Nothing here writes; `apply.ts` does, after somebody who may has said yes.
  */
 
-export type EntityKind = "account" | "accountGroup" | "payee" | "category" | "categoryGroup" | "tag" | "rule" | "schedule";
+export type EntityKind = "account" | "accountGroup" | "payee" | "category" | "categoryGroup" | "tag" | "rule" | "schedule" | "dashboard" | "dashboardCard";
 export type Values = Record<string, unknown>;
 
 /** Hundredths; negative is money out. */
@@ -20,7 +20,7 @@ export type SplitState = { parent: TransactionPreflight; children: TransactionPr
 export type Turns = [month: string, on: boolean][];
 
 /** What Bench itself keeps about a budget, by the page it belongs to. */
-export const BENCH_KINDS = ["accountType", "accountFlag", "buffer", "query", "cards", "plan", "planPart", "asset", "assetEntry", "loan", "fact", "automation", "automationRun", "automationTiming", "bankSyncRule"] as const;
+export const BENCH_KINDS = ["accountType", "accountFlag", "buffer", "query", "cards", "plan", "planPart", "asset", "assetEntry", "loan", "fact", "skill", "automation", "automationRun", "automationTiming", "bankSyncRule"] as const;
 export type BenchKind = (typeof BENCH_KINDS)[number];
 /**
  * One record of Bench's own, as a whole, before and after; null is a record that is not there. Its shape is the owner's (see
@@ -74,7 +74,7 @@ export type ChangeItem = {
   steps: Step[];
 };
 
-export const CHANGE_SUBJECTS = ["budget", "transactions", "names", "schedules", "rules", "settings", "cards", "plans", "assets", "loans", "tidy"] as const;
+export const CHANGE_SUBJECTS = ["budget", "transactions", "names", "schedules", "rules", "settings", "cards", "plans", "assets", "loans", "dashboards", "tidy"] as const;
 export type ChangeSubject = (typeof CHANGE_SUBJECTS)[number];
 
 export type ChangePlan = {
@@ -123,11 +123,13 @@ export type ChangeRecord = {
   decidedAt: string | null;
 };
 
+/** What can be made again as it was after it is deleted. */
+export const REMADE: ReadonlySet<EntityKind> = new Set<EntityKind>(["tag", "rule", "schedule", "dashboard", "dashboardCard"]);
 /** Whether every step of it can be taken back. What cannot is only ever applied by a person, in Bench. */
 export const isReversible = (plan: Pick<ChangePlan, "items">): boolean => plan.items.every((i) => i.steps.every((s) =>
-  s.do === "delete" ? s.kind === "tag" || s.kind === "rule" || s.kind === "schedule" : s.do === "merge" || s.do === "mergeEntries" || s.do === "bankSync" || s.do === "unsplit" ? false : s.do === "close" ? !s.moveTo : s.do === "deleteEntry" ? s.again : s.do !== "bench" || s.kind !== "automationRun"));
+  s.do === "delete" ? REMADE.has(s.kind) : s.do === "merge" || s.do === "mergeEntries" || s.do === "bankSync" || s.do === "unsplit" ? false : s.do === "close" ? !s.moveTo : s.do === "deleteEntry" ? s.again : s.do !== "bench" || s.kind !== "automationRun"));
 
-const PERSONAL: readonly BenchKind[] = ["fact", "automation", "automationTiming", "bankSyncRule"];
+const PERSONAL: readonly BenchKind[] = ["fact", "skill", "automation", "automationTiming", "bankSyncRule"];
 /** Lines of a change that an app is shown. */
 export const SHOWN_TO_APPS = 40;
 /** A statement's rows went through the app, so somebody has to be able to compare all of them. */

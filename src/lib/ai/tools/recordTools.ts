@@ -4,6 +4,7 @@ import { accountClassLabel, isLiability } from "@/lib/account-class";
 import { toAccountNoteId, toBudgetNoteId } from "@/lib/api/noteIds";
 import { monthLabel, monthOf } from "@/lib/financial-insights/period";
 import { shiftDate } from "@/lib/reconciliation/match/matcher";
+import { cardName, cardText, COLUMNS, readDashboards, readReports } from "../dashboard";
 import type { ToolCell, ToolResult } from "./definitions";
 import { tagPattern } from "./narrow";
 import { matching, notFound, pick, pickCategory } from "./names";
@@ -123,6 +124,14 @@ async function users(source: ToolSource, id: string, field: "payeeId" | "account
 
 export const getDetails: Runner<"get_details"> = async (source, { kind, name }): Promise<ToolResult> => {
   const about = (title: string, totals: Record<string, ToolCell>, rows: ToolCell[][], notes: string[]): ToolResult => ({ title, totals, columns: ["about", "value"], rows, notes });
+  if (kind === "dashboard") {
+    const query = <T>(asked: Record<string, unknown>) => source.query<T>(asked as never), [pages, reports, { categories, groups }, accounts, payees] = await Promise.all([readDashboards(query), readReports(query), source.categories(), source.accounts(), source.payees()]);
+    const page = pages.length === 1 && !matching(pages, name, (p) => p.name).found.length ? pages[0] : pick(pages, name, (p) => p.name, "dashboard"), names = new Map([...accounts, ...payees, ...groups, ...categories].map((e) => [e.id, e.name])), called = new Map(reports.map((r) => [r.id, r.name]));
+    return {
+      title: `Dashboard ${page.name} in Actual`, totals: { cards: page.cards.length }, columns: ["card", "shows", "columns wide", "row"], rows: page.cards.map((c) => [cardName(c, called), cardText(c, names), `${c.width} of ${COLUMNS}`, c.y]),
+      notes: [`Dashboards: ${pages.map((p) => p.name).join("; ")}.`, `Custom reports: ${reports.length ? listNames(reports.map((r) => r.name), 30) : "none"}.`, "The figures on the cards are worked out by Actual and are not read here."],
+    };
+  }
   if (kind === "month") {
     const month = oneMonth(name, source.today);
     if (!(await source.budgetMonths()).includes(month)) throw new ToolError(`There is no budget for ${monthLabel(month)}.`);

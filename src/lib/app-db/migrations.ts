@@ -72,6 +72,7 @@ import {
   AI_STATEMENTS,
   AI_CHANGE_STATEMENTS,
   AI_MEMORY_STATEMENTS,
+  AI_SKILL_STATEMENTS,
   MCP_CALL_STATEMENTS,
   MCP_SIGN_IN_STATEMENTS,
   MCP_CLIENT_STATEMENTS,
@@ -85,7 +86,7 @@ import {
 import { KDF_VERSION_META_KEY, SALT_META_KEY, VERIFIER_META_KEY } from "./vaultMetaKeys";
 import { AppDbUnavailableError } from "./errors";
 
-export const LATEST_SCHEMA_VERSION = 80;
+export const LATEST_SCHEMA_VERSION = 81;
 
 type Migration = {
   version: number;
@@ -759,6 +760,8 @@ const MIGRATIONS: readonly Migration[] = [
   { version: 79, apply: (db) => { if (tableExists(db, "mcp_clients")) { addColumnIfMissing(db, "mcp_clients", "expires_on", "text"); for (const sql of MCP_CALL_STATEMENTS) db.exec(sql); } } },
   // Connected AI apps that sign in instead of carrying a token: the address they use, and what they were given. Additive.
   { version: 80, apply: (db) => { if (tableExists(db, "mcp_clients")) { addColumnIfMissing(db, "mcp_clients", "address", "text"); for (const sql of MCP_SIGN_IN_STATEMENTS) db.exec(sql); } } },
+  // The user's own skills for the AI Assistant and connected apps, and which skills are off. New tables only.
+  { version: 81, statements: AI_SKILL_STATEMENTS },
 ];
 
 const CLOSING_DAYS_BEFORE_DUE_COLUMN =

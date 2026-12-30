@@ -4,6 +4,7 @@ import type { ChangeReader } from "./directory";
 import { planAssets } from "./planAssets";
 import { planBudget } from "./planBudget";
 import { planCards } from "./planCards";
+import { planDashboards } from "./planDashboards";
 import { planLoans } from "./planLoans";
 import { planNames } from "./planNames";
 import { planPlans } from "./planPlans";
@@ -15,7 +16,7 @@ import { planTransactions } from "./planTransactions";
 import { CHANGE_TOOLS, type ChangeInput } from "./tools";
 import { MAX_ITEMS, SHOWN_TO_APPS, type ChangePlan, type ChangeSubject } from "./types";
 
-const PLANNERS: { [S in ChangeSubject]: (reader: ChangeReader, input: ChangeInput<S>) => Promise<ChangePlan> } = { budget: planBudget, transactions: planTransactions, names: planNames, schedules: planSchedules, rules: planRules, settings: planSettings, tidy: planTidy, cards: planCards, plans: planPlans, assets: planAssets, loans: planLoans };
+const PLANNERS: { [S in ChangeSubject]: (reader: ChangeReader, input: ChangeInput<S>) => Promise<ChangePlan> } = { budget: planBudget, transactions: planTransactions, names: planNames, schedules: planSchedules, rules: planRules, settings: planSettings, tidy: planTidy, cards: planCards, plans: planPlans, assets: planAssets, loans: planLoans, dashboards: planDashboards };
 
 /** What was sent as null or as nothing was not meant. */
 function tidy(value: unknown): unknown {

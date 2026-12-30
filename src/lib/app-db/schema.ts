@@ -1529,6 +1529,28 @@ export const AI_MEMORY_STATEMENTS = [
   )`,
 ] as const;
 
+/** The user's own skills, and which skills are switched off, Bench's own among them. */
+export const AI_SKILL_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS ai_skills (
+    budget_sync_id text NOT NULL,
+    name text NOT NULL,
+    title text NOT NULL,
+    description text NOT NULL,
+    text text NOT NULL,
+    input_label text,
+    input_needed integer NOT NULL DEFAULT 0,
+    changes integer NOT NULL DEFAULT 0,
+    auto integer NOT NULL DEFAULT 1,
+    updated_at text NOT NULL,
+    PRIMARY KEY (budget_sync_id, name)
+  )`,
+  `CREATE TABLE IF NOT EXISTS ai_skills_off (
+    budget_sync_id text NOT NULL,
+    name text NOT NULL,
+    PRIMARY KEY (budget_sync_id, name)
+  )`,
+] as const;
+
 export const MCP_CLIENT_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS mcp_clients (
     id text PRIMARY KEY,

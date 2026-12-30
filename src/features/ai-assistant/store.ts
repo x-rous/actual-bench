@@ -3,7 +3,7 @@ import { SPENDING_LEADS, type SpendingLead } from "@/lib/ai/chatTypes";
 import type { StatementFile } from "@/lib/ai/statement";
 import type { AssistantSession } from "./lib/session";
 
-export const ASSISTANT_HREF = "/assistant", SETTINGS_HREF = "/assistant/settings", CHANGES_HREF = "/assistant/changes";
+export const ASSISTANT_HREF = "/assistant", SETTINGS_HREF = "/assistant/settings", CHANGES_HREF = "/assistant/changes", SKILLS_HREF = "/assistant/skills";
 /** Each conversation has an address of its own; the page without one is a new conversation. */
 export const conversationHref = (session: AssistantSession | null) => (session?.chat.messages.length ? `${ASSISTANT_HREF}?c=${encodeURIComponent(session.savedId())}` : ASSISTANT_HREF);
 export const isAssistantPage = (pathname: string) => pathname === ASSISTANT_HREF || pathname.startsWith(`${ASSISTANT_HREF}/`);
@@ -25,6 +25,9 @@ type AssistantState = {
   setWidth: (width: number) => void;
   setOpen: (isOpen: boolean) => void;
   choose: (providerId: string, model: string) => void;
+  /** A skill to run at once in the next new conversation of the page, as it would be typed. */
+  toRun: string;
+  setToRun: (typed: string) => void;
   setDraft: (draft: string) => void;
   setFile: (file: StatementFile | null) => void;
   /** Shows a conversation, ending an answer still being worked on in the one before it. */
@@ -41,7 +44,7 @@ function savedWidth(): number {
 }
 
 export const useAssistantStore = create<AssistantState>((set, get) => ({
-  isOpen: false, providerId: "", model: "", session: null, connectionId: null, draft: "", file: null, width: PANEL_NORMAL,
+  isOpen: false, providerId: "", model: "", session: null, connectionId: null, draft: "", toRun: "", file: null, width: PANEL_NORMAL,
   // The saved width is read when the panel opens, not while the page is first drawn, when there is no storage to read.
   setOpen: (isOpen) => set(isOpen ? { isOpen, width: savedWidth() } : { isOpen }),
   setWidth: (width) => {
@@ -49,6 +52,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
     try { localStorage.setItem(WIDTH, String(fitting(width))); } catch { /* Storage is off: it lasts until the page is left. */ }
   },
   choose: (providerId, model) => set({ providerId, model }),
+  setToRun: (toRun) => set({ toRun }),
   setDraft: (draft) => set({ draft }),
   setFile: (file) => set({ file }),
   show: (connectionId, session) => {
@@ -59,7 +63,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
   leave: (connectionId) => {
     if (get().connectionId !== connectionId) return;
     get().session?.stop();
-    set({ session: null, connectionId: null, draft: "", file: null });
+    set({ session: null, connectionId: null, draft: "", toRun: "", file: null });
   },
 }));
 

@@ -11,7 +11,7 @@ import { getFeatureForPath } from "@/lib/features/catalogue";
 import { useBudgetEditsStore } from "@/store/budgetEdits";
 import { selectActiveInstance, useConnectionStore } from "@/store/connection";
 import { selectHasChanges, useStagedStore } from "@/store/staged";
-import { useAiMemory, useSaveAiMemory } from "../api";
+import { useAiMemory, useAiSkills, useSaveAiMemory } from "../api";
 import { choiceOf, modelKey, readModelKey } from "../lib/choice";
 import { ideasFor } from "../lib/lookupInfo";
 import type { AssistantSession } from "../lib/session";
@@ -44,6 +44,7 @@ export function AssistantChat({ session, providers, sources, onPage, onAsked }: 
   const unsavedBudget = useBudgetEditsStore((s) => Object.keys(s.edits).length > 0 || Object.keys(s.holds).length > 0);
   const connection = useConnectionStore(selectActiveInstance);
   const { data: memory } = useAiMemory(connection?.budgetSyncId), save = useSaveAiMemory(connection?.budgetSyncId ?? "");
+  const { data: library } = useAiSkills(connection?.budgetSyncId);
   const questions = memory?.questions ?? [];
   const saved = (text: string) => {
     const question = questionText.safeParse(text), on = question.success && questions.includes(question.data);
@@ -63,7 +64,7 @@ export function AssistantChat({ session, providers, sources, onPage, onAsked }: 
     : null;
 
   return (
-    <Conversation key={session.chat.id} session={session} sources={sources} onPage={onPage} onAsked={onAsked} renderChange={(id) => connection && <ChangeCard id={id} connection={connection} />} ideas={[...questions, ...ideasFor(feature?.href).filter((idea) => !questions.includes(idea))].slice(0, Math.max(5, questions.length + 2))} saved={saved} connection={connection}
+    <Conversation key={session.chat.id} session={session} sources={sources} onPage={onPage} onAsked={onAsked} renderChange={(id) => connection && <ChangeCard id={id} connection={connection} />} ideas={[...questions, ...ideasFor(feature?.href).filter((idea) => !questions.includes(idea))].slice(0, Math.max(5, questions.length + 2))} saved={saved} skills={library?.skills} connection={connection}
       blocked={blocked && <div className="space-y-3 text-[13px]">{blocked}</div>}
       notice={unsaved || unsavedBudget ? "You have unsaved changes. Answers use only what is saved." : null}
       picker={anyOn ? <><div className="flex max-w-72 min-w-0"><ModelSelect quiet ariaLabel="Model" providers={providers} value={provider && model ? modelKey(provider.id, model) : ""} onChange={(key) => { const next = readModelKey(key); if (next) choose(next.providerId, next.model); }} /></div>{provider && providers.filter((p) => p.enabled).length > 1 && <span className="hidden max-w-28 shrink-0 truncate pl-1 text-xs text-muted-foreground sm:block" title={provider.label}>{provider.label}</span>}</> : null} />

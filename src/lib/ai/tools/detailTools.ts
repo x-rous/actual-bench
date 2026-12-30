@@ -7,7 +7,8 @@ import { toAccountNoteId } from "@/lib/api/noteIds";
 import type { BaseEntity, Schedule } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
 import { ArithmeticError, calculate } from "./arithmetic";
-import type { AiToolInput, ToolCell } from "./definitions";
+import { INPUT_MARK, SKILL_TOPIC, skillRequest } from "../skills/skill";
+import type { AiToolInput, GuideTopic, ToolCell } from "./definitions";
 import { daysPeriod } from "./periods";
 import { fits, listed, pickCategory } from "./names";
 import { amountBetween, chooseCategories, idIn, likeText, narrowEntries, splitNotes, type Narrowing } from "./narrow";
@@ -242,8 +243,14 @@ export const calculateTool: Runner<"calculate"> = async (_source, input) => {
   }
 };
 
-export const readGuide: Runner<"read_guide"> = async (_source, input) => {
+export const readGuide: Runner<"read_guide"> = async (source, input) => {
+  if (input.topic.startsWith(SKILL_TOPIC)) {
+    const name = input.topic.slice(SKILL_TOPIC.length), on = ((await source.skills?.()) ?? []).filter((s) => s.on), all = on.filter((s) => s.auto), skill = all.find((s) => s.name === name);
+    if (!skill && on.some((s) => s.name === name)) throw new ToolError(`This skill runs only when the user chooses it, with /${name}.`);
+    if (!skill) throw new ToolError(`There is no such skill. ${all.length ? `There are: ${all.map((s) => SKILL_TOPIC + s.name).join(", ")}.` : "Answer without one."}`);
+    return { title: `Skill: ${skill.title}`, text: skillRequest(skill, skill.text.includes(INPUT_MARK) ? "(what the user's question names)" : "", true, false) };
+  }
   // Loaded when it is first asked for: the page and the server never need the texts otherwise.
   const { GUIDE_PAGES } = await import("../guide/pages");
-  return { title: `Guide: ${input.topic.replaceAll("-", " ")}`, text: GUIDE_PAGES[input.topic] };
+  return { title: `Guide: ${input.topic.replaceAll("-", " ")}`, text: GUIDE_PAGES[input.topic as GuideTopic] };
 };

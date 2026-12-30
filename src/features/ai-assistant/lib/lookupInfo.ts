@@ -43,6 +43,7 @@ export const LOOKUPS: Record<AiToolName | ChangeToolName | typeof PREPARE_TOOL, 
   change_cards: { doing: "Preparing a credit card change", page: { label: "Credit Cards", href: "/credit-cards" } },
   change_plans: { doing: "Preparing a cashflow plan", page: { label: "Cashflow Planning", href: "/cashflow-planning" } },
   change_assets: { doing: "Preparing an asset change", page: { label: "Assets", href: "/assets" } },
+  change_dashboards: { doing: "Preparing a dashboard" },
   change_loans: { doing: "Preparing a loan change", page: { label: "Loans", href: "/loans" } },
 };
 
