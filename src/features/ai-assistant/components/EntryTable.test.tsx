@@ -92,12 +92,13 @@ it("leaves out an edit that is set back to what is there, and keeps the others",
 it("gives the focus back to the cell when a picker closes, or to the tick of a line it left out", async () => {
   show([add(), edit({ categoryId: "ride" })]);
   const cell = (n: number) => screen.getAllByRole("button", { name: /^Change the category of/ })[n];
-  fireEvent.click(cell(0)); await screen.findByRole("option", { name: "Transport" });
-  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+  // The list takes the focus a moment after it opens. Choosing before that would leave the focus where it was, as no user can.
+  const openList = async (n: number) => { fireEvent.click(cell(n)); await waitFor(() => expect(screen.getByRole("combobox")).toHaveFocus()); };
+  await openList(0); fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
   await waitFor(() => expect(cell(0)).toHaveFocus());
-  fireEvent.click(cell(0)); fireEvent.click(await screen.findByRole("option", { name: "Transport" }));
+  await openList(0); fireEvent.click(await screen.findByRole("option", { name: "Transport" }));
   await waitFor(() => expect(cell(0)).toHaveFocus());
-  fireEvent.click(cell(1)); fireEvent.click(await screen.findByRole("option", { name: "Food" }));
+  await openList(1); fireEvent.click(await screen.findByRole("option", { name: "Food" }));
   await waitFor(() => expect(screen.getAllByRole("checkbox")[2]).toHaveFocus());
 });
 
