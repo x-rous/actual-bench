@@ -85,18 +85,19 @@ export function chosen(plan: ChangePlan, { left = [], picks = [] }: Choice): Cha
   }
   const kept = items.filter((_, at) => !out.has(at)), accounts = new Set([...out].map((at) => entryStepOf(items[at])!.accountId));
   if (kept.some((i) => i.steps.some((s) => s.do === "addEntry" && s.cleared && accounts.has(s.accountId)))) throw new NotPossible("The difference to the statement was worked out with every line, so none of them can be left out. Ask to settle the statement without booking the rest.");
-  if (!out.size) return { ...plan, items: kept };
+  // Kept as they were, so that a change that is not begun can be offered again just as it was prepared.
+  const other = items.flatMap((item, at) => (!out.has(at) && JSON.stringify(item) !== JSON.stringify(plan.items[at]) ? [{ at, item: plan.items[at] }] : [])), was = other.length ? { was: other } : {};
+  if (!out.size) return { ...plan, items: kept, ...was };
   const all = items.filter((i) => entryStepOf(i)).length, title = plan.title.replace(plural(all, "transaction"), plural(all - out.size, "transaction"));
-  return { ...plan, title, items: kept, left: { title: plan.title, items: [...out].sort((a, b) => a - b).map((at) => ({ at, item: plan.items[at] })) } };
+  return { ...plan, title, items: kept, ...was, left: { title: plan.title, items: [...out].sort((a, b) => a - b).map((at) => ({ at, item: plan.items[at] })) } };
 }
 
-/** With the lines that were left out back in their places, for a change that was not begun after all. */
-export function whole({ left, ...plan }: ChangePlan): ChangePlan {
-  if (!left) return plan;
-  // One of the other lines may have taken over making a payee, which its own line does again.
-  const made = new Set([...payeesMade(left.items.map((l) => l.item)).keys()]), items = plan.items.map((i) => ({ ...i, steps: i.steps.filter((s) => !(makesPayee(s) && made.has(s.ref))) }));
-  for (const { at, item } of left.items) items.splice(at, 0, item);
-  return { ...plan, title: left.title, items };
+/** The change as it was prepared, for one that was not begun after all. */
+export function whole({ left, was, ...plan }: ChangePlan): ChangePlan {
+  const items = [...plan.items];
+  for (const { at, item } of left?.items ?? []) items.splice(at, 0, item);
+  for (const { at, item } of was ?? []) items[at] = item;
+  return { ...plan, title: left?.title ?? plan.title, items };
 }
 
 /** Whether two lines are the same transaction: a new one by its day, amount and account, any other by its id. */
@@ -117,13 +118,17 @@ const stepsOf = (items: readonly ChangeItem[]) => items.flatMap((i) => entryStep
 export function replaces(newer: ChangePlan, older: ChangePlan): boolean {
   const was = stepsOf(older.items), now = stepsOf(newer.items), both = inBoth(was, now, (a, b) => sameEntry(a, b) && sameWork(a, b));
   if (!both || was.length !== older.items.length) return false;
+  // Two things can cost the same on one day. Where most of the lines name another payee and share no note, it is another purchase.
+  const says = (plan: ChangePlan) => { const made = payeesMade(plan.items); return (s: EntryStep) => (s.do === "addEntry" ? { payee: made.get(s.values.payeeId ?? "") ?? s.values.payeeId, notes: s.values.notes } : null); }, before = says(older), after = says(newer);
+  const other = (a: EntryStep, b: EntryStep) => { const x = before(a), y = after(b); return !!x?.payee && !!y?.payee && x.payee !== y.payee && !(x.notes && x.notes === y.notes); };
+  if (inBoth(was, now, (a, b) => sameEntry(a, b) && sameWork(a, b) && !other(a, b)) * 2 < both) return false;
   return both === was.length || (both === now.length && both * 2 >= was.length) || both * 4 >= Math.max(was.length, now.length) * 3;
 }
 
 /** What to know about an earlier change of the same conversation that has some of the same transactions; null when it has none. */
 export function sharedNote(newer: ChangePlan, { plan, state, outcome }: Pick<ChangeRecord, "plan" | "state" | "outcome">): string | null {
   const now = stepsOf(newer.items), are = (n: number) => `${n.toLocaleString("en-US")} of these ${n === 1 ? "transactions is" : "transactions are"}`;
-  if (state === "waiting") { const n = inBoth(stepsOf(plan.items), now, sameEntry); return n ? `${are(n)} also in "${plan.title}", which still waits. Look at both before you apply either.` : null; }
+  if (state === "waiting") { const n = inBoth(stepsOf(plan.items), now, sameEntry); return n ? `${are(n)} also in "${plan.title}", which still waits, or have the same date and amount. Look at both before you apply either.` : null; }
   if (state !== "applied" && state !== "partly") return null;
   // What was edited can be edited again; what was added would be there twice.
   const n = inBoth(stepsOf(plan.items.filter((_, i) => outcome?.items[i]?.ok)).filter((s) => s.do === "addEntry"), now, sameEntry);
@@ -134,6 +139,6 @@ export function sharedNote(newer: ChangePlan, { plan, state, outcome }: Pick<Cha
 export function addedCounts(items: readonly ChangeItem[]): Record<string, number> {
   const added = items.flatMap((i) => { const step = entryStepOf(i); return step?.do === "addEntry" ? [step] : []; });
   if (!added.length) return {};
-  const takes = added.filter((s) => !s.noCategory), without = takes.filter((s) => !s.split && !s.values.categoryId).length;
+  const takes = added.filter((s) => !s.noCategory), without = takes.filter((s) => (s.split ? s.split.some((l) => !l.categoryId) : !s.values.categoryId)).length;
   return { new_transactions: added.length, with_a_category: takes.length - without, without_a_category: without, without_a_payee: added.filter((s) => !s.values.payeeId).length };
 }

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ChangeItem, ChangePlan, ChangeRecord, EntryValues, Step } from "@/lib/ai/changes/types";
 import type { ConnectionInstance } from "@/store/connection";
@@ -20,7 +20,7 @@ const connection = { id: "c", budgetSyncId: "b" } as ConnectionInstance;
 function show(items: ChangeItem[], more: Partial<ChangeRecord> = {}, plan: Partial<ChangePlan> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(["accounts", "c"], [{ id: "bank", name: "Daily", offBudget: false, closed: false }, { id: "save", name: "Savings", offBudget: false, closed: false }, { id: "house", name: "House", offBudget: true, closed: false }]);
-  client.setQueryData(["payees", "c"], [{ id: "shop", name: "Corner Shop" }, { id: "bus", name: "City Bus" }, { id: "t", name: "", transferAccountId: "save" }]);
+  client.setQueryData(["payees", "c"], [{ id: "shop", name: "Corner Shop" }, { id: "bus", name: "City Bus" }, { id: "t", name: "", transferAccountId: "save" }, { id: "h", name: "", transferAccountId: "house" }]);
   client.setQueryData(["categoryGroups", "c"], { groups: [{ id: "g", name: "Living", isIncome: false, hidden: false, categoryIds: ["food", "ride"] }], categories: [{ id: "food", name: "Food", groupId: "g", isIncome: false, hidden: false }, { id: "ride", name: "Transport", groupId: "g", isIncome: false, hidden: false }] });
   const record = { id: "1", state: "waiting", outcome: null, decidedAt: null, plan: { title: "Change", warnings: [], items, ...plan }, ...more } as unknown as ChangeRecord;
   jest.mocked(carryOut).mockReset().mockResolvedValue({ change: record, recoveryPoint: null } as never);
@@ -90,6 +90,14 @@ it("shows what is deleted with its remarks, and a button that says so", () => {
 it("does not call a transfer between own accounts uncategorized", () => {
   show([add({ payeeId: "t", categoryId: null })]);
   expect(screen.getByText("Transfer: Savings")).toBeInTheDocument(); expect(screen.getByText("All in Daily")).toBeInTheDocument(); expect(screen.queryByText("No category")).toBeNull();
+});
+
+it("shows that becoming a transfer takes the category away, except to an account off budget", () => {
+  const to = (id: string, payeeId: string) => line({ do: "toTransfer", id: "e", accountId: "bank", to: id, payeeId, before: values() } as unknown as Step);
+  show([to("save", "t")]);
+  expect(screen.getByText("Food")).toHaveClass("line-through");
+  cleanup(); show([to("house", "h")]);
+  expect(screen.getByText("Food")).not.toHaveClass("line-through");
 });
 
 it("groups a mixed change, counts each kind and keeps other lines in their own table", () => {

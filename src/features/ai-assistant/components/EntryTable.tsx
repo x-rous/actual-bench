@@ -49,8 +49,12 @@ export function EntryTable({ plan, lines, names, entities, outcome, choosing, le
     choosing?.setPicked(next); setOpen(null);
   };
   /** The transaction as it will be. */
-  function nextOf({ at, line, gone }: Row): EntryValues { return { ...line.values, ...line.after, ...(gone ? {} : picked.get(at)) }; }
-  const without = (key: Key) => taken.filter((r) => r.line.kind === "add" && !nextOf(r)[key] && (key === "payeeId" || (!r.line.lines && names?.takesCategory(r.line.accountId, nextOf(r).payeeId)))).length;
+  function nextOf({ at, line, gone }: Row): EntryValues {
+    const next = { ...line.values, ...line.after, ...(gone ? {} : picked.get(at)) };
+    // Becoming a transfer between two accounts on budget takes the category away.
+    return line.transferWith && names && !names.takesCategory(line.accountId, next.payeeId) ? { ...next, categoryId: null } : next;
+  }
+  const without = (key: Key) => taken.filter((r) => r.line.kind === "add" && !nextOf(r)[key] && (key === "payeeId" || (names?.takesCategory(r.line.accountId, nextOf(r).payeeId) && (r.line.lines?.some((l) => !l.categoryId) ?? true)))).length;
   const bare = names ? [without("payeeId") && `${without("payeeId")} without payee`, without("categoryId") && `${without("categoryId")} without category`].filter(Boolean) : [];
   const changeable = taken.filter((r) => names?.canPick(r.item, "categoryId")).map((r) => r.at);
 

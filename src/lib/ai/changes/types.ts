@@ -88,6 +88,8 @@ export type ChangePlan = {
   statement?: true;
   /** Lines the user left out when they applied it, by the place they had, and the title it had with them. */
   left?: { title: string; items: { at: number; item: ChangeItem }[] };
+  /** Lines as they were prepared, where what the user chose made them different. */
+  was?: { at: number; item: ChangeItem }[];
 };
 
 export type ItemOutcome = { ok: true } | { ok: false; reason: string };

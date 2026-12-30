@@ -618,6 +618,11 @@ it("tidies up only what is certain, and names the rest", async () => {
   expect(await b.prepare("tidy", {})).toMatchObject({ ok: false, error: expect.stringContaining("Say what to tidy") });
 });
 
+it("says which deleted entries came from a bank, also those Bench added from a statement", async () => {
+  const b = budget(), one = b.db.entries.find((e) => e.id === "e1")!, imported = async (importedId: string | null) => { one.importedId = importedId; const p = await b.planned("transactions", { where: { text: "shop" }, delete: true }); return [p.items.some((i) => i.steps.some((s) => s.do === "deleteEntry" && !!s.imported)), p.warnings.join().includes("came from a bank")]; };
+  expect(await imported("actual-bench:bank:77")).toEqual([true, true]); expect(await imported("77")).toEqual([true, true]); expect(await imported("actual-bench:0b1c")).toEqual([false, false]);
+});
+
 it("leaves the last word to the rules of the budget, says so, and undoes only what was applied", async () => {
   const b = budget(), create = b.transport.createTransactionsForSync, before = structuredClone(b.db.entries), text = { what: "w", now: null, next: "n" };
   // Actual runs its rules on what is added.

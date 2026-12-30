@@ -32,6 +32,9 @@ describe("choosing lines", () => {
     const all = plan([line(payee, ...add(-1, { payeeId: "new:p" }).steps), add(-2), add(-3, { payeeId: "new:p" })]), some = chosen(all, { left: [0] });
     expect(some.items.map((i) => i.steps.map((s) => s.do))).toEqual([["addEntry"], ["create", "addEntry"]]);
     expect(whole(some)).toEqual(all);
+    // The line that makes it takes another one, and the line left out still needs it.
+    const back = chosen(plan(all.items.toSpliced(1, 1)), { left: [1], picks: [{ at: 0, payeeId: "shop", ...text }] });
+    expect(JSON.stringify(back.items)).not.toContain("Cafe"); expect(whole(back)).toEqual(plan(all.items.toSpliced(1, 1)));
     // Nobody needs it any more.
     expect(JSON.stringify(chosen(all, { left: [0], picks: [{ at: 2, payeeId: "shop", ...text }] }).items)).not.toContain("Cafe");
     const picked = chosen(all, { picks: [{ at: 0, payeeId: null, ...text }] });
@@ -57,6 +60,12 @@ describe("another version of a change", () => {
     expect(replaces(plan(list.slice(1)), plan(list))).toBe(true); expect(replaces(plan([-1, -2, -3, -4].map((n) => add(n))), plan(list))).toBe(true);
     expect(replaces(plan([...list, add(-9)]), plan(list))).toBe(true); expect(replaces(plan([...list.slice(1), add(-9)]), plan(list))).toBe(true);
   });
+  it("is no other purchase that happens to cost the same that day", () => {
+    const made = (name: string, more: Partial<EntryValues> = {}) => plan([line({ do: "create", kind: "payee", ref: "new:1", values: { name } }, ...add(-1, { payeeId: "new:1", ...more }).steps)]);
+    expect(replaces(made("Taxi"), made("Cafe"))).toBe(false); expect(replaces(made("Cafe", { categoryId: "food" }), made("Cafe"))).toBe(true); expect(replaces(made("Taxi", { notes: "n" }), made("Cafe", { notes: "n" }))).toBe(true);
+    // One payee put right among several lines is still a correction.
+    expect(replaces(plan([add(-1, { payeeId: "a" }), add(-2, { payeeId: "b" }), add(-3, { payeeId: "x" })]), plan([add(-1, { payeeId: "a" }), add(-2, { payeeId: "b" }), add(-3, { payeeId: "c" })]))).toBe(true);
+  });
   it("does not where something would get lost", () => {
     // One more of the same, another piece of work on the same entries, or lines about something else.
     expect(replaces(plan([list[0]]), plan(list))).toBe(false); expect(replaces(plan([add(-9)]), plan(list))).toBe(false);
@@ -72,6 +81,7 @@ describe("another version of a change", () => {
   });
   it("counts what has a category and a payee", () => {
     expect(addedCounts([add(-1, { categoryId: "food" }), add(-2, { payeeId: "shop" }), drop("a")])).toEqual({ new_transactions: 2, with_a_category: 1, without_a_category: 1, without_a_payee: 1 }); expect(addedCounts([drop("a")])).toEqual({});
+    expect(addedCounts([line({ do: "addEntry", ref: "r", accountId: "bank", values: values(), split: [{ amount: -500, categoryId: "food", notes: null }, { amount: -500, categoryId: null, notes: null }] })])).toMatchObject({ with_a_category: 0, without_a_category: 1 });
     // A transfer between own accounts has none to give.
     expect(addedCounts([line({ do: "addEntry", ref: "r", accountId: "bank", values: values({ payeeId: "t" }), noCategory: true })])).toMatchObject({ new_transactions: 1, with_a_category: 0, without_a_category: 0 });
   });

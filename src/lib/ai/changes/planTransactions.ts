@@ -7,7 +7,7 @@ import { shiftDate } from "@/lib/reconciliation/match/matcher";
 import { safeFilter } from "@/lib/ai/tools/querySafety";
 import { comparedStatement, readingNotes } from "@/lib/ai/tools/statementTools";
 import { isDay, item, payeeOrNew, plural, readDirectory, signed, type ChangeReader, type Directory } from "./directory";
-import { entryOf, linesToKeep, rowStateOf, type EntryNow } from "./state";
+import { bankMarker, entryOf, linesToKeep, rowStateOf, type EntryNow } from "./state";
 import { planCorrection, planMerge, planRunRules, planToTransfer, readRules, withRules, type Rules } from "./planEntries";
 import { planSettle } from "./planSettle";
 import type { ChangeInput } from "./tools";
@@ -186,7 +186,7 @@ function planDelete(dir: Directory, found: EntryNow[], warnings: string[]): Chan
   }).map((e) => item(nameOf(dir, e), dir.categoryName(e.row.categoryId), "deleted", {
     do: "deleteEntry", id: e.row.id, accountId: e.row.accountId, before: entryOf(e),
     // A line that is a transfer has another side, which would not come back with it.
-    again: !e.row.splitLines.some((l) => l.transferId), ...(e.row.isParent ? { lines: linesToKeep(e.row) } : {}), ...(e.row.importedId && !e.row.importedId.startsWith("actual-bench:") ? { imported: true as const } : {}),
+    again: !e.row.splitLines.some((l) => l.transferId), ...(e.row.isParent ? { lines: linesToKeep(e.row) } : {}), ...(e.row.importedId && (!e.row.importedId.startsWith("actual-bench:") || e.row.importedId.startsWith(bankMarker(""))) ? { imported: true as const } : {}),
   }));
   if (items.some((i) => i.steps.some((s) => s.do === "deleteEntry" && !s.again))) warnings.push("Deleting a split with a transfer in it cannot be undone.");
   if (found.some((e) => e.row.transferId)) warnings.push("A transfer is deleted in both accounts.");
