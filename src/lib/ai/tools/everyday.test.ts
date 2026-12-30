@@ -104,7 +104,7 @@ describe("check_payments missing", () => {
     // April, May and June did not come.
     const r = await missing([...old, ...gone, ...each("boss", 300_000, [1, 2, 3, 4, 5]), today]);
     expect(r.rows!.map((x) => x[0])).toEqual(["Employer"]); expect(r.totals).toEqual({ missing_income: 1, missing_payments: 0 });
-    expect(r.said).toContain("taken as stopped and not counted: Gym (50.00 every month, last on 2026-03-01)"); expect(r.said).not.toContain("may have been stopped");
+    expect(r.said).toContain("taken as stopped, and not counted since then: Gym (50.00 every month, last on 2026-03-01)"); expect(r.said).not.toContain("may have been stopped");
     // A payment missed before it stopped is still missing.
     const gap = await missing([...["2025-08-01", "2025-09-01", "2025-10-01", "2025-12-01"].map((d) => entry("gym", d, -5_000)), ...gone, today], { period: "2025-10 to 2026-06" });
     expect(gap.rows!.map((x) => [x[0], x[3]])).toEqual([["Gym", expect.stringMatching(/^2025-1(0-31|1-01)$/)]]);

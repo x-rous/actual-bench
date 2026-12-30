@@ -53,7 +53,8 @@ no error reports. It has no telemetry, analytics or tracking.
 Bench keeps its own settings, plus what you create in it (loans, assets, card details,
 reconciliation sessions and so on), in a database on your server. It does not keep a copy of your
 budget. Bank statements you import are read in your browser, and the file is never uploaded.
-Credentials are held in memory, or encrypted when you choose to save them. Deleting the `/data`
+Credentials are held in memory, or encrypted when you choose to save them. The rest is stored
+unencrypted, also for a budget that is encrypted in Actual. Deleting the `/data`
 volume removes everything Bench has stored.
 
 Apart from your Actual server, Bench makes only two outside requests on its own: an update check to

@@ -167,7 +167,7 @@ The assistant sends the question and the budget data it looks up to the AI provi
   "starting-out": `How to begin with Actual, and what Bench adds.
 In Actual:
 1. Choose the kind of budget. Envelope (the usual one) gives out only money you have. Tracking compares a plan with what happened. It can be changed later in Settings, and each kind keeps its own amounts.
-2. Add your accounts with the balance of the day you start; the first of this month is a good day. What you owe is negative. Bank accounts, cash and credit cards go on budget. Investments, loans, property and vehicles go off budget. This cannot be changed later. Savings can be either; on budget is usually easier.
+2. Add your accounts with the balance of the day you start; the first of this month is a good day. What you owe is negative. Bank accounts, cash and credit cards go on budget. Investments, loans, property and vehicles go off budget. Changing this later changes past months too. Savings can be either; on budget is usually easier.
 3. Make categories for what you spend on, and give each an amount for the month.
 4. Enter transactions, import a file from the bank, or link the bank. Give each a category.
 5. Record money between your own accounts as a transfer, also when you pay a credit card.
@@ -179,7 +179,7 @@ Daily entries are made in Actual. Bench is for setting up in bulk, looking back 
 
   "card-paid-in-full": `For a card whose statement you pay in full every month. A purchase uses its category on the day you buy. Paying the bill only moves money between two accounts of yours.
 To set it up:
-1. Add the card as an on-budget account, in Actual or in Bench on Accounts, with what you owe today as a negative balance. On budget cannot be changed later.
+1. Add the card as an on-budget account, in Actual or in Bench on Accounts, with what you owe today as a negative balance.
 2. In Bench, Accounts, give it the class Credit Card.
 3. In Bench, Credit Cards, Add card, to follow its statements and due dates.
 The card itself needs no budget category.
@@ -208,7 +208,7 @@ Every month:
 If a purchase cannot be covered by any category, it is new debt: lower the budget of Visa Debt by that amount and raise the overspent category by the same.
 Bench helps: Payoff plan in Credit Cards compares paying the highest rate first with the smallest balance first, and the assistant can plan cards and loans together.
 In a tracking budget no money is set aside: record purchases, interest and payments the same way, with a normal category for interest, and plan the payoff in Bench.
-A card you will never use again and close once it is paid can be off budget instead. Bench then treats it as a loan, with the class Loan.`,
+A card you will never use again and close once it is paid can be off budget instead. Bench then treats it as a loan, with the class Loan. Moving a card that is already in the budget changes past months and To Budget too, so it is simpler to leave that one on budget.`,
 
   "transfers-and-savings": `Money moved between two of your accounts is a transfer: one entry in each account, linked to each other.
 To record one, in Actual: 1. Add a transaction in the account the money leaves. 2. As payee choose the other account, or Make Transfer. 3. Actual adds the other side by itself.
@@ -232,7 +232,7 @@ A bill you share: split the transaction, your part to its normal category and th
 Money you lend or borrow, two ways:
 - A small amount for a short time: a category such as Loan to Alex. Use it when the money leaves and when it comes back. Net worth is lower until then.
 - A larger amount: an off-budget account for the person, starting at 0. Lending is a transfer to it, and a repayment is a transfer back. Its balance is what is still owed, and net worth stays right. The on-budget side of each transfer needs a category.
-In Bench give such an account the class Other Asset when you are owed, or Other Liability when you owe. If it is repaid by a plan with interest, use the class Loan and add it in Loans.`,
+In Bench give such an account the class Other Asset when you are owed, or Other Liability when you owe. If it is repaid by a plan with interest, add it in Loans too. The class Loan is only for what you owe.`,
 
   "overspending-and-rollover": `Overspent means that the balance of a category is below zero.
 In an envelope budget:

@@ -69,7 +69,7 @@ async function missing(source: ToolSource, from: string, to: string, asked: bool
       "Missing means: a schedule is overdue, or something that came in a rhythm did not come, with some days allowed for being late. It says only that no entry is in Actual. It may have been cancelled, have come under another payee, or not be imported yet.",
       ...(upTo < source.today ? [`The newest entry is of ${upTo}. What usually comes after that cannot be judged yet, apart from schedules.`] : []),
       ...(ended.length ? [`Missed more than once at the end, so it may have been stopped: ${listNames(ended)}.`] : []),
-      ...(stopped.length ? [`Did not come three times in a row or more, so taken as stopped and not counted: ${listNames(stopped.map((m) => `${m.payee} (${money(m.lastMinor)} every ${m.every}, last on ${m.lastDate})`), 10)}.`] : []),
+      ...(stopped.length ? [`Did not come three times in a row or more, so taken as stopped, and not counted since then: ${listNames(stopped.map((m) => `${m.payee} (${money(m.lastMinor)} every ${m.every}, last on ${m.lastDate})`), 10)}.`] : []),
       ...(lines.length ? [] : ["Nothing is missing by this rule."]), ...(due.unclear.length ? [`The dates of ${listNames(due.unclear)} could not be worked out.`] : []), ...due.notes,
       ...(out.cutOff || back.cutOff ? ["There are too many entries to read them all, so something that comes once a year may not be noticed."] : []), LEFT_OUT,
     ],

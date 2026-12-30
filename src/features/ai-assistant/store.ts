@@ -65,9 +65,11 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
     set({ connectionId, session });
   },
   leave: (connectionId) => {
+    // Also when no conversation was opened: what was open belongs to the budget that is left.
+    set({ record: null });
     if (get().connectionId !== connectionId) return;
     get().session?.stop();
-    set({ session: null, connectionId: null, draft: "", toRun: "", file: null, record: null });
+    set({ session: null, connectionId: null, draft: "", toRun: "", file: null });
   },
 }));
 
