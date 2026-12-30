@@ -57,6 +57,12 @@ export type CardKind = keyof typeof CARD_KINDS;
 export const CARD_KIND_NAMES = Object.keys(CARD_KINDS) as [CardKind, ...CardKind[]];
 export const kindOf = (type: string): Kind | undefined => Object.values<Kind>(CARD_KINDS).find((k) => k.type === type);
 
+/** What a card keeps. Nothing for one that cannot be read, so that it does not hold up the others. */
+function metaIn(kept: unknown): CardMeta | null {
+  if (typeof kept !== "string") return kept as CardMeta | null;
+  try { return JSON.parse(kept) as CardMeta | null; } catch { return null; }
+}
+
 type Query = <T>(query: Record<string, unknown>) => Promise<T[]>;
 /** Every dashboard with its cards, from the top left on. Read by a query, so both kinds of connection can. */
 export async function readDashboards(query: Query): Promise<Dashboard[]> {
@@ -65,7 +71,7 @@ export async function readDashboards(query: Query): Promise<Dashboard[]> {
     query<{ id: string; name: string | null }>({ table: "dashboard_pages", select: ["id", "name"] }),
     query<Row>({ table: "dashboard", select: ["id", "dashboard_page_id", "type", "x", "y", "width", "height", "meta"] }),
   ]);
-  const cards = rows.map(({ dashboard_page_id, meta, ...r }): DashboardCard => ({ ...r, dashboardId: dashboard_page_id, meta: (typeof meta === "string" ? JSON.parse(meta) : meta) as CardMeta | null })).sort((a, b) => a.y - b.y || a.x - b.x || a.id.localeCompare(b.id));
+  const cards = rows.map(({ dashboard_page_id, meta, ...r }): DashboardCard => ({ ...r, dashboardId: dashboard_page_id, meta: metaIn(meta) })).sort((a, b) => a.y - b.y || a.x - b.x || a.id.localeCompare(b.id));
   return pages.map((p) => ({ id: p.id, name: p.name ?? "", cards: cards.filter((c) => c.dashboardId === p.id) }));
 }
 
@@ -91,7 +97,7 @@ export function cardPeriod(text: string, today: string, firstMonth: string | nul
   if (some && Number(some[1]) >= 1) return { start: back(Number(some[1]) - 1), end: month, mode: "sliding-window" };
   // Actual works these out from the day it is; the months only have to be there.
   if (NAMED[asked]) return { start: back(asked === "last-month" ? 1 : 0), end: back(asked === "last-month" ? 1 : 0), mode: NAMED[asked] };
-  if (asked === "all") return { start: firstMonth ?? month, end: month, mode: "full" };
+  if (asked === "all") return { start: firstMonth && firstMonth < month ? firstMonth : month, end: month, mode: "full" };
   if (fixed && (fixed[2] ?? fixed[1]) >= fixed[1]) return { start: fixed[1], end: fixed[2] ?? fixed[1], mode: "static" };
   throw new ToolError(`A card's period is one of: ${PERIOD_WORDS}.`);
 }

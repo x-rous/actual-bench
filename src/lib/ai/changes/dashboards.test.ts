@@ -1,5 +1,5 @@
 import type { ActualBenchTransport } from "@/lib/actual/transport";
-import { cardPeriod, laidOut, periodText, type Dashboard, type DashboardCard } from "@/lib/ai/dashboard";
+import { cardPeriod, laidOut, periodText, readDashboards, type Dashboard, type DashboardCard } from "@/lib/ai/dashboard";
 import { getDetails } from "@/lib/ai/tools/recordTools";
 import type { ToolSource } from "@/lib/ai/tools/source";
 import { applyItems } from "./apply";
@@ -52,6 +52,8 @@ it("keeps a period the way Actual moves it on", () => {
   expect(of("last-6-months")).toEqual({ start: "2025-08", end: "2026-01", mode: "sliding-window" });
   expect(of("last-month")).toEqual({ start: "2025-12", end: "2025-12", mode: "lastMonth" });
   expect(of("all")).toEqual({ start: "2024-02", end: "2026-01", mode: "full" });
+  // Nothing is entered before this month.
+  expect(cardPeriod("all", "2026-01-15", "2026-03")).toEqual({ start: "2026-01", end: "2026-01", mode: "full" });
   expect(of("2025-01 to 2025-06")).toEqual({ start: "2025-01", end: "2025-06", mode: "static" });
   expect(["this-month", "last-6-months", "last-month", "all", "2025-01 to 2025-06"].map((t) => periodText(of(t)))).toEqual(["this month", "last 6 months", "last month", "all time", "Jan 2025 to Jun 2025"]);
   for (const wrong of ["soon", "2025-06 to 2025-01", "2025-13", "last-0-months"]) expect(() => of(wrong)).toThrow("one of");
@@ -102,6 +104,20 @@ it("deletes a dashboard and makes it again with its cards, but never the last on
   expect(b.db.pages).toHaveLength(1); expect(b.db.cards).toHaveLength(3);
   await b.undo(done);
   expect(withoutIds(b.page("Money").cards)).toEqual(withoutIds(was.cards));
+});
+
+it("keeps the new name of a card that is changed again in the same change, by either name", async () => {
+  for (const again of ["Net Worth", "What we own"]) {
+    const { apply, page } = reports();
+    await apply({ cards: [{ do: "change", card: "Net Worth", rename: "What we own" }, { do: "change", card: again, period: "all" }] });
+    expect(page("Main").cards[0].meta).toMatchObject({ name: "What we own", timeFrame: { mode: "full" } });
+  }
+});
+
+it("reads the other cards beside one that cannot be read", async () => {
+  const bad = { dashboard_pages: [{ id: "p", name: "Main" }], dashboard: [{ id: "a", dashboard_page_id: "p", type: "summary-card", x: 0, y: 0, width: 3, height: 2, meta: "{broken" }, { id: "b", dashboard_page_id: "p", type: "summary-card", x: 3, y: 0, width: 3, height: 2, meta: '{"name":"Food"}' }] } as Record<string, unknown[]>;
+  const [page] = await readDashboards((async (q: { table: string }) => bad[q.table]) as never);
+  expect(page.cards.map((c) => c.meta)).toEqual([null, { name: "Food" }]);
 });
 
 it("keeps the filters of a card that were not asked about", async () => {

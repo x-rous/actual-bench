@@ -109,10 +109,12 @@ export async function planDashboards(reader: ChangeReader, input: ChangeInput<"d
   const names = new Map([...dir.accounts, ...dir.groups, ...dir.categories, ...dir.payees].map((e) => [e.id, e.name]));
   const called = (card: Pick<DashboardCard, "type" | "meta">) => cardName(card, reports), wide = (box: { width: number }) => (box.width === COLUMNS ? "full width" : `${box.width} of ${COLUMNS} columns wide`);
   const items: ChangeItem[] = [], added: { line: Line; kind: CardKind; meta: CardMeta; size: { width: number; height: number } }[] = [], gone = new Set<string>(), resized = new Map<string, { width: number; height: number }>(), changed = new Map<string, { meta: CardMeta; was: DashboardCard }>();
+  /** What a card is called by now: a line before this one can have renamed it. */
+  const nowCalled = (c: DashboardCard) => called({ ...c, meta: changed.get(c.id)?.meta ?? c.meta });
   const card = (line: Line): DashboardCard => {
     const here = (existing?.cards ?? []).filter((c) => !gone.has(c.id));
     if (!here.length) throw new ToolError(`There are no cards on "${name}".`);
-    const same = here.filter((c) => fold(called(c)) === fold(line.card));
+    const same = [nowCalled, called].flatMap((by) => here.filter((c) => fold(by(c)) === fold(line.card)));
     // Cards can share a name: then the first is as good as any other, because they are told apart by nothing else.
     return same[0] ?? pick(here, line.card, called, "card");
   };
@@ -132,7 +134,7 @@ export async function planDashboards(reader: ChangeReader, input: ChangeInput<"d
     const kind = (Object.keys(CARD_KINDS) as CardKind[]).find((k) => CARD_KINDS[k].type === now.type);
     if (!kind) throw new ToolError(`"${called(now)}" is a kind of card only Actual can change.`);
     if (line.kind && line.kind !== kind) throw new ToolError(`"${called(now)}" is a card of the kind ${kind}. For another kind remove it and add a new one.`);
-    const meta = await metaOf(reader, dir, kind, line, line.rename?.trim() ?? called(now), changed.get(now.id)?.meta ?? now.meta);
+    const meta = await metaOf(reader, dir, kind, line, line.rename?.trim() ?? nowCalled(now), changed.get(now.id)?.meta ?? now.meta);
     if (JSON.stringify(meta) !== JSON.stringify({ ...now.meta, ...(kind === "text" || kind === "report" ? {} : { name: called(now) }) })) changed.set(now.id, { meta, was: now });
     if (line.size) resized.set(now.id, { width: Math.max(SIZES[line.size], CARD_KINDS[kind].least[0]), height: now.height });
   }

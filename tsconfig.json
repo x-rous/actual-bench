@@ -49,9 +49,7 @@
     ".next-shots/verify/types/**/*.ts",
     ".next-shots/verify/dev/types/**/*.ts",
     ".next/types/**/*.ts",
-    ".next/dev/types/**/*.ts",
-    ".next-live-tmp/types/**/*.ts",
-    ".next-live-tmp/dev/types/**/*.ts"
+    ".next/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
