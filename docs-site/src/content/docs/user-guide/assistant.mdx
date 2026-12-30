@@ -190,6 +190,16 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
 | Loans | "The mortgage rate is 4.5% from March" · "Plan an extra 5,000 in June" · "Record the mortgage payments up to today" |
 | [Dashboards in Actual](#dashboards-in-actual) | "Make a dashboard for our household costs" · "Add a card with this year's groceries" |
 
+- Transactions are shown one to a line, with date, payee, category, notes and amount, and the account when they are in more
+  than one. An edit shows the old value next to the new one. What is added, edited and deleted is grouped and counted.
+- **Take only some of them.** Clear the tick of a transaction you do not want, then press **Apply**. The rest is kept as left
+  out, and **Undo** takes back only what was applied.
+- **Choose another payee or category** by clicking it in the line, or set the category of all ticked lines at once. This works
+  for new transactions, and for an edit that changes that field anyway. Splits and transfers can only be ticked or not. For a
+  date, an amount, an account or a note, tell the assistant what to correct. Your rules in Actual still run on new
+  transactions and can set another category. The card says so when that happens.
+- When you ask for a correction, the new version takes the place of the one before, which is marked **Replaced** and can no
+  longer be applied. When a change only shares some transactions with an earlier one, both stay and the new one says so.
 - **Undo** on the same card takes the change back. A few things cannot be undone: merging payees or transactions, deleting an account,
   category, group or payee, closing an account that still holds money, a bank sync, and running an automation. The card says so before you apply.
 - Bench takes a recovery point first when a change deletes or merges something, or has 25 steps or more, and
@@ -218,7 +228,7 @@ now and as it will be. Read it, then choose **Apply** or **Decline**. The assist
   decision, and payments that were not found, are named.
 - The **Changes** tab lists everything prepared for this budget and what became of it,
   including what [connected apps](../mcp-server/) suggested. Search the list, or show only what is pending, applied, not completed,
-  declined or undone. **Open the conversation** goes back to where a change was prepared, while that is saved.
+  declined, replaced or undone. **Open the conversation** goes back to where a change was prepared, while that is saved.
 - To keep the assistant to questions only, switch off **Let the assistant prepare changes** in the **Settings** tab, under **Changes**.
 
 Some steps stay on their own pages: instalment plans and statement reviews in Credit Cards, buying and selling in Assets,
@@ -249,7 +259,7 @@ You can also paste a few rows into your question.
 1. Attach the file and ask, for example "What is missing from my checking account?"
 2. The answer lists what is missing in Actual, what is in Actual and not in the file, and what it is not sure about.
 3. Say "add what is missing". The card shows every entry with its payee and category. Correct it in words, such as "put the
-   bakery under Eating out", then press **Apply**.
+   bakery under Eating out", or choose another category in the line, then press **Apply**.
 
 Dates and amounts are taken from the file by Bench, not written by the AI. If the same text from the bank was in your budget
 before, the entry gets the payee and category it had last time. Payments to another account of yours are transfers: say which

@@ -3,6 +3,7 @@ import type { ToolSource } from "@/lib/ai/tools/source";
 import { draftBudget } from "./planDraft";
 import { checkStatement } from "@/lib/ai/tools/statementTools";
 import { applyItems, NotBegun } from "./apply";
+import { chosen } from "./entries";
 import { planChange } from "./plan";
 import { readDirectory } from "./directory";
 import { tryRules } from "./planTry";
@@ -615,4 +616,17 @@ it("tidies up only what is certain, and names the rest", async () => {
   b.db.rules = []; expect((await b.planned("tidy", { categories: true })).items[0].next).toBe("Food (9 of 10 times before)");
   const done = await b.apply(plan.items.slice(0, 1)); expect(done.items).toEqual([{ ok: true }]); expect(b.db.entries.find((e) => e.id === "e1")!.categoryId).toBe("fun");
   expect(await b.prepare("tidy", {})).toMatchObject({ ok: false, error: expect.stringContaining("Say what to tidy") });
+});
+
+it("leaves the last word to the rules of the budget, says so, and undoes only what was applied", async () => {
+  const b = budget(), create = b.transport.createTransactionsForSync, before = structuredClone(b.db.entries), text = { what: "w", now: null, next: "n" };
+  // Actual runs its rules on what is added.
+  b.transport.createTransactionsForSync = async (all) => { const made = await create(all); b.db.entries.at(-1)!.categoryId = "fun"; return { ...made, created: [{ ...made.created[0], applied: { categoryId: "fun" } }] } as never; };
+  const plan = await b.planned("transactions", { add: ["-1", "-2", "-3"].map((amount) => ({ date: "2026-06-01", account: "Bank", amount, payee: "Kiosk" })) });
+  expect(plan.items.map((i) => i.steps.length)).toEqual([2, 1, 1]);
+  const some = chosen(plan, { left: [0], picks: [{ at: 1, categoryId: "food", ...text }] }), done = await b.apply(some.items), added = b.db.entries.slice(before.length);
+  expect(done.items).toEqual([{ ok: true }, { ok: true }]); expect(added.map((e) => [e.amount, e.categoryId])).toEqual([[-200, "fun"], [-300, "fun"]]);
+  expect(done.notes).toEqual(["A rule in Actual gave a new transaction another category than the one shown."]);
+  expect(b.db.payees.filter((p) => p.name === "Kiosk")).toHaveLength(1); expect(new Set(added.map((e) => e.payeeId)).size).toBe(1);
+  await b.apply(done.undo); expect(b.db.entries).toEqual(before); expect(b.db.payees.some((p) => p.name === "Kiosk")).toBe(false);
 });

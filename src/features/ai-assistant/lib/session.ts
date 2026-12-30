@@ -19,7 +19,7 @@ export type SessionOptions = {
   /** Read for every request, so unsaved work counts at once. The provider and the model stay those the question was asked with. */
   settings: () => { providerId: string; model: string; /** Where the provider is, as the user agreed to it. */ baseUrl: string; budgetName: string; hasUnsavedChanges: boolean; /** The page that is open, by its name in the menu. */ page?: string; lead?: SpendingLead; /** Changes may be prepared. */ changes?: boolean };
   /** Prepares a change and keeps it for the user to decide on. Nothing is written to the budget. */
-  prepare?: (tool: string, input: unknown, source: ToolSource, today: string) => Promise<ToolAnswer>;
+  prepare?: (tool: string, input: unknown, source: ToolSource, today: string, /** The changes prepared before in this conversation. */ earlier: string[]) => Promise<ToolAnswer>;
   /** What became of the changes with these ids, as far as it is known here. */
   stateOf?: (ids: string[]) => { title: string; state: ChangeState }[];
   today: () => string;
@@ -99,7 +99,7 @@ export function createSession(options: SessionOptions) {
         if (mine !== turn) return;
         const change = isChangeTool(toolCall.toolName);
         // Switched off while the model was still answering.
-        const answer = change && !mayChange(chat.messages) ? { ok: false as const, error: options.settings().changes ? "This skill only looks things up, so no change can be prepared now." : "The user has switched off preparing changes." } : options.prepare && change ? await options.prepare(toolCall.toolName, toolCall.input, reader, today) : await runAiTool(reader, toolCall.toolName, toolCall.input);
+        const answer = change && !mayChange(chat.messages) ? { ok: false as const, error: options.settings().changes ? "This skill only looks things up, so no change can be prepared now." : "The user has switched off preparing changes." } : options.prepare && change ? await options.prepare(toolCall.toolName, toolCall.input, reader, today, changesOf(chat.messages)) : await runAiTool(reader, toolCall.toolName, toolCall.input);
         if (mine !== turn) return;
         const call = { tool: toolCall.toolName as never, toolCallId: toolCall.toolCallId };
         void chat.addToolOutput(answer.ok ? { ...call, output: answer.result as never } : { ...call, state: "output-error", errorText: answer.error });

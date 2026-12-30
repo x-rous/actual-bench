@@ -45,10 +45,10 @@ export type Step =
   | { do: "close"; id: string; balance: number; moveTo: string | null; categoryId: string | null }
   | { do: "note"; on: "account" | "category" | "month"; id: string; before: string; after: string }
   /** `balance`: refused when the account holds something else by now, because the amount was worked out from it. */
-  | { do: "addEntry"; ref: string; accountId: string; values: EntryValues; split?: SplitLine[]; balance?: number; /** What is cleared in the account up to a day, with some matched entries after it, just before this one: it is the rest that was worked out from that. */ cleared?: { to: string; late: string[]; total: number }; /** From a statement: the bank's own text, and the entries of this amount the account had between two days when it was compared. Another one since then may be this entry, so it is refused. */ bank?: { text: string; from: string; to: string; seen: string[]; /** The bank's own number, which another import may have used. */ id?: string } }
+  | { do: "addEntry"; ref: string; accountId: string; values: EntryValues; split?: SplitLine[]; /** It takes none: off budget, or a transfer between two accounts of one kind. */ noCategory?: true; balance?: number; /** What is cleared in the account up to a day, with some matched entries after it, just before this one: it is the rest that was worked out from that. */ cleared?: { to: string; late: string[]; total: number }; /** From a statement: the bank's own text, and the entries of this amount the account had between two days when it was compared. Another one since then may be this entry, so it is refused. */ bank?: { text: string; from: string; to: string; seen: string[]; /** The bank's own number, which another import may have used. */ id?: string } }
   | { do: "editEntry"; id: string; accountId: string; before: EntryValues; after: Partial<EntryValues> }
   /** `lines` are those of a split. `again`: it can be made again on undo. */
-  | { do: "deleteEntry"; id: string; accountId: string; before: EntryValues; lines?: SplitLine[]; again: boolean }
+  | { do: "deleteEntry"; id: string; accountId: string; before: EntryValues; lines?: SplitLine[]; again: boolean; /** It came from a bank or a file. */ imported?: true }
   | { do: "split"; id: string; accountId: string; before: RowState; lines: SplitLine[] }
   /** Only ever the way back from a split. */
   | { do: "unsplit"; id: string; accountId: string; before: SplitState; restoreTo: RowState }
@@ -71,6 +71,8 @@ export type ChangeItem = {
   what: string;
   now: string | null;
   next: string | null;
+  /** Why it is suggested, or what else comes with it. */
+  note?: string;
   steps: Step[];
 };
 
@@ -84,6 +86,8 @@ export type ChangePlan = {
   warnings: string[];
   /** Worked out from a bank statement that went through the model or an app. */
   statement?: true;
+  /** Lines the user left out when they applied it, by the place they had, and the title it had with them. */
+  left?: { title: string; items: { at: number; item: ChangeItem }[] };
 };
 
 export type ItemOutcome = { ok: true } | { ok: false; reason: string };
@@ -108,7 +112,7 @@ export const UNDO_FROM: readonly string[] = ["applied", "partly"];
 export const MAX_ITEMS = 200;
 
 /** Where a change stands. */
-export const CHANGE_STATES = ["waiting", "applying", "applied", "partly", "failed", "declined", "undoing", "undone"] as const;
+export const CHANGE_STATES = ["waiting", "applying", "applied", "partly", "failed", "declined", "replaced", "undoing", "undone"] as const;
 export type ChangeState = (typeof CHANGE_STATES)[number];
 
 export type ChangeRecord = {

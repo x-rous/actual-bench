@@ -57,7 +57,7 @@ const NO_CHANGES = "\n\nYou can only read. For a change, say how to make it in B
 /** While a skill runs that prepares none. */
 const NO_CHANGES_NOW = "\n\nYou can only read for this request. The user can ask for a change afterwards.";
 
-const STATES: Record<ChangeState, string> = { waiting: "not applied yet", applying: "being applied", applied: "applied by the user", partly: "applied in part", failed: "could not be applied", declined: "declined by the user", undoing: "being undone", undone: "applied and then undone" };
+const STATES: Record<ChangeState, string> = { waiting: "not applied yet", applying: "being applied", applied: "applied by the user", partly: "applied in part", failed: "could not be applied", declined: "declined by the user", replaced: "replaced by a later one", undoing: "being undone", undone: "applied and then undone" };
 
 /** `fixed` is the same for everybody, so a provider can keep it; `now` belongs to this question. */
 export function systemPrompt({ today, budgetName, hasUnsavedChanges, page, lead, changes, prepared, facts = [], skills = [], runsSkill, ableTo }: PromptContext): { fixed: string; now: string } {

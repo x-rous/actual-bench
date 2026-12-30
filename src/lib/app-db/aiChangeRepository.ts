@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { CHANGE_STATES, isReversible, MAX_ITEMS, UNDO_FROM, type ChangeOutcome, type ChangePlan, type ChangeProgress, type ChangeRecord, type ChangeState } from "@/lib/ai/changes/types";
+import { chosen, NotPossible, replaces, sharedNote, whole, type Choice } from "@/lib/ai/changes/entries";
 import { generateId } from "@/lib/uuid";
 import { AppDbValidationError } from "./errors";
 import type { SqliteDatabase } from "./types";
@@ -21,7 +22,7 @@ const MAX_PER_BUDGET = 500;
 /** An app that keeps on suggesting must not bury the rest. */
 const MAX_WAITING_PER_APP = 25;
 
-const item = z.object({ what: z.string().max(1000), now: z.string().max(5000).nullable(), next: z.string().max(5000).nullable(), steps: z.array(z.looseObject({ do: z.string().max(20) })).min(1).max(50) });
+const item = z.object({ what: z.string().max(1000), now: z.string().max(5000).nullable(), next: z.string().max(5000).nullable(), note: z.string().max(500).optional(), steps: z.array(z.looseObject({ do: z.string().max(20) })).min(1).max(50) });
 const planInput = z.object({ title: z.string().trim().min(1).max(500), items: z.array(item).min(1).max(MAX_ITEMS), warnings: z.array(z.string().max(1000)).max(50), statement: z.literal(true).optional() });
 /** One line can take several steps, and each has a way back of its own. */
 const MAX_UNDO = MAX_ITEMS * 50;
@@ -83,10 +84,13 @@ export function countWaitingChanges(db: SqliteDatabase, budgetSyncId: string): n
   return db.prepare("SELECT COUNT(*) AS n FROM ai_changes WHERE budget_sync_id = ? AND state = 'waiting' AND client_id IS NOT NULL").get<{ n: number }>(requireBudget(budgetSyncId))?.n ?? 0;
 }
 
-export function saveAiChange(db: SqliteDatabase, budgetSyncId: string, plan: unknown, client: { id: string; label: string } | null): ChangeRecord {
+/** `earlier`: the changes prepared before in the same conversation. One that this is another version of can no longer be applied. */
+export function saveAiChange(db: SqliteDatabase, budgetSyncId: string, plan: unknown, client: { id: string; label: string } | null, earlier: readonly string[] = []): ChangeRecord {
   const budget = requireBudget(budgetSyncId), parsed = planInput.safeParse(plan);
   if (!parsed.success) throw new AppDbValidationError("The change is not valid");
-  const json = JSON.stringify(parsed.data);
+  const given = parsed.data as unknown as ChangePlan, before = earlier.length ? earlier.flatMap((id) => { const c = getAiChange(db, budget, id); return c && c.app === null ? [c] : []; }) : [];
+  const over = before.filter((c) => c.state === "waiting" && replaces(given, c.plan)).map((c) => c.id), shared = before.flatMap((c) => (over.includes(c.id) ? [] : sharedNote(given, c) ?? []));
+  const json = JSON.stringify({ ...given, warnings: [...shared.map((n) => n.slice(0, 1000)), ...given.warnings].slice(0, 50) });
   if (Buffer.byteLength(json) > CHANGE_MAX_BYTES) throw new AppDbValidationError("This change is too large. Prepare it in parts.");
   if (client && (db.prepare("SELECT COUNT(*) AS n FROM ai_changes WHERE client_id = ? AND state = 'waiting'").get<{ n: number }>(client.id)?.n ?? 0) >= MAX_WAITING_PER_APP) {
     throw new AppDbValidationError(`${MAX_WAITING_PER_APP} changes from this app are waiting already. Ask the user to apply or decline them in Bench first.`);
@@ -94,6 +98,7 @@ export function saveAiChange(db: SqliteDatabase, budgetSyncId: string, plan: unk
   const id = generateId();
   db.transaction(() => {
     db.prepare("INSERT INTO ai_changes (id, budget_sync_id, client_id, app, state, plan, created_at) VALUES (?, ?, ?, ?, 'waiting', ?, ?)").run(id, budget, client?.id ?? null, client?.label ?? null, json, new Date().toISOString());
+    for (const old of over) db.prepare("UPDATE ai_changes SET state = 'replaced', decided_at = ? WHERE budget_sync_id = ? AND id = ? AND state = 'waiting'").run(new Date().toISOString(), budget, old);
     // What is being carried out stays, however old: its outcome is still to come.
     db.prepare("DELETE FROM ai_changes WHERE budget_sync_id = ? AND client_id IS ? AND state NOT IN ('applying', 'undoing') AND id NOT IN (SELECT id FROM ai_changes WHERE budget_sync_id = ? AND client_id IS ? ORDER BY created_at DESC, id LIMIT ?)").run(budget, client?.id ?? null, budget, client?.id ?? null, MAX_PER_BUDGET);
   })();
@@ -106,22 +111,25 @@ const FROM: Record<"apply" | "undo" | "decline", { from: readonly string[]; to: 
 export const undoMark = ({ outcome }: Pick<ChangeRecord, "outcome">): string => createHash("sha256").update(JSON.stringify(outcome?.undo ?? [])).digest("base64url");
 
 /** Takes a change up, for whoever is first. Null when it is not there; an error when it is past that point. `mark`: only when undoing it still writes what somebody said yes to. */
-export function claimAiChange(db: SqliteDatabase, budgetSyncId: string, id: string, action: keyof typeof FROM, mark?: string): ChangeRecord | null {
+export function claimAiChange(db: SqliteDatabase, budgetSyncId: string, id: string, action: keyof typeof FROM, mark?: string, /** What the user takes of it. */ choice?: Choice): ChangeRecord | null {
   const budget = requireBudget(budgetSyncId), { from, to } = FROM[action];
   const row = mark === undefined ? undefined : rowOf(db, budget, id), meanwhile = "What this would undo has changed meanwhile, so nothing was undone. Look at it and try again.";
+  const asked = action === "apply" && choice ? rowOf(db, budget, id) : undefined;
+  let taking: string | null = null;
+  if (asked?.state === "waiting") try { taking = JSON.stringify(chosen(toRecord(asked).plan, choice!)); } catch (error) { throw error instanceof NotPossible ? new AppDbValidationError(error.message) : error; }
   if (row && undoMark(toRecord(row)) !== mark) throw new AppDbValidationError(meanwhile);
-  const taken = db.prepare(`UPDATE ai_changes SET state = ?, decided_at = ? WHERE budget_sync_id = ? AND id = ? AND state IN (${from.map(() => "?").join(", ")})${row ? " AND outcome IS ?" : ""}`).run(to, new Date().toISOString(), budget, id, ...from, ...(row ? [row.outcome] : [])).changes > 0;
+  const taken = db.prepare(`UPDATE ai_changes SET state = ?, decided_at = ?, plan = COALESCE(?, plan) WHERE budget_sync_id = ? AND id = ? AND state IN (${from.map(() => "?").join(", ")})${row ? " AND outcome IS ?" : ""}`).run(to, new Date().toISOString(), taking, budget, id, ...from, ...(row ? [row.outcome] : [])).changes > 0;
   const record = getAiChange(db, budget, id);
   if (record && !taken && row && from.includes(record.state)) throw new AppDbValidationError(meanwhile);
   if (record && !taken) throw new AppDbValidationError(`This change is ${WORDS[record.state]} already.`);
   return record;
 }
-const WORDS: Record<ChangeState, string> = { waiting: "waiting", applying: "being applied", applied: "applied", partly: "partly applied", failed: "tried", declined: "declined", undoing: "being undone", undone: "undone" };
+const WORDS: Record<ChangeState, string> = { waiting: "waiting", applying: "being applied", applied: "applied", partly: "partly applied", failed: "tried", declined: "declined", replaced: "replaced by a later one", undoing: "being undone", undone: "undone" };
 
 const actionOf = (state: string): Action | null => (state === "applying" ? "apply" : state === "undoing" ? "undo" : null);
 /** Writes only when the row is still as it was read: the server and an app's worker write to it over connections of their own. */
-const store = (db: SqliteDatabase, row: Row, state: ChangeState, kept: Kept | null, decidedAt: string | null = row.decided_at): boolean =>
-  db.prepare("UPDATE ai_changes SET state = ?, outcome = ?, decided_at = ? WHERE id = ? AND state = ? AND outcome IS ? AND decided_at IS ?").run(state, kept && JSON.stringify(kept), decidedAt, row.id, row.state, row.outcome, row.decided_at).changes > 0;
+const store = (db: SqliteDatabase, row: Row, state: ChangeState, kept: Kept | null, decidedAt: string | null = row.decided_at, plan = row.plan): boolean =>
+  db.prepare("UPDATE ai_changes SET state = ?, outcome = ?, decided_at = ?, plan = ? WHERE id = ? AND state = ? AND outcome IS ? AND decided_at IS ?").run(state, kept && JSON.stringify(kept), decidedAt, plan, row.id, row.state, row.outcome, row.decided_at).changes > 0;
 /** Does it again from what is there now when somebody else was faster. */
 function swapping<T>(work: () => T | typeof AGAIN): T {
   for (let left = 20; left > 0; left--) { const done = work(); if (done !== AGAIN) return done as T; }
@@ -190,7 +198,7 @@ const UNSURE = "It was written, but the Actual server had not confirmed it when 
 /** False when the row was written to meanwhile. No line is written before the first progress is kept, so without any nothing was begun. */
 function end(db: SqliteDatabase, row: Row): boolean {
   const kept = keptOf(row), action = actionOf(row.state)!, before = plainOutcome(kept);
-  if (!kept?.running) return action === "undo" ? store(db, row, beforeUndo(before), before) : store(db, row, "waiting", null, null);
+  if (!kept?.running) return action === "undo" ? store(db, row, beforeUndo(before), before) : store(db, row, "waiting", null, null, JSON.stringify(whole(toRecord(row).plan)));
   const { items: known, undo, unsent } = kept.running, items = unsent ? known.map((i) => (i.ok ? { ok: false as const, reason: UNSURE } : i)) : known, all = (action === "apply" ? toRecord(row).plan.items : before?.undo ?? []).length;
   const outcome: ChangeOutcome = { items: [...items, ...Array.from({ length: Math.max(0, all - items.length) }, () => ({ ok: false as const, reason: LOST }))], undo, wrote: true, notes: action === "apply" ? [LOST] : [] };
   const [state, next] = settled(action, toRecord(row).plan, before, outcome);

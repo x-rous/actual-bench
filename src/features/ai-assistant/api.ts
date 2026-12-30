@@ -2,6 +2,7 @@ import { type QueryClient, useMutation, useQueries, useQuery, useQueryClient } f
 import type { AiMemory, MemoryInput } from "@/lib/ai/memory";
 import type { Skill, SkillAction } from "@/lib/ai/skills/skill";
 import type { AiModel, AiProvider, AiProviderInput, AiProviderPatch } from "@/lib/ai/providers";
+import type { Choice } from "@/lib/ai/changes/entries";
 import type { ChangeOutcome, ChangePlan, ChangeProgress, ChangeRecord } from "@/lib/ai/changes/types";
 import type { McpCall, McpClient, McpClientInput } from "@/lib/mcp/clients";
 import type { AiConversation, AiConversationSummary } from "@/lib/app-db/aiConversationRepository";
@@ -50,8 +51,9 @@ export const aiApi = {
   changes: (budget: string, limit: number) => call<{ waiting: number; pending: number; changes: ChangeRecord[] }>(`${change(budget)}&limit=${limit}`),
   waitingChanges: (budget: string) => call<{ waiting: number; pending: number }>(`${change(budget)}&count=1`),
   change: (budget: string, id: string) => call<{ change: ChangeRecord }>(change(budget, id)),
-  saveChange: (budget: string, plan: ChangePlan) => call<{ change: ChangeRecord }>(change(budget), "POST", plan),
-  decideChange: (budget: string, id: string, action: "apply" | "undo" | "decline") => call<{ change: ChangeRecord }>(change(budget, id), "POST", { action }),
+  /** `earlier`: the changes this conversation has already. */
+  saveChange: (budget: string, plan: ChangePlan, earlier: readonly string[] = []) => call<{ change: ChangeRecord }>(`${change(budget)}${earlier.slice(-20).map((id) => `&earlier=${encodeURIComponent(id)}`).join("")}`, "POST", plan),
+  decideChange: (budget: string, id: string, action: "apply" | "undo" | "decline", choice?: Choice) => call<{ change: ChangeRecord }>(change(budget, id), "POST", { action, ...(choice ? { choice } : {}) }),
   /** `run`: when it was taken up. Sending the same outcome twice does no harm. */
   finishChange: (budget: string, id: string, run: string, outcome: ChangeOutcome) => call<{ change: ChangeRecord }>(change(budget, id), "POST", { action: "finish", run, outcome }),
   /** Nothing was begun: it is as if it had not been taken up. */
