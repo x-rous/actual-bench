@@ -18,8 +18,8 @@ const flat = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ").replaceAll("|
 /**
  * A result as the model reads it: short plain text. The same table as JSON costs about half as much again, on every step that repeats it.
  */
-export function resultText(result: ToolResult): string {
-  if (result.text) return `${flat(result.title)}\n${result.text}`;
+export function resultText(result: ToolResult, { withLinks = false }: { /** For an app, which shows them itself. Bench draws them under the answer, so its model is not given any to write. */ withLinks?: boolean } = {}): string {
+  if (result.text) return [flat(result.title), result.text, ...(withLinks && result.links ? [`Read more: ${result.links.map((l) => `${l.label}: ${l.href}`).join("; ")}`] : [])].join("\n");
   const lines = [flat(readableDates(result.title))];
   if (result.period) lines.push(`Period: ${readableDates(result.period.from)} to ${readableDates(result.period.to)}${result.period.partial ? " (not over yet)" : ""}`);
   if (result.currency) lines.push(`Currency: ${result.currency}`);

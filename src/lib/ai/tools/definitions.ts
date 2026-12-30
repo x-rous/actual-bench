@@ -17,6 +17,7 @@ import { EACH_GROUP, GROUP_MARK, IN_GROUP, LIST_MARK } from "./names";
 export const GUIDE_TOPICS = [
   "overview", "how-figures-are-counted", "actualql", "accounts", "categories-payees-tags", "rules", "schedules", "financial-insights", "budget", "cashflow-planning",
   "bank-reconciliation", "credit-cards", "assets", "loans", "cross-budget-sync", "backups-and-automations", "exchange-rates", "cleanup-and-diagnostics", "connections-and-privacy",
+  "starting-out", "card-paid-in-full", "card-with-debt", "transfers-and-savings", "refunds-and-lending", "overspending-and-rollover", "shared-accounts", "reconciling",
 ] as const;
 export type GuideTopic = (typeof GUIDE_TOPICS)[number];
 
@@ -289,6 +290,8 @@ export type ResultChart = { type: "bars" | "stacked" | "line" | "ranked"; column
  * What every tool returns: one shape, so the model reads each result the same way and the page can show any of them as a table.
  * Amounts are already written out ("1,234.56"), so nothing has to be converted before it is quoted.
  */
+export type GuideLink = { label: string; href: string };
+
 export type ToolResult = {
   /** What was looked up, in words: the source line under an answer. */
   title: string;
@@ -315,4 +318,6 @@ export type ToolResult = {
   queryIsData?: true;
   /** A page of the guide, instead of figures. */
   text?: string;
+  /** Where to read more. From Bench's own list, never from a model or the budget. */
+  links?: readonly GuideLink[];
 };

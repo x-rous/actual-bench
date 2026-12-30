@@ -255,6 +255,6 @@ export const readGuide: Runner<"read_guide"> = async (source, input) => {
     return { title: `Skill: ${skill.title}`, text: skillRequest(skill, skill.text.includes(INPUT_MARK) ? "(what the user's question names)" : "", true, false) };
   }
   // Loaded when it is first asked for: the page and the server never need the texts otherwise.
-  const { GUIDE_PAGES } = await import("../guide/pages");
-  return { title: `Guide: ${input.topic.replaceAll("-", " ")}`, text: GUIDE_PAGES[input.topic as GuideTopic] };
+  const [{ GUIDE_PAGES }, { GUIDE_LINKS }] = await Promise.all([import("../guide/pages"), import("../guide/links")]), topic = input.topic as GuideTopic, links = GUIDE_LINKS[topic];
+  return { title: `Guide: ${topic.replaceAll("-", " ")}`, text: GUIDE_PAGES[topic], ...(links ? { links } : {}) };
 };

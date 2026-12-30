@@ -111,7 +111,7 @@ async function lookup(raw: unknown): Promise<McpAnswer> {
     const answer = await runAiTool(await sourceFor(connection, today), tool, input, { place: "app" });
     // Read again next time: what failed may be over by then. A question that was wrong says nothing about what was read.
     if (!answer.ok && answer.kind !== "asked") kept = null;
-    return answer.ok ? { ok: true, text: resultText(resultFor(answer.result, tools)) } : { ok: false, text: wordsFor(answer.error, tools) || answer.error };
+    return answer.ok ? { ok: true, text: resultText(resultFor(answer.result, tools), { withLinks: true }) } : { ok: false, text: wordsFor(answer.error, tools) || answer.error };
   } catch (error) {
     kept = null;
     const reason = reasonOf(error);
