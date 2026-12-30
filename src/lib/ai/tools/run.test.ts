@@ -342,6 +342,21 @@ describe("transactions", () => {
     const worth = await run("get_net_worth", { period: "2026-05" });
     expect(Object.keys(worth.totals!)[0]).toBe("net_worth_today"); expect(worth.notes?.join(" ")).toContain("Accounts that changed most: Main Bank");
   });
+  it("tells what was moved out and in apart, as both sides of a transfer add up to nothing", async () => {
+    const leg = (id: string, amount: number, account: string) => ({ id, date: "2026-05-02", amount, notes: null, "payee.name": "Other", "category.name": null, "account.name": account });
+    const query = (sides: { out: number; in: number }) => (async (q: { limit?: number; filter?: object }) => {
+      if (q.limit) return [leg("1", -50_000, "Bank"), leg("2", 50_000, "Wallet")];
+      const text = JSON.stringify(q.filter ?? {});
+      return [{ total: text.includes('{"amount":{"$lt":0}}') ? sides.out : text.includes('{"amount":{"$gt":0}}') ? sides.in : sides.out + sides.in, count: 2 }];
+    }) as ToolSource["query"];
+    const both = await run("search_transactions", { transfers: "only" }, { query: query({ out: -50_000, in: 50_000 }) });
+    expect(both.rows).toHaveLength(2); expect(both.totals).toMatchObject({ matching_transactions: 2, total_of_all_matches: "0.00", transfers_out: "500.00", transfers_in: "500.00" });
+    expect(both.notes?.join(" ")).toContain("listed and counted twice");
+    // One side only, as when an account is named, is nothing twice.
+    const one = await run("search_transactions", { transfers: "only" }, { query: query({ out: 0, in: 50_000 }) });
+    expect(one.totals).toMatchObject({ transfers_out: "0.00", transfers_in: "500.00" }); expect(one.notes?.join(" ")).not.toContain("twice");
+    expect((await run("search_transactions", {}, { query: query({ out: -50_000, in: 50_000 }) })).totals).not.toHaveProperty("transfers_out");
+  });
   it("says which money out is only a change in value", async () => {
     const query = (async (q: { limit?: number }) => (q.limit ? [] : JSON.stringify(q).includes('"account.offbudget":true') ? [{ total: -650_000, count: 2 }] : [{ total: -700_000, count: 5 }])) as ToolSource["query"];
     expect((await run("search_transactions", { direction: "out" }, { query })).notes?.join(" ")).toContain("2 of the matches, -6,500.00 together, are in off-budget accounts and have no payee. That is usually a change in value, not money paid. Without them: -500.00.");

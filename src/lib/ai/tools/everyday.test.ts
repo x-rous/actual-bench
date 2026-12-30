@@ -99,6 +99,16 @@ describe("check_payments missing", () => {
     const r = await missing([...each("boss", 300_000, [1, 2, 3, 4, 5]), entry("boss", "2026-06-02", 150_000), ...each("gym", -5_000, [1, 2, 3, 4]), today]);
     expect(r.rows![0]).toEqual(expect.arrayContaining(["Employer", "1,500.00 on 2026-06-02"])); expect(r.said).toContain("may have been stopped: Gym");
   });
+  it("takes what did not come three times in a row as stopped: named, but not in the rows and totals", async () => {
+    const gone = each("gym", -5_000, [1, 2, 3]), old = [entry("gym", "2025-11-01", -5_000), entry("gym", "2025-12-01", -5_000)];
+    // April, May and June did not come.
+    const r = await missing([...old, ...gone, ...each("boss", 300_000, [1, 2, 3, 4, 5]), today]);
+    expect(r.rows!.map((x) => x[0])).toEqual(["Employer"]); expect(r.totals).toEqual({ missing_income: 1, missing_payments: 0 });
+    expect(r.said).toContain("taken as stopped and not counted: Gym (50.00 every month, last on 2026-03-01)"); expect(r.said).not.toContain("may have been stopped");
+    // A payment missed before it stopped is still missing.
+    const gap = await missing([...["2025-08-01", "2025-09-01", "2025-10-01", "2025-12-01"].map((d) => entry("gym", d, -5_000)), ...gone, today], { period: "2025-10 to 2026-06" });
+    expect(gap.rows!.map((x) => [x[0], x[3]])).toEqual([["Gym", expect.stringMatching(/^2025-1(0-31|1-01)$/)]]);
+  });
   it("names an overdue schedule once, not also by its rhythm", async () => {
     const schedules = async () => [{ id: "s", name: "Salary", payeeId: "boss", accountId: "bank", amount: 300_000, nextDate: "2026-06-01", date: "2026-06-01", completed: false }] as never;
     const r = await missing([...each("boss", 300_000, [1, 2, 3, 4, 5]), today], {}, { schedules });

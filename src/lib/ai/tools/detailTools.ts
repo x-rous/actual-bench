@@ -170,11 +170,14 @@ export const searchTransactions: Runner<"search_transactions"> = async (source, 
       ? [...(await list([{ amount: "desc" }], [{ amount: { $gt: 0 } }])), ...(await list([{ amount: "asc" }], [{ amount: { $lt: 0 } }]))].sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)).slice(skip, skip + input.limit)
       : await list([{ date: input.sort === "oldest" ? "asc" : "desc" }, { sort_order: input.sort === "oldest" ? "asc" : "desc" }]);
   }
+  // Both sides of a transfer add up to nothing, which says nothing about what was moved.
+  const side = async (sign: Record<string, number>) => Math.abs((await source.query<{ total: number | null }>({ ...base, ...where([{ "payee.transfer_acct": { $ne: null } }, { amount: sign }]), select: [{ total: { $sum: "$amount" } }] }))[0]?.total ?? 0);
+  const [movedOut, movedIn] = transfers === "exclude" || !count ? [0, 0] : await Promise.all([side({ $lt: 0 }), side({ $gt: 0 })]);
   const part = rows.length > 1 && rows.length < count;
   return {
     title: `${input.direction === "purchase" ? "Purchases" : "Transactions"}${said.length ? ` ${said.join(", ")}` : ""}`,
     ...(days ? { period: days } : {}),
-    totals: { ...(part ? { [`total_of_the_${rows.length}_listed`]: money(rows.reduce((sum, r) => sum + r.amount, 0)) } : {}), matching_transactions: count, total_of_all_matches: money(totals?.total ?? 0) },
+    totals: { ...(part ? { [`total_of_the_${rows.length}_listed`]: money(rows.reduce((sum, r) => sum + r.amount, 0)) } : {}), matching_transactions: count, total_of_all_matches: money(totals?.total ?? 0), ...(movedOut || movedIn ? { transfers_out: money(movedOut), transfers_in: money(movedIn) } : {}) },
     columns: ["date", "payee", "amount", "category", "account", "notes", "state"],
     rows: rows.map((r) => [r.date, r["payee.name"], money(r.amount), r["category.name"], r["account.name"], shorten(r.notes), [r.reconciled ? "reconciled" : r.cleared === undefined || r.cleared ? null : "not cleared", r.is_child ? "part of a split" : null].filter(Boolean).join(", ") || null]),
     ...(rows.length < count ? { listed: { shown: rows.length, of: count } } : {}),
@@ -184,6 +187,7 @@ export const searchTransactions: Runner<"search_transactions"> = async (source, 
       ...(input.direction === "purchase" ? ["Every payment that counts as spending is included, also bills and loan interest. Refunds are not taken off, so the total can be higher than what was spent."] : []),
       ...(valued?.count ? [`${valued.count} of the matches, ${money(valued.total ?? 0)} together, ${valued.count === 1 ? "is" : "are"} in off-budget accounts and ${valued.count === 1 ? "has" : "have"} no payee. That is usually a change in value, not money ${input.direction === "in" ? "received" : "paid"}. Without ${valued.count === 1 ? "it" : "them"}: ${money((totals?.total ?? 0) - (valued.total ?? 0))}.`] : []),
       ...(transfers === "exclude" ? ["Transfers between accounts are not included."] : []),
+      ...(movedOut && movedIn ? ["A transfer is there once in each account: out of one and into the other. One between two accounts looked at is listed and counted twice, and adds nothing to the total. What was moved is in transfers out and transfers in."] : []),
       ...(rows.some((r) => r.is_child) ? ["The parts of a split are listed and counted one by one."] : []),
       ...(!days ? ["No period was set, so all dates are included, also any in the future."] : []),
     ],
