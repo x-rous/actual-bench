@@ -27,9 +27,17 @@ function resolved<T>(ids: Ids, value: T): T {
   return value;
 }
 
-/** A step that still names something made earlier has nothing to work on: making that failed. */
-function assertRefs(ids: Ids, step: Step): void {
-  if (/"new:[^"]*"/.test(JSON.stringify(resolved(ids, "ref" in step ? { ...step, ref: "" } : step)))) throw new Refused("What it belongs to could not be made.");
+/** A step as it is written, with the ids of what was made earlier in the same change. One that still names such a thing has nothing to work on: making that failed. */
+function readied(ids: Ids, step: Step): Step {
+  const own = "ref" in step ? { ...step, ref: "" } : step, isRef = /"new:[^"\s]+"/, refuse = () => { throw new Refused("What it belongs to could not be made."); };
+  // Titles and texts of a dashboard can say anything, also what looks like such a name. Only the page a card stands on is one.
+  if ("kind" in own && (own.kind === "dashboard" || own.kind === "dashboardCard")) {
+    if (own.do !== "create" || own.kind === "dashboard") return own;
+    const dashboardId = resolved(ids, own.values.dashboardId);
+    return isRef.test(JSON.stringify(dashboardId)) ? refuse() : { ...own, values: { ...own.values, dashboardId } };
+  }
+  const ready = resolved(ids, own) as Step;
+  return isRef.test(JSON.stringify(ready)) ? refuse() : ready;
 }
 
 /** Refuses an entry of a statement when another one of its amount turned up around its day since the two were compared. */
@@ -130,7 +138,11 @@ async function create(t: ActualBenchTransport, step: Extract<Step, { do: "create
     case "dashboard": {
       // One that is made again brings its cards.
       const { name, cards = [] } = v as unknown as Partial<Dashboard> & { name: string }, id = await dashboardsOf(t).createPage(name);
-      for (const card of cards) await dashboardsOf(t).addCard({ ...withoutId(card), dashboardId: id });
+      try { for (const card of cards) await dashboardsOf(t).addCard({ ...withoutId(card), dashboardId: id }); } catch (error) {
+        // A part of it would stand in the way of another try, because the name is taken then.
+        await dashboardsOf(t).deletePage(id).catch(() => { throw new Error(`Only a part of the dashboard "${name}" could be made again. Delete it in Actual, then try again.`); });
+        throw error;
+      }
       return id;
     }
     case "dashboardCard": return dashboardsOf(t).addCard(v as unknown as Omit<DashboardCard, "id">);
@@ -436,8 +448,7 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
       try {
         // Before its payee is made, so that a line that is refused leaves nothing behind.
         if (step === item.steps[0]) for (const later of item.steps.slice(1)) { await notArrived(state, later, fromStatement); await asShown(state, later); await postable(state, bench, later); }
-        assertRefs(ids, step);
-        const ready = resolved(ids, "ref" in step ? { ...step, ref: "" } : step) as Step;
+        const ready = readied(ids, step);
         if (ready.do === "loanRepayment" && halted.has(ready.debtId)) throw new Refused("Not begun: a repayment of this loan before it did not work out.");
         // Two lines that were left out can cancel each other out, so the right balance alone does not say that all of them were done.
         if (ready.do === "addEntry" && ready.cleared && outcomes.some((o, i) => !o.ok && items[i].steps.some((s) => "accountId" in s && s.accountId === ready.accountId))) throw new Refused("A line of the statement before this one was not done, so the rest is not known.");

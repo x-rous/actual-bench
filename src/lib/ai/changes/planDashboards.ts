@@ -134,8 +134,8 @@ export async function planDashboards(reader: ChangeReader, input: ChangeInput<"d
     const kind = (Object.keys(CARD_KINDS) as CardKind[]).find((k) => CARD_KINDS[k].type === now.type);
     if (!kind) throw new ToolError(`"${called(now)}" is a kind of card only Actual can change.`);
     if (line.kind && line.kind !== kind) throw new ToolError(`"${called(now)}" is a card of the kind ${kind}. For another kind remove it and add a new one.`);
-    const meta = await metaOf(reader, dir, kind, line, line.rename?.trim() ?? nowCalled(now), changed.get(now.id)?.meta ?? now.meta);
-    if (JSON.stringify(meta) !== JSON.stringify({ ...now.meta, ...(kind === "text" || kind === "report" ? {} : { name: called(now) }) })) changed.set(now.id, { meta, was: now });
+    const meta = await metaOf(reader, dir, kind, line, line.rename?.trim() ?? nowCalled(now), changed.get(now.id)?.meta ?? now.meta ?? {});
+    if (JSON.stringify(meta) !== JSON.stringify({ ...now.meta, ...(kind === "text" || kind === "report" ? {} : { name: called(now) }) })) changed.set(now.id, { meta, was: now }); else changed.delete(now.id);
     if (line.size) resized.set(now.id, { width: Math.max(SIZES[line.size], CARD_KINDS[kind].least[0]), height: now.height });
   }
 

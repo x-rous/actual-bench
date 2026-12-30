@@ -114,6 +114,40 @@ it("keeps the new name of a card that is changed again in the same change, by ei
   }
 });
 
+it("changes nothing when a later line puts a card back as it was", async () => {
+  const { prepare, planned } = reports(), back = [{ do: "change", card: "Net Worth", rename: "For now" }, { do: "change", card: "For now", rename: "Net Worth" }];
+  expect(await prepare({ cards: back })).toMatchObject({ ok: false, error: expect.stringContaining("Nothing would change") });
+  expect((await planned({ cards: [...back, { card: "Notes", kind: "text", text: "Hi" }] })).items).toHaveLength(1);
+});
+
+it("only renames a card that still is as Actual made it", async () => {
+  const b = reports(); await b.apply({ cards: [{ do: "change", card: "Net Worth", rename: "Worth" }] });
+  expect(b.page("Main").cards[0].meta).toEqual({ name: "Worth" });
+});
+
+it("keeps a text as it is written, also one that looks like a name used inside a change", async () => {
+  for (const text of ["new:dashboard", "new: save for travel", "new:card-1"]) {
+    const b = reports(), before = structuredClone(b.db), done = await b.apply({ dashboard: "Money", create: true, cards: [{ card: "T", kind: "text", text }, { card: text, kind: "net-worth" }] });
+    expect(b.page("Money").cards.map((c) => c.meta)).toEqual([{ content: text }, expect.objectContaining({ name: text })]);
+    const was = b.page("Money").cards; await b.undo(await b.apply({ dashboard: "Money", delete: true })); expect(withoutIds(b.page("Money").cards)).toEqual(withoutIds(was));
+    await b.apply({ dashboard: "Money", delete: true }); expect(b.db).toEqual(before); expect(done.items).toHaveLength(3);
+  }
+});
+
+it("leaves no half of a dashboard behind when it cannot be made again, so another try works", async () => {
+  const b = reports(), writes = b.transport.dashboards!, addCard = writes.addCard, deletePage = writes.deletePage;
+  await b.apply({ dashboard: "Money", create: true, cards: [{ card: "Flow", kind: "cash-flow" }, { card: "Worth", kind: "net-worth" }] });
+  const was = b.page("Money").cards, done = await b.apply({ dashboard: "Money", delete: true });
+  const failSecond = () => { let n = 0; writes.addCard = async (c) => { if ((n += 1) === 2) throw new Error("No connection"); return addCard(c); }; };
+  failSecond(); expect((await b.undo(done)).items).toEqual([{ ok: false, reason: "No connection" }]);
+  expect(b.db.pages).toHaveLength(1); expect(b.db.cards).toHaveLength(3);
+  writes.addCard = addCard; expect((await b.undo(done)).items).toEqual([{ ok: true }]); expect(withoutIds(b.page("Money").cards)).toEqual(withoutIds(was));
+  // When not even that can be taken away, it is said.
+  const again = await b.apply({ dashboard: "Money", delete: true });
+  failSecond(); writes.deletePage = async () => { throw new Error("No connection"); };
+  expect((await b.undo(again)).items[0]).toMatchObject({ ok: false, reason: expect.stringContaining("Delete it in Actual") }); writes.deletePage = deletePage;
+});
+
 it("reads the other cards beside one that cannot be read", async () => {
   const bad = { dashboard_pages: [{ id: "p", name: "Main" }], dashboard: [{ id: "a", dashboard_page_id: "p", type: "summary-card", x: 0, y: 0, width: 3, height: 2, meta: "{broken" }, { id: "b", dashboard_page_id: "p", type: "summary-card", x: 3, y: 0, width: 3, height: 2, meta: '{"name":"Food"}' }] } as Record<string, unknown[]>;
   const [page] = await readDashboards((async (q: { table: string }) => bad[q.table]) as never);
