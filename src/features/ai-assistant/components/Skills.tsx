@@ -164,7 +164,8 @@ export function Skills({ connection }: { connection: ConnectionInstance }) {
     if (file.size > SKILL_FILE_MAX_BYTES) { toast.error("This file is too large for a skill."); return; }
     try { show({ skill: readSkillFile(await file.text()), from: "file" }); } catch { toast.error("This file could not be read."); }
   }
-  if (error) return <p role="alert" className="p-4 text-xs text-destructive">{error.message}</p>;
+  // With the skills there already, an open editor stays, and so does what was written in it.
+  if (error && !data) return <p role="alert" className="p-4 text-xs text-destructive">{error.message}</p>;
   if (!data) return <p className="p-4 text-xs text-muted-foreground">Loading…</p>;
   const creator = skills.find((s) => s.on && s.name === "skill-creator");
   return (
@@ -177,6 +178,7 @@ export function Skills({ connection }: { connection: ConnectionInstance }) {
           <Button disabled={full} title={fullText} onClick={() => show({ skill: EMPTY })}><Plus />New skill</Button>
         </div>
         <div className="@container min-h-0 flex-1 overflow-y-auto pb-3">
+          {error && <p role="alert" className="px-3 pt-3 text-xs text-destructive">These skills could not be read again, so they can be out of date. {error.message}</p>}
           {groups.map((g) => (g.skills.length > 0 || (g.id === "own" && !wanted)) && (
             <section key={g.id} aria-label={g.label}>
               <h2 className="px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground">{g.label}</h2>

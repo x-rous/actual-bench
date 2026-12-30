@@ -101,6 +101,19 @@ it("does not save over a skill that another tab changed, and keeps what was writ
   expect(screen.getByLabelText("Instructions")).toHaveValue("Mine"); expect(await screen.findByText("From the other tab")).toBeInTheDocument();
 });
 
+it("keeps what was written when neither the save nor the refresh after it works", async () => {
+  let works = true;
+  global.fetch = jest.fn(async () => (works ? { ok: true, json: async () => ({ skills: all }) } : { ok: false, status: 500, json: async () => ({ error: "Bench could not be reached" }) }) as Response) as unknown as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Skills connection={{ budgetSyncId: "b1" } as ConnectionInstance} /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.change(await screen.findByLabelText("Instructions"), { target: { value: "Mine" } });
+  works = false; fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText(/could not be read again/)).toBeInTheDocument(); expect(screen.getByLabelText("Instructions")).toHaveValue("Mine");
+  works = true; await act(async () => { await client.refetchQueries(); });
+  await waitFor(() => expect(screen.queryByText(/could not be read again/)).toBeNull()); expect(screen.getByLabelText("Instructions")).toHaveValue("Mine");
+});
+
 it("runs what was chosen on the page of skills once, in a new conversation", async () => {
   useAssistantStore.setState({ toRun: "/groceries " });
   const ask = jest.fn();
