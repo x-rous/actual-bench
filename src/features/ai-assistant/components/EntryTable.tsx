@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Check, ChevronDown, X } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { CategoryPicker, PayeePicker } from "@/components/ui/entity-picker";
@@ -29,6 +29,13 @@ function Change({ from, to, changed }: { from: React.ReactNode; to: React.ReactN
 /** The transactions a change adds, edits or deletes: each value in its own column, and what the user may choose. */
 export function EntryTable({ plan, lines, names, entities, outcome, choosing, left, picked }: { plan: ChangePlan; lines: readonly (EntryLine | null)[]; names: EntryNames | null; entities: Entities | null; outcome: ChangeOutcome | null; /** Null when nothing can be chosen any more. */ choosing: Choosing | null; left: ReadonlySet<number>; picked: ReadonlyMap<number, Picked> }) {
   const [open, setOpen] = useState<{ at: number; key: Key } | null>(null);
+  // The list that had the focus is gone when it closes: give it back to its cell, or to the tick of a line that was left out by it.
+  const body = useRef<HTMLTableSectionElement>(null), last = useRef<{ at: number; key: Key } | null>(null);
+  useEffect(() => {
+    const was = last.current; last.current = open;
+    if (!was || open || (document.activeElement && document.activeElement !== document.body)) return;
+    (body.current?.querySelector<HTMLElement>(`[data-cell="${was.at}:${was.key}"]`) ?? body.current?.querySelector<HTMLElement>(`[data-tick="${was.at}"]`))?.focus();
+  }, [open]);
   const rows = plan.items.flatMap((item, at): Row[] => { const line = lines[at]; return line ? [{ at, item, line }] : []; });
   const out = (plan.left?.items ?? []).flatMap(({ at, item }): Row[] => { const line = entryLineOf(item); return line ? [{ at, item, line, gone: true }] : []; }), all = [...rows, ...out];
   const taken = rows.filter((r) => !left.has(r.at)), accounts = new Set(all.map((r) => r.line.accountId)), one = accounts.size === 1 ? names?.account([...accounts][0]) : null;
@@ -40,13 +47,16 @@ export function EntryTable({ plan, lines, names, entities, outcome, choosing, le
   const kinds = KINDS.filter(({ kind }) => rows.some((r) => r.line.kind === kind)), width = 5 + [ticks || decided, showsAccount, showsCleared, showsRemarks].filter(Boolean).length;
   const setTicks = (ats: number[], on: boolean) => { const next = new Set(left); for (const at of ats) if (on) next.delete(at); else next.add(at); choosing?.setLeft(next); };
   const pick = (ats: number[], key: Key, value: string | null) => {
-    const next = new Map(picked);
+    const next = new Map(picked), out = new Set(left);
     for (const at of ats) {
       const { line } = rows.find((r) => r.at === at)!, was = { ...line.values, ...line.after }[key], now: Picked = { ...next.get(at), [key]: value };
       if (value === was) delete now[key];
+      // An edit back to what is there already changes nothing, so its line is left out.
+      const after = { ...line.after, ...now };
+      if (line.kind === "edit" && (Object.keys(after) as (keyof EntryValues)[]).every((k) => after[k] === line.values[k])) { out.add(at); next.delete(at); continue; }
       if (Object.keys(now).length) next.set(at, now); else next.delete(at);
     }
-    choosing?.setPicked(next); setOpen(null);
+    choosing?.setPicked(next); if (out.size > left.size) choosing?.setLeft(out); setOpen(null);
   };
   /** The transaction as it will be. */
   function nextOf({ at, line, gone }: Row): EntryValues {
@@ -68,7 +78,7 @@ export function EntryTable({ plan, lines, names, entities, outcome, choosing, le
       const shared = { size: "sm" as const, autoFocus: true, value: next ?? "", onChange: (id: string) => pick([r.at], key, id || null), ariaLabel: `Choose the ${about}`, allowNone: true, noneLabel: word, onOpenChange: (shown: boolean) => { if (!shown) setOpen(null); }, className: "w-52" };
       return key === "payeeId" ? <PayeePicker {...shared} payees={entities.payees} transfers="exclude" /> : <CategoryPicker {...shared} categories={entities.categories} groups={entities.groups} />;
     }
-    return <button type="button" onClick={() => setOpen({ at: r.at, key })} aria-label={`Change the ${about}`} className="group -mx-1 rounded px-1 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">{value}<ChevronDown className="ml-1 inline h-3 w-3 text-muted-foreground" aria-hidden /></button>;
+    return <button type="button" data-cell={`${r.at}:${key}`} onClick={() => setOpen({ at: r.at, key })} aria-label={`Change the ${about}`} className="group -mx-1 rounded px-1 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">{value}<ChevronDown className="ml-1 inline h-3 w-3 text-muted-foreground" aria-hidden /></button>;
   };
 
   const row = (r: Row) => {
@@ -76,7 +86,7 @@ export function EntryTable({ plan, lines, names, entities, outcome, choosing, le
     return [
       <tr key={gone ? `left:${at}` : at} className={cn("border-t border-border/60", kind === "delete" && !off && "bg-destructive/5", off && "text-muted-foreground")}>
         {(ticks || decided) && <td className={cn(cell, "w-9 pr-0")}>{ticks
-          ? <Checkbox checked={!off} onCheckedChange={(on) => setTicks([at], on)} aria-label={`${kind === "add" ? "Add" : kind === "edit" ? "Edit" : "Delete"} ${names?.payee(next.payeeId) ?? "transaction"}, ${day}, ${money(values.amount)}`} />
+          ? <Checkbox data-tick={at} checked={!off} onCheckedChange={(on) => setTicks([at], on)} aria-label={`${kind === "add" ? "Add" : kind === "edit" ? "Edit" : "Delete"} ${names?.payee(next.payeeId) ?? "transaction"}, ${day}, ${money(values.amount)}`} />
           : gone ? <span className="sr-only">Left out</span> : result?.ok ? <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-label="Done" /> : result ? <X className="h-3.5 w-3.5 text-destructive" aria-label="Not done" /> : null}</td>}
         <td className={cn(cell, "whitespace-nowrap tabular-nums")}><Change from={day} to={after.date ? formatDay(after.date) : day} changed={!!after.date && after.date !== values.date} /></td>
         {showsAccount && <td className={cell}>{names?.account(line.accountId) ?? "…"}</td>}
@@ -113,7 +123,7 @@ export function EntryTable({ plan, lines, names, entities, outcome, choosing, le
           {(ticks || decided) && <th scope="col" className="w-9 py-1.5 pl-3">{ticks ? <Checkbox checked={taken.length === rows.length} indeterminate={taken.length > 0 && taken.length < rows.length} onCheckedChange={(on) => setTicks(rows.map((r) => r.at), on)} aria-label="All transactions" /> : <span className="sr-only">Result</span>}</th>}
           <th scope="col" className={head}>Date</th>{showsAccount && <th scope="col" className={head}>Account</th>}<th scope="col" className={head}>Payee</th><th scope="col" className={head}>Category</th><th scope="col" className={head}>Notes</th>{showsCleared && <th scope="col" className={head}>Status</th>}{showsRemarks && <th scope="col" className={cn(head, "whitespace-nowrap")}>Good to know</th>}<th scope="col" className={cn(head, "text-right")}>Amount</th>
         </tr></thead>
-        <tbody>
+        <tbody ref={body}>
           {kinds.map(({ kind, title }) => { const own = rows.filter((r) => r.line.kind === kind); return [...(kinds.length > 1 ? [heading(title, own.length)] : []), ...own.flatMap(row)]; })}
           {out.length > 0 && [heading("Left out", out.length), ...out.flatMap(row)]}
         </tbody>

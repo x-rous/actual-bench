@@ -81,6 +81,26 @@ it("shows an edit with both values, and opens only what it changes", () => {
   expect(screen.getByRole("button", { name: /^Change the category of/ })).toBeInTheDocument(); expect(screen.queryByRole("button", { name: /^Change the payee of/ })).toBeNull();
 });
 
+it("leaves out an edit that is set back to what is there, and keeps the others", async () => {
+  show([edit({ categoryId: "ride" }), line({ do: "editEntry", id: "f", accountId: "bank", before: values({ categoryId: null }), after: { categoryId: "ride" } }), edit({ categoryId: "ride", notes: "n" })]);
+  fireEvent.click(screen.getByRole("button", { name: "Category of all ticked lines" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Food" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply 2 of 3 changes" }));
+  expect(await applied()).toMatchObject({ choice: { left: [0], picks: [{ at: 1, categoryId: "food" }, { at: 2, categoryId: "food" }] } });
+});
+
+it("gives the focus back to the cell when a picker closes, or to the tick of a line it left out", async () => {
+  show([add(), edit({ categoryId: "ride" })]);
+  const cell = (n: number) => screen.getAllByRole("button", { name: /^Change the category of/ })[n];
+  fireEvent.click(cell(0)); await screen.findByRole("option", { name: "Transport" });
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+  await waitFor(() => expect(cell(0)).toHaveFocus());
+  fireEvent.click(cell(0)); fireEvent.click(await screen.findByRole("option", { name: "Transport" }));
+  await waitFor(() => expect(cell(0)).toHaveFocus());
+  fireEvent.click(cell(1)); fireEvent.click(await screen.findByRole("option", { name: "Food" }));
+  await waitFor(() => expect(screen.getAllByRole("checkbox")[2]).toHaveFocus());
+});
+
 it("shows what is deleted with its remarks, and a button that says so", () => {
   show([drop(), drop({ payeeId: "t", categoryId: null })]);
   expect(screen.getByRole("button", { name: "Delete 2 transactions" })).toBeEnabled(); expect(screen.getByText("Deleted in both accounts")).toBeInTheDocument();
