@@ -121,7 +121,8 @@ private:
 - Automations, backup rules and destinations, and the run history of each.
 - The AI apps you connected: a name, the budget, when each was last used, and a hash of its token.
 - AI Assistant conversations: your questions, the answers, the budget data looked up for them and the entries of bank statements you attached.
-- What you asked the AI Assistant to remember about a budget, and the questions you saved.
+- What you asked the AI Assistant to remember about a budget, the questions you saved, and what you pinned to Overview (what to look up, not the figures).
+- How much the AI Assistant used, by month and model: questions, tokens, time and cost, never what was asked.
 - Changes prepared by the AI Assistant or a connected app: each line before and after, and what became of it.
 - Saved ActualQL queries and decisions such as dismissed diagnostics and payee suggestions.
 - The address, label and budget names of servers you chose to remember, and their credentials in

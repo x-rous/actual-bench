@@ -1,5 +1,7 @@
 import { type QueryClient, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AiMemory, MemoryInput } from "@/lib/ai/memory";
+import type { AiPin } from "@/lib/ai/pins";
+import type { AiUsageRow } from "@/lib/ai/usage";
 import type { Skill, SkillAction } from "@/lib/ai/skills/skill";
 import type { AiModel, AiProvider, AiProviderInput, AiProviderPatch } from "@/lib/ai/providers";
 import type { Choice } from "@/lib/ai/changes/entries";
@@ -25,12 +27,16 @@ export const changesKey = (budget: string) => ["aiChanges", budget];
 export const changeKey = (budget: string, id: string) => ["aiChange", budget, id];
 export const waitingKey = (budget: string) => ["aiChangesWaiting", budget];
 /** What the assistant itself keeps, apart from the budget's own data. */
-export const ASSISTANT_KEYS: readonly unknown[] = ["aiProviders", "aiModels", "aiConversations", "aiChanges", "aiChange", "aiChangesWaiting", "mcpClients"];
+export const ASSISTANT_KEYS: readonly unknown[] = ["aiProviders", "aiModels", "aiConversations", "aiChanges", "aiChange", "aiChangesWaiting", "aiPins", "aiUsage", "mcpClients"];
 export const conversationsKey = (budget: string) => ["aiConversations", budget];
 
 const memory = (budget: string) => `/api/ai/memory?budgetSyncId=${encodeURIComponent(budget)}`;
 const skills = (budget: string) => `/api/ai/skills?budgetSyncId=${encodeURIComponent(budget)}`;
 const skillsKey = (budget: string) => ["aiSkills", budget];
+const pins = (budget: string) => `/api/ai/pins?budgetSyncId=${encodeURIComponent(budget)}`;
+const pinsKey = (budget: string) => ["aiPins", budget];
+/** Pins a lookup to Overview, or takes one off. */
+export type PinChange = { add: Pick<AiPin, "title" | "input"> & { tool: string } } | { remove: string };
 export const memoryKey = (budget: string) => ["aiMemory", budget];
 
 export const aiApi = {
@@ -62,6 +68,9 @@ export const aiApi = {
   clearChanges: (budget: string) => call<{ deleted: number }>(change(budget), "DELETE"),
   memory: (budget: string) => call<AiMemory>(memory(budget)),
   saveMemory: (budget: string, change: MemoryInput) => call<AiMemory>(memory(budget), "PATCH", change),
+  usage: () => call<{ usage: AiUsageRow[] }>("/api/ai/usage"),
+  pins: (budget: string) => call<{ pins: AiPin[] }>(pins(budget)),
+  changePins: (budget: string, change: PinChange) => ("add" in change ? call<{ pins: AiPin[] }>(pins(budget), "POST", change.add) : call<{ pins: AiPin[] }>(`${pins(budget)}&id=${encodeURIComponent(change.remove)}`, "DELETE")),
   skills: (budget: string) => call<{ skills: Skill[] }>(skills(budget)),
   changeSkills: (budget: string, action: SkillAction) => call<{ skills: Skill[] }>(skills(budget), "PATCH", action),
   /** `budget` is null when the budget is no longer enrolled. */
@@ -85,6 +94,16 @@ export function useSaveAiMemory(budget: string) {
   // One after the other, so an earlier answer never replaces a later one on the screen.
   return useMutation({ scope: { id: `aiMemory:${budget}` }, mutationFn: (change: MemoryInput) => aiApi.saveMemory(budget, change), onSuccess: (saved) => keepSaved(queryClient, memoryKey(budget), saved) });
 }
+
+/** What is pinned to the Overview of a budget. */
+export const useAiPins = (budget: string | null | undefined) => useQuery({ queryKey: pinsKey(budget ?? ""), queryFn: () => aiApi.pins(budget!), enabled: !!budget, retry: false, /* Another tab can have pinned something. */ staleTime: 0, refetchOnMount: "always" });
+export function useChangeAiPins(budget: string) {
+  const queryClient = useQueryClient();
+  return useMutation({ scope: { id: `aiPins:${budget}` }, mutationFn: (change: PinChange) => aiApi.changePins(budget, change), onSuccess: (saved) => keepSaved(queryClient, pinsKey(budget), saved) });
+}
+
+/** What the assistant used so far, read again each time it is opened. */
+export const useAiUsage = () => useQuery({ queryKey: ["aiUsage"], queryFn: aiApi.usage, staleTime: 0, refetchOnMount: "always" });
 
 /** The skills of a budget: Bench's own and the user's. */
 export const useAiSkills = (budget: string | null | undefined) => useQuery({ queryKey: skillsKey(budget ?? ""), queryFn: () => aiApi.skills(budget!), enabled: !!budget, staleTime: 5 * 60_000 });

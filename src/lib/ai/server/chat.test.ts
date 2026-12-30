@@ -12,7 +12,7 @@ import { resultText } from "../tools/readable";
 import { runAiTool } from "../tools/run";
 import type { ToolSource } from "../tools/source";
 import { messagesToSend } from "../window";
-import { chatResponse, lookups, type ChatRequest } from "./chat";
+import { chatRequest, chatResponse, lookups, type ChatRequest } from "./chat";
 import { describeAiError } from "./errors";
 import { testModel } from "./model";
 import { systemPrompt } from "./prompt";
@@ -21,6 +21,8 @@ const provider: AiProvider = { id: "p", kind: "openrouter", label: "OpenRouter",
 const usage = { inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 20, text: 20, reasoning: 0 }, raw: { cost: 0.002 } };
 const user = (text: string, id = text) => ({ id, role: "user" as const, parts: [{ type: "text", text }] });
 const lookup = (n: number) => [{ type: "step-start" }, { type: "tool-get_net_worth", toolCallId: `t${n}`, state: "output-available", input: {}, output: { title: "Net worth" } }];
+const goodDay = (sentOn: string) => chatRequest.safeParse({ ...ask([{ id: "1", role: "user", parts: [] }]), sentOn }).success;
+it("takes only a real day for the usage", () => expect([goodDay("2026-02-28"), goodDay("2026-99-15"), goodDay("2026-02-30")]).toEqual([true, false, false]));
 const ask = (messages: ChatRequest["messages"]): ChatRequest => ({ providerId: "p", baseUrl: provider.baseUrl, model: "m", messages, today: "2026-06-15", budgetName: "Test", budgetSyncId: "b1", hasUnsavedChanges: false, changes: false, prepared: [] });
 
 const scripted = (chunks: unknown[]) => new MockLanguageModelV4({ doStream: async () => ({ stream: simulateReadableStream({ chunks: chunks as never[] }) }) });
@@ -46,6 +48,15 @@ it("tells the model what was wrong with a lookup it asked for", async () => {
 it("adds up what the steps of one answer used", async () => {
   const body = await send(says("Done"), [user("Q"), { id: "a", role: "assistant", metadata: { inputTokens: 50, outputTokens: 5, cost: 0.001 }, parts: lookup(1) }]);
   expect(body).toContain('"inputTokens":150,"outputTokens":25,"cachedTokens":0,"cost":0.003');
+});
+
+it("tells once what a request used, and whether it began a question", async () => {
+  const used = async (messages: ChatRequest["messages"], model = says("Done")) => { const onUse = jest.fn(); await (await chatResponse({ ...ask(messages), onUse }, provider, model, new AbortController().signal)).text(); return onUse.mock.calls; };
+  expect(await used([user("Q")])).toEqual([[{ inputTokens: 100, outputTokens: 20, cachedTokens: 0, cost: 0.002, tookMs: expect.any(Number) }, true]]);
+  // What the steps before it used was counted with them.
+  expect(await used([user("Q"), { id: "a", role: "assistant", metadata: { inputTokens: 50 }, parts: lookup(1) }])).toEqual([[expect.objectContaining({ inputTokens: 100 }), false]]);
+  const nothing = { inputTokens: { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: undefined, text: undefined, reasoning: undefined } };
+  expect(await used([user("Q")], scripted([{ type: "stream-start", warnings: [] }, { type: "finish", finishReason: { unified: "error", raw: "error" }, usage: nothing }]))).toEqual([]);
 });
 
 it("says when an answer was cut short by the model's limit on length", async () => {

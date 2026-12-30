@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useConnectionStore, selectActiveInstance } from "@/store/connection";
 import type {
   BudgetOverviewSnapshot,
@@ -23,6 +23,7 @@ export function hasPartialFailure(snapshot: BudgetOverviewSnapshot | null | unde
 
 export function useBudgetOverview(): UseBudgetOverviewResult {
   const connection = useConnectionStore(selectActiveInstance);
+  const queryClient = useQueryClient();
 
   const query = useQuery({
     queryKey: ["budget-overview", connection?.id],
@@ -40,6 +41,9 @@ export function useBudgetOverview(): UseBudgetOverviewResult {
     hasPartialFailure: snapshotHasPartialFailure,
     dataUpdatedAt: query.dataUpdatedAt || null,
     refresh: async (): Promise<OverviewRefreshResult> => {
+      // What is pinned there is read again too, on its own time.
+      void queryClient.invalidateQueries({ queryKey: ["aiPins", connection?.budgetSyncId] });
+      void queryClient.invalidateQueries({ queryKey: ["aiPinned", connection?.id] });
       const result = await query.refetch();
       const refreshedSnapshot = result.data ?? null;
       const refreshedHasPartialFailure = hasPartialFailure(refreshedSnapshot);

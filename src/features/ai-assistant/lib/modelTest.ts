@@ -1,5 +1,6 @@
 import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import type { FinancialFacts, MovementRow } from "@/lib/financial-insights/measures";
+import { localToday } from "@/features/assets-debt/lib/calendarDate";
 import { createState } from "@/lib/ai/changes/state";
 import { NOT_DONE, planChange, planResult } from "@/lib/ai/changes/plan";
 import { PREPARE, PREPARE_TOOL, prepareText, subjectOfTool } from "@/lib/ai/changes/tools";
@@ -153,7 +154,7 @@ const TOO_LONG_MS = 120_000;
 function askSample(sample: Sample, using: { providerId: string; model: string; baseUrl: string }, signal: AbortSignal, fetcher?: typeof fetch): Promise<AssistantMessage[]> {
   return new Promise((resolve, reject) => {
     const session = createSession({
-      id: "sample", today: () => TODAY, source: sampleSource, prepare: prepareSample, settings: () => ({ ...using, budgetName: "Sample", hasUnsavedChanges: false, changes: true }), ...(fetcher ? { fetch: fetcher } : {}),
+      id: "sample", today: () => TODAY, sentOn: localToday, source: sampleSource, prepare: prepareSample, settings: () => ({ ...using, budgetName: "Sample", hasUnsavedChanges: false, changes: true }), ...(fetcher ? { fetch: fetcher } : {}),
       onSettled: (messages) => { clearTimeout(timer); signal.removeEventListener("abort", stop); if (session.chat.error) reject(session.chat.error); else resolve(messages); },
     });
     const stop = () => session.stop();

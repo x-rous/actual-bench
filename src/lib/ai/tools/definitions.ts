@@ -316,6 +316,8 @@ export type ToolResult = {
   query?: Record<string, unknown>;
   /** The query gives the data behind the result: what Bench worked out from it, and sorted by, is not in it. */
   queryIsData?: true;
+  /** The two times a comparison is of, so a row can be opened as its transactions. For the page only. */
+  compared?: { label: string; from: string; to: string }[];
   /** A page of the guide, instead of figures. */
   text?: string;
   /** Where to read more. From Bench's own list, never from a model or the budget. */

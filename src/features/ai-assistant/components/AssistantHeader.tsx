@@ -27,7 +27,7 @@ export function AssistantHeader({ view, start, actions, onAsk }: { /** A questio
     { id: "chat", label: "Chat", href: conversationHref(current), title: "Ask about your budget" },
     { id: "skills", label: "Skills", href: SKILLS_HREF, title: "Requests you can run again, for the assistant and connected apps" },
     { id: "changes", label: "Changes", href: CHANGES_HREF, title: "What the assistant and connected apps prepared for this budget" },
-    { id: "settings", label: "Settings", href: SETTINGS_HREF, title: "Models, answers, connected apps and privacy" },
+    { id: "settings", label: "Settings", href: SETTINGS_HREF, title: "Models, answers, connected apps, usage and privacy" },
   ];
   const put = (example: string) => {
     useAssistantStore.getState().setDraft(example);

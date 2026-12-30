@@ -23,6 +23,8 @@ export type SessionOptions = {
   /** What became of the changes with these ids, as far as it is known here. */
   stateOf?: (ids: string[]) => { title: string; state: ChangeState }[];
   today: () => string;
+  /** The day a request is sent, for the usage, when `today` is not the real one. */
+  sentOn?: () => string;
   source: (today: string) => ToolSource;
   /** An answer is complete, or ended early: worth keeping either way. With the model that was asked. */
   onSettled: (messages: AssistantMessage[], asked: { providerId: string; model: string }) => void;
@@ -91,7 +93,7 @@ export function createSession(options: SessionOptions) {
 
   const chat = new Chat<AssistantMessage>({
     id: options.id, messages: options.messages ?? [],
-    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today }), prepareSendMessagesRequest: ({ body, messages }) => { if (fresh) { fresh = false; options.onAsked?.(messages, asked); } const again = faults(messages); if (again) sentBack = true; const question = messages.findLast((m) => m.role === "user"); return { body: { ...body, changes: mayChange(messages), ...(question && skillOf(question) ? { runsSkill: true, ableTo: !!options.settings().changes } : {}), ...again, prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages.map(withoutReplaced)) } }; }, ...(options.fetch ? { fetch: options.fetch } : {}) }),
+    transport: new DefaultChatTransport<AssistantMessage>({ api: "/api/ai/chat", body: () => ({ ...options.settings(), ...asked, today, sentOn: (options.sentOn ?? options.today)() }), prepareSendMessagesRequest: ({ body, messages }) => { if (fresh) { fresh = false; options.onAsked?.(messages, asked); } const again = faults(messages); if (again) sentBack = true; const question = messages.findLast((m) => m.role === "user"); return { body: { ...body, changes: mayChange(messages), ...(question && skillOf(question) ? { runsSkill: true, ableTo: !!options.settings().changes } : {}), ...again, prepared: options.stateOf?.(changesOf(messages)).slice(-20) ?? [], messages: messagesToSend(messages.map(withoutReplaced)) } }; }, ...(options.fetch ? { fetch: options.fetch } : {}) }),
     sendAutomaticallyWhen: ({ messages }) => goesOn(messages),
     onToolCall: ({ toolCall }) => {
       if (toolCall.dynamic) return;
