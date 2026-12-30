@@ -18,8 +18,8 @@ export function changeFigures(items: readonly ChangeItem[]): ChangeFigures {
     return now === null || next === null ? null : signedMoney(next - now);
   });
   const budgets = items.flatMap((i) => i.steps.flatMap((s) => (s.do === "budget" ? s.after - s.before : [])));
-  const entries = items.flatMap((i) => i.steps.flatMap((s) => (s.do === "addEntry" ? s.values.amount : [])));
-  const only = (kind: "budget" | "addEntry", count: number) => items.length > 1 && count === items.length && items.every((i) => i.steps.some((s) => s.do === kind));
+  const entries = items.flatMap((i) => i.steps.flatMap((s) => (s.do === "addEntry" ? s.values.amount : s.do === "deleteEntry" ? s.before.amount : [])));
+  const only = (kind: "budget" | "addEntry" | "deleteEntry", count: number) => items.length > 1 && count === items.length && items.every((i) => i.steps.some((s) => s.do === kind));
   const sum = (all: number[]) => all.reduce((a, b) => a + b, 0);
-  return { differences: differences.some((d) => d !== null) ? differences : null, total: only("budget", budgets.length) ? { label: "Total difference", value: signedMoney(sum(budgets)) } : only("addEntry", entries.length) ? { label: "Total", value: money(sum(entries)) } : null };
+  return { differences: differences.some((d) => d !== null) ? differences : null, total: only("budget", budgets.length) ? { label: "Total difference", value: signedMoney(sum(budgets)) } : only("addEntry", entries.length) || only("deleteEntry", entries.length) ? { label: "Total", value: money(sum(entries)) } : null };
 }

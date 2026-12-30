@@ -102,8 +102,9 @@ export async function planToTransfer({ source, state }: ChangeReader, dir: Direc
     const ref = dir.newRef(), before = rowStateOf(row), step: Step = { do: "toTransfer", ref, id: row.id, accountId: row.accountId, to: other.id, payeeId: payee.id, before };
     const crosses = dir.accounts.find((a) => a.id === row.accountId)?.offBudget !== other.offBudget, kept = crosses ? dir.categoryName(row.categoryId) : "no category";
     if (side) { used.add(sides[0].id); joined += 1; }
-    items.push(item(nameOf(dir, entry), dir.categoryName(row.categoryId), `transfer ${row.amount < 0 ? "to" : "from"} ${other.name}, ${kept}; ${sides.length ? `the entry of ${sides[0].date} there becomes its other side` : `a new entry in ${other.name}`}`,
-      step, ...(side ? [{ do: "mergeEntries", accountId: other.id, ids: [side.row.id, ref], before: [rowStateOf(side.row), null] } satisfies Step] : [])));
+    const comes = sides.length ? `the entry of ${sides[0].date} there becomes its other side` : `a new entry in ${other.name}`;
+    items.push({ note: comes, ...item(nameOf(dir, entry), dir.categoryName(row.categoryId), `transfer ${row.amount < 0 ? "to" : "from"} ${other.name}, ${kept}; ${comes}`,
+      step, ...(side ? [{ do: "mergeEntries", accountId: other.id, ids: [side.row.id, ref], before: [rowStateOf(side.row), null] } satisfies Step] : [])) });
   }
   if (joined) warnings.push(`${plural(joined, "entry", "entries")} in ${other.name} ${joined === 1 ? "is" : "are"} joined with the new transfer. Actual cannot take that apart again.`);
   if (items.length > joined) warnings.push(`Actual makes the other side in ${other.name}. If that account gets its entries from a bank, the bank's own may come on top.`);

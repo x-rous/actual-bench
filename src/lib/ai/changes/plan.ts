@@ -1,6 +1,7 @@
 import { failureOf, logFailure } from "../failure";
 import type { ToolResult } from "@/lib/ai/tools/definitions";
 import type { ChangeReader } from "./directory";
+import { addedCounts } from "./entries";
 import { planAssets } from "./planAssets";
 import { planBudget } from "./planBudget";
 import { planCards } from "./planCards";
@@ -59,7 +60,7 @@ export const NOT_DONE = "Nothing is changed yet. Say that it is prepared and tak
 
 export function planResult(plan: ChangePlan, state: string): ToolResult {
   return {
-    title: plan.title, totals: { changes: plan.items.length, state }, columns: ["what", "now", "will be"], rows: plan.items.slice(0, SHOWN_TO_APPS).map((i) => [i.what, i.now, i.next]),
+    title: plan.title, totals: { changes: plan.items.length, ...addedCounts(plan.items), state }, columns: ["what", "now", "will be"], rows: plan.items.slice(0, SHOWN_TO_APPS).map((i) => [i.what, i.now, i.next]),
     ...(plan.items.length > SHOWN_TO_APPS ? { listed: { shown: SHOWN_TO_APPS, of: plan.items.length } } : {}), ...(plan.warnings.length ? { notes: plan.warnings } : {}),
   };
 }

@@ -3,6 +3,7 @@ import type { EntityMaps } from "@/features/rules/utils/rulePreview";
 import type { ToolCell } from "./definitions";
 import { fieldAt, isMoneyField, nameBeside, TABLES, type FieldType } from "./queryFields";
 import type { Expression } from "./querySafety";
+import { readableLabel } from "./readable";
 import { STORED_NAMES } from "./storedNames";
 import { shorten } from "./shared";
 
@@ -88,5 +89,16 @@ export function writtenCell(kind: QueryColumn["kind"], value: unknown): ToolCell
   return typeof value === "string" ? shorten(value) : shorten(JSON.stringify(value), 400);
 }
 
+/** What an id beside its name is headed: both would read "Category" otherwise. One that says it is an id stays, and no two columns get the same name. */
+function headings(columns: readonly QueryColumn[]): string[] {
+  const read = (name: string) => readableLabel(name).toLowerCase(), names = columns.map((c) => c.name);
+  return columns.map(({ name, kind }) => {
+    if (kind !== "id" || !names.includes(`${name}.name`) || /_id$/.test(name)) return name;
+    let called = `${name} id`;
+    for (let n = 2; names.some((other) => read(other) === read(called)); n++) called = `${name} id ${n}`;
+    return called;
+  });
+}
+
 /** The table as text, the last thing that happens to it. */
-export const writtenTable = ({ columns, rows }: QueryTable): { columns: string[]; rows: ToolCell[][] } => ({ columns: columns.map((c) => c.name), rows: rows.map((row) => row.map((value, i) => writtenCell(columns[i].kind, value))) });
+export const writtenTable = (table: QueryTable): { columns: string[]; rows: ToolCell[][] } => ({ columns: headings(table.columns), rows: table.rows.map((row) => row.map((value, i) => writtenCell(table.columns[i].kind, value))) });

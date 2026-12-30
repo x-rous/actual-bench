@@ -10,6 +10,8 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const query = (request: Request) => new URL(request.url).searchParams;
+/** The latest changes of a conversation that a new one is compared with. */
+const MOST_EARLIER = 20;
 const budgetOf = (request: Request) => query(request).get("budgetSyncId") ?? "";
 
 /** The changes prepared for one budget, `limit` of them. With `count`, only how many wait: `waiting` are suggestions of apps, `pending` all of them. */
@@ -35,7 +37,7 @@ export async function POST(request: Request) {
     } catch (error) {
       throw new AppDbValidationError(error instanceof BodyTooLargeError ? "This change is too large. Prepare it in parts." : "Invalid JSON body");
     }
-    return NextResponse.json({ change: saveAiChange(getAppDb(), budgetOf(request), plan, null) }, { status: 201 });
+    return NextResponse.json({ change: saveAiChange(getAppDb(), budgetOf(request), plan, null, query(request).getAll("earlier").slice(-MOST_EARLIER)) }, { status: 201 });
   } catch (error) {
     return appDbErrorResponse(error);
   }

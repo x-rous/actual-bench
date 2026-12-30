@@ -35,8 +35,10 @@ export function answerText(budgetName: string, today: string, messages: readonly
   return conversationText("AI Assistant", budgetName, today, upTo, from);
 }
 
-export function downloadText(name: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
+export const downloadText = (name: string, text: string): void => download(name, new Blob([text], { type: "text/markdown;charset=utf-8" }));
+
+export function download(name: string, content: Blob): void {
+  const url = URL.createObjectURL(content);
   const link = document.createElement("a");
   link.href = url; link.download = name; link.click();
   URL.revokeObjectURL(url);

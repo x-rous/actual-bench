@@ -6,7 +6,7 @@ import { z } from "zod";
  * than the assistant or the app may do anyway.
  */
 
-export const MAX_SKILLS = 50, MAX_SKILL_TEXT = 12_000, MAX_SKILL_INPUT = 1000;
+export const MAX_SKILLS = 50, MAX_SKILL_TEXT = 12_000, MAX_SKILL_INPUT = 1000, MAX_SKILL_GROUP = 60;
 /** Stands in the text where what the user adds belongs. */
 export const INPUT_MARK = "{input}";
 
@@ -26,14 +26,19 @@ export const skillInput = z.strictObject({
   changes: z.boolean(),
   /** The assistant is told of it with every question and may use it by itself where it fits. */
   auto: z.boolean(),
+  /** The heading it stands under in the list: one of Bench's or any other. Without one it is under "Your own". */
+  group: line("Group", MAX_SKILL_GROUP).optional(),
 });
 export type SkillInput = z.infer<typeof skillInput>;
-export type Skill = SkillInput & { builtIn: boolean; on: boolean; /** Of Bench's own: where it stands in the list. */ group?: string; /** Of the user's own. */ updatedAt?: string };
+export type Skill = SkillInput & { builtIn: boolean; on: boolean; /** Of the user's own. */ updatedAt?: string };
 
+/** `was`: the name it had, to change one that is there. `expected`: what it was when the change was checked; anything else there now stays. */
+const saved = { skill: skillInput, was: z.string().max(64).optional(), expected: skillInput.optional() };
 /** One thing at a time, so what another tab saved meanwhile stays. */
 export const skillAction = z.discriminatedUnion("do", [
-  /** `was`: the name it had, to change one that is there. */
-  z.strictObject({ do: z.literal("save"), skill: skillInput, was: z.string().max(64).optional(), /** What it was when the change was checked: anything else there now stays. */ expected: skillInput.optional() }),
+  z.strictObject({ do: z.literal("save"), ...saved }),
+  /** Several from files: all of them, or none when one cannot be saved. */
+  z.strictObject({ do: z.literal("import"), skills: z.array(z.strictObject(saved)).min(1).max(MAX_SKILLS) }),
   z.strictObject({ do: z.literal("remove"), name: z.string().max(64), expected: skillInput.optional() }),
   z.strictObject({ do: z.literal("switch"), name: z.string().max(64), on: z.boolean() }),
 ]);
@@ -49,7 +54,7 @@ export function freeCommand(title: string, skills: readonly Skill[]): string {
 }
 
 /** Only what the user writes, always in the same order. */
-export const inputOfSkill = ({ name, title, description, text, input, changes, auto }: SkillInput): SkillInput => ({ name, title, description, text, ...(input ? { input: { label: input.label, needed: input.needed } } : {}), changes, auto });
+export const inputOfSkill = ({ name, title, description, text, input, changes, auto, group }: SkillInput): SkillInput => ({ name, title, description, text, ...(input ? { input: { label: input.label, needed: input.needed } } : {}), changes, auto, ...(group ? { group } : {}) });
 
 /** What the model reads when it runs. `able`: changes can be prepared where it runs. `chosen`: the user runs it; otherwise the assistant took it up for a question, which can ask for more. */
 export function skillRequest({ text, changes }: Pick<Skill, "text" | "changes">, input = "", able = true, chosen = true): string {

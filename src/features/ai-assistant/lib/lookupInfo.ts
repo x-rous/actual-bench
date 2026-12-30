@@ -47,7 +47,7 @@ export const LOOKUPS: Record<AiToolName | ChangeToolName | typeof PREPARE_TOOL, 
   change_loans: { doing: "Preparing a loan change", page: { label: "Loans", href: "/loans" } },
 };
 
-const GENERAL = ["How does my month look?", "How did my spending change last month?", "Compare this year with last year", "What is due in the next 30 days?", "How long would my cash last?"];
+const GENERAL = ["How did my spending change last month?", "Compare this year with last year", "What is due in the next 30 days?", "How long would my cash last?"];
 
 /** First questions that fit the page, by its address. */
 const IDEAS: Record<string, string[]> = {
