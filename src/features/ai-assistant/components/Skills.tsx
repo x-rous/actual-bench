@@ -130,9 +130,8 @@ function SkillEditor({ open, groups, pending, error, onSave, onClose }: { open: 
   );
 }
 
-/** The lookups the instructions name, by the names people know. */
-const lookupsIn = (skill: Skill) => [...new Set([...skill.text.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].flatMap(([name]) => (isAiToolName(name) && !BY_THE_WAY.has(name) ? [TOOL_TITLES[name]] : [])))];
-const BY_THE_WAY = new Set<string>(["calculate", "read_guide", "find"]);
+/** The lookups the instructions name, by the names people know. A name that is an ordinary word too, such as find, only counts as code. */
+const lookupsIn = (skill: Skill) => [...new Set([...skill.text.matchAll(/`([a-z_]+)`|\b([a-z]+(?:_[a-z]+)+)\b/g)].flatMap(([, marked, plain]) => { const name = marked ?? plain; return isAiToolName(name) ? [TOOL_TITLES[name]] : []; }))];
 
 function Fact({ name, children }: { name: string; children: React.ReactNode }) {
   return <div className="min-w-0 space-y-0.5"><dt className="text-xs font-medium text-muted-foreground">{name}</dt><dd className="text-[13px]">{children}</dd></div>;
@@ -203,8 +202,8 @@ export function Skills({ connection }: { connection: ConnectionInstance }) {
   }
   async function take(files: File[]) {
     const found = await readSkillFiles(files);
-    // One is checked in the editor, where what is missing can be added.
-    if (found.length > 1) { save.reset(); setRead(found); } else if (found[0]?.skill) show({ skill: found[0].skill, from: "file" }); else toast.error(`${found[0]?.problem ?? "Nothing was read"}.`);
+    // One is checked in the editor, where what is missing can be added. With no room for another it can still replace one, and the list offers that.
+    if (found.length > 1 || (full && found[0]?.skill)) { save.reset(); setRead(found); } else if (found[0]?.skill) show({ skill: found[0].skill, from: "file" }); else toast.error(`${found[0]?.problem ?? "Nothing was read"}.`);
   }
   // With the skills there already, an open editor stays, and so does what was written in it.
   if (error && !data) return <p role="alert" className="p-4 text-xs text-destructive">{error.message}</p>;
@@ -216,7 +215,7 @@ export function Skills({ connection }: { connection: ConnectionInstance }) {
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
           <SearchInput size="default" className="min-w-40 flex-1" aria-label="Search skills" placeholder="Search skills" value={search} onValueChange={setSearch} />
           <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" disabled={full} title={fullText ?? "Read SKILL.md files, or a zip with several. You see their text before anything is saved."} onClick={() => picker.current?.click()}><Upload />Import</Button>
+          <Button variant="outline" title="Read SKILL.md files, or a zip with several. You see their text before anything is saved." onClick={() => picker.current?.click()}><Upload />Import</Button>
           <input ref={picker} type="file" hidden aria-hidden tabIndex={-1} multiple aria-label="Skill files" accept=".md,.markdown,.txt,.zip" onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ""; if (files.length) void take(files); }} />
           <Button variant="outline" disabled={!mine.length} title={mine.length ? "Save your own skills in one zip, with a SKILL.md file for each" : "You have no skills of your own yet"} onClick={() => void exportAll()}><FolderDown />Export all</Button>
           <Button disabled={full} title={fullText} onClick={() => show({ skill: EMPTY })}><Plus />New skill</Button>
@@ -254,7 +253,7 @@ export function Skills({ connection }: { connection: ConnectionInstance }) {
         <Button variant="ghost" size="sm" title="Save it as a SKILL.md file, which other AI apps read too" onClick={() => downloadText(`${shown.name}.SKILL.md`, skillFile(shown))}><Download />Export</Button>
         {!shown.builtIn && <Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => setConfirm({ title: `Delete ${shown.title}?`, message: "Conversations in which it ran stay as they are. Connected apps no longer list it.", onConfirm: () => save.mutate({ do: "remove", name: shown.name, expected: inputOfSkill(shown) }, { onSuccess: () => setPicked(null), onError: failed }) })}><Trash2 />Delete</Button>}
       </>} />}
-      {open && <SkillEditor key={open.was ?? `new ${open.skill.name}`} open={open} groups={labels} pending={save.isPending} error={save.error?.message ?? null} onClose={() => show(null)} onSave={(skill, was) => save.mutate({ do: "save", skill, ...(was === undefined ? {} : { was, expected: open.skill }) }, { onSuccess: () => { setOpen(null); setSearch(""); setPicked(skill.name); toast.success(`${skill.title.trim()} is saved`); } })} />}
+      {open && <SkillEditor key={open.was === undefined ? `new ${open.skill.name}` : `edit ${open.was}`} open={open} groups={labels} pending={save.isPending} error={save.error?.message ?? null} onClose={() => show(null)} onSave={(skill, was) => save.mutate({ do: "save", skill, ...(was === undefined ? {} : { was, expected: open.skill }) }, { onSuccess: () => { setOpen(null); setSearch(""); setPicked(skill.name); toast.success(`${skill.title.trim()} is saved`); } })} />}
       {read && <SkillImport read={read} skills={skills} pending={save.isPending} error={save.error?.message ?? null} onClose={() => { save.reset(); setRead(null); }} onSave={(chosen) => save.mutate({ do: "import", skills: chosen }, { onSuccess: () => { setRead(null); setSearch(""); setPicked(chosen[0].skill.name); toast.success(chosen.length === 1 ? `${chosen[0].skill.title} is saved` : `${chosen.length} skills are saved`); } })} />}
       <ConfirmDialog open={!!confirm} onOpenChange={(next) => { if (!next) setConfirm(null); }} state={confirm} />
     </div>

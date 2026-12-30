@@ -30,13 +30,13 @@ const useRoomy = () => useSyncExternalStore(
 );
 
 /** The top of the chat: the open conversation and what can be done with it, beside the tabs. */
-function ChatHeader({ connection, session, onList, onNew }: { connection: ConnectionInstance; session: AssistantSession; /** On a narrow screen, where the list takes the place of the conversation. */ onList: () => void; onNew: () => void }) {
+function ChatHeader({ connection, session, onList, onNew, onAsk }: { connection: ConnectionInstance; session: AssistantSession; /** On a narrow screen, where the list takes the place of the conversation. */ onList: () => void; onNew: () => void; /** The question box has something new in it. */ onAsk: () => void }) {
   const { messages, status } = useChat({ chat: session.chat });
   const saved = useConversations(connection.budgetSyncId).data?.conversations.find((c) => c.id === session.savedId())?.title;
   const title = messages.length ? saved ?? titleOf(messages) : null, answered = messages.some((m) => m.role === "assistant");
   const save = () => { const today = localToday(), name = title ?? "Conversation"; downloadText(fileName(name, today, "md"), conversationText(name, connection.label, today, messages)); };
   return (
-    <AssistantHeader view="chat"
+    <AssistantHeader view="chat" onAsk={onAsk}
       start={<Button variant="ghost" size="icon-sm" className="-ml-1.5 lg:hidden" aria-label="Saved conversations" title="Saved conversations" onClick={onList}><HistoryIcon /></Button>}
       actions={<>
         {title && <h2 className="hidden min-w-0 truncate text-[13px] text-muted-foreground sm:block" title={title}>{title}</h2>}
@@ -75,7 +75,7 @@ function Chat({ connection, providers }: { connection: ConnectionInstance; provi
   const begin = () => { startNew(); setListOpen(false); };
   return (
     <>
-    {session ? <ChatHeader key={`title ${session.chat.id}`} connection={connection} session={session} onList={() => setListOpen(true)} onNew={begin} /> : <AssistantHeader view="chat" />}
+    {session ? <ChatHeader key={`title ${session.chat.id}`} connection={connection} session={session} onList={() => setListOpen(true)} onNew={begin} onAsk={() => setListOpen(false)} /> : <AssistantHeader view="chat" />}
     <div className="flex min-h-0 flex-1">
       <div className={cn("min-h-0 w-full shrink-0 flex-col border-border lg:flex lg:w-64 lg:border-r xl:w-72 2xl:w-80", listOpen ? "flex" : "hidden")}>
         <div className="flex h-12 shrink-0 items-center gap-1 px-3">

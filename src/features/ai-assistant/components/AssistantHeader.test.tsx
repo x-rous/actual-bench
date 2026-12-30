@@ -24,3 +24,14 @@ it("opens the guide, and puts an example in the question box without sending it"
   fireEvent.click(screen.getByRole("button", { name: "Which subscriptions went up in price?" }));
   expect(useAssistantStore.getState().draft).toBe("Which subscriptions went up in price?"); expect(push).toHaveBeenCalledWith("/assistant"); expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("asks before it replaces a question that was not sent", async () => {
+  useAssistantStore.setState({ draft: "My own question" }); const onAsk = jest.fn();
+  render(<AssistantHeader view="chat" onAsk={onAsk} />); fireEvent.click(screen.getByRole("button", { name: "Guide" }));
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Guide sections" })).getByRole("button", { name: /What it can/ }));
+  const example = () => fireEvent.click(screen.getByRole("button", { name: "List my yearly bills" }));
+  example(); expect(useAssistantStore.getState().draft).toBe("My own question"); fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  expect(useAssistantStore.getState().draft).toBe("My own question"); expect(onAsk).not.toHaveBeenCalled();
+  example(); fireEvent.click(await screen.findByRole("button", { name: "Replace" }));
+  expect(useAssistantStore.getState().draft).toBe("List my yearly bills"); expect(onAsk).toHaveBeenCalledTimes(1); expect(push).not.toHaveBeenCalled();
+});

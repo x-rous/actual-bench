@@ -16,7 +16,9 @@ const numbered = (n: number) => `${n} ${n === 1 ? "skill" : "skills"}`;
 /** Several skills from files: what is in each, and what becomes of it, before anything is saved. */
 export function SkillImport({ read, skills, pending, error, onSave, onClose }: { read: ReadSkill[]; skills: readonly Skill[]; pending: boolean; error: string | null; onSave: (saved: { skill: SkillInput; was?: string; expected?: SkillInput }[]) => void; onClose: () => void }) {
   const [chosen, setChosen] = useState<Record<number, Choice>>({}), [at, setAt] = useState(0);
-  const rows = incoming(read, skills);
+  // As they were when this opened: one that is changed elsewhere meanwhile is refused, also when saving is tried again.
+  const [seen] = useState(skills);
+  const rows = incoming(read, seen);
   // One that is there already, word for word, is left out unless the user wants a second one.
   const choice = (row: number): Choice => { const { own, same, problem } = rows[row], picked = chosen[row]; return problem ? "leave" : picked === "replace" && !own ? "add" : picked ?? (same ? "leave" : "add"); };
   const saved = toSave(rows, choice, skills), added = [...saved.values()].filter((s) => s.was === undefined).length;

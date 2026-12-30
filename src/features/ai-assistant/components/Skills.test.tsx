@@ -1,3 +1,4 @@
+import { chooseSelectOption } from "@/components/ui/select.testing";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BUILT_IN_SKILLS } from "@/lib/ai/skills/builtIn";
@@ -161,4 +162,29 @@ it("shows several files before anything is saved, and saves those that were chos
   fireEvent.click(dialog.getByRole("button", { name: "Save 2 skills" }));
   await waitFor(() => expect(sent).toEqual([{ do: "import", skills: [{ skill: expect.objectContaining({ name: "groceries-2" }) }, { skill: expect.objectContaining({ name: "rent" }) }] }]));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("lists the helpers a skill names as code, but not the same words in a sentence", async () => {
+  await page([{ ...all[0], text: "Use `calculate` and `read_guide`. Then find what changed." }, ...all.slice(1)]);
+  const facts = within(screen.getByText("Lookups it names").parentElement!);
+  expect(facts.getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Calculate", "Read the guide"]);
+});
+
+it("can replace a skill when there is no room for another, and is refused again when it changed meanwhile", async () => {
+  const mine = Array.from({ length: 50 }, (_, i): Skill => ({ ...all[0], name: `s${i}`, title: `Skill ${i}` })), sent: { skills: { was?: string; expected?: Skill }[] }[] = [];
+  let now = mine;
+  global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return { ok: true, json: async () => ({ skills: now }) } as Response;
+    sent.push(JSON.parse(init.body as string)); now = mine.map((s) => (s.name === "s1" ? { ...s, text: "From the other tab" } : s));
+    return { ok: false, status: 409, json: async () => ({ error: "This skill was changed meanwhile" }) } as Response;
+  }) as typeof fetch;
+  render(<QueryClientProvider client={new QueryClient()}><Skills connection={{ budgetSyncId: "b1" } as ConnectionInstance} /></QueryClientProvider>);
+  await screen.findAllByRole("article"); expect(screen.getByRole("button", { name: "New skill" })).toBeDisabled(); expect(screen.getByRole("button", { name: "Import" })).toBeEnabled();
+  const content = "---\nname: s1\ndescription: Newer\n---\nFrom the file";
+  fireEvent.change(screen.getByLabelText("Skill files"), { target: { files: [{ name: "s1.md", size: content.length, text: async () => content }] } });
+  const dialog = within(await screen.findByRole("dialog")); expect(dialog.getByRole("alert")).toHaveTextContent("room for 0 more");
+  await chooseSelectOption(dialog.getByRole("combobox"), "Replace yours");
+  for (const n of [1, 2]) { fireEvent.click(dialog.getByRole("button", { name: "Save 1 skill" })); await waitFor(() => expect(sent).toHaveLength(n)); expect(await dialog.findByText("This skill was changed meanwhile")).toBeInTheDocument(); await waitFor(() => expect(dialog.getByRole("button", { name: "Save 1 skill" })).toBeEnabled()); }
+  // The second time too it is compared with what was there when the list opened.
+  expect(sent.map((s) => [s.skills[0].was, s.skills[0].expected?.text])).toEqual([["s1", "Look."], ["s1", "Look."]]);
 });
