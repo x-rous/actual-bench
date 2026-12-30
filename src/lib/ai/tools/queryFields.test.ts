@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fieldAt, TABLES, TABLE_NAMES } from "./queryFields";
+import { readableLabel } from "./readable";
 import { runAiTool } from "./run";
 import type { ToolSource } from "./source";
 
@@ -115,6 +116,17 @@ describe("budget tables", () => {
     const own = { ...source, budgetType: async () => "tracking", query: async () => [{ month: 202605, category: id.Food, amount: 4_000 }] } as unknown as ToolSource;
     const answer = await runAiTool(own, "run_query", { table: "reflect_budgets", select: ["month", "category", "amount"] });
     expect(answer.ok && answer.result.rows).toEqual([["2026-05", id.Food, "Food", "40.00"]]);
+    // Both would read "Category" otherwise.
+    expect(answer.ok && answer.result.columns!.map(readableLabel)).toEqual(["Month", "Category ID", "Category", "Amount"]);
+    const grouped = { ...own, query: async () => [{ category: id.Food, planned: 4_000 }] } as unknown as ToolSource;
+    const groups = await runAiTool(grouped, "run_query", { table: "reflect_budgets", select: ["category", { planned: { $sum: "$amount" } }], group_by: ["category"] });
+    expect(groups.ok && groups.result.columns!.map(readableLabel)).toEqual(["Category ID", "Category", "Planned"]);
+  });
+  it("tells an id from its name in any table", async () => {
+    const columns = (await ask({ table: "transactions", select: ["category", "category.name", "amount"] })).columns!.map(readableLabel);
+    expect(columns).toEqual(["Category ID", "Category", "Amount"]);
+    const averaged = (await ask({ table: "transactions", select: ["category", "category.name", { usual: { $avg: "$amount" } }], group_by: ["category", "category.name"] })).columns!.map(readableLabel);
+    expect(averaged).toEqual(["Category ID", "Category", "Usual"]);
   });
 });
 
@@ -133,16 +145,16 @@ describe("names of fields", () => {
 
 describe("names beside ids", () => {
   it.each([
-    [{ table: "categories", filter: { name: "Food" }, select: ["name", "group"] }, ["name", "group", "group.name"], () => ["Food", id.Living, "Living"]],
+    [{ table: "categories", filter: { name: "Food" }, select: ["name", "group"] }, ["name", "group id", "group.name"], () => ["Food", id.Living, "Living"]],
     [{ table: "accounts", select: ["id"] }, ["id", "name", "account type"], () => [id.Bank, "Bank", "Checking"]],
     [{ table: "transactions", filter: { "payee.name": "Cafe" }, select: ["category.id", "amount"] }, ["category.id", "category.name", "amount"], () => [id.Fun, "Fun", "-3.00"]],
     [{ table: "transactions", filter: { "payee.name": "Cafe" }, select: [{ kind: "category" }] }, ["kind", "kind_name"], () => [id.Fun, "Fun"]],
-    [{ table: "zero_budgets", period: "2026-04", select: ["category", { b: { $sum: "$amount" } }], group_by: ["category"] }, ["category", "category.name", "b"], () => [id.Food, "Food", "100.00"]],
+    [{ table: "zero_budgets", period: "2026-04", select: ["category", { b: { $sum: "$amount" } }], group_by: ["category"] }, ["category id", "category.name", "b"], () => [id.Food, "Food", "100.00"]],
   ])("adds the name for %j", async (query, columns, row) => { const result = await ask(query); expect(result.columns).toEqual(columns); expect(result.rows).toEqual([row()]); });
   it("shows an account, category or payee of a transaction by name alone, and adds nothing that is there already", async () => {
     expect((await ask({ table: "transactions", select: ["payee", "category.id", "category.name"] })).columns).toEqual(["payee.name", "category.id", "category.name"]);
   });
-  it("adds the names to everything", async () => { expect((await ask({ table: "zero_budgets", period: "2026-04", select: ["*"] })).columns).toEqual(["month", "category", "category.name", "amount", "carryover", "goal", "long_goal"]); });
+  it("adds the names to everything", async () => { expect((await ask({ table: "zero_budgets", period: "2026-04", select: ["*"] })).columns).toEqual(["month", "category id", "category.name", "amount", "carryover", "goal", "long_goal"]); });
   it("says what a note is written on", async () => {
     const ids = [id.Food, id.Living, `account-${id.Bank}`, "budget-2026-05", "gone"], own = { ...source, query: async () => ids.map((n) => ({ id: n, note: "x" })) } as unknown as ToolSource;
     for (const select of [["id", "note"], ["*"]]) {

@@ -73,3 +73,5 @@ it("tells the assistant of the skills it may use by itself, the user's own first
   const mineRead = await read("skill:mine"); expect(mineRead.ok && mineRead.result.text).toContain("only if the user's question itself asks for one");
   expect(await read("loans")).toMatchObject({ ok: true });
 });
+
+it("names nothing of the chat page in a skill, which a connected app is given too", () => { for (const s of BUILT_IN_SKILLS) expect(s.text).not.toMatch(/paper clip|button|beside the question/i); });

@@ -10,7 +10,7 @@ export function readableDates(text: string): string {
 
 export const readableCell = (cell: ToolCell | undefined): string => (cell === null || cell === undefined || cell === "" ? "-" : typeof cell === "string" && /^\d{4}-\d{2}(-\d{2})?$/.test(cell) ? readableDates(cell) : String(cell));
 
-export const readableLabel = (key: string) => readableDates(key.replace(/\.name$/, "").replace(/(?<=[a-z])\.(?=[a-z])/g, " ").replaceAll("_", " ").replace(/ percent$/, " %")).replace(/^./, (c) => c.toUpperCase());
+export const readableLabel = (key: string) => readableDates(key.replace(/\.name$/, "").replace(/(?<=[a-z])\.(?=[a-z])/g, " ").replaceAll("_", " ").replace(/ percent$/, " %").replace(/ id$/, " ID")).replace(/^./, (c) => c.toUpperCase());
 
 /** One line, with nothing in it that could look like the end of a cell or a row. */
 const flat = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ").replaceAll("|", "/");

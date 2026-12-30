@@ -102,7 +102,9 @@ function mustBePaid(label: string, sim: SimulationState, events: Outcome["run"][
 /** Counted from `since` on: only what is still to come of a loan there is, all of a new one. */
 function outcome(label: string, sim: SimulationState, trial: LoanTrial, since: string | null): Outcome {
   const run = trial.run(sim);
-  if (!run.ok) throw new ToolError(`${label === AS_IS ? "This loan" : `"${label}"`} cannot be calculated: ${run.reason.replace(/\.$/, "")}.`);
+  // A repayment of its own holds against a new rate from the same day, not against a day the contract names.
+  const dated = sim.profile.repaymentDerivation === "dated-cashflow-annuity" && sim.offsets.length > 0, byRate = !run.ok && sim.rates.some((r, i) => i > 0 && run.reason.includes(r.paymentEffectiveFrom ?? r.accrualEffectiveFrom));
+  if (!run.ok) throw new ToolError(`${label === AS_IS ? "This loan" : `"${label}"`} cannot be calculated: ${run.reason.replace(/\.$/, "")}.${label !== AS_IS && dated ? ` An extra repayment can be tried instead${byRate ? ", or the offset with a repayment of its own from that day on" : ""}.` : ""}`);
   const held = mustBePaid(label, sim, run.events);
   const cents = (minor: number) => Math.round(minor * 10 ** (2 - sim.minorDigits)), today = since ?? "0001-01-01";
   const summary = summarizeLoanEvents(run.events, { today, forecastFrom: sim.startDate, paidOffOn: null, startingPrincipalMinor: sim.principalMinor ?? 0 });
@@ -183,7 +185,7 @@ export const simulateLoan: Runner<"simulate_loan"> = async (source, input): Prom
       ...all.flatMap((o) => (o.last ? [`${single ? "The" : `${o.label}: the`} last payment is ${money(o.last.amount)} on ${formatDay(o.last.date)}, far above the usual one.`] : [])),
       ...all.flatMap((o) => o.held),
       ...(early.length ? [`${early.join(", ")}: an extra payment up to the day of the first repayment lowers the regular repayment instead of ending the loan sooner, as on the Loans page.`] : []),
-      ...(did("offset") ? ["Money in an offset lowers the interest and still belongs to the user; an extra repayment is gone from their cash."] : []), ...(did("extra") || did("repayment") ? ["Some lenders charge for paying early, which is not counted."] : []),
+      ...(did("offset") ? [...(asked.some((a) => a.sim.profile.repaymentDerivation === "dated-cashflow-annuity" && a.changes.some((c) => c.do === "offset")) ? ["The regular repayment stays as it is without the offset; the offset lowers only the interest."] : []), "Money in an offset lowers the interest and still belongs to the user; an extra repayment is gone from their cash."] : []), ...(did("extra") || did("repayment") ? ["Some lenders charge for paying early, which is not counted."] : []),
       ...(did("rate") ? ["A new rate changes the repayment as the loan's settings say. Costs of changing the loan or the lender are not counted."] : []),
     ],
   };

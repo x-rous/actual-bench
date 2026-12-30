@@ -88,5 +88,5 @@ export function writtenCell(kind: QueryColumn["kind"], value: unknown): ToolCell
   return typeof value === "string" ? shorten(value) : shorten(JSON.stringify(value), 400);
 }
 
-/** The table as text, the last thing that happens to it. */
-export const writtenTable = ({ columns, rows }: QueryTable): { columns: string[]; rows: ToolCell[][] } => ({ columns: columns.map((c) => c.name), rows: rows.map((row) => row.map((value, i) => writtenCell(columns[i].kind, value))) });
+/** The table as text, the last thing that happens to it. An id beside its name is called one: both would read "Category" otherwise. */
+export const writtenTable = ({ columns, rows }: QueryTable): { columns: string[]; rows: ToolCell[][] } => ({ columns: columns.map((c) => (columns.some((other) => other.name === `${c.name}.name`) ? `${c.name} id` : c.name)), rows: rows.map((row) => row.map((value, i) => writtenCell(columns[i].kind, value))) });

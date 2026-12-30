@@ -4,6 +4,7 @@ import { generateSchedule } from "../calendar/schedule";
 import { add, dec, decInt, div, fromMinor, max, min, sub, toDecString, toMinor, toPlainString, DEC_ZERO, WORKING_SCALE, type Dec } from "../money/kernel";
 import { dayInterest, intermediateScale, interestBase } from "./accrual";
 import { arrearsCharges, arrearsState, arrearsWithinBalance, collectionEvent, collectionsByDate, splitCollection, validateArrears, type ArrearsState } from "./arrears";
+import { DATED_REPAYMENT_REFUSED } from "./blockMessages";
 import { chargeDates } from "./charge";
 import { eventRoundingScale, postCharge } from "./dailyPrecision";
 import { dayCountOf, engineVersions, monthlySummaries, rateTable, validateModel, wholeMonthsBetween } from "./engineCommon";
@@ -439,7 +440,7 @@ function simulateDailyImpl(req: SimulationRequest, behavior: DailyEngineBehavior
     if (profile.repaymentDerivation === "dated-cashflow-annuity") {
       if (!behavior.datedCashflow) return { code: "unsupported-profile", classification: "blocked", date, message: `${behavior.repaymentVersion} does not support dated-cashflow-annuity.` };
       if (model.offsets.length > 0 || model.phases.length > 0) {
-        return { code: "unsupported-profile", classification: "blocked", date, message: "Dated cash-flow annuity derivation does not approximate offsets or interest-only phases." };
+        return { code: "unsupported-profile", classification: "blocked", date, message: DATED_REPAYMENT_REFUSED };
       }
       const dated = datedAccrualFractions(date);
       if (!dated.ok) return { code: "rate-gap", classification: "blocked", date: dated.date, message: `No rate applies on ${dated.date}.` };

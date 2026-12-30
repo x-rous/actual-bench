@@ -1,5 +1,6 @@
-import { runTerms, type LoanTrial } from "@/features/assets-debt/lib/loanTrial";
+import { runTerms, runWithOffset, type LoanTrial } from "@/features/assets-debt/lib/loanTrial";
 import { newSimulation, openingRate, type SimulationState } from "@/features/assets-debt/lib/simulatorModel";
+import { trackedLoanEvents, type TrackedLoan } from "@/features/assets-debt/lib/trackedLoan";
 import { runAiTool } from "./run";
 import type { LoanFact, ToolSource } from "./source";
 
@@ -147,5 +148,63 @@ describe("a loan on the Loans page", () => {
     expect(await refused({ loan: "Car", amount: "5" })).toContain("describes a new loan"); expect(await refused({ loan: "Car", versions: [{ term_months: 5 }] })).toContain("has its amount and term already"); expect(await refused({ loan: "Car" }, real, { state: "paid off" })).toContain("is paid off");
     expect(await refused({ loan: "Car" }, terms({ shape: "revolving-credit" }))).toContain("line of credit");
     expect(await refused({ loan: "Car", versions: [{ changes: [{ do: "repayment", amount: "100" }] }] }, real)).toContain("cannot be calculated");
+  });
+});
+
+describe("a loan whose repayment is worked out over its exact dates", () => {
+  const base = terms({ principalMinor: 20_000_000, termMonths: 240, rates: [{ ...openingRate("2026-01-01"), annualRateDecimal: "0.06" }] });
+  const dated = (more: Partial<SimulationState> = {}, profile: object = {}): SimulationState => ({ ...base, ...more, profile: { ...base.profile, accrual: "daily-simple", dayCount: "actual-360", chargeFrequency: "at-repayment", chargeDay: null, capitalization: "at-charge", repaymentDerivation: "dated-cashflow-annuity", eventOrder: { timing: "end-of-day" }, ...profile } });
+  const using = (sim: SimulationState) => ({ today: TODAY, loans: async () => [fact()], loanTrial: async () => ({ ...trialOf(sim), run: (s: SimulationState) => runWithOffset(s, sim) }) }) as unknown as ToolSource;
+  const trying = (sim: SimulationState, ...changes: object[]) => runAiTool(using(sim), "simulate_loan", { loan: "Car", versions: [{ name: "tried", changes }] });
+  const got = async (...args: Parameters<typeof trying>) => { const a = await trying(...args); if (!a.ok) throw new Error(a.error); return { ...a.result, said: a.result.notes!.join(" ") }; };
+  const OFFSET = { do: "offset", amount: "10000" };
+
+  it("keeps its repayment, and the offset lowers only the interest", async () => {
+    const r = await got(dated(), OFFSET), t = r.totals!;
+    expect(t["tried: repayment"]).toBe(t["as it is: repayment"]); expect(cents(t["tried: interest saved"])).toBeGreaterThan(0); expect(r.said).toContain("stays as it is without the offset");
+    // The first month with the offset, worked out here: 10,000.00 less to pay 6% on, over 360 days a year.
+    const run = (sim: SimulationState) => { const a = runWithOffset(sim, dated()); if (!a.ok) throw new Error(a.reason); return a.events; };
+    const offset = { ...dated(), offsets: [{ key: "o", placeholderAccountId: "o", effectiveFrom: "2026-07-01", effectiveTo: null, percentageBps: 10_000, basis: "total" as const, capMinor: null, fundScheduledRepayments: false, fundScheduledRepaymentsFrom: null, useActualBalance: false }], assumptions: [{ key: "d", kind: "offset-deposit" as const, effectiveFrom: "2026-07-01", recurrence: null, amountMinor: 1_000_000, feeTreatment: null, offsetAccountId: "o", note: null }] };
+    const plain = run(dated()), tried = run(offset), august = (events: typeof plain) => events.find((e) => e.date === "2026-08-01" && e.eventType === "repayment")!.interestMinor;
+    expect(Math.abs(august(plain) - august(tried) - (1_000_000 * 0.06 * 31) / 360)).toBeLessThanOrEqual(200);
+    expect(tried.filter((e) => e.date < "2026-07-01")).toEqual(plain.filter((e) => e.date < "2026-07-01"));
+  });
+  it("pays the same as before to the cent where nothing of the offset counts", async () => {
+    const empty = { ...dated(), assumptions: [{ key: "d", kind: "offset-deposit" as const, effectiveFrom: "2026-07-01", recurrence: null, amountMinor: 1_000_000, feeTreatment: null, offsetAccountId: "o", note: null }], offsets: [{ key: "o", placeholderAccountId: "o", effectiveFrom: "2026-07-01", effectiveTo: null, percentageBps: 10_000, basis: "total" as const, capMinor: 0, fundScheduledRepayments: false, fundScheduledRepaymentsFrom: null, useActualBalance: false }] };
+    const paid = (a: ReturnType<typeof runTerms>) => { if (!a.ok) throw new Error(a.reason); return a.events.filter((e) => e.cashMovementMinor).map((e) => [e.date, e.cashMovementMinor, e.interestMinor, e.balanceAfterMinor]); };
+    expect(paid(runWithOffset(empty, dated()))).toEqual(paid(runTerms(dated())));
+  });
+  it("goes with an extra repayment, and with a new rate from before the offset", async () => {
+    const both = (await got(dated(), OFFSET, { do: "extra", amount: "5000" })).totals!, one = (await got(dated(), OFFSET)).totals!;
+    expect(cents(both["tried: interest saved"])).toBeGreaterThan(cents(one["tried: interest saved"]));
+    const rate = { do: "rate", rate_percent: "5", date: "2026-09-01" }, alone = (await got(dated(), rate)).totals!, later = (await got(dated(), rate, { ...OFFSET, date: "2026-10-15" })).totals!;
+    expect(later["tried: repayment"]).toBe(alone["tried: repayment"]); expect(cents(later["tried: interest saved"])).toBeGreaterThan(cents(alone["tried: interest saved"]));
+  });
+  it("does the same for a loan that goes on from its payments in Actual, and leaves those as they were", async () => {
+    const agreed = dated(), contract = runTerms(agreed); if (!contract.ok) throw new Error(contract.reason);
+    const paid = contract.events.filter((e) => e.eventType === "repayment" && e.date <= TODAY), last = paid.at(-1)!;
+    const plan = {
+      opening: { principalMinor: agreed.principalMinor }, before: { count: 0 }, figures: {}, events: [], ledger: [],
+      installments: paid.map((e, i) => ({ no: i + 1, dueDate: e.date, status: "paid", principalMinor: -e.principalMovementMinor, interestMinor: e.interestMinor, feesMinor: 0, payment: { date: e.date, amountMinor: -e.cashMovementMinor, rowIds: [] } })),
+      anchor: { date: last.date, principalMinor: last.balanceAfterMinor, scheduledPaymentMinor: -last.cashMovementMinor, restartDate: last.date, accruedInterestMinor: 0, events: [] },
+    };
+    const loan = { debt: { trackingStartDueDate: "2026-02-01" }, simulation: agreed, plan, agrees: true } as unknown as TrackedLoan;
+    const source = { today: TODAY, loans: async () => [fact({ tracked: true })], loanTrial: async () => ({ simulation: agreed, tracked: true, changesFrom: "2026-06-16", run: (simulation: SimulationState) => trackedLoanEvents({ ...loan, simulation }, TODAY, agreed) }) } as unknown as ToolSource;
+    const answer = await runAiTool(source, "simulate_loan", { loan: "Car", versions: [{ name: "tried", changes: [OFFSET] }] }); if (!answer.ok) throw new Error(answer.error);
+    const t = answer.result.totals!, plain = (await got(agreed, OFFSET)).totals!;
+    // Paid as agreed so far, so it comes to what the terms alone come to.
+    expect(t["tried: repayment"]).toBe(plain["tried: repayment"]); expect(t["tried: paid off on"]).toBe(plain["tried: paid off on"]);
+    expect(Math.abs(cents(t["tried: interest saved"]) - cents(plain["tried: interest saved"]))).toBeLessThan(100);
+    const refusal = await runAiTool(source, "simulate_loan", { loan: "Car", versions: [{ name: "tried", changes: [OFFSET, { do: "rate", rate_percent: "5", date: "2027-01-01" }] }] });
+    expect(refusal.ok ? "" : refusal.error).toContain("cannot work it out on 2027-01-01");
+  });
+  it("says in plain words when the repayment would have to be worked out with the offset, and what can be tried", async () => {
+    const rate = { do: "rate", rate_percent: "5", date: "2027-01-01" }, a = await trying(dated(), OFFSET, rate), error = a.ok ? "" : a.error;
+    expect(error).toContain("cannot work it out on 2027-01-01"); expect(error).toContain("a repayment of its own from that day on"); expect(error).not.toMatch(/annuity|derivation|phase/i);
+    // What it names works.
+    expect((await got(dated(), OFFSET, rate, { do: "repayment", amount: "1500", date: "2027-01-01" })).totals!["tried: repayment"]).toContain("then 1,500.00 from 01 Jan 2027");
+    const yearly = await trying(dated({}, { recast: "annual" }), OFFSET), said = yearly.ok ? "" : yearly.error;
+    expect(said).toContain("extra repayment can be tried"); expect(said).not.toContain("repayment of its own");
+    expect((await got(dated({}, { recast: "annual" }), { do: "extra", amount: "5000" })).totals!["tried: paid off on"]).toBeTruthy();
   });
 });
