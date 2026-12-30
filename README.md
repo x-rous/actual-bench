@@ -6,7 +6,7 @@
 
 **A companion app for Actual Budget.**
 
-Full-year planning, bulk data management, reconciliation, assets, credit cards, loans, financial insights, cashflow planning, automatic sync & backups,
+Full-year planning, bulk data management, reconciliation, assets, credit cards, loans, financial insights, cashflow planning, an AI assistant, automatic sync & backups,
 and diagnostics for your Actual Budget.
 
 **[Try the demo](https://actual-bench-demo.vercel.app) · [Install Actual Bench](#quick-start) · [Read the docs](https://x-rous.github.io/actual-bench/)**
@@ -89,8 +89,8 @@ Use it to create a reusable template, set up a new budget, or keep a snapshot be
 - **[Credit Cards](https://x-rous.github.io/actual-bench/user-guide/credit-cards/)** *(Experimental)* - see what you owe, what is due and how much credit is available across your cards. Check bank statements against your Actual transactions, follow payments and interest, and track instalment plans alongside your card history. Bench saves your card settings and review decisions without changing Actual transactions.
 - **[Assets](https://x-rous.github.io/actual-bench/user-guide/asset-registry/)** *(Experimental)* - bring property, investments, vehicles and other assets into one view, using your Actual accounts as the ledger. Follow value, capital invested, income, expenses and returns over time; account for shared ownership and depreciation; and link loans to see your equity. Explore the transactions behind the figures and review financial changes before confirming them.
 - **[Loans](https://x-rous.github.io/actual-bench/user-guide/assets-debt/)** *(Experimental)* - model rate changes, extra payments, offsets and fees, and see how they affect interest and payoff. Link the loan to Actual to compare the forecast with real payments, review principal and interest splits, and see the equity in linked assets.
-- **[Financial Insights](https://x-rous.github.io/actual-bench/user-guide/financial-insights/)** *(Experimental)* - one read-only picture of what you own and owe, what came in and went out, and why your cash and wealth changed. Tabs for Summary, Money in & out, Income, Spending, My budget, Investments, Property & assets, and Loans & cards, with income, spending and change figures opening the real transactions behind them (balances have no transaction list). It reads Actual and never changes it.
-- **[AI Assistant](https://x-rous.github.io/actual-bench/user-guide/assistant/)** *(Experimental)* - ask about your budget in your own words, and open the exact data behind every answer. Use OpenRouter, Anthropic, OpenAI or a model on your own computer, such as Ollama. Amounts that don't match your data are pointed out. It can also prepare changes, such as budget amounts, categories or rules: you see every line before and after, and nothing is written until you press Apply. It is off until you connect a provider. Bench also has its own [MCP server](https://x-rous.github.io/actual-bench/user-guide/mcp-server/), so Claude, VS Code and other AI apps can use the same lookups and, if you allow it, suggest or make changes.
+- **[Financial Insights](https://x-rous.github.io/actual-bench/user-guide/financial-insights/)** *(Experimental)* - one read-only picture of what you own and owe, what came in and went out, and why your cash and wealth changed. Tabs for Summary, Money in & out, Income, Spending, My budget, Investments, Property & assets, Loans & cards, Statements and Progress, with income, spending and change figures opening the real transactions behind them (balances have no transaction list). It reads Actual and never changes it.
+- **[AI Assistant](https://x-rous.github.io/actual-bench/user-guide/assistant/)** *(Experimental)* - ask about your budget in your own words, and open the exact data behind every answer. Use OpenRouter, Anthropic, OpenAI or a model on your own computer, such as Ollama. Amounts that don't match your data are pointed out. It can also prepare changes, such as budget amounts, categories or rules: you see every line before and after, take only the transactions you want, and nothing is written until you press Apply. Attach a bank statement to find what is missing, build dashboards in Actual, and use ready-made skills or write your own. It is off until you connect a provider. Bench also has its own [MCP server](https://x-rous.github.io/actual-bench/user-guide/mcp-server/), so Claude, ChatGPT, VS Code and other AI apps can use the same lookups and, if you allow it, suggest or make changes.
 - **[Cashflow Planning](https://x-rous.github.io/actual-bench/user-guide/cashflow-planning/)** *(Experimental)* - a month-by-month plan of your cash, years ahead, laid over what Actual recorded: how low your cash gets, when, and whether you reach what you are saving for. Rows follow categories and accounts and forecast from history, your budget, schedules or loan schedules. It reads Actual and never changes it.
 
 **Clean up and audit**
@@ -203,6 +203,7 @@ Both modes support unattended server-side work after you enrol the budget for au
 Review your work before it changes your Actual budget. Most edits are staged in your browser until
 you choose **Save**; workflows such as reconciliation and Cross Budget Sync let you review changes
 before you **Apply** them. Scheduled changes run only when you opt into an automation.
+An AI app you connect can only suggest changes, unless you give it **Read and change**.
 
 ## Documentation
 
