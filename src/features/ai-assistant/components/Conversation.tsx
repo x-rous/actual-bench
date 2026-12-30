@@ -12,8 +12,8 @@ import { MAX_STEPS } from "@/lib/ai/chatTypes";
 import { runTitle, runTyped, skillRun, skillsTyped, type Skill, type SkillRun } from "@/lib/ai/skills/skill";
 import { hasRoomFor, type StatementFile } from "@/lib/ai/statement";
 import { toast } from "sonner";
-import Link from "next/link";
-import { mayPrepareChanges, SKILLS_HREF, useAssistantStore } from "../store";
+import { startWith } from "../lib/startWith";
+import { mayPrepareChanges, useAssistantStore } from "../store";
 import { answerText, downloadText, fileName } from "../lib/exports";
 import { followUps } from "../lib/followUps";
 import { visualText, visualsOf, withoutDrawnRows } from "../lib/visuals";
@@ -54,11 +54,6 @@ function GrowingField({ value, className, ...props }: React.ComponentProps<typeo
 }
 /** As wide as a chart or a table can use. What is written stays narrower, so its lines are easy to read. */
 const COLUMN = "max-w-[60rem]";
-/** What a row of a new conversation holds, above it. */
-const StartLabel = ({ children }: { children: string }) => <h2 className="w-full pb-0.5 text-center text-xs font-medium text-muted-foreground">{children}</h2>;
-
-/** Of Bench's skills, those a new conversation offers. */
-const FIRST_SKILLS = ["monthly-review", "can-i-afford", "subscription-audit", "plan-next-month", "tidy-up"];
 /** Asked when a file is sent without words. */
 const FILE_QUESTION = "What is missing in Actual from this statement?";
 /** What can be done with a message comes up when the mouse is over it or a key reaches it, and stays where there is no mouse. `shown` for the newest answer. */
@@ -239,9 +234,10 @@ export function Conversation({ session, blocked, notice, ideas, saved, skills = 
   const lastQuestion = messages.findLast((m) => m.role === "user")?.id;
   const caution = <p className="text-center text-[11px] text-muted-foreground">AI can make mistakes. Check the sources before you act.</p>;
   /** Skills to begin with: the user's own first. */
-  const first = skills.filter((s) => s.on && !s.builtIn).concat(skills.filter((s) => s.on && s.builtIn && FIRST_SKILLS.includes(s.name))).slice(0, 5);
-  const skillStarters = first.length > 0 && <div role="group" aria-label="Skills" className="flex flex-wrap items-center justify-center gap-1.5"><StartLabel>Skills</StartLabel>{first.map((s) => <Button key={s.name} variant="secondary" size="sm" className="h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-xs font-normal" title={s.description} onClick={() => pick(s)}><SquareSlash className="text-muted-foreground" aria-hidden />{s.title}</Button>)}<Link href={SKILLS_HREF} className="px-2 text-xs text-muted-foreground underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">All skills</Link></div>;
-  const starters = <div role="group" aria-label="Questions" className={cn("flex flex-wrap gap-1.5", centred ? "items-center justify-center" : "flex-col items-start")}>{centred && ideas.length > 0 && <StartLabel>Questions</StartLabel>}{ideas.map((idea) => <Button key={idea} variant="outline" size="sm" className="h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal" onClick={() => ask(idea)}>{idea}</Button>)}</div>;
+  const chip = "h-auto min-h-7 max-w-full rounded-full px-3 py-1 text-left text-xs font-normal whitespace-normal";
+  const starters = centred
+    ? <div role="group" aria-label="Suggestions" className="flex flex-wrap justify-center gap-1.5">{startWith(ideas.filter((idea) => saved?.(idea)?.on), skills, ideas).map((s) => ("skill" in s ? <Button key={`/${s.skill.name}`} variant="outline" size="sm" className={chip} title={s.skill.description} onClick={() => pick(s.skill)}>{s.skill.title}</Button> : <Button key={s.question} variant="outline" size="sm" className={chip} onClick={() => ask(s.question)}>{s.question}</Button>))}</div>
+    : <div className="flex flex-col items-start gap-1.5">{ideas.map((idea) => <Button key={idea} variant="outline" size="sm" className={chip} onClick={() => ask(idea)}>{idea}</Button>)}</div>;
 
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col", centred && "overflow-y-auto [justify-content:safe_center] py-6")}>
@@ -299,7 +295,7 @@ export function Conversation({ session, blocked, notice, ideas, saved, skills = 
           {!centred && caution}
         </div>
       </form>
-      {centred && <div className="shrink-0 px-3"><div className={cn("mx-auto space-y-4", COLUMN)}>{skillStarters}{starters}{caution}</div></div>}
+      {centred && <div className="shrink-0 px-3"><div className={cn("mx-auto space-y-4", COLUMN)}>{starters}{caution}</div></div>}
     </div>
   );
 }
