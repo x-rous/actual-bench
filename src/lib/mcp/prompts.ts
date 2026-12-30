@@ -17,8 +17,8 @@ export const MCP_PROMPTS = [
     text: "Find where I could spend less. Compare spending by category for the last 6 months with the 6 months before, look at the largest payees, and use check_payments for repeated payments. Point out what grew and regular payments worth a second look, with the amount a month for each. Do not judge; let me decide.",
   },
   {
-    name: "tidy_up", title: "Tidy up my budget", description: "Broken rules, payees that are the same, entries with no category, and automations that failed.",
-    text: "Help me tidy up my budget. Use check_upkeep for rules, then for payees, then for automations, and count the entries with no category in the last 3 months. Give me a short list, the most useful first.",
+    name: "tidy_up", title: "Tidy up my budget", description: "Broken rules, payees that are the same, entries with no category, automations that failed, and figures that disagree.",
+    text: "Help me tidy up my budget. Use check_upkeep for rules, then for payees, then for automations, then for figures, and count the entries with no category in the last 3 months. Give me a short list, the most useful first.",
     /** Only for an app that may prepare changes. */
     changes: " Say what you can prepare for me. Prepare nothing until I choose. What is certain can go in one change, with prepare_change and subject tidy.",
   },
@@ -30,5 +30,9 @@ export const MCP_PROMPTS = [
     name: "can_i_afford", title: "Can I afford it?", description: "Checks a purchase against cash, bills and the budget.",
     argument: { name: "purchase", description: "What it is and what it costs, such as: a laptop for 1500" },
     text: "I am thinking about buying: {purchase}. Look up my cash and cash buffer, what is due in the next 30 days, my credit cards, and this month's budget for the category that fits. If there is a cashflow plan, try the purchase in it with what_if. Tell me what buying it would leave me with, which figures you used, and what is uncertain. Leave the decision to me.",
+  },
+  {
+    name: "lending_pack", title: "Get ready for a loan application", description: "Income, debts, card limits and living costs over the last 12 months, each with where it comes from.",
+    text: "Put together what a lender usually asks for, from the last 12 complete months, or 6 if there are not that many. 1. Income: by category and by payee, the average month, and which months were unusual. 2. Living costs: the average and the median month, the largest groups, and separately the loan interest that is part of what was spent. 3. Loans: what is owed, the rate, the repayment and the end date. 4. Credit cards: the limit and what is owed on each, with the limits added up. 5. What I own and owe, with get_statement and balance-sheet. Give each part as a short table and say under it which accounts and months it comes from and what is missing or not certain. Do not say whether a loan would be granted. Tell me at the end what I should check before I hand it over.",
   },
 ] as const;

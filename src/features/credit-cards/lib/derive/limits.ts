@@ -1,4 +1,5 @@
 import type { Card, Workspace } from "../models";
+import type { TotalOwed } from "./planAccounts";
 
 /**
  * The card's credit limit in effect on `date`: the latest change dated on or before it, otherwise
@@ -11,4 +12,10 @@ export function limitOn(card: Card, workspace: Pick<Workspace, "limitChanges">, 
     if (!latest || change.effectiveDate > latest.effectiveDate) latest = change;
   }
   return latest ? latest.limitMinor : card.creditLimitMinor;
+}
+
+/** The signed balance that counts against the credit limit: a payment or refund that has not cleared frees nothing yet. Null without a balance. */
+export function capacityOf(entry: { balance?: { signedBalanceMinor: number }; owed?: TotalOwed }): number | null {
+  if (!entry.balance) return null;
+  return entry.owed?.known ? entry.owed.capacitySignedMinor : entry.balance.signedBalanceMinor;
 }

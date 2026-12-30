@@ -9,6 +9,7 @@ import { changeToolNames, registerChangeTools } from "./changeTools";
 import { dayIn, type McpClient } from "./clients";
 import { mcpInstructions } from "./instructions";
 import { MCP_PROMPTS } from "./prompts";
+import { logCalls } from "./callLog";
 import { checkedByBench, inTime, waitingFor, words } from "./answers";
 import { MCP_KEPT_TASK, type McpAnswer } from "./worker";
 
@@ -19,8 +20,8 @@ import { MCP_KEPT_TASK, type McpAnswer } from "./worker";
 
 const TITLES: Record<AiToolName, string> = {
   list_accounts: "List accounts", find: "Find names", get_spending: "Spending", get_income_and_spending: "Income and spending", compare_periods: "Compare periods", get_net_worth: "Net worth", get_cash_buffer: "Cash buffer",
-  get_budget: "Budget and actual", get_account_balance: "Account balance", get_month_forecast: "How the month may end", plan_debts: "Plan debts", get_details: "Details", get_upcoming: "What is due", list_schedules: "Schedules", get_loans: "Loans", get_credit_cards: "Credit cards", get_assets: "Assets", get_cashflow_plan: "Cashflow plan",
-  get_briefing: "Briefing for this month", check_payments: "Check payments", check_statement: "Compare a bank statement", check_upkeep: "Check rules, payees and automations", search_transactions: "Search transactions", list_rules: "Rules", run_query: "Run an ActualQL query", calculate: "Calculate", read_guide: "Read the guide",
+  get_budget: "Budget and actual", get_account_balance: "Account balance", get_month_forecast: "How the month may end", get_statement: "Financial statement", plan_debts: "Plan debts", simulate_loan: "Try changes to a loan", get_details: "Details", get_upcoming: "What is due", list_schedules: "Schedules", get_loans: "Loans", get_credit_cards: "Credit cards", get_assets: "Assets", get_cashflow_plan: "Cashflow plan",
+  get_briefing: "Briefing for this month", check_payments: "Check payments", check_statement: "Compare a bank statement", check_upkeep: "Check rules, payees, automations and figures", search_transactions: "Search transactions", list_rules: "Rules", run_query: "Run an ActualQL query", calculate: "Calculate", read_guide: "Read the guide",
 };
 
 /** Enough for daily questions. Every tool takes room in the model's memory, and a small model chooses better among few. Chosen by the address, so nothing has to be connected again. */
@@ -45,6 +46,7 @@ function factsFor(client: McpClient): string[] {
 
 function serverFor(client: McpClient, everyday: boolean): McpServer {
   const server = new McpServer({ name: "actual-bench", title: "Actual Bench", version: process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0" }, { instructions: mcpInstructions(client.access, factsFor(client), everyday) });
+  logCalls(server, client.id);
   const lookups = everyday ? EVERYDAY : (Object.keys(AI_TOOLS) as AiToolName[]), tools = [...lookups, ...changeToolNames(client.access, everyday)];
   for (const name of lookups) {
     server.registerTool(name, { title: TITLES[name], description: descriptionOf(name, "app"), inputSchema: checkedByBench(inputFor(name, "app")), annotations: { readOnlyHint: true, openWorldHint: false } }, (input: unknown) => answer(client, name, input, tools));

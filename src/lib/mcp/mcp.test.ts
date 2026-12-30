@@ -5,14 +5,16 @@ import { join } from "node:path";
 import { proxy } from "@/proxy";
 import { NextRequest } from "next/server";
 import { AI_TOOLS } from "@/lib/ai/tools/definitions";
-import { claimAiChange, endAiChange, finishAiChange, getAiChange, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
+import { claimAiChange, endAiChange, finishAiChange, getAiChange, reportAiChange, saveAiChange, undoMark } from "@/lib/app-db/aiChangeRepository";
 import { getAppDb, resetAppDbForTests } from "@/lib/app-db/connection";
 import { repointConnectionReferences } from "@/lib/app-db/connectionReferences";
-import { createMcpClient, deleteMcpClient, listMcpClients } from "@/lib/app-db/mcpClientRepository";
+import { runMigrations } from "@/lib/app-db/migrations";
+import { clientOfToken, createMcpClient, deleteMcpClient, listMcpCalls, listMcpClients, logMcpCall } from "@/lib/app-db/mcpClientRepository";
 import { closeNodeRuntime } from "@/lib/actual/runtime/nodeHost";
 import { runKeptTask } from "@/lib/workers/keptWorkers";
 import { POST } from "@/app/mcp/route";
-import { dayIn, type McpAccess } from "./clients";
+import { dayIn, isExpired, MCP_CALLS_KEPT, type McpAccess } from "./clients";
+import { questionText } from "./confirm";
 import { mcpInstructions } from "./instructions";
 import { EVERYDAY } from "./server";
 import { mcpTaskHandlers } from "./worker";
@@ -44,6 +46,49 @@ it("answers only to a token of its own, and not to a web page", async () => {
   expect((await send(token, "tools/list")).status).toBe(200);
   deleteMcpClient(getAppDb(), client.id);
   expect((await send(token, "tools/list")).status).toBe(401);
+});
+
+it("lets an app in through its last day, in the user's time zone, and says plainly when it is over", async () => {
+  const make = (expiresOn: string | null, timeZone = "Asia/Dubai") => createMcpClient(getAppDb(), { label: "Phone", connectionFingerprint: "budget-a", access: "read", timeZone, expiresOn });
+  const today = dayIn("Asia/Dubai"), { token, client } = make(today);
+  expect(client.expiresOn).toBe(today); expect((await send(token, "tools/list")).status).toBe(200); expect(make(null).client.expiresOn).toBeNull();
+  // The day ends in Dubai at 20:00 UTC.
+  const last = { expiresOn: "2026-06-30", timeZone: "Asia/Dubai" };
+  expect(isExpired(last, new Date("2026-06-30T19:59:59Z"))).toBe(false); expect(isExpired(last, new Date("2026-06-30T20:00:00Z"))).toBe(true); expect(isExpired({ ...last, expiresOn: null }, new Date("2099-01-01"))).toBe(false);
+  getAppDb().prepare("UPDATE mcp_clients SET expires_on = '2026-01-31' WHERE id = ?").run(client.id);
+  const refused = await send(token, "tools/call", { name: "get_spending", arguments: {} });
+  expect(refused.status).toBe(401); expect((await refused.json()).error.message).toContain("ended with 2026-01-31. The user can connect it again"); expect(runKeptTask).not.toHaveBeenCalled(); expect(listMcpCalls(getAppDb(), client.id)).toEqual([]);
+  expect(() => make("2020-01-01")).toThrow("in the past"); expect(() => make("2027-02-30")).toThrow("exists");
+});
+
+it("notes each call without what was asked or answered, keeps the latest, and forgets them with the app", async () => {
+  const { token, client } = connect("budget-a", "suggest"), other = connect(), log = () => listMcpCalls(getAppDb(), client.id);
+  await send(token, "tools/list"); expect(log()).toEqual([]);
+  await call(token, "get_spending", { payee: "Secret Shop" }); await call(token, "get_spending", { nonsense: 1 }); await call(token, "get_change", {});
+  expect(log().map((c) => [c.tool, c.ok])).toEqual([["get_change", true], ["get_spending", false], ["get_spending", true]]);
+  expect(log()[2]).toMatchObject({ sizeBytes: "Spent: 5.00".length }); expect(log()[2].tookMs).toBeGreaterThanOrEqual(0);
+  const kept = JSON.stringify(getAppDb().prepare("SELECT * FROM mcp_calls").all()); expect(kept).not.toContain("Secret"); expect(kept).not.toContain("Spent");
+  await call(other.token, "get_spending", {});
+  for (let i = 0; i < MCP_CALLS_KEPT + 5; i++) logMcpCall(getAppDb(), client.id, { at: "2026-06-01T00:00:00Z", tool: `t${i}`, ok: true, sizeBytes: 1, tookMs: 1 });
+  expect(log()).toHaveLength(MCP_CALLS_KEPT); expect(log()[0].tool).toBe(`t${MCP_CALLS_KEPT + 4}`); expect(listMcpCalls(getAppDb(), other.client.id)).toHaveLength(1);
+  expect(getAppDb().prepare("SELECT COUNT(*) AS n FROM mcp_calls").get()).toEqual({ n: MCP_CALLS_KEPT + 1 });
+  deleteMcpClient(getAppDb(), client.id); expect(log()).toEqual([]);
+  logMcpCall(getAppDb(), client.id, { at: "2026-06-01T00:00:00Z", tool: "late", ok: true, sizeBytes: 1, tookMs: 1 }); expect(log()).toEqual([]);
+});
+
+it("answers although a call cannot be noted", async () => {
+  const { token } = connect(); getAppDb().exec("DROP TABLE mcp_calls");
+  expect((await call(token, "get_spending", {})).text).toBe("Spent: 5.00");
+});
+
+it("keeps the apps there are when the database is upgraded", () => {
+  const { token, client } = connect(), db = getAppDb();
+  // As version 78 left it.
+  db.exec("DROP TABLE mcp_calls; ALTER TABLE mcp_clients DROP COLUMN expires_on");
+  db.prepare("UPDATE app_meta SET value = '78' WHERE key = 'schema_version'").run();
+  runMigrations(db);
+  expect(clientOfToken(db, token)).toMatchObject({ id: client.id, label: "Laptop", expiresOn: null });
+  logMcpCall(db, client.id, { at: "2026-06-01T00:00:00Z", tool: "find", ok: true, sizeBytes: 1, tookMs: 1 }); expect(listMcpCalls(db, client.id)).toHaveLength(1);
 });
 
 it("keeps only the hash of a token", () => {
@@ -96,7 +141,7 @@ it("stays small, and gives the longer forms when they are asked for", async () =
   const all = await sizeOf(""), few = await sizeOf("?tools=everyday");
   if (process.env.SHOW_SIZES) console.info(all.size, all.names.length, few.size, few.names.length);
   // What every connection costs before anything is asked. The three other servers for Actual send 42 to 46 KiB.
-  expect(all.size).toBeLessThan(30 * 1024); expect(few.size).toBeLessThan(16 * 1024);
+  expect(all.size).toBeLessThan(32 * 1024); expect(few.size).toBeLessThan(18 * 1024);
   expect(few.names).toEqual(expect.arrayContaining(["get_budget", "change_transactions", "apply_change"])); expect(few.names).not.toContain("prepare_change");
   const form = await call(token, "prepare_change", { subject: "names" });
   expect(form.isError).toBe(false); expect(form.text).toContain('"category-group"');
@@ -232,4 +277,73 @@ it("is reached without a sign-in, unlike everything around it", () => {
 it("takes the day from the user's time zone", () => {
   expect(dayIn("Asia/Dubai", new Date("2026-06-30T21:30:00Z"))).toBe("2026-07-01");
   expect(dayIn("America/New_York", new Date("2026-06-30T21:30:00Z"))).toBe("2026-06-30");
+});
+
+/** A call as an app on the newest protocol makes it, saying what it can show. */
+const callNew = async (token: string, name: string, args: object, can: object, more: object = {}) => {
+  const response = await POST(new Request("http://bench.test/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, ...more, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "t", version: "1" }, "io.modelcontextprotocol/clientCapabilities": can } } }),
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name, authorization: `Bearer ${token}` } }));
+  return await resultOf(response) as { resultType?: string; content?: { text: string }[]; isError?: boolean; requestState?: string; inputRequests?: Record<string, { method: string; params: { message: string } }> };
+};
+
+describe("asking the user inside the app", () => {
+  const forms = { elicitation: { form: {} } }, done = { items: [{ ok: true }], undo: [{ ...plan({ ...amount, before: 200, after: 100 }).items[0], now: "2.00", next: "1.00" }], wrote: true, notes: [] };
+  const waiting = (client: ReturnType<typeof connect>["client"]) => { task({ "mcp.apply": done }); return saveAiChange(getAppDb(), "b1", plan(amount), client).id; };
+  const applies = () => jest.mocked(runKeptTask).mock.calls.filter(([, kind]) => kind === "mcp.apply").length, state = (id: string) => getAiChange(getAppDb(), "b1", id)!.state;
+  const reply = (asked: { requestState?: string }, action: string) => ({ requestState: asked.requestState, inputResponses: { confirm: { action, ...(action === "accept" ? { content: {} } : {}) } } });
+
+  it("shows the lines first, and writes only after a yes, once", async () => {
+    const { token, client } = connect("budget-a", "change"), id = waiting(client);
+    const asked = await callNew(token, "apply_change", { id }, forms);
+    expect(asked.resultType).toBe("input_required"); expect(asked.inputRequests!.confirm.method).toBe("elicitation/create");
+    expect(asked.inputRequests!.confirm.params.message).toBe("Apply this change to your budget? Food: 1.00 → 2.00."); expect(applies()).toBe(0); expect(state(id)).toBe("waiting");
+    expect((await callNew(token, "apply_change", { id }, forms, reply(asked, "accept"))).content![0].text).toContain("State: applied"); expect(applies()).toBe(1);
+    expect((await callNew(token, "apply_change", { id }, forms, reply(asked, "accept"))).content![0].text).toContain("applied already"); expect(applies()).toBe(1);
+
+    const back = await callNew(token, "undo_change", { id }, forms); expect(back.inputRequests!.confirm.params.message).toBe("Undo this change? Food: 2.00 → 1.00."); expect(state(id)).toBe("applied");
+    // The yes to applying it is none to undoing it.
+    expect((await callNew(token, "undo_change", { id }, forms, reply(asked, "accept"))).content![0].text).toContain("belongs to another change"); expect(state(id)).toBe("applied");
+    expect((await callNew(token, "undo_change", { id }, forms, reply(back, "accept"))).content![0].text).toContain("State: undone");
+  });
+
+  it("writes nothing after a no, no answer, or an answer that is not for this", async () => {
+    const { token, client } = connect("budget-a", "change"), other = connect("budget-a", "change"), id = waiting(client), second = waiting(client), theirs = waiting(other.client);
+    const said = async (more: object, on = id, by = token) => (await callNew(by, "apply_change", { id: on }, forms, more)).content![0].text, asked = await callNew(token, "apply_change", { id }, forms);
+    expect(await said(reply(asked, "decline"))).toMatch(/^The user said no\. Nothing was written\. The change still waits/); expect(await said(reply(asked, "cancel"))).toMatch(/^The user did not answer/);
+    expect(await said({ requestState: asked.requestState })).toMatch(/^The user did not answer/); expect(await said({ requestState: asked.requestState, inputResponses: { other: { action: "accept" } } })).toMatch(/^The user did not answer/);
+    expect(await said(reply(asked, "accept"), second)).toContain("belongs to another change"); expect(await said(reply(asked, "accept"), theirs, other.token)).toContain("belongs to another change");
+    expect(await said(reply({}, "accept"))).toContain("came too late"); expect(await said(reply({ requestState: `${asked.requestState}x` }, "accept"))).toContain("came too late");
+    const real = Date.now; Date.now = () => real() + 11 * 60_000; try { expect(await said(reply(asked, "accept"))).toContain("came too late"); } finally { Date.now = real; }
+    expect(applies()).toBe(0); for (const each of [id, second, theirs]) expect(state(each)).toBe("waiting");
+  });
+
+  it("asks again when a late report adds to what would be undone", async () => {
+    const { token, client } = connect("budget-a", "change"), id = waiting(client), db = getAppDb(), run = claimAiChange(db, "b1", id, "apply")!.decidedAt!, [food] = done.undo;
+    reportAiChange(db, "b1", id, run, { items: [], undo: [food] }); endAiChange(db, "b1", id, run); expect(state(id)).toBe("partly");
+    const asked = await callNew(token, "undo_change", { id }, forms); expect(asked.inputRequests!.confirm.params.message).toBe("Undo this change? Food: 2.00 → 1.00.");
+    const seen = getAiChange(db, "b1", id)!;
+    finishAiChange(db, "b1", id, { items: [{ ok: false, reason: "x" }], undo: [{ ...food, what: "Rent" }, food], wrote: true, notes: [] }, run);
+    expect(getAiChange(db, "b1", id)).toMatchObject({ state: seen.state, decidedAt: seen.decidedAt, outcome: { undo: [{ what: "Rent" }, { what: "Food" }] } });
+    const before = applies();
+    expect((await callNew(token, "undo_change", { id }, forms, reply(asked, "accept"))).content![0].text).toContain("came too late"); expect(applies()).toBe(before);
+    // Also when it comes in between the answer and the taking up.
+    expect(() => claimAiChange(db, "b1", id, "undo", undoMark(seen))).toThrow("has changed meanwhile"); expect(state(id)).toBe("partly");
+    expect(claimAiChange(db, "b1", id, "undo", undoMark(getAiChange(db, "b1", id)!))).toMatchObject({ state: "undoing" });
+  });
+
+  it("does not ask an app that cannot show it, nor about what it may not apply", async () => {
+    const { token, client } = connect("budget-a", "change");
+    for (const can of [{}, { elicitation: { url: {} } }]) expect((await callNew(token, "apply_change", { id: waiting(client) }, can)).content![0].text).toContain("State: applied");
+    expect((await callNew(token, "apply_change", { id: waiting(client) }, { elicitation: {} })).resultType).toBe("input_required");
+    const merge = saveAiChange(getAppDb(), "b1", plan({ do: "merge", into: "a", ids: ["b"] }), client).id;
+    expect((await callNew(token, "apply_change", { id: merge }, forms)).content![0].text).toContain("only the user"); expect((await callNew(token, "undo_change", { id: merge }, forms)).content![0].text).toContain("nothing to undo");
+  });
+
+  it("keeps the question within what an app shows, and says how much is missing", () => {
+    const item = (i: number) => ({ what: `Line ${i} ${"x".repeat(400)}\nnext`, now: null, next: "1.00", steps: [] }), text = questionText({ plan: { title: "Many", items: Array.from({ length: 200 }, (_, i) => item(i)), warnings: ["Read this."] }, outcome: null }, "apply");
+    const two = [{ what: "New tag #a", now: null, next: "made", steps: [] }, { what: "Tag #b", now: "there", next: null, steps: [] }];
+    expect(questionText({ plan: { title: "Tags", items: two, warnings: [] }, outcome: null }, "apply")).toBe("Apply this change to your budget? Tags (2 lines). 1) New tag #a: made. 2) Tag #b: there → none.");
+    expect(text.length).toBeLessThan(4_000); expect(text).toContain("Note: Read this."); expect(text).not.toContain("\n");
+    const shown = text.match(/ \d+\) /g)!.length; expect(shown).toBeGreaterThan(5); expect(text).toContain(`And ${200 - shown} more, listed in Actual Bench`);
+  });
 });

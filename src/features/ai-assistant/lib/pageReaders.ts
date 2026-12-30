@@ -6,6 +6,9 @@ import { readBudget, readLedger, readLoanForecasts, readShifts, scheduleSnapshot
 import { minimumEstimate } from "@/features/credit-cards/lib/cycles";
 import { planStatus, planTermsRemaining } from "@/features/credit-cards/lib/plans";
 import { readCards } from "@/features/credit-cards/lib/readCards";
+import { capacityOf } from "@/features/credit-cards/lib/derive/limits";
+import { planAccountIds } from "@/features/credit-cards/lib/derive/planAccounts";
+import { statementReview } from "@/features/credit-cards/lib/statements";
 import type { CardFact, LoanFact, LoanRows, ToolSource } from "@/lib/ai/tools/source";
 import type { AccountClassMaps } from "@/lib/account-class";
 import type { AccountFlagMaps } from "@/lib/account-class/flags";
@@ -33,7 +36,7 @@ export async function loanFacts(connection: ConnectionInstance, today: string): 
         paymentsMade: summary.paymentsMade, totalPayments: summary.totalPayments, interestPaidMinor: cents(summary.interestToDateMinor), interestNext12Minor: cents(summary.interestNext12MonthsMinor),
         interestLeftMinor: cents(Math.max(0, summary.totalInterestMinor - summary.interestToDateMinor)), payoffDate: summary.payoffDate, overdue: summary.overdue?.count ? { count: summary.overdue.count, amountMinor: cents(summary.overdue.amountMinor) } : null,
       },
-      problem,
+      calculatedMinor: summary && !tracked ? cents(summary.calculatedBalanceMinor) : null, digits: debt.currencyMinorDigits, problem,
     };
   });
 }
@@ -44,17 +47,20 @@ export async function loanRowFacts(connection: ConnectionInstance, id: string, t
   return { tracked, openedOn, rows: rows.map((r) => ({ ...r, paidMinor: cents(r.paidMinor), interestMinor: cents(r.interestMinor), feesMinor: cents(r.feesMinor), principalMinor: cents(r.principalMinor), balanceMinor: cents(r.balanceMinor) })) };
 }
 
-export async function cardFacts(connection: ConnectionInstance): Promise<{ cards: CardFact[]; unreadable: number }> {
+export async function cardFacts(connection: ConnectionInstance): Promise<Awaited<ReturnType<ToolSource["cards"]>>> {
   const { workspace, entries, unsupported } = await readCards(connection);
-  const cards = entries.map(({ card, name, owed, limitMinor, view, snapshot, today }) => {
+  const cards = entries.map(({ card, name, owed, balance, limitMinor, view, snapshot, today }): CardFact => {
     // A plan kept in the balance of the card is repaid on its own terms, as on the payoff plan of Credit Cards.
     const inBalancePlansMinor = workspace.plans.filter((p) => p.cardId === card.id && p.status === "active" && p.recordedAs === "card-balance").reduce((sum, p) => sum + (planTermsRemaining(p, card, today) ?? 0), 0);
-    const bill = view.rows.find((r) => r.statement.id === view.bank?.id);
+    const bill = view.rows.find((r) => r.statement.id === view.bank?.id), review = bill && snapshot ? statementReview(bill.statement, view.statementWorkspace, snapshot) : null;
+    // Compared only when every entry is decided. One changed since it was checked is compared again, as it is now.
+    const compared = review && review.coverage && !review.unresolved && !review.duplicate ? review.varianceMinor : null, capacity = capacityOf({ balance, owed });
     return {
-      name, accountId: card.accountId, interestCategoryId: card.interestCategoryId, feeCategoryId: card.feeCategoryId, owedMinor: owed?.known ? owed.owedMinor : null, inPlansMinor: owed?.known ? owed.inPlanAccountsMinor : 0, inBalancePlansMinor, limitMinor, aprPercent: card.purchaseAprBps === null ? null : card.purchaseAprBps / 100, minimumMinor: owed?.known ? minimumEstimate(card, owed.owedMinor - owed.inPlanAccountsMinor - inBalancePlansMinor) : null,
+      name, accountId: card.accountId, interestCategoryId: card.interestCategoryId, feeCategoryId: card.feeCategoryId, owedMinor: owed?.known ? owed.owedMinor : null, inPlansMinor: owed?.known ? owed.inPlanAccountsMinor : 0, inBalancePlansMinor, limitMinor, limitUsedMinor: capacity === null ? null : Math.max(0, -capacity), aprPercent: card.purchaseAprBps === null ? null : card.purchaseAprBps / 100, minimumMinor: owed?.known ? minimumEstimate(card, owed.owedMinor - owed.inPlanAccountsMinor - inBalancePlansMinor) : null,
       bill: bill ? {
         closingDate: bill.statement.closingDate, dueDate: bill.statement.dueDate, balanceMinor: bill.statement.balanceMinor, leftToPayMinor: bill.payment?.known ? bill.payment.leftToPayMinor : null,
         minimumLeftMinor: bill.payment?.known ? bill.payment.minimumLeftMinor : null, status: bill.status.label,
+        match: { state: compared === null ? "open" : compared === 0 ? "matches" : "differs", calculatedMinor: review?.calculatedMinor ?? null, label: [bill.match.label, bill.match.line].filter(Boolean).join(", ") },
       } : null,
       statements: view.rows.map((r) => ({
         closingDate: r.statement.closingDate, dueDate: r.statement.dueDate, balanceMinor: r.statement.balanceMinor, paidMinor: r.payment?.known ? r.payment.paidMinor : null, leftToPayMinor: r.payment?.known ? r.payment.leftToPayMinor : null,
@@ -64,7 +70,7 @@ export async function cardFacts(connection: ConnectionInstance): Promise<{ cards
       problem: owed?.known ? null : "What is owed on this card could not be worked out from Actual.",
     };
   });
-  return { cards, unreadable: unsupported };
+  return { cards, unreadable: unsupported, planAccountIds: [...planAccountIds(workspace)] };
 }
 
 /** One plan as the Cashflow Planning page computes it now. The reads that page treats as optional are optional here too. */

@@ -16,7 +16,7 @@ import type { Asset, BookMetadata } from "@/lib/asset-registry/models";
 import { useBudgetAvailability } from "./useBudgetPlan";
 import { useCashBufferSettings } from "./useCashBufferSettings";
 import { bufferSpendingGroups, type BufferSpending } from "../lib/bufferSpending";
-import { factsFromInsightsData, readInsightsData, type InsightsData } from "../lib/insightsData";
+import { assetReviewOf, factsFromInsightsData, readInsightsData, type InsightsData } from "../lib/insightsData";
 import type { AccountGroup } from "@/types/entities";
 import { useAccountClasses } from "@/features/accounts/hooks/useAccountClasses";
 import { useAccountFlags } from "@/features/accounts/hooks/useAccountFlags";
@@ -24,14 +24,14 @@ import { useClosedAccountActivity } from "@/features/accounts/hooks/useClosedAcc
 import { useLocalToday } from "@/features/assets-debt/lib/useLocalToday";
 import { usePersistedFilters } from "@/hooks/usePersistedFilters";
 import type { PlanMode } from "@/lib/financial-insights/budget";
-import { reviewAssetEntries, type AssetEntry, type ReviewEntry, type SavedClassification } from "@/lib/financial-insights/assetReview";
+import { type AssetEntry, type ReviewEntry, type SavedClassification } from "@/lib/financial-insights/assetReview";
 import { compositionSeries, debtRepayments, incomeBreakdown, monthlyFlows, netWorthSteps, payeeSpending, spendingBreakdown, spendingFacts, spendingGroups, type CategoryInfo, type DebtRepayments, type MonthlyPoint, type SpendingBreakdown, type SpendingFacts } from "@/lib/financial-insights/breakdowns";
 import type { ScheduleInput } from "@/lib/financial-insights/debt";
 import { type BufferSettings, type CashBasis } from "@/lib/financial-insights/bufferScenario";
 import { comparePeriods, type Comparison } from "@/lib/financial-insights/compare";
 import type { DrillContext } from "@/lib/financial-insights/drill";
 import { isFixedAssetAccount } from "@/lib/financial-insights/wealth";
-import { buildLedger, cashBuffer, summarize, type Ledger, type AccountFact, type AssetReview, type LoanScheduleInput } from "@/lib/financial-insights/measures";
+import { buildLedger, cashBuffer, summarize, type Ledger, type AccountFact, type LoanScheduleInput } from "@/lib/financial-insights/measures";
 import { DEFAULT_PERIOD, resolvePeriod, type PeriodChoice, type ResolvedPeriod } from "@/lib/financial-insights/period";
 import { readPayeeRows } from "@/lib/financial-insights/reads";
 
@@ -285,15 +285,7 @@ export function useFinancialInsights(): FinancialInsightsView {
     if (isError && !raw) return { state: "error", retry: () => void refetch() };
     if (!raw || !ledger) return { state: "loading", stage };
     const resolved = resolvePeriod(period, today, ledger.firstMonth);
-    let review: ReviewEntry[] = [];
-    let assetReview: AssetReview;
-    // A sale linked to an asset is taken out of income and spending whatever the class of its account, so no failed read is let through.
-    if (!raw.registryRead) assetReview = { unavailableReason: "The Asset Registry could not be read, so asset entries and linked sales cannot be classified", rowCount: 0, amountMinor: 0 };
-    else if (raw.assetEntries === null) assetReview = { unavailableReason: `The registered asset accounts hold ${raw.assetRowCount.toLocaleString()} entries, more than can be read to classify them`, rowCount: 0, amountMinor: 0 };
-    else {
-      review = reviewAssetEntries(raw.assetEntries, raw.savedClassifications, resolved);
-      assetReview = { unavailableReason: null, rowCount: review.length, amountMinor: review.reduce((sum, r) => sum + Math.abs(r.amountMinor), 0) };
-    }
+    const { review, assetReview } = assetReviewOf(raw, resolved);
     const trackedLoans = new Set<string>([...raw.loans.schedules.filter((l) => l.state === "ready").map((l) => l.accountId), ...raw.loans.costRows.map((c) => c.loanAccountId)]);
     const schedules = new Map<string, LoanScheduleInput>(raw.loans.schedules.map((l) => [l.accountId, l.state === "ready" ? { state: "ready", monthlyMinor: l.monthlyMinor } : { state: "unavailable", reason: l.reason }]));
     const summary = summarize(ledger, resolved, assetReview);

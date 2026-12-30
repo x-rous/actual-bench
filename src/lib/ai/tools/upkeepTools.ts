@@ -13,6 +13,7 @@ import type { ToolResult } from "./definitions";
 import { money } from "@/features/financial-insights/format";
 import { monthLabel, monthOf } from "@/lib/financial-insights/period";
 import { shiftDate } from "@/lib/reconciliation/match/matcher";
+import { checkFigures } from "./figureChecks";
 import { cut, isLinked, listNames, shorten, type Runner } from "./shared";
 import type { ToolSource } from "./source";
 
@@ -100,4 +101,4 @@ async function budget(source: ToolSource): Promise<ToolResult> {
   return { title: "The state of the budget", totals: { budget_type: envelope ? "envelope" : "tracking", first_month: months.at(0) ?? null, last_month: months.at(-1) ?? null }, columns: ["what", "how many", "about it"], rows, notes: ["Closed accounts are left out.", ...notes] };
 }
 
-export const checkUpkeep: Runner<"check_upkeep"> = (source, { of }) => (of === "budget" ? budget(source) : of === "rules" ? rules(source) : of === "payees" ? payees(source) : automations(source));
+export const checkUpkeep: Runner<"check_upkeep"> = (source, { of }) => (of === "budget" ? budget(source) : of === "figures" ? checkFigures(source) : of === "rules" ? rules(source) : of === "payees" ? payees(source) : automations(source));

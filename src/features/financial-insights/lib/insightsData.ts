@@ -2,10 +2,11 @@ import { getTransport } from "@/lib/actual";
 import type { AssetDebtLink } from "@/lib/asset-registry/financing";
 import { CASHFLOW_TYPES, type Asset, type BookMetadata } from "@/lib/asset-registry/models";
 import { registryRequest } from "@/features/asset-registry/api";
-import { ASSET_ROW_LIMIT, valueChangeRows, type AssetEntry, type SavedClassification } from "@/lib/financial-insights/assetReview";
+import { ASSET_ROW_LIMIT, reviewAssetEntries, valueChangeRows, type AssetEntry, type ReviewEntry, type SavedClassification } from "@/lib/financial-insights/assetReview";
 import type { CategoryInfo } from "@/lib/financial-insights/breakdowns";
-import type { AccountFact, DatedAmount, FinancialFacts, LoanCostRow, MovementRow, ReclassifiedRow } from "@/lib/financial-insights/measures";
+import type { AccountFact, AssetReview, DatedAmount, FinancialFacts, LoanCostRow, MovementRow, ReclassifiedRow } from "@/lib/financial-insights/measures";
 import { readAssetEntries, readLinkedSales, readLoanCostRows, readMovement, readStartingBalances, readTransfersIn, readUncategorizedIn, type EntryCondition } from "@/lib/financial-insights/reads";
+import type { ResolvedPeriod } from "@/lib/financial-insights/period";
 import type { ConnectionInstance } from "@/store/connection";
 import { readLoanSchedules, type LoanSchedules } from "./loanSchedules";
 
@@ -97,6 +98,15 @@ export async function readInsightsData(
   const loans = await readLoanSchedules(connection, { budgetSyncId: budget, today, loanAccountIds });
   const loanCosts = await readLoanCostRows(connection, loans.costRows, today);
   return { movement, startingBalances, uncategorizedIn, transfersIn, incomeCategories, categories, linkedSales, assetEntries, assetRowCount: count, registryRead, savedClassifications, registryAssets, registryMetadata, debtLinks, loans, loanCosts, readAt: new Date().toISOString() };
+}
+
+/** The entries of a period in registered asset accounts that nobody has classified yet, and what that means for income less spending. */
+export function assetReviewOf(raw: Pick<InsightsData, "registryRead" | "assetEntries" | "assetRowCount" | "savedClassifications">, period: ResolvedPeriod): { review: ReviewEntry[]; assetReview: AssetReview } {
+  // A sale linked to an asset is taken out of income and spending whatever the class of its account, so no failed read is let through.
+  if (!raw.registryRead) return { review: [], assetReview: { unavailableReason: "The Asset Registry could not be read, so asset entries and linked sales cannot be classified", rowCount: 0, amountMinor: 0 } };
+  if (raw.assetEntries === null) return { review: [], assetReview: { unavailableReason: `The registered asset accounts hold ${raw.assetRowCount.toLocaleString()} entries, more than can be read to classify them`, rowCount: 0, amountMinor: 0 } };
+  const review = reviewAssetEntries(raw.assetEntries, raw.savedClassifications, period);
+  return { review, assetReview: { unavailableReason: null, rowCount: review.length, amountMinor: review.reduce((sum, r) => sum + Math.abs(r.amountMinor), 0) } };
 }
 
 export function factsFromInsightsData(raw: InsightsData, accounts: readonly AccountFact[], excludedIds: readonly string[]): FinancialFacts {

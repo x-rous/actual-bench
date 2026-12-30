@@ -3,7 +3,7 @@ import { getDebt, listDebts } from "@/features/assets-debt/lib/debtsApi";
 import { readTrackedLoan } from "@/features/assets-debt/lib/trackedLoan";
 import { bufferSpendingGroups } from "@/features/financial-insights/lib/bufferSpending";
 import { assetBookOf, heldAssets, loanRefs, tooManyEntries } from "@/features/financial-insights/lib/assetBooks";
-import { factsFromInsightsData, readFactsBetween, readInsightsData } from "@/features/financial-insights/lib/insightsData";
+import { assetReviewOf, factsFromInsightsData, readFactsBetween, readInsightsData } from "@/features/financial-insights/lib/insightsData";
 import { getPayeeCleanupMetadata } from "@/features/payee-cleanup/lib/payeeMetadata";
 import { getTransport } from "@/lib/actual";
 import { isAccountGroupsUnsupported } from "@/lib/api/accountGroups";
@@ -15,13 +15,17 @@ import { accountFacts, type AccountFlagRecordLike, type InsightsSnapshot, type T
 import { classMapsFromRecords, type AccountClassRecordLike } from "@/lib/account-class";
 import { flagMapsFromRecords } from "@/lib/account-class/flags";
 import { readBook } from "@/lib/asset-registry/ledger";
+import { lastValuedOn } from "@/lib/asset-registry/valueBridge";
 import { DEFAULT_BUFFER_SETTINGS, parseBufferSettings } from "@/lib/financial-insights/bufferScenario";
-import { buildLedger, cashBuffer, type LoanScheduleInput } from "@/lib/financial-insights/measures";
+import { buildLedger, cashBuffer, summarize, type LoanScheduleInput } from "@/lib/financial-insights/measures";
 import { readPayeeRows } from "@/lib/financial-insights/reads";
+import { readStatementEntries } from "@/lib/financial-insights/statementReads";
+import { buildStatements } from "@/lib/financial-insights/statements";
 import { createReconciliationTransport } from "@/lib/reconciliation/transportAdapter";
 import { assetValues, homeEquity, type AssetBook } from "@/lib/financial-insights/wealth";
 import type { ConnectionInstance } from "@/store/connection";
 import { connectionFingerprint } from "@/lib/sync/connectionRef";
+import { readLoanTrial } from "@/features/assets-debt/lib/loanTrial";
 import { cardFacts, loanFacts, loanRowFacts, planReader } from "./pageReaders";
 
 async function readBench<T>(path: string, budgetSyncId: string, more: Record<string, string> = {}): Promise<T> {
@@ -81,13 +85,22 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
     notes: () => once("notes", () => transport().getAllNotes()),
     categories: () => once("categories", () => transport().getCategoryGroups()),
     budgetType: async () => (await preferences()).budgetMode,
+    currency: async () => (await preferences()).currency,
     firstDayOfWeek: async () => (await preferences()).firstDayOfWeek,
     budgetMonths: () => once("months", async () => [...(await transport().getBudgetMonths())].sort()),
     budgetMonth: (month) => once(`month:${month}`, () => transport().getBudgetMonth(month)),
     insights: async () => (await insights()).snapshot,
     factsBetween: (from, to, where = []) => once(`facts:${from}:${to}:${JSON.stringify(where)}`, async () => readFactsBetween(connection, (await insights()).snapshot.facts, from, to, where)),
     payeeRows: (startDate, endDate, where = []) => once(`payees:${startDate}:${endDate}:${JSON.stringify(where)}`, () => readPayeeRows(connection, startDate, endDate, today, where)),
+    financeStatements: (period) => once(`statements:${period.startDate}:${period.endDate}`, async () => {
+      const { raw, snapshot } = await insights(), ledger = buildLedger(snapshot.facts), { moneyKept } = summarize(ledger, period, assetReviewOf(raw, period).assetReview);
+      return buildStatements({
+        ledger, period, categories: snapshot.categories, entries: await readStatementEntries(connection, period), assetEntries: raw.assetEntries, savedClassifications: raw.savedClassifications,
+        basisIssue: moneyKept.state === "ready" ? null : moneyKept.reason,
+      });
+    }),
     loans: () => once("loans", () => loanFacts(connection, today)),
+    loanTrial: (id) => once(`trial:${id}`, () => readLoanTrial(connection, id, today)),
     loanRows: (id) => once(`loan:${id}`, () => loanRowFacts(connection, id, today)),
     trackedLoan: async (id) => readTrackedLoan(connection, await getDebt(id), today),
     cards: () => once("cards", () => cardFacts(connection)),
@@ -101,7 +114,8 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
       const held = new Set(assets.map((a) => a.id)), linked = [...new Set(raw.debtLinks.filter((l) => held.has(l.assetId)).map((l) => l.debtId))];
       const loans = linked.length ? loanRefs(await listDebts(connection.budgetSyncId, true), linked) : [];
       const rows = assetValues({ ledger, period, assets, books, links: raw.debtLinks, loans, unreadable, registryRead: raw.registryRead });
-      return { rows, equity: homeEquity(rows) };
+      const valuedOn = new Map(assets.flatMap((a) => { const on = lastValuedOn(books.get(a.actualAccountId)?.rows.filter((r) => r.assetId === a.id) ?? [], period.endDate); return on ? [[a.id, on] as const] : []; }));
+      return { rows, equity: homeEquity(rows), valuedOn };
     }),
     cashBuffer: () => once("buffer", async () => {
       const { raw, snapshot } = await insights();

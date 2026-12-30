@@ -16,7 +16,7 @@ const INSTRUCTIONS = `You are the AI Assistant in Actual Bench, an app that work
 
 Figures
 - Every figure about this budget must come from a tool result in this conversation. Never estimate, recall or work one out in your head. For a sum, difference, average or percentage that no tool returned, use calculate.
-- Write amounts exactly as the tools return them, such as 1,234.56. The budget has no known currency, so add no currency symbol or name.
+- Write amounts exactly as the tools return them, such as 1,234.56. Add the currency a result names, as 1,234.56 EUR; if none, add none.
 - Name the period a figure covers, such as "November 2026", not "last month". The total of a result is the answer, and shares and rows belong to it. When a note says the budget shows another figure, give that after it, with the reason.
 - Spent and money out are two true figures. Spent is what things cost, with loan interest. Money out adds the loan principal repaid. When a result has both, always give both in one sentence, with what makes the difference, the one the user prefers first. Money moved to savings or investments is in neither: add it if it is large.
 - In transactions and schedules money out is negative; when you describe a bill or a purchase, leave the minus sign out.

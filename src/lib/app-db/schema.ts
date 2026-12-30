@@ -1541,3 +1541,32 @@ export const MCP_CLIENT_STATEMENTS = [
     last_used_at text
   )`,
 ] as const;
+
+/** What a connected app called: which tool, whether it worked, how large the answer was and how long it took. Never what was asked or answered. */
+export const MCP_CALL_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS mcp_calls (
+    id integer PRIMARY KEY AUTOINCREMENT,
+    client_id text NOT NULL REFERENCES mcp_clients(id) ON DELETE CASCADE,
+    at text NOT NULL,
+    tool text NOT NULL,
+    ok integer NOT NULL,
+    size_bytes integer NOT NULL,
+    took_ms integer NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS mcp_calls_client ON mcp_calls (client_id, id)",
+] as const;
+
+/** What a connected app that signs in (OAuth) was given: codes, access tokens and refresh tokens, as hashes. One `grant_id` for each time the user allowed it. */
+export const MCP_SIGN_IN_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS mcp_sign_ins (
+    hash text PRIMARY KEY,
+    client_id text NOT NULL REFERENCES mcp_clients(id) ON DELETE CASCADE,
+    grant_id text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('code', 'access', 'refresh')),
+    redirect_uri text,
+    challenge text,
+    expires_at text NOT NULL,
+    used_at text
+  )`,
+  "CREATE INDEX IF NOT EXISTS mcp_sign_ins_grant ON mcp_sign_ins (client_id, grant_id)",
+] as const;

@@ -505,6 +505,11 @@ describe("briefing and patterns", () => {
     // A month before the payment counts too: it is the lowest, whatever is paid later.
     expect((await run("get_cashflow_plan", { what_if: { amount: "10", month: "2026-08" } }, plan)).totals).toMatchObject({ with_this_lowest: "300.00 in Jul 2026" });
     expect(await failure("get_cashflow_plan", { what_if: { amount: "1", month: "2025-01" } }, plan)).toContain("runs from Jun 2026 to Aug 2026");
+    // Several lines count together, each for its own months.
+    const both = await run("get_cashflow_plan", { what_if: [{ amount: "-1000", month: "2026-06", name: "Sale" }, { amount: "50", every_month: true, month: "2026-06", until: "2026-07" }] }, plan);
+    expect(both.rows!.map((r) => r[at])).toEqual(["1,450.00", "1,200.00", "1,800.00"]); expect(both.notes![0]).toContain("With Sale, 1,000.00 more in in Jun 2026; 50.00 out every month from Jun 2026 to Jul 2026");
+    expect((await run("get_cashflow_plan", { what_if: [{ amount: "50", every_month: true, until: "2030-01" }] }, plan)).rows!.map((r) => r[at])).toEqual(["450.00", "200.00", "750.00"]);
+    expect(await failure("get_cashflow_plan", { what_if: [{ amount: "1", until: "2026-07" }] }, plan)).toContain("until goes with every_month"); expect(await failure("get_cashflow_plan", { what_if: [{ amount: "1", every_month: true, month: "2026-08", until: "2026-07" }] }, plan)).toContain("before the first month");
   });
 });
 

@@ -8,6 +8,7 @@ import { readOffsetHistories, type OffsetHistorySnapshot } from "@/lib/assets-de
 import type { ProposalContext } from "@/lib/assets-debt/tracking/proposals";
 import { isUnresolved } from "@/lib/assets-debt/tracking/writes";
 import { planTracking, proposalContext, trackingAgrees, type TrackingDebt, type TrackingResult } from "@/lib/assets-debt/tracking/plan";
+import type { OffsetStatePoint } from "@/lib/financial-models/loan/model";
 import { explainBlocks } from "@/lib/financial-models/loan/blockMessages";
 import type { DebtProjection, DebtProjectionEvent } from "@/lib/financial-models/loan/projection";
 import type { DebtSummary } from "@/lib/assets-debt/services/debtConfigService";
@@ -54,6 +55,17 @@ function directoryFor(connection: ConnectionInstance, budgetSyncId: string): Pro
   return read;
 }
 
+/** What the offset accounts of a loan held, under the names its simulation gives them. Throws when they cannot be read. */
+export async function offsetHistoriesOf(connection: ConnectionInstance, detail: DebtDetail, today: string): Promise<OffsetHistorySnapshot[] | undefined> {
+  const offsets = detail.offsets.filter((o) => o.useActualBalance === true);
+  if (!offsets.length) return undefined;
+  const history = await readOffsetHistories(getTransport(connection), { accountIds: [...new Set(offsets.map((o) => o.actualAccountId))], asOfDate: today });
+  if (!history.ok) throw new Error(history.failures.map((f) => f.message).join(" "));
+  // Two links may use the same Actual account: each gets its own copy of that account's history under its own placeholder.
+  const byAccount = new Map(history.snapshots.map((snapshot) => [snapshot.accountId, snapshot]));
+  return offsets.flatMap((o) => { const snapshot = byAccount.get(o.actualAccountId); return snapshot ? [{ ...snapshot, accountId: `offset:${o.id}` }] : []; });
+}
+
 export async function readTrackedLoan(connection: ConnectionInstance, detail: DebtDetail, today: string): Promise<TrackedLoanRead> {
   const debt = trackingDebtOf(detail);
   if (!debt) return { state: "untracked" };
@@ -76,15 +88,7 @@ export async function readTrackedLoan(connection: ConnectionInstance, detail: De
     const states = detailToStates(detail);
     if (!states) return unavailable("The loan's terms are incomplete");
 
-    const offsets = detail.offsets.filter((o) => o.useActualBalance === true);
-    let histories: OffsetHistorySnapshot[] | undefined;
-    if (offsets.length > 0) {
-      const history = await readOffsetHistories(transport, { accountIds: [...new Set(offsets.map((o) => o.actualAccountId))], asOfDate: today });
-      if (!history.ok) return unavailable(history.failures.map((f) => f.message).join(" "));
-      // Two links may use the same Actual account: each gets its own copy of that account's history under its own placeholder.
-      const byAccount = new Map(history.snapshots.map((snapshot) => [snapshot.accountId, snapshot]));
-      histories = offsets.flatMap((o) => { const snapshot = byAccount.get(o.actualAccountId); return snapshot ? [{ ...snapshot, accountId: `offset:${o.id}` }] : []; });
-    }
+    const histories = await offsetHistoriesOf(connection, detail, today);
     return { state: "ready", loan: { debt, simulation: states.simulation, plan, histories, agrees: trackingAgrees(plan, debt.toleranceMinor), forWrites: { context: proposalContext(debt, directory.accounts, reads.transferPayeeByAccount), unresolved: bundle.writes.some((w) => isUnresolved(w)) } } };
   } catch (error) {
     return unavailable(error instanceof Error ? error.message : "The loan could not be read");
@@ -107,7 +111,7 @@ export const projectAfterAnchor = (loan: Pick<TrackedLoan, "simulation" | "histo
  * The whole loan as the Loans page composes it: the contract before the tracking start, what really happened from the
  * ledger, then the projection after the plan's anchor.
  */
-export function trackedLoanEvents(loan: TrackedLoan, today: string): { ok: true; events: DebtProjectionEvent[] } | { ok: false; reason: string } {
+export function trackedLoanEvents(loan: TrackedLoan, today: string): { ok: true; events: DebtProjectionEvent[]; /** What the offset accounts hold from the anchor on. */ offsetStates: OffsetStatePoint[] } | { ok: false; reason: string } {
   const after = project(loan, "projection");
   if (!after.ok) return after;
   const contract = project(loan, "contract");
@@ -115,6 +119,7 @@ export function trackedLoanEvents(loan: TrackedLoan, today: string): { ok: true;
   const history = trackedHistory(loan.plan, loan.debt.trackingStartDueDate, today);
   return {
     ok: true,
+    offsetStates: after.projection.offsetStates,
     events: [
       ...contract.projection.events.filter((e) => e.date < history.startDate),
       ...history.events,

@@ -11,19 +11,24 @@ export type TrackedProjection = {
   anchor: { date: string; principalMinor: number; scheduledPaymentMinor: number; restartDate?: string; accruedInterestMinor?: number; events?: readonly LedgerEvent[]; progressiveBasis?: { startNo: number; firstPrincipalExact: string }; unpaidInterestMinor?: number; corrections?: readonly { date: string; deltaMinor: number }[]; arrears?: AnchorArrears };
 };
 
+/** The engine ignores anything dated up to its restart: what is dated between the last real event and that day counts from the next one. */
+export function countsFrom(date: string, anchor: Pick<TrackedProjection["anchor"], "date" | "restartDate">): string {
+  const restart = anchor.restartDate ?? anchor.date;
+  return date > anchor.date && date <= restart ? addDays(restart, 1) : date;
+}
+
 /**
  * One projection's input. A tracked loan's projection starts at its anchor (the last thing that really happened) with
  * only the events after it; its contract runs from the opening with only the events before the tracking start.
  */
 export function inputFor(sim: SimulationState, histories?: readonly OffsetHistorySnapshot[], tracked?: { mode: "projection" | "contract"; at: TrackedProjection } | null): ProjectionInput | null {
-  const restartDate = tracked?.at.anchor.restartDate ?? tracked?.at.anchor.date;
   // Offset deposits and withdrawals are not the loan's own events, so tracking never replaces them: a projection keeps
   // them on their own dates, and the engine starts each offset from those up to the restart.
   const offsetKept = (a: SimulationState["assumptions"][number]) => tracked?.mode === "projection" && isOffsetAssumptionKind(a.kind);
   const scoped = !tracked ? sim : { ...sim, assumptions: sim.assumptions
     .filter((a) => offsetKept(a) || (tracked.mode === "contract" ? a.effectiveFrom < tracked.at.startDate : a.effectiveFrom > tracked.at.anchor.date))
-    // The engine ignores anything dated up to its restart; a what-if in that gap counts from the next day instead of vanishing.
-    .map((a) => (tracked.mode === "projection" && !offsetKept(a) && restartDate && a.effectiveFrom <= restartDate ? { ...a, effectiveFrom: addDays(restartDate, 1) } : a)) };
+    // A what-if in the gap before the restart counts from the day after it instead of vanishing.
+    .map((a) => (tracked.mode === "projection" && !offsetKept(a) ? { ...a, effectiveFrom: countsFrom(a.effectiveFrom, tracked.at.anchor) } : a)) };
   const built = simulationToModel(scoped);
   if (!built.ok) return null;
   const merged = histories ? mergeOffsetHistories(built.model, histories) : { model: built.model, events: [] };

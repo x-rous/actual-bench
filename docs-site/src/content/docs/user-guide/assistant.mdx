@@ -20,7 +20,7 @@ There are two ways to open it:
 
 An answer that is still being worked on stays open, whichever way you go.
 
-To use the same lookups from Claude, VS Code or another AI app, see [Connect AI apps](../mcp-server/).
+To use the same lookups from Claude, ChatGPT, VS Code or another AI app, see [Connect AI apps](../mcp-server/).
 
 It is off until you connect an AI provider, and it is marked experimental while it is shaped by feedback.
 
@@ -94,15 +94,18 @@ Actual has [two kinds of budget](https://actualbudget.org/docs/getting-started/t
 | Your accounts | "What did I spend on each credit card, by month, this year?" · "How did spending from my savings accounts change?" |
 | One account | "What was in my checking account on 30 September?" · "My bank says 1,250.00. Why does Actual show something else?" · "Which transactions are not cleared?" |
 | Balances and net worth | "Why did my net worth change in July?" · "What do I have in savings accounts?" |
+| [Statements](../financial-insights/) | "Show my income statement for last year" · "I earned more than I spent, so why did my cash go down?" · "My balance sheet at the end of June" |
+| A loan application | "Put together what a lender asks for: income, debts, card limits and living costs over 12 months" |
 | The budget | "What is budgeted for Fuel in October, November and December?" · "Budget against actual for this year" · "Will I stay within budget this month?" · "Am I on target for my goals?" · "Which categories are overspent, and by how much?" · "What have I budgeted for next month?" |
 | What is coming | "What is due in the next 30 days?" · "Will I have enough before payday?" · "What does my plan expect me to spend next March?" |
-| [Loans](../assets-debt/), [Credit Cards](../credit-cards/), [Assets](../asset-registry/) | "How much interest will I pay in the next 12 months?" · "What do I still have to pay on my cards?" · "Which debt should I pay off first if I add 200 a month?" |
+| [Loans](../assets-debt/), [Credit Cards](../credit-cards/), [Assets](../asset-registry/) | "How much interest will I pay in the next 12 months?" · "What do I still have to pay on my cards?" · "Which debt should I pay off first if I add 200 a month?" · "What do I save if I pay 300 more on my mortgage each month?" |
 | Repeated payments | "What do my subscriptions cost in a year, and which went up?" · "Which payments may have been made twice?" · "Did my salary come?" |
 | Loans, cards and savings | "How much interest did I pay on my loans last year?" · "What did my cards cost me this year?" · "What did I put into my investments, and what is it worth now?" · "How long would my cash last without eating out?" |
-| A purchase you have in mind | "Can I afford 2,000 in March?" · "What if I pay 150 more every month?" It is tried in your [cashflow plan](../cashflow-planning/), which is not changed |
+| A purchase you have in mind | "Can I afford 2,000 in March?" · "What if I pay 150 more every month?" · "What if I get 40,000 in June and pay 900 rent from July?" It is tried in your [cashflow plan](../cashflow-planning/), which is not changed |
 | Single entries | "Show my five largest purchases this month" · "What is tagged #holiday?" |
 | Anything in Actual | "What does the note on Groceries say?" · "When did I last use this payee, and which rules mention it?" |
 | What needs tidying | "Which rules are broken?" · "Which payees are the same shop?" · "Did my backup work last night?" |
+| Figures that disagree | "Do any figures disagree between Bench and Actual?" · "Is a loan or card missing from its page?" |
 | Bench itself | "Where do I set an account's type?" · "How do I link a loan to Actual?" |
 | Anything else | It can write and run its own read-only [ActualQL](../actualql/) query, which can also use your account types, the amounts and goals budgeted each month, and the reports saved in Actual. It can work out averages, medians, shares, running totals and changes from month to month. Open the source of the answer to see that query in ActualQL Queries |
 | "Run my Holidays filter for last year" | It runs a filter saved in Actual, or a query saved in Bench, by its name. Connected apps can use the filters, but not the saved queries, because all your budgets share those |
@@ -126,6 +129,20 @@ next one.
 
 It uses the payment of each loan and the minimum payment of each card. A card without one is counted with 3% of what is owed,
 and the answer says so. A card whose last statement is paid is left out, and so are instalment plans.
+
+### What if, for a loan
+
+Ask about a loan on your [Loans](../assets-debt/) page, or about one you are thinking of by giving its amount, rate and term.
+You can try an extra payment, once or repeated, money in an offset account, a new rate or another regular repayment, and put
+up to three versions side by side: "Is it better to put 10,000 in my offset account or to pay it off the loan?" or "Compare
+200,000 at 5% over 15, 20 and 25 years."
+
+For each version you see the repayment, the interest, when the loan is paid off and what you save, and the balance at the end
+of every year. The figures come from the calculation of the Loans page. A loan that follows its payments in Actual goes on
+from those. Nothing is saved, and fees your lender may ask for paying early are not counted.
+
+If you chose a currency in Actual (Settings, Currency), answers name it with the amounts. It counts for the whole budget.
+Without one, amounts are plain figures.
 
 Rules and payees are checked the way [Rule Diagnostics](../rule-diagnostics/) and [Payee Cleanup](../payee-cleanup/) do it,
 without what you dismissed there. For automations, backups, syncs and bank reconciliations it sees whether they worked, not

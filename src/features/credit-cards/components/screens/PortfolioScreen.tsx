@@ -13,6 +13,7 @@ import { formatCardDate } from "../../lib/displayDates";
 import { statementPaymentTotals, netActivitySinceStatement } from "../../lib/insights";
 import { observedChargeTotals, observedInterestTotals } from "../../lib/history";
 import { commonCoverage, coverageWindow, portfolioInterestTrend, portfolioStatementTrend, withStatements } from "../../lib/portfolioView";
+import { capacityOf } from "../../lib/derive/limits";
 import { trackedDebtPoints } from "../../lib/derive/planAccounts";
 import { planTermsRemaining } from "../../lib/plans";
 import { formatPercentBps } from "../../lib/percent";
@@ -33,11 +34,6 @@ function owedOf(entry: CardEntry) {
   if (!entry.balance) return null;
   if (!entry.owed) return entry.balance.debtMinor;
   return entry.owed.known ? entry.owed.owedMinor : null;
-}
-
-function capacityOf(entry: CardEntry) {
-  if (!entry.balance) return null;
-  return entry.owed?.known ? entry.owed.capacitySignedMinor : entry.balance.signedBalanceMinor;
 }
 
 type Props = {

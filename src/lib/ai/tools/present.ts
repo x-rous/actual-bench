@@ -15,9 +15,9 @@ const COLUMNS: Partial<Record<AiToolName, readonly string[]>> = {
   get_income_and_spending: ["received", "spent", "kept"], get_net_worth: ["assets", "debts", "net worth"], get_cashflow_plan: ["cash at end", "savings at end"],
   get_loans: ["owed"], plan_debts: ["owed"], get_credit_cards: ["owed", "left to pay"], get_assets: ["value", "linked debt"], get_budget: ["budgeted", "spent", "received", "spent (income: received)", "overspent by"], get_account_balance: ["balance at end", "balance"], get_month_forecast: ["budgeted", "likely spent"],
 };
-const LINES = new Set<AiToolName>(["get_net_worth", "get_cashflow_plan", "get_account_balance"]);
+const LINES = new Set<AiToolName>(["get_net_worth", "get_cashflow_plan", "get_account_balance", "simulate_loan"]);
 /** Entries one by one say little as bars. */
-const NO_CHART = new Set<AiToolName>(["search_transactions", "get_upcoming", "list_schedules", "list_rules", "find", "get_briefing", "check_statement", "get_details"]);
+const NO_CHART = new Set<AiToolName>(["search_transactions", "get_upcoming", "list_schedules", "list_rules", "find", "get_briefing", "check_statement", "get_details", "get_statement"]);
 
 export function chartOf(name: AiToolName, result: ToolResult): ResultChart | null {
   const { columns = [], rows = [] } = result;
@@ -28,7 +28,8 @@ export function chartOf(name: AiToolName, result: ToolResult): ResultChart | nul
   if (byTime && amounts.includes("spent") && amounts.includes("money out") && !amounts.includes("received")) return { type: "stacked", columns: amounts.filter((c) => c !== "money out") };
   // One column for each account or category, and their total.
   if (byTime && name === "get_spending" && amounts.length > 2 && amounts.at(-1) === "total") return { type: "stacked", columns: amounts.slice(0, -1) };
-  const chosen = COLUMNS[name]?.filter((c) => amounts.includes(c));
+  // The balance of each version.
+  const chosen = name === "simulate_loan" ? amounts.filter((c) => c.startsWith("balance")) : COLUMNS[name]?.filter((c) => amounts.includes(c));
   const drawn = chosen?.length ? chosen : name === "compare_periods" ? amounts.slice(0, 2) : amounts.slice(0, byTime ? 3 : 2);
   return { type: !byTime ? "ranked" : LINES.has(name) ? "line" : "bars", columns: drawn };
 }

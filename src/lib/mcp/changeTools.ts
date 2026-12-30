@@ -1,10 +1,10 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { planResult, readChange } from "@/lib/ai/changes/plan";
 import { CHANGE_TOOLS } from "@/lib/ai/changes/tools";
 import { canUndo, waitsForPerson, type ChangeRecord, type ChangeSubject } from "@/lib/ai/changes/types";
 import { resultText } from "@/lib/ai/tools/readable";
-import { claimAiChange, endAiChange, finishAiChange, getAppChange, listAppChanges, reportAiChange, saveAiChange } from "@/lib/app-db/aiChangeRepository";
+import { claimAiChange, endAiChange, finishAiChange, getAppChange, listAppChanges, reportAiChange, saveAiChange, undoMark } from "@/lib/app-db/aiChangeRepository";
 import { getAppDb } from "@/lib/app-db/connection";
 import { AppDbValidationError } from "@/lib/app-db/errors";
 import { listMcpClients } from "@/lib/app-db/mcpClientRepository";
@@ -12,6 +12,7 @@ import { logger } from "@/lib/logger";
 import { runKeptTask } from "@/lib/workers/keptWorkers";
 import { checkedByBench, inTime, waitingFor, words } from "./answers";
 import { dayIn, type McpAccess, type McpClient } from "./clients";
+import { confirmed } from "./confirm";
 import { MCP_APPLY_TASK, MCP_PREPARE_TASK, type McpPrepared } from "./worker";
 import { IN_FULL, ON_REQUEST, wordsFor } from "./wording";
 
@@ -67,12 +68,17 @@ function recordLater(record: () => void, left = RECORD_LATER_TIMES): void {
   }, RECORD_LATER_MS).unref?.();
 }
 
-async function carryOut(client: McpClient, id: string, action: "apply" | "undo") {
+async function carryOut(client: McpClient, id: string, action: "apply" | "undo", ctx: ServerContext) {
   const db = getAppDb(), own = ownChange(client, id);
   if (action === "apply" && waitsForPerson(own.plan)) return words("This change cannot be undone, has more statement rows than you were shown, or changes a loan's payments, what the assistant knows or an automation, so only the user can apply it, in Actual Bench, under AI Assistant, Changes.", true);
   if (action === "undo" && !canUndo(own)) return words(`There is nothing to undo: this change is ${STATES[own.state]}.`, true);
   if (action === "undo" && waitsForPerson(own.plan)) return words("The user applied this change in Actual Bench, so only they can take it back, under AI Assistant, Changes.", true);
-  const { budgetSyncId, decidedAt, plan, outcome: applied } = claimAiChange(db, own.budgetSyncId, id, action)!, run = decidedAt!;
+  // One that is on its way or done already is refused below, without asking first.
+  if (action === "undo" || own.state === "waiting") {
+    const answer = await confirmed(ctx, client, own, action);
+    if (!answer.go) return "ask" in answer ? answer.ask : words(answer.said);
+  }
+  const { budgetSyncId, decidedAt, plan, outcome: applied } = claimAiChange(db, own.budgetSyncId, id, action, action === "undo" ? undoMark(own) : undefined)!, run = decidedAt!;
   const items = action === "apply" ? plan.items : applied!.undo;
   const alive = setInterval(() => { try { reportAiChange(db, budgetSyncId, id, run); } catch { /* The next one may get through. */ } }, 60_000);
   alive.unref?.();
@@ -137,6 +143,6 @@ export function registerChangeTools(server: McpServer, client: McpClient, tools:
   const id = z.strictObject({ id: z.string().min(1).max(100).describe("The change id you were given") });
   server.registerTool("get_change", { title: "See what became of a change", description: "Whether a prepared change was applied, declined or still waits, and what was not done. Without id: your latest changes.", inputSchema: id.partial(), annotations: { readOnlyHint: true, openWorldHint: false } }, (value) => said(async () => words(value.id ? recordText(ownChange(client, value.id)) : latestText(client))));
   if (client.access !== "change") return;
-  server.registerTool("apply_change", { title: "Apply a change", description: "Write a prepared change to the budget, after the user agreed to it. Values that were changed meanwhile are left alone and reported.", inputSchema: id, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } }, (value) => said(() => carryOut(client, value.id, "apply")));
-  server.registerTool("undo_change", { title: "Undo a change", description: "Take back a change that was applied. What was changed again since then stays.", inputSchema: id, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } }, (value) => said(() => carryOut(client, value.id, "undo")));
+  server.registerTool("apply_change", { title: "Apply a change", description: "Write a prepared change to the budget, after the user agreed to it. Values that were changed meanwhile are left alone and reported.", inputSchema: id, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } }, (value, ctx) => said(() => carryOut(client, value.id, "apply", ctx)));
+  server.registerTool("undo_change", { title: "Undo a change", description: "Take back a change that was applied. What was changed again since then stays.", inputSchema: id, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } }, (value, ctx) => said(() => carryOut(client, value.id, "undo", ctx)));
 }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { CHANGE_STATES, isReversible, MAX_ITEMS, UNDO_FROM, type ChangeOutcome, type ChangePlan, type ChangeProgress, type ChangeRecord, type ChangeState } from "@/lib/ai/changes/types";
 import { generateId } from "@/lib/uuid";
@@ -101,11 +102,17 @@ export function saveAiChange(db: SqliteDatabase, budgetSyncId: string, plan: unk
 
 const FROM: Record<"apply" | "undo" | "decline", { from: readonly string[]; to: ChangeState }> = { apply: { from: ["waiting"], to: "applying" }, decline: { from: ["waiting"], to: "declined" }, undo: { from: UNDO_FROM, to: "undoing" } };
 
-/** Takes a change up, for whoever is first. Null when it is not there; an error when it is past that point. */
-export function claimAiChange(db: SqliteDatabase, budgetSyncId: string, id: string, action: keyof typeof FROM): ChangeRecord | null {
+/** What undoing a change would write, as one short text. A late report can add to it without changing the state. */
+export const undoMark = ({ outcome }: Pick<ChangeRecord, "outcome">): string => createHash("sha256").update(JSON.stringify(outcome?.undo ?? [])).digest("base64url");
+
+/** Takes a change up, for whoever is first. Null when it is not there; an error when it is past that point. `mark`: only when undoing it still writes what somebody said yes to. */
+export function claimAiChange(db: SqliteDatabase, budgetSyncId: string, id: string, action: keyof typeof FROM, mark?: string): ChangeRecord | null {
   const budget = requireBudget(budgetSyncId), { from, to } = FROM[action];
-  const taken = db.prepare(`UPDATE ai_changes SET state = ?, decided_at = ? WHERE budget_sync_id = ? AND id = ? AND state IN (${from.map(() => "?").join(", ")})`).run(to, new Date().toISOString(), budget, id, ...from).changes > 0;
+  const row = mark === undefined ? undefined : rowOf(db, budget, id), meanwhile = "What this would undo has changed meanwhile, so nothing was undone. Look at it and try again.";
+  if (row && undoMark(toRecord(row)) !== mark) throw new AppDbValidationError(meanwhile);
+  const taken = db.prepare(`UPDATE ai_changes SET state = ?, decided_at = ? WHERE budget_sync_id = ? AND id = ? AND state IN (${from.map(() => "?").join(", ")})${row ? " AND outcome IS ?" : ""}`).run(to, new Date().toISOString(), budget, id, ...from, ...(row ? [row.outcome] : [])).changes > 0;
   const record = getAiChange(db, budget, id);
+  if (record && !taken && row && from.includes(record.state)) throw new AppDbValidationError(meanwhile);
   if (record && !taken) throw new AppDbValidationError(`This change is ${WORDS[record.state]} already.`);
   return record;
 }

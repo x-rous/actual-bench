@@ -52,6 +52,8 @@ const NEXT: Record<string, (input: Input, result: ToolResult, period: string) =>
   get_cash_buffer: () => ["What is due in the next 30 days?", "What is the lowest my cash will get in the next 12 months?"],
   get_budget: (input, _r, period) => (input.category || input.group ? [`What did I spend on ${categoriesOf(input)} by month for the last 12 months, against the budget?`, `List the largest transactions in ${categoriesOf(input)} ${period}`]
     : [...(input.only === "overspent" ? [] : [`Which categories are overspent ${period}?`]), `Why does the budget show another total than Financial Insights ${period}?`]),
+  simulate_loan: (input) => [...(input.versions ? [] : ["What if I pay 100 more each month?"]), "Which debt should I pay off first?", "Can I afford that in my cashflow plan?"],
+  get_statement: ({ which }, _r, period) => [...(which === "income" ? [`Why did my cash change by another amount than my result ${period}?`] : []), ...(which === "balance-sheet" ? [] : ["Show my balance sheet"]), ...(which === "balance-sheet" ? ["How has my net worth moved this year, and why?"] : []), `Compare my spending ${period} with the period before`],
   plan_debts: (input) => [...(input.extra ? [] : ["Which debt first if I pay 200 more each month?"]), "How much interest will I pay in the next 12 months?"],
   get_month_forecast: () => ["What have I spent the most on this month?", "Which categories still have money left?"],
   get_account_balance: (input) => (input.period ? [] : [`Show the balance of ${input.account as string} by month for the last 12 months`, `Which transactions of ${input.account as string} are not cleared?`]),
@@ -63,7 +65,7 @@ const NEXT: Record<string, (input: Input, result: ToolResult, period: string) =>
   get_cashflow_plan: () => ["What is due in the next 30 days?", "How long would my cash last?"],
   get_briefing: () => ["What do my repeated payments cost in a year, and which went up?", "Compare last month with the month before"],
   check_payments: (input) => (input.look_for === "repeated" ? ["Which payments of the last 90 days were unusually large?"] : ["What do my repeated payments cost in a year, and which went up?"]),
-  check_upkeep: ({ of }) => ["Which rules need attention?", "Which payees are the same shop, and which are not used?", "How are my automations and backups doing?"].filter((_q, i) => ["rules", "payees", "automations"][i] !== of),
+  check_upkeep: ({ of }) => ["Which rules need attention?", "Which payees are the same shop, and which are not used?", "How are my automations and backups doing?", "Do any figures disagree between Bench and Actual?"].filter((_q, i) => ["rules", "payees", "automations", "figures"][i] !== of),
   check_statement: (_i, result) => (/* Only where they can be added. */ result.hints?.length ? [ADD_MISSING] : []),
 };
 

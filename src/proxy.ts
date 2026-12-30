@@ -18,6 +18,14 @@ const ISOLATION_HARDENING_HEADERS = {
   "Cross-Origin-Resource-Policy": "same-origin",
 } as const;
 
+/**
+ * The page where the user lets an AI app sign in, and the sign-in page on the way to it. The app may open them in a window of its own
+ * and wait for it to come back, which COOP would cut off for good. Framing stays refused, and the page holds no budget data.
+ */
+function isAppSignIn(url: URL): boolean {
+  return url.pathname === "/oauth/authorize" || (url.pathname === "/login" && safeNextPath(url.searchParams.get("next")).startsWith("/oauth/authorize?"));
+}
+
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /**
@@ -142,8 +150,8 @@ export function proxy(request: NextRequest) {
   const gate = signInGate(request);
   if (gate.kind === "respond") return gate.response;
 
-  // The MCP endpoint answers programs, not pages.
-  if (isApi || request.nextUrl.pathname === "/mcp") return NextResponse.next();
+  // The MCP endpoint, and where its apps get their tokens, answer programs, not pages.
+  if (isApi || request.nextUrl.pathname === "/mcp" || request.nextUrl.pathname === "/oauth/token") return NextResponse.next();
 
   const response = request.nextUrl.pathname.startsWith("/_next/")
     ? NextResponse.next()
@@ -152,6 +160,7 @@ export function proxy(request: NextRequest) {
   for (const [key, value] of Object.entries(ISOLATION_HARDENING_HEADERS)) {
     response.headers.set(key, value);
   }
+  if (isAppSignIn(request.nextUrl)) response.headers.delete("Cross-Origin-Opener-Policy");
 
   // Every request keeps the session alive on the server; each page load also
   // renews the cookie's own expiry, so someone working without a break is not

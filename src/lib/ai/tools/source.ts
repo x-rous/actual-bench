@@ -1,4 +1,5 @@
 import type { LoanRow } from "@/lib/assets-debt/services/loanSummaryEvents";
+import type { LoanTrial } from "@/features/assets-debt/lib/loanTrial";
 import type { TrackedLoanRead } from "@/features/assets-debt/lib/trackedLoan";
 import type { AccountClassRecordLike } from "@/lib/account-class";
 import { classMapsFromRecords, isAccountClassAllowed, resolveAccountClass } from "@/lib/account-class";
@@ -12,6 +13,7 @@ import type { BufferCategoryRow, BufferSettings } from "@/lib/financial-insights
 import type { AccountFact, CashBuffer, FinancialFacts, Status } from "@/lib/financial-insights/measures";
 import type { ResolvedPeriod } from "@/lib/financial-insights/period";
 import type { EntryCondition } from "@/lib/financial-insights/reads";
+import type { Statements } from "@/lib/financial-insights/statements";
 import type { AssetValueRow, HomeEquity } from "@/lib/financial-insights/wealth";
 import type { PayeeCleanupMetadata } from "@/features/payee-cleanup/types";
 import type { PayeeCleanupSuppressionRecord, RuleDiagnosticsDismissalRecord } from "@/lib/app-db/types";
@@ -41,8 +43,12 @@ export type ToolSource = {
   budgetMonth(month: string): Promise<TransportBudgetMonth>;
   /** The rows behind Financial Insights with the account facts they are counted by. Read once and kept, so every figure in an answer comes from the same moment. */
   insights(): Promise<InsightsSnapshot>;
+  /** The Statements tab of Financial Insights for whole months. */
+  financeStatements?(period: ResolvedPeriod): Promise<Statements>;
   /** The facts of `insights` with only the entries from one day to another, and of those only the ones that fit every condition. */
   factsBetween(from: string, to: string, where?: readonly EntryCondition[]): Promise<FinancialFacts>;
+  /** The one currency of the whole budget, as chosen in Actual's settings, or null where none is. */
+  currency?(): Promise<string | null>;
   /** The day a week starts on in Actual's settings; 0 is Sunday. */
   firstDayOfWeek(): Promise<number>;
   payeeRows(startDate: string, endDate: string, where?: readonly EntryCondition[]): Promise<PayeeRow[]>;
@@ -53,10 +59,12 @@ export type ToolSource = {
   loans(): Promise<LoanFact[]>;
   /** Every payment and charge of a loan, those that were and those still planned, by its id. */
   loanRows?(id: string): Promise<LoanRows>;
+  /** One loan by its id, to try changes on. */
+  loanTrial?(id: string): Promise<LoanTrial>;
   /** One loan with its payments in Actual, as its Repayments tab plans them. */
   trackedLoan?(debtId: string): Promise<TrackedLoanRead>;
-  cards(): Promise<{ cards: CardFact[]; /** Saved card records this version cannot read. */ unreadable: number }>;
-  assets(period: ResolvedPeriod): Promise<{ rows: AssetValueRow[]; equity: HomeEquity }>;
+  cards(): Promise<{ cards: CardFact[]; /** Saved card records this version cannot read. */ unreadable: number; /** Accounts that hold the instalment plans of cards. */ planAccountIds?: readonly string[] }>;
+  assets(period: ResolvedPeriod): Promise<{ rows: AssetValueRow[]; equity: HomeEquity; /** The day the value of each asset was last set or written down, by its id. */ valuedOn?: ReadonlyMap<string, string> }>;
   cashBuffer(): Promise<{ buffer: Status<CashBuffer>; settings: BufferSettings; /** What the typical month is made of. */ categories?: readonly BufferCategoryRow[] }>;
   /** The entries of an account from one day to another, as Bank Reconciliation compares them. */
   accountEntries(accountId: string, from: string, to: string): Promise<ActualTransactionSnapshot[]>;
@@ -86,6 +94,7 @@ export type LoanFact = {
   /** It is set to follow its payments, but they could not be read now. */
   trackingUnread?: boolean;
   owedMinor: number | null; originalMinor: number | null; ratePercent: number | null;
+  /** What its terms say is owed today, for a loan that does not follow its payments. */ calculatedMinor?: number | null; /** The decimals of its own amounts. */ digits?: number;
   schedule: {
     next: { date: string; amountMinor: number } | null; repaymentMinor: number | null; /** How many repayments a year; 12 where it is not said, null where they follow no rule. */ perYear?: number | null; paymentsMade: number; totalPayments: number; interestPaidMinor: number; interestNext12Minor: number; interestLeftMinor: number;
     payoffDate: string | null; overdue: { count: number; amountMinor: number } | null;
@@ -98,9 +107,9 @@ export type LoanRows = { /** From what was recorded in Actual; otherwise all of 
 /** One card of the Credit Cards page. Hundredths; positive when owed. */
 export type CardFact = {
   /** The categories the page keeps for its interest and its fees. */ interestCategoryId?: string | null; feeCategoryId?: string | null;
-  name: string; accountId: string; owedMinor: number | null; /** Of what is owed, the part in instalment plans. */ inPlansMinor: number; /** And in plans that stay in the balance of the card itself. */ inBalancePlansMinor?: number; limitMinor: number | null; aprPercent: number | null; /** The least to pay on what is owed now, by the card's own rule. */ minimumMinor?: number | null;
+  name: string; accountId: string; owedMinor: number | null; /** Of what is owed, the part in instalment plans. */ inPlansMinor: number; /** And in plans that stay in the balance of the card itself. */ inBalancePlansMinor?: number; limitMinor: number | null; /** How much of the limit is used, as the page counts it: a payment or refund that has not cleared frees nothing yet. */ limitUsedMinor?: number | null; aprPercent: number | null; /** The least to pay on what is owed now, by the card's own rule. */ minimumMinor?: number | null;
   /** The last statement entered from the bank. */
-  bill: { closingDate: string; dueDate: string; balanceMinor: number; leftToPayMinor: number | null; minimumLeftMinor: number | null; status: string } | null;
+  bill: { closingDate: string; dueDate: string; balanceMinor: number; leftToPayMinor: number | null; minimumLeftMinor: number | null; status: string; /** What the entries in Actual come to for it, and whether the page could compare the two. */ match?: { state: "matches" | "differs" | "open"; calculatedMinor: number | null; label: string } } | null;
   statements: { closingDate: string; dueDate: string; balanceMinor: number; paidMinor: number | null; leftToPayMinor: number | null; status: string; estimate: boolean }[];
   plans: { name: string; status: string; leftMinor: number | null }[];
   problem: string | null;

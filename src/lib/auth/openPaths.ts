@@ -16,8 +16,10 @@ export const OPEN_API_PATHS = [
   "/api/connection-vault/passphrase",
 ] as const;
 
-// `/mcp` takes no cookie: it answers only to an access token of its own (`src/lib/mcp/access.ts`).
-const OPEN_PAGES = new Set(["/login", "/.well-known/security.txt", "/mcp"]);
+// `/mcp` takes no cookie: it answers only to an access token of its own (`src/lib/mcp/clients.ts`). An app that signs in reads where
+// (the two well-known documents, which hold no secret) and shows its own secret at `/oauth/token`. The page where the user allows it,
+// `/oauth/authorize`, is not open.
+const OPEN_PAGES = new Set(["/login", "/.well-known/security.txt", "/mcp", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/oauth/token"]);
 
 // The sign-in page's own scripts, styles, fonts and images.
 const OPEN_ASSET_PREFIXES = ["/_next/"];
