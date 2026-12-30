@@ -245,9 +245,10 @@ export const calculateTool: Runner<"calculate"> = async (_source, input) => {
 
 export const readGuide: Runner<"read_guide"> = async (source, input) => {
   if (input.topic.startsWith(SKILL_TOPIC)) {
-    const all = ((await source.skills?.()) ?? []).filter((s) => s.on), skill = all.find((s) => s.name === input.topic.slice(SKILL_TOPIC.length));
+    const name = input.topic.slice(SKILL_TOPIC.length), on = ((await source.skills?.()) ?? []).filter((s) => s.on), all = on.filter((s) => s.auto), skill = all.find((s) => s.name === name);
+    if (!skill && on.some((s) => s.name === name)) throw new ToolError(`This skill runs only when the user chooses it, with /${name}.`);
     if (!skill) throw new ToolError(`There is no such skill. ${all.length ? `There are: ${all.map((s) => SKILL_TOPIC + s.name).join(", ")}.` : "Answer without one."}`);
-    return { title: `Skill: ${skill.title}`, text: skillRequest(skill, skill.text.includes(INPUT_MARK) ? "(what the user's question names)" : "") };
+    return { title: `Skill: ${skill.title}`, text: skillRequest(skill, skill.text.includes(INPUT_MARK) ? "(what the user's question names)" : "", true, false) };
   }
   // Loaded when it is first asked for: the page and the server never need the texts otherwise.
   const { GUIDE_PAGES } = await import("../guide/pages");

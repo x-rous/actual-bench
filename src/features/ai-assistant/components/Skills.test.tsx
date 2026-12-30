@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BUILT_IN_SKILLS } from "@/lib/ai/skills/builtIn";
 import type { Skill } from "@/lib/ai/skills/skill";
@@ -61,6 +61,27 @@ it("shows a skill, runs it with what was added, and copies one of Bench's to edi
   fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Only my cash." } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(sent).toEqual([{ do: "save", skill: expect.objectContaining({ name: "my-can-i-afford", text: "Only my cash." }) }]));
+});
+
+it("keeps a switch as it was saved when an older read ends later, and holds the editor still while it saves", async () => {
+  const held: ((skills: Skill[]) => void)[] = [], reads: ((skills: Skill[]) => void)[] = [], answer = (skills: Skill[]) => ({ ok: true, json: async () => ({ skills }) }) as Response;
+  global.fetch = jest.fn((_url: string, init?: RequestInit) => new Promise<Response>((done) => { (init?.method === "PATCH" ? held : reads).push((skills) => done(answer(skills))); })) as unknown as typeof fetch;
+  const client = new QueryClient(); client.setQueryData(["aiSkills", "b1"], { skills: all }, { updatedAt: 1 });
+  render(<QueryClientProvider client={client}><Skills connection={{ budgetSyncId: "b1" } as ConnectionInstance} /></QueryClientProvider>);
+  await waitFor(() => expect(reads).toHaveLength(1));
+  const own = all.find((s) => !s.builtIn)!, name = `Use ${own.title}`;
+  fireEvent.click(screen.getByRole("switch", { name })); await waitFor(() => expect(held).toHaveLength(1));
+  await act(async () => { held[0](all.map((s) => (s === own ? { ...s, on: false } : s))); });
+  await waitFor(() => expect(screen.getByRole("switch", { name })).not.toBeChecked());
+  await act(async () => { reads[0](all); });
+  expect(screen.getByRole("switch", { name })).not.toBeChecked();
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.change(await screen.findByLabelText("Instructions"), { target: { value: "New" } }); fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(held).toHaveLength(2));
+  expect(screen.getByLabelText("Instructions").closest("form")).toHaveAttribute("inert"); expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  await act(async () => { held[1](all); });
+  await waitFor(() => expect(screen.queryByLabelText("Instructions")).toBeNull());
 });
 
 it("runs what was chosen on the page of skills once, in a new conversation", async () => {

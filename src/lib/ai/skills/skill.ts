@@ -33,8 +33,8 @@ export type Skill = SkillInput & { builtIn: boolean; on: boolean; /** Of Bench's
 /** One thing at a time, so what another tab saved meanwhile stays. */
 export const skillAction = z.discriminatedUnion("do", [
   /** `was`: the name it had, to change one that is there. */
-  z.strictObject({ do: z.literal("save"), skill: skillInput, was: z.string().max(64).optional() }),
-  z.strictObject({ do: z.literal("remove"), name: z.string().max(64) }),
+  z.strictObject({ do: z.literal("save"), skill: skillInput, was: z.string().max(64).optional(), /** What it was when the change was checked: anything else there now stays. */ expected: skillInput.optional() }),
+  z.strictObject({ do: z.literal("remove"), name: z.string().max(64), expected: skillInput.optional() }),
   z.strictObject({ do: z.literal("switch"), name: z.string().max(64), on: z.boolean() }),
 ]);
 export type SkillAction = z.input<typeof skillAction>;
@@ -51,12 +51,12 @@ export function freeCommand(title: string, skills: readonly Skill[]): string {
 /** Only what the user writes, always in the same order. */
 export const inputOfSkill = ({ name, title, description, text, input, changes, auto }: SkillInput): SkillInput => ({ name, title, description, text, ...(input ? { input: { label: input.label, needed: input.needed } } : {}), changes, auto });
 
-/** What the model reads when it runs. `able`: changes can be prepared where it runs. */
-export function skillRequest({ text, changes }: Pick<Skill, "text" | "changes">, input = "", able = true): string {
+/** What the model reads when it runs. `able`: changes can be prepared where it runs. `chosen`: the user runs it; otherwise the assistant took it up for a question, which can ask for more. */
+export function skillRequest({ text, changes }: Pick<Skill, "text" | "changes">, input = "", able = true, chosen = true): string {
   const added = input.trim();
   // A function, because a text such as "$&" would mean something as a replacement.
   const filled = text.includes(INPUT_MARK) ? text.replaceAll(INPUT_MARK, () => added || "(nothing was given)") : added ? `${text}\n\nThe user adds: ${added}` : text;
-  if (!changes) return `${filled}\n\nThis request only looks things up: prepare no change unless the user asks for one afterwards.`;
+  if (!changes) return `${filled}\n\n${chosen ? "This request only looks things up: prepare no change unless the user asks for one afterwards." : "This skill only looks things up: prepare a change only if the user's question itself asks for one."}`;
   return able ? filled : `${filled}\n\nNo change can be prepared here. Where this asks for one, say where to make it instead.`;
 }
 
