@@ -94,9 +94,12 @@ describe("a payment that is all interest", () => {
     expect(plan([{ bank: ahead, loan: null }], { entries: [entry(ahead)] }).installments[0]).toMatchObject({ status: "recorded", payment: { id: ahead.id } });
   });
 
-  it("knows the fee line of a recorded payment without its category", () => {
-    const parent = tx({ accountId: "checking", date: "2024-02-15", amount: -2_260_00, isParent: true, splitLines: [["cat-interest", -2_250_00], ["cat-fee", -10_00]].map(([categoryId, amount], i) => ({ id: `f${i}`, amount: amount as number, transferId: null, payeeId: null, payeeName: null, categoryId: categoryId as string, categoryName: null, notes: null })) });
-    expect(plan([{ bank: parent, loan: null }], { entries: [entry(parent)] }).installments[0]).toMatchObject({ status: "recorded", interestMinor: 2_250_00, feesMinor: 10_00 });
+  it("knows the fee line of a recorded payment by the loan's own fee, where an off-budget account has no categories", () => {
+    const withFee = { ...model(), components: [{ economicKind: "fee", label: "Fee", destination: "category", categoryId: "cat-fee", amountRule: "fixed", fixedAmountMinor: 10_00, treatment: "cash", order: 0 }] } as unknown as LoanModelSnapshot;
+    const line = (id: string, amount: number) => ({ id, amount, transferId: null, payeeId: null, payeeName: null, categoryId: null, categoryName: null, notes: null });
+    const parent = tx({ accountId: "savings", date: "2024-02-15", amount: -2_260_00, isParent: true, splitLines: [line("f0", -2_250_00), line("f1", -10_00)] });
+    const result = plan([{ bank: parent, loan: null }], { model: withFee, accounts: [...accounts, { id: "savings", name: "Savings", offBudget: true, closed: false }], entries: [entry(parent)] });
+    expect(result.installments[0]).toMatchObject({ status: "recorded", interestMinor: 2_250_00, feesMinor: 10_00 });
   });
 
   it("with a fee becomes interest and fee; Undo takes each form back to what it was", () => {

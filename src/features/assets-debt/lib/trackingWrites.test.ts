@@ -184,6 +184,15 @@ describe.each(HARNESS_MODES)("a payment recorded as interest only (%s)", (mode) 
     expect(mockStart.mock.calls.at(-1)![1].after).toEqual({ kind: "revert-convert", priorEntry: null });
   });
 
+  it("a save refused because another tab decided first leaves that decision in place", async () => {
+    const { s, proposal, reads, before } = await record();
+    const newer: DebtLedgerEntry = { actualTransactionId: before.id, actualAccountId: "checking", entryType: "not-repayment", installmentDueDate: null, revision: 1, updatedAt: "t" };
+    s.entries.push(newer);
+    expect((await applyProposals({ ...s.ctx(reads.transferPayeeByAccount), entries: [] }, [proposal])).outcomes).toMatchObject([{ status: "failed", message: expect.stringContaining("changed since") }]);
+    expect(s.entries).toEqual([newer]);
+    expect(s.fake.row(before.id)).toEqual(before);
+  });
+
   it("an undo whose record cannot be removed stays open and says so", async () => {
     const { s, inst, ctx, proposal, reads } = await record();
     await applyProposals({ ...s.ctx(reads.transferPayeeByAccount), entries: [] }, [proposal]);
@@ -220,6 +229,20 @@ describe.each(HARNESS_MODES)("repayments recorded by a change the assistant prep
     const after = await s.plan(); expect(after.result.installments.map((i) => [i.dueDate, i.status])).toEqual(before.result.installments.map((i) => [i.dueDate, i.status]));
     // Taking it back is not tied to the terms the split was worked out from, only to the loan's account.
     expect(blocked.mock.calls.slice(-4).map(([, planned]) => planned)).toEqual([3, 3, undefined, undefined].map((revision) => ({ accountId: "loan", revision })));
+  });
+
+  it("leaves interest-only repayments to the page, without losing what another loan has to record", async () => {
+    const s = setup(mode), { result, reads } = await s.plan(), first = result.installments.find((i) => i.status === "unrecorded")!;
+    const only = { ...result, installments: [{ ...first, proposal: { ...first.proposal!, kind: "interest" as const } }] };
+    const debts = [{ id: "d1", name: "Mortgage", currentRevision: 3 }, { id: "d2", name: "Bridge", currentRevision: 1 }];
+    const bench = { debts: async () => debts, loan: async () => ({ simulation: {}, tracking: {}, value: {} }) } as unknown as Bench;
+    const source = { trackedLoan: async (id: string) => ({ state: "ready", loan: { debt: s.debt, plan: id === "d2" ? only : result, forWrites: { context: proposalContext(s.debt, s.accounts, reads.transferPayeeByAccount), unresolved: false } } }) };
+    const ask = (...loans: string[]) => planChange({ today: TODAY, source, state: createState(s.transport), bench } as unknown as ChangeReader, "loans", { items: loans.map((loan) => ({ do: "record", loan })) });
+    const both = await ask("Mortgage", "Bridge");
+    if (!both.ok) throw new Error(both.error);
+    expect(both.plan.items).toHaveLength(2); expect(both.plan.warnings.join(" ")).toContain("Bridge is interest only");
+    const alone = await ask("Bridge");
+    expect(alone).toMatchObject({ ok: false, error: expect.stringContaining("Record it on its Repayments tab") }); expect(JSON.stringify(alone)).not.toContain("like this already");
   });
 
   it("writes nothing more to a loan after a write that did not work out, or while one is not settled", async () => {

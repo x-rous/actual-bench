@@ -53,11 +53,12 @@ function interestRecord(ctx: WriteContext, proposal: Proposal) {
   const putBack = () => save({ entryType: prior?.entryType ?? null, installmentDueDate: prior?.installmentDueDate });
   return {
     prior,
-    /** After a save that failed: whether Bench now surely holds what it held before. The answer may be all that got lost. */
+    /** After a save that failed: whether this write surely left nothing in Bench's record. The answer may be all that got lost. */
     undoBefore: async (): Promise<boolean> => {
       try {
-        const now = (await getTrackingBundle(ctx.debtId)).entries.find((e) => e.actualTransactionId === target.transactionId)?.revision ?? 0;
-        if (now !== (was?.revision ?? 0)) { revision = now; await putBack(); }
+        const now = (await getTrackingBundle(ctx.debtId)).entries.find((e) => e.actualTransactionId === target.transactionId);
+        // Only this write's own save is taken back. Anything else is a newer decision, made in another tab, and stays.
+        if (now?.entryType === "interest-payment" && now.installmentDueDate === proposal.dueDate && now.revision === (was?.revision ?? 0) + 1) { revision = now.revision; await putBack(); }
         return true;
       } catch { return false; }
     },
