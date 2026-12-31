@@ -1,6 +1,6 @@
 import { apiRequest } from "@/lib/api/client";
 import type { DebtLedgerEntry, LedgerChange } from "@/lib/app-db/debtTrackingRepository";
-import { interestProposal, undoInterestProposal, type Proposal } from "@/lib/assets-debt/tracking/proposals";
+import { interestProposal, priorEntryOf, undoInterestProposal, type Proposal } from "@/lib/assets-debt/tracking/proposals";
 import type { LoanModelSnapshot } from "@/lib/financial-models/loan/model";
 import { planTracking, proposalContext, type TrackingInput } from "@/lib/assets-debt/tracking/plan";
 import { createFakeActual } from "@/lib/assets-debt/testing/fakeActual";
@@ -191,6 +191,20 @@ describe.each(HARNESS_MODES)("a payment recorded as interest only (%s)", (mode) 
     expect((await applyProposals({ ...s.ctx(reads.transferPayeeByAccount), entries: [] }, [proposal])).outcomes).toMatchObject([{ status: "failed", message: expect.stringContaining("changed since") }]);
     expect(s.entries).toEqual([newer]);
     expect(s.fake.row(before.id)).toEqual(before);
+  });
+
+  it("Undo brings back the installment that was chosen by hand before", async () => {
+    const { s, inst, ctx, proposal, reads, before } = await record(), chosen = { entryType: "principal-repayment" as const, installmentDueDate: inst.dueDate };
+    s.entries.push({ actualTransactionId: before.id, actualAccountId: "checking", ...chosen, revision: 1, updatedAt: "t" });
+    const write = () => ({ ...s.ctx(reads.transferPayeeByAccount), entries: [...s.entries] });
+    expect((await applyProposals(write(), [proposal])).outcomes).toMatchObject([{ status: "applied" }]);
+    expect(s.entries).toMatchObject([{ entryType: "interest-payment" }]);
+    const prior = priorEntryOf(mockStart.mock.calls[0][1] as Parameters<typeof priorEntryOf>[0]);
+    const undo = ready(undoInterestProposal(ctx, (await s.plan(s.entries)).result.installments[0].payment!.row, { dueDate: inst.dueDate, original: proposal.output, prior }));
+    expect((await applyProposals(write(), [undo])).outcomes).toMatchObject([{ status: "applied" }]);
+    expect(s.entries).toMatchObject([{ actualTransactionId: before.id, ...chosen }]);
+    // Kept with the undo too, for when the user has to say whether it reached Actual.
+    expect(priorEntryOf(mockStart.mock.calls[1][1] as Parameters<typeof priorEntryOf>[0])).toEqual(chosen);
   });
 
   it("an undo whose record cannot be removed stays open and says so", async () => {

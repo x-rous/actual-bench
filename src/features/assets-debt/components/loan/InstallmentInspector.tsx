@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { AccountDirectory } from "@/lib/assets-debt/actual/ledgerPort";
 import { proposalContext, type Installment, type LedgerRow, type Payment } from "@/lib/assets-debt/tracking/plan";
-import { adjustSplitProposal, interestProposal, lineNotes, splitProposal, undoInterestProposal, undoSplitProposal, type Proposal } from "@/lib/assets-debt/tracking/proposals";
+import { adjustSplitProposal, interestProposal, lineNotes, priorEntryOf, splitProposal, undoInterestProposal, undoSplitProposal, type Proposal } from "@/lib/assets-debt/tracking/proposals";
 import type { PostingOutputSnapshot, RowSnapshot } from "@/lib/assets-debt/services/snapshot";
 import { cn } from "@/lib/utils";
 import { formatAmount } from "../../lib/money";
@@ -145,7 +145,7 @@ export function InstallmentInspector({ row, tracking, directory, digits, busy, w
     if (!inst || !payment || !ctx) return null;
     if (payment.kind === "interest") {
       const write = tracking.bundle?.writes.find((w) => w.kind === "interest" && w.status === "applied" && w.targetIds[0] === payment.id);
-      return undoInterestProposal(ctx, payment.row, { dueDate: inst.dueDate, original: (write?.before ?? null) as PostingOutputSnapshot | null });
+      return undoInterestProposal(ctx, payment.row, { dueDate: inst.dueDate, original: (write?.before ?? null) as PostingOutputSnapshot | null, prior: write ? priorEntryOf(write) : null });
     }
     if (payment.kind !== "split") return null;
     // What Bench split, from the journal: the payment goes back exactly to it.

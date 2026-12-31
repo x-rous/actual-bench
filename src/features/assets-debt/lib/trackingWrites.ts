@@ -1,6 +1,6 @@
 import type { ActualBenchTransport } from "@/lib/actual/transport";
 import { executeOutput, type ExecutorOutcome } from "@/lib/assets-debt/services/applyService";
-import type { Proposal } from "@/lib/assets-debt/tracking/proposals";
+import type { PriorEntry, Proposal } from "@/lib/assets-debt/tracking/proposals";
 import { generateId } from "@/lib/uuid";
 import { startTiming } from "./debugTiming";
 import { withLoanOperation } from "./operationGate";
@@ -30,11 +30,6 @@ export type WriteContext = {
 
 const kindOf: Record<Proposal["kind"], DebtWrite["kind"]> = { split: "split", convert: "convert", create: "create", "adjust-split": "adjust-split", "undo-split": "undo-split", interest: "interest", "undo-interest": "undo-interest" };
 
-type PriorEntry = Pick<DebtLedgerEntry, "entryType" | "installmentDueDate"> | null;
-
-/** The saved decision an interest write replaced, kept with the write so it can come back when Actual turns out not to hold it. */
-export const priorEntryOf = (write: Pick<DebtWrite, "after">): PriorEntry => (write.after as { priorEntry?: PriorEntry } | null)?.priorEntry ?? null;
-
 /**
  * Bench's own record that a payment is interest only. Nothing in the loan account leads to such a payment, so the record is
  * saved before the write and taken back only when nothing was written; an undo removes it once the write is verified.
@@ -49,7 +44,7 @@ function interestRecord(ctx: WriteContext, proposal: Proposal) {
     const saved = await saveLedgerChanges(ctx.debtId, [{ ...base, ...change, revision }]);
     revision = saved.find((e) => e.actualTransactionId === target.transactionId)?.revision ?? 0;
   };
-  const prior: PriorEntry = was ? { entryType: was.entryType, installmentDueDate: was.installmentDueDate } : null;
+  const prior: PriorEntry = target.action === "remove" ? target.prior ?? null : was ? { entryType: was.entryType, installmentDueDate: was.installmentDueDate } : null;
   const putBack = () => save({ entryType: prior?.entryType ?? null, installmentDueDate: prior?.installmentDueDate });
   return {
     prior,
@@ -64,7 +59,7 @@ function interestRecord(ctx: WriteContext, proposal: Proposal) {
     },
     before: async () => { if (target.action === "set") await save({ entryType: "interest-payment", installmentDueDate: proposal.dueDate }); },
     after: async (outcome: ExecutorOutcome) => {
-      if (target.action === "remove" && outcome.status === "applied" && was) await save({ entryType: null });
+      if (target.action === "remove" && outcome.status === "applied" && was) await putBack();
       if (target.action === "set" && outcome.status === "failed" && outcome.error.written === false) await putBack();
     },
   };

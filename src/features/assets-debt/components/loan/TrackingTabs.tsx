@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { getTransport } from "@/lib/actual";
 import type { AccountDirectory } from "@/lib/assets-debt/actual/ledgerPort";
 import type { DebtDetail } from "@/lib/assets-debt/services/debtConfigService";
-import { adjustmentProposal, type Proposal } from "@/lib/assets-debt/tracking/proposals";
+import { adjustmentProposal, priorEntryOf, type Proposal } from "@/lib/assets-debt/tracking/proposals";
 import { proposalContext, type Installment, type LedgerRow } from "@/lib/assets-debt/tracking/plan";
 import type { LedgerChange } from "@/lib/app-db/debtTrackingRepository";
 import { generateId } from "@/lib/uuid";
@@ -16,7 +16,7 @@ import { selectActiveInstance, useConnectionStore } from "@/store/connection";
 import { formatAmount } from "../../lib/money";
 import { createDebtAnchor, recordDebtObservation } from "../../lib/debtsApi";
 import { finishWrite, saveLedgerChanges, startWrite } from "../../lib/trackingApi";
-import { applyProposals, priorEntryOf, type WriteOutcome } from "../../lib/trackingWrites";
+import { applyProposals, type WriteOutcome } from "../../lib/trackingWrites";
 import { isUnresolved } from "@/lib/assets-debt/tracking/writes";
 import { readWindowStart } from "../../lib/trackingSettings";
 import type { LoanTracking } from "../../lib/useLoanTracking";
@@ -138,7 +138,7 @@ export function useTrackingWorkspace(maybeDetail: DebtDetail | undefined, tracki
     // Bench's own record of an interest-only payment follows the answer, before the write is closed: undone, or never written.
     const wrong = entry?.entryType === "interest-payment" && ((write!.kind === "undo-interest" && inActual) || (write!.kind === "interest" && !inActual));
     if (wrong) {
-      const prior = write!.kind === "interest" ? priorEntryOf(write!) : null;
+      const prior = priorEntryOf(write!);
       await saveLedgerChanges(detail.debt.id, [{ actualTransactionId: entry.actualTransactionId, actualAccountId: entry.actualAccountId, entryType: prior?.entryType ?? null, installmentDueDate: prior?.installmentDueDate, revision: entry.revision }]);
     }
     await finishWrite(detail.debt.id, writeId, inActual ? { status: "applied" } : { status: "failed", error: { message: "Checked in Actual: not written" } });

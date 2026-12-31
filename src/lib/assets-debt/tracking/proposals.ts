@@ -1,4 +1,5 @@
 import type { SyncSourceTransaction } from "@/lib/actual/transport";
+import type { DebtLedgerEntry, DebtWrite } from "@/lib/app-db/debtTrackingRepository";
 import type { DirectoryAccount } from "../actual/ledgerPort";
 import { untouchedCounterpartProblems } from "@/lib/actual/transactionStructure";
 import { paymentChildCategory, transferLegCategory } from "../actual/representation";
@@ -12,6 +13,11 @@ import { POSTING_OUTPUT_FORMAT, POSTING_OUTPUT_FORMAT_VERSION, type ChildSpec, t
 
 export type ProposalKind = "split" | "convert" | "create" | "adjust-split" | "undo-split" | "interest" | "undo-interest";
 
+/** The decision Bench held for a payment before it was recorded as interest, such as a match by hand. */
+export type PriorEntry = Pick<DebtLedgerEntry, "entryType" | "installmentDueDate"> | null;
+/** The decision that comes back when Bench's interest record goes: when an interest write turns out not to be in Actual, or an undo is. */
+export const priorEntryOf = (write: Pick<DebtWrite, "after">): PriorEntry => (write.after as { priorEntry?: PriorEntry } | null)?.priorEntry ?? null;
+
 export type Proposal = {
   kind: ProposalKind;
   output: PostingOutputSnapshot;
@@ -21,9 +27,9 @@ export type Proposal = {
   dueDate: string | null;
   /**
    * The payment is all interest, so nothing in the loan account points at it. Bench's own record of it (`set`) is saved
-   * just before the write, and removed (`remove`) once the write is undone.
+   * just before the write. Once the write is undone it is removed (`remove`), and what it replaced (`prior`) comes back.
    */
-  interestEntry?: { transactionId: string; accountId: string; action: "set" | "remove" };
+  interestEntry?: { transactionId: string; accountId: string; action: "set" | "remove"; prior?: PriorEntry };
 };
 
 export type ProposalContext = {
@@ -173,11 +179,13 @@ export function interestProposal(ctx: ProposalContext, payment: SyncSourceTransa
 }
 
 /** Undo `interestProposal` from the journal's record of it: the payment is again what it was, a transfer to the loan included. */
-export function undoInterestProposal(ctx: ProposalContext, payment: SyncSourceTransaction, input: { dueDate: string | null; original: PostingOutputSnapshot | null }): Proposal | ProposalProblem {
+export function undoInterestProposal(ctx: ProposalContext, payment: SyncSourceTransaction, input: { dueDate: string | null; original: PostingOutputSnapshot | null; prior?: PriorEntry }): Proposal | ProposalProblem {
   const { original } = input;
+  // Undone, the payment is no interest payment any more, whatever it was before.
+  const prior = input.prior?.entryType === "interest-payment" ? null : input.prior ?? null;
   if (!original) return { ok: false, reason: "Bench no longer has the record of this payment from before the change. Change it in Actual." };
   if (payment.reconciled) return { ok: false, reason: "The payment is reconciled in Actual. Unlock it there first." };
-  const base = { kind: "undo-interest" as const, dueDate: input.dueDate, targetIds: [payment.id], interestEntry: { transactionId: payment.id, accountId: payment.accountId, action: "remove" as const } };
+  const base = { kind: "undo-interest" as const, dueDate: input.dueDate, targetIds: [payment.id], interestEntry: { transactionId: payment.id, accountId: payment.accountId, action: "remove" as const, prior } };
   if (original.kind === "restructure") {
     const undo = undoSplitProposal(ctx, payment, { dueDate: input.dueDate, original: { before: original.before, replacesCounterpart: original.replacesCounterpart ?? null } });
     return "ok" in undo ? undo : { ...undo, ...base, targetIds: undo.targetIds };
