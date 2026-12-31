@@ -83,7 +83,7 @@ export function writeItems(connection: ConnectionInstance, client: QueryClient, 
 }
 
 const undoing = new Map<string, Promise<ChangeOutcome>>();
-/** This window, for what it claims; and the claims of it that nothing was written for although letting go of them failed. */
+/** This window, for what it claims; and the steps it claimed without anything being written. */
 const token = generateId(), unwritten = new Set<string>();
 const STEP_TRIES = 3;
 /** Tells Bench about a step. An answer can get lost, and the same can be said twice. */
@@ -120,8 +120,9 @@ export function undoChange(connection: ConnectionInstance, client: QueryClient, 
         if (last.ok) { await told(budget, id, at, "done"); return; }
         // One that failed stays claimed, unless nothing was sent, or Actual was read again and shows none of it: a payment could be added twice.
         if (wrote && !last.unchanged) return;
+        // It stays known here also once Bench let go of it: a claim sent before can still arrive after that.
         unwritten.add(key);
-        await told(budget, id, at, "release").then(() => unwritten.delete(key), () => undefined);
+        await told(budget, id, at, "release").catch(() => undefined);
       });
       if (outcome.wrote) await refresh(connection, client, items, outcome.undo);
       return outcome;

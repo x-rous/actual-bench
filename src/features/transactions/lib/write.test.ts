@@ -93,6 +93,8 @@ describe("taking a change back", () => {
     history.one.mockResolvedValue(record(false)); applying("changed");
     expect((await undoChange(connection, new QueryClient(), { id: "h" })).items[0].ok).toBe(false);
     expect(compared).toHaveBeenCalled(); expect(steps()).toEqual(["0 claim", "0 release"]);
+    // The claim can arrive once more after that, and this window still knows that nothing was written.
+    expect(leftToUndo({ id: "h", undo: [{ ...item("0"), claim: history.step.mock.calls[0][2].token }] })).toHaveLength(1);
   });
   it("can go on with its own claim when its answer got lost and nothing was written", async () => {
     history.one.mockResolvedValue(record(false)); applying("ok"); history.step.mockRejectedValue(new Error("offline"));

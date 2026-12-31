@@ -143,7 +143,9 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   /** A selected entry that was just changed stays selected only while the filter still shows it. */
   const recheck = async (row: LedgerRow) => {
     const { selection: picked, filter: at } = now.current, held = picked.get(row.id), { filter: asked, constraints, isReady } = shown.current;
-    if (!held || !isReady) return;
+    if (!held) return;
+    // The list is about to be another one, and whether the entry is in it is not known.
+    if (!isReady) { setSelection((s) => { if (s.get(row.id) !== held) return s; const next = new Map(s); next.delete(row.id); return next; }); return; }
     const own = idsWhere([row.parentId ?? row.id]);
     const found = await fetchLedger(connection, asked.base, { ...constraints, where: constraints.where ? { $and: [constraints.where, own] } : own }, def.sort, 1, today).then(({ entries: [e] }) => (e ? [e, ...e.lines.filter((l) => l.matched)].find((r) => r.id === row.id) ?? null : null), () => null);
     // Another filter or a new choice meanwhile: this says nothing about those.
@@ -195,6 +197,8 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   // ── Selection, export, checks ──
   const selected = useMemo(() => new Set(selection.keys()), [selection]), selectedRows = [...selection.values()], all = useMemo(() => selectable(entries), [entries]);
   const pick = (picked: LedgerRow[], on: boolean) => {
+    // These rows are still those of the filter before, and may not be in the list that comes.
+    if (on && ledger.isStale) { setNotice({ text: "The list is being read again. Select entries when it is there." }); return; }
     const next = withPicked(selection, picked, on, MOST);
     if (next.full) setNotice({ text: `${MOST} are selected, the most that can be changed at once.` });
     setSelection(next.selection);
