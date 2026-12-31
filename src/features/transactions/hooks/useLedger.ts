@@ -49,8 +49,6 @@ export function useLedger(connection: ConnectionInstance, wanted: LedgerFilter, 
   };
 }
 
-/** How many entries need a category. */
-export const useUncategorized = (connection: ConnectionInstance, today: string) => useQuery({ queryKey: ledgerKey(connection, "uncategorized"), queryFn: () => { const filter = emptyFilter({ uncategorized: true }); return fetchLedgerTotals(connection, filter.base, ledgerConstraints(filter), today); } });
 export const useBalance = (connection: ConnectionInstance, accountId: string | null) => useQuery({ queryKey: ledgerKey(connection, "balance", accountId), queryFn: () => fetchBalance(connection, accountId!), enabled: !!accountId });
 
 /** At how many entries the checks look. */

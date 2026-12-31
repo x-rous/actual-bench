@@ -55,6 +55,7 @@
 **Financial Management → Transactions** (experimental) shows the entries of all accounts in one list, and writes each change to Actual at once, in Direct and HTTP mode.
 
 - **List:** one line for each entry, read in pages while scrolling; a split is one entry with its lines under it. Filters test the lines, so a split shown for one category counts with that line only. Entries, in, out and net of everything that matches stand below, with the balance (cleared and not) when one account is chosen
+- **Uncategorized count:** the top bar of every page shows how many entries need a category, and opens them. Nothing is shown when there are none.
 - **Views:** All, Uncategorized (with its count), Not cleared and Scheduled, and saved ones per budget with filters, order, columns and row height. A changed view says so and is never overwritten by itself; one that names something deleted says what is missing
 - **Editing:** cell by cell with keyboard or mouse. Every write first compares the entry with what was shown, then reads it back. A change made elsewhere is never written over: what was typed stays, with Try again and Discard. Reconciled entries keep their date, amount and state; closed accounts are read-only
 - **Adding and splitting:** add one after another, duplicate, transfers through the payee, new payees on the way; what Actual's rules changed is said. Splits have to add up to the cent, with a button for the rest; an existing split can be changed or made one entry again
