@@ -116,6 +116,10 @@ jobs:
 
       - name: Stage the Bench server and Node runtime
         run: node scripts/stage.mjs
+        env:
+          # The type check in `next build` needs about 2.8 GB; Node allows 2 GB on
+          # the macOS runners.
+          NODE_OPTIONS: --max-old-space-size=4096
 
       - name: Build installers
         run: npx electron-builder --config electron-builder.config.cjs ${{ matrix.builder-args }} --publish never
