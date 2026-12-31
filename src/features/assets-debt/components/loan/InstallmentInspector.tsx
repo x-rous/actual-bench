@@ -120,7 +120,7 @@ export function InstallmentInspector({ row, tracking, directory, digits, busy, w
   const [editingRecorded, setEditingRecorded] = useState(false);
   const fees = inst?.feesMinor ?? 0;
   // The payment can be divided here: an unrecorded split or interest payment, or one Bench asks about because of its interest.
-  const divides = !!inst && !!payment && ((inst.status === "unrecorded" && (inst.proposal?.kind === "split" || inst.proposal?.kind === "interest")) || (inst.status === "check" && (inst.checkKind === "interest-only" || inst.checkKind === "short") && payment.kind !== "split"));
+  const divides = !!inst && !!payment && ((inst.status === "unrecorded" && (inst.proposal?.kind === "split" || inst.proposal?.kind === "interest")) || (inst.status === "check" && tracking.debt?.representation === "split" && (inst.checkKind === "interest-only" || inst.checkKind === "short") && payment.kind !== "split"));
   const interest = payment && principal !== null ? payment.amountMinor - principal - fees : null;
   const edited = inst && (principal !== inst.principalMinor || principalNotes !== (notesOf("principal")) || interestNotes !== (notesOf("interest")));
 

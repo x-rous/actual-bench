@@ -84,6 +84,21 @@ describe("a payment that is all interest", () => {
     expect(plan([edited]).installments[0]).toMatchObject({ status: "check", checkKind: "loan-side-changed" });
   });
 
+  it("an excluded payment that keeps its installment is no payment, and a rule never finds one dated ahead", () => {
+    const expense = tx({ accountId: "checking", date: "2024-02-18", amount: -2_250_00, categoryId: "cat-interest" });
+    expect(plan([{ bank: expense, loan: null }], { entries: [{ ...entry(expense), entryType: "not-repayment" }] }).installments[0].payment).toBeNull();
+    const rules: TrackingInput["rules"] = [{ match: "all", conditions: [{ field: "account", operator: "equals", value: "checking" }] }] as unknown as TrackingInput["rules"];
+    const ahead = { ...expense, date: "2024-03-01" };
+    expect(plan([{ bank: ahead, loan: null }], { rules }).installments[0].payment).toBeNull();
+    // Saved as interest, it stays with its installment before its date comes.
+    expect(plan([{ bank: ahead, loan: null }], { entries: [entry(ahead)] }).installments[0]).toMatchObject({ status: "recorded", payment: { id: ahead.id } });
+  });
+
+  it("knows the fee line of a recorded payment without its category", () => {
+    const parent = tx({ accountId: "checking", date: "2024-02-15", amount: -2_260_00, isParent: true, splitLines: [["cat-interest", -2_250_00], ["cat-fee", -10_00]].map(([categoryId, amount], i) => ({ id: `f${i}`, amount: amount as number, transferId: null, payeeId: null, payeeName: null, categoryId: categoryId as string, categoryName: null, notes: null })) });
+    expect(plan([{ bank: parent, loan: null }], { entries: [entry(parent)] }).installments[0]).toMatchObject({ status: "recorded", interestMinor: 2_250_00, feesMinor: 10_00 });
+  });
+
   it("with a fee becomes interest and fee; Undo takes each form back to what it was", () => {
     const ctx = proposalContext(debt, accounts, payees), at = { dueDate: "2024-02-15" };
     const pay = transfer("2024-02-15", 2_260_00);
@@ -133,5 +148,26 @@ describe("one payment split over several loans", () => {
     expect(splitProposal(ctx, line, { interestMinor: 10_00, feesMinor: 0 }, at)).toMatchObject({ ok: false });
     expect(interestProposal(ctx, line, { feesMinor: 0 }, at)).toMatchObject({ ok: false });
     expect(undoSplitProposal(ctx, bank, { dueDate: "2024-02-15" })).toMatchObject({ ok: false, reason: expect.stringContaining("other accounts") });
+  });
+
+  it("never pays a second installment with the split's other expenses", () => {
+    const pay = shared("2024-03-15", [["loan", 2_250_00], ["loan2", 1_000_00], [null, 2_250_00]]);
+    const result = plan([pay], { today: "2024-03-25", accountKinds: { loan2: "loan" } });
+    expect(result.installments.map((i) => [i.dueDate, i.status]).slice(0, 2)).toEqual([["2024-02-15", "missing"], ["2024-03-15", "check"]]);
+    expect(result.installments[1].checkKind).toBe("shared-split");
+    expect(result.figures.overdue).toMatchObject({ count: 1 });
+  });
+
+  it("where the lender charges interest, expense lines are not this loan's principal", () => {
+    const pay = shared("2024-02-15", [["loan", 3_411_26], ["loan2", 40_00], [null, 50_00]]);
+    const charge = tx({ accountId: "loan", date: "2024-02-15", amount: -2_250_00, notes: "Interest charged" });
+    const result = plan([{ bank: pay.bank, loan: [...pay.loan, charge] }], { model: model(false), accountKinds: { loan2: "loan" }, debt: { representation: "lender-charged" }, entries: [{ actualTransactionId: charge.id, actualAccountId: "loan", entryType: "interest-charged", installmentDueDate: null, revision: 1, updatedAt: "t" }] });
+    expect(result.installments[0]).toMatchObject({ status: "recorded", principalMinor: 1_161_26, interestMinor: 2_250_00 });
+  });
+
+  it("asks when its own lines are classified differently", () => {
+    const pay = shared("2024-02-15", [["loan", 2_000_00], ["loan2", 40_00], ["loan", 250_00]]);
+    const result = plan([pay], { debt: { representation: "lender-charged" }, entries: [{ actualTransactionId: pay.loan[1].id, actualAccountId: "loan", entryType: "adjustment", installmentDueDate: null, revision: 1, updatedAt: "t" }] });
+    expect(result.installments[0]).toMatchObject({ status: "check", checkKind: "mixed-split" });
   });
 });

@@ -115,7 +115,8 @@ export function saveLedgerEntries(db: SqliteDatabase, debtId: string, input: unk
         db.prepare("DELETE FROM debt_ledger_entries WHERE budget_sync_id = ? AND actual_transaction_id = ?").run(debt.budgetSyncId, change.actualTransactionId);
         continue;
       }
-      if (change.installmentDueDate && change.entryType !== "principal-repayment" && change.entryType !== "interest-payment") throw new AppDbValidationError("Only a repayment pays an installment.");
+      // An excluded payment may keep the installment it paid as interest only, so restoring it brings that back.
+      if (change.installmentDueDate && !["principal-repayment", "interest-payment", "not-repayment"].includes(change.entryType)) throw new AppDbValidationError("Only a repayment pays an installment.");
       if (change.entryType === "interest-payment" && !change.installmentDueDate) throw new AppDbValidationError("An interest payment needs the installment it pays.");
       db.prepare(`INSERT INTO debt_ledger_entries (budget_sync_id, actual_transaction_id, debt_id, actual_account_id, entry_type, installment_due_date, revision, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, 1, ?)

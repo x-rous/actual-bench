@@ -76,7 +76,7 @@ export async function readTrackedLoan(connection: ConnectionInstance, detail: De
     const saved = savedInputs(bundle, directory.accounts);
     const reads = await readTracking(transport, {
       loanAccountId: debt.liabilityAccountId, from: readWindowStart(debt.trackingStartDueDate), today, sync: false,
-      ruleAccountIds: [...new Set([...ruleAccounts(bundle.rules, openAccounts, debt.liabilityAccountId), ...saved.interestAccountIds])],
+      ruleAccountIds: ruleAccounts(bundle.rules, openAccounts, debt.liabilityAccountId), interestAccountIds: saved.interestAccountIds,
     });
     if (reads.complete === false) return unavailable("The loan account did not read completely");
     const built = modelFromDetail(trackingDetail(detail, debt.trackingStartDueDate));

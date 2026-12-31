@@ -45,7 +45,7 @@ export function useLoanTracking(detail: DebtDetail | undefined): LoanTracking {
     queryKey: ["assets-debt", "tracking-reads", connection?.id, detail?.debt.id, debt?.trackingStartDueDate, debt?.liabilityAccountId, rulesKey, saved?.interestAccountIds],
     queryFn: () => readTracking(getTransport(connection!), {
       loanAccountId: debt!.liabilityAccountId, from: readWindowStart(debt!.trackingStartDueDate), today,
-      ruleAccountIds: [...new Set([...ruleAccounts(bundle.data?.rules ?? [], openAccounts, debt!.liabilityAccountId), ...(saved?.interestAccountIds ?? [])])],
+      ruleAccountIds: ruleAccounts(bundle.data?.rules ?? [], openAccounts, debt!.liabilityAccountId), interestAccountIds: saved?.interestAccountIds,
     }),
     enabled: !!debt && sameBudget && !!bundle.data && !!directory.data,
     staleTime: 60_000,

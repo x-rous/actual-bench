@@ -304,7 +304,7 @@ export function LoanGuide({ section, onSection, onClose, docsUrl }: { section: L
             </div>
             <Example caption="What each action changes in Actual" head={["Action", "In Actual"]} rows={[
               ["Apply (a split)", "The payment becomes a split: principal transfer + interest line. The loan-side row follows the principal"],
-              ["Apply (all interest)", "The payment becomes an expense in the interest category; a transfer's loan-side row goes away"],
+              ["Apply (all interest)", "The payment becomes an expense in the interest category; a transfer's loan-side row goes away. A fee gets a line of its own"],
               ["Apply (opening adjustment)", "One row in the loan account, Notes \"Opening adjustment\""],
               ["Undo split", "The payment goes back to exactly what it was before"],
               ["Edit split", "The split's line amounts change; every line keeps its id"],

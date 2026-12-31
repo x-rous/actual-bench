@@ -33,6 +33,8 @@ async function planRepayments({ source }: ChangeReader, debt: { id: string; name
   if (check.length) warnings.add(`${plural(check.length, "repayment")} of ${debt.name} ${check.length === 1 ? "needs" : "need"} a decision on its Repayments tab: ${check.slice(0, 5).map((i) => `${i.dueDate}${i.note ? ` (${i.note.replace(/\.$/, "")})` : ""}`).join("; ")}.`);
   // Bench keeps its own record of such a payment, which only the loan's page writes.
   if (interestOnly.length) warnings.add(`${plural(interestOnly.length, "repayment")} of ${debt.name} ${interestOnly.length === 1 ? "is" : "are"} interest only (due ${interestOnly.slice(0, 6).join(", ")}${interestOnly.length > 6 ? " and later" : ""}). Record ${interestOnly.length === 1 ? "it" : "them"} on its Repayments tab.`);
+  // Nothing else to prepare: say what is left, not that it is recorded already.
+  if (interestOnly.length && !items.length) throw new ToolError([...warnings].join(" "));
   if (missing.length) warnings.add(`No payment was found for ${plural(missing.length, "repayment")} of ${debt.name}, due ${missing.slice(0, 6).map((i) => i.dueDate).join(", ")}${missing.length > 6 ? " and later" : ""}.`);
   if (plan.openingAdjustment) warnings.add(`The opening balance of ${debt.name} differs from Actual by ${money(plan.opening.differenceMinor)}. That is put right on its Repayments tab.`);
   if (!items.length && !check.length && !missing.length && !interestOnly.length) warnings.add(`Every repayment of ${debt.name} so far is recorded.`);

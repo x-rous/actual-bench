@@ -14,10 +14,10 @@ import { createState } from "@/lib/ai/changes/state";
 import { waitsForPerson } from "@/lib/ai/changes/types";
 import { readTracking } from "./trackingReads";
 import { applyProposals } from "./trackingWrites";
-import { finishWrite, saveLedgerChanges, startWrite } from "./trackingApi";
+import { finishWrite, getTrackingBundle, saveLedgerChanges, startWrite } from "./trackingApi";
 
 jest.mock("@/lib/api/client", () => ({ apiRequest: jest.fn() }));
-jest.mock("./trackingApi", () => ({ startWrite: jest.fn(), finishWrite: jest.fn(), saveLedgerChanges: jest.fn() }));
+jest.mock("./trackingApi", () => ({ startWrite: jest.fn(), finishWrite: jest.fn(), saveLedgerChanges: jest.fn(), getTrackingBundle: jest.fn() }));
 jest.mock("./debugTiming", () => ({ startTiming: () => ({ step: () => undefined, end: () => undefined }) }));
 const mockApiRequest = apiRequest as unknown as jest.Mock;
 const mockStart = startWrite as jest.Mock;
@@ -74,6 +74,7 @@ function setup(mode: HarnessMode) {
     }
     return [...entries];
   });
+  (getTrackingBundle as jest.Mock).mockReset().mockImplementation(async () => ({ entries: [...entries] }));
   return { fake, plan, ctx, entries, transport, debt, accounts, proposalContext: () => proposalContext(debt, accounts, {}) };
 }
 
@@ -169,6 +170,27 @@ describe.each(HARNESS_MODES)("a payment recorded as interest only (%s)", (mode) 
     expect((await applyProposals({ ...s.ctx(reads.transferPayeeByAccount), entries: [] }, [proposal])).outcomes).toMatchObject([{ status: "failed", message: "Bench is not reachable" }]);
     expect(JSON.stringify(s.fake.rows())).toBe(rows);
     expect(mockFinish.mock.calls.at(-1)![2]).toMatchObject({ status: "failed" });
+  });
+
+  it("a save whose answer was lost is taken back, or left for the user to settle when Bench cannot tell", async () => {
+    const { s, proposal, reads } = await record(), save = mockSave.getMockImplementation()!;
+    mockSave.mockImplementationOnce(async (...args) => { await save(...args); throw new Error("The connection was lost"); });
+    expect((await applyProposals({ ...s.ctx(reads.transferPayeeByAccount), entries: [] }, [proposal])).outcomes).toMatchObject([{ status: "failed" }]);
+    expect(s.entries).toEqual([]);
+    mockSave.mockImplementationOnce(async (...args) => { await save(...args); throw new Error("The connection was lost"); });
+    (getTrackingBundle as jest.Mock).mockRejectedValueOnce(new Error("offline"));
+    expect((await applyProposals({ ...s.ctx(reads.transferPayeeByAccount), entries: [] }, [proposal])).outcomes).toMatchObject([{ status: "uncertain" }]);
+    expect(mockFinish.mock.calls.at(-1)![2]).toMatchObject({ status: "uncertain" });
+    expect(mockStart.mock.calls.at(-1)![1].after).toEqual({ kind: "revert-convert", priorEntry: null });
+  });
+
+  it("an undo whose record cannot be removed stays open and says so", async () => {
+    const { s, inst, ctx, proposal, reads } = await record();
+    await applyProposals({ ...s.ctx(reads.transferPayeeByAccount), entries: [] }, [proposal]);
+    const recorded = (await s.plan(s.entries)).result.installments[0], undo = ready(undoInterestProposal(ctx, recorded.payment!.row, { dueDate: inst.dueDate, original: proposal.output }));
+    mockFinish.mockClear(); mockSave.mockRejectedValueOnce(new Error("offline"));
+    expect((await applyProposals({ ...s.ctx(reads.transferPayeeByAccount), entries: [...s.entries] }, [undo])).outcomes).toMatchObject([{ status: "uncertain", message: expect.stringContaining("own record") }]);
+    expect(mockFinish).not.toHaveBeenCalled();
   });
 });
 

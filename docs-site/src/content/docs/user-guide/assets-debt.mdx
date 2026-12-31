@@ -241,15 +241,17 @@ Select a row (or press `Enter`) to see the payment, the split Bench calculated, 
 ### Interest-only payments
 
 A payment that pays no principal is recorded as one ordinary expense in the interest category, not as
-a split with an empty line. If it was a transfer, Actual removes its row in the loan account, so the
-loan balance doesn't change.
+a split with an empty line; if it includes a fee, the interest and the fee each get a line. If it was
+a transfer, Actual removes its row in the loan account, so the payment no longer lowers what you owe.
 
 - During an **interest-only period**, a payment that matches the interest (within **Ignore
   differences up to**) is offered this way. If it is higher than that, Bench asks how much of it is
   principal.
 - For any other payment, open it and select **All interest**, or set the principal to 0.
-- Bench remembers which installment the payment pays. **Undo** makes it the same transfer again.
-- If the payment is less than the interest owed, the rest is carried to the next installment.
+- Bench remembers which installment the payment pays. **Undo** puts it back as it was: the
+  same transfer, or the expense with its own category and notes.
+- If the payment is less than the interest owed by more than **Ignore differences up to**, the rest is
+  carried to the next installment. A smaller difference counts as the lender's own rounding.
 
 ### One payment for several loans
 

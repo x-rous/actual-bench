@@ -5,7 +5,7 @@ import { generateId } from "@/lib/uuid";
 import { startTiming } from "./debugTiming";
 import { withLoanOperation } from "./operationGate";
 import type { DebtLedgerEntry, DebtWrite, LedgerChange } from "@/lib/app-db/debtTrackingRepository";
-import { finishWrite, saveLedgerChanges, startWrite } from "./trackingApi";
+import { finishWrite, getTrackingBundle, saveLedgerChanges, startWrite } from "./trackingApi";
 
 /**
  * Applying a loan's writes to Actual, one at a time (design spec 06 §8). Every write is the user's explicit Apply:
@@ -30,6 +30,11 @@ export type WriteContext = {
 
 const kindOf: Record<Proposal["kind"], DebtWrite["kind"]> = { split: "split", convert: "convert", create: "create", "adjust-split": "adjust-split", "undo-split": "undo-split", interest: "interest", "undo-interest": "undo-interest" };
 
+type PriorEntry = Pick<DebtLedgerEntry, "entryType" | "installmentDueDate"> | null;
+
+/** The saved decision an interest write replaced, kept with the write so it can come back when Actual turns out not to hold it. */
+export const priorEntryOf = (write: Pick<DebtWrite, "after">): PriorEntry => (write.after as { priorEntry?: PriorEntry } | null)?.priorEntry ?? null;
+
 /**
  * Bench's own record that a payment is interest only. Nothing in the loan account leads to such a payment, so the record is
  * saved before the write and taken back only when nothing was written; an undo removes it once the write is verified.
@@ -44,11 +49,22 @@ function interestRecord(ctx: WriteContext, proposal: Proposal) {
     const saved = await saveLedgerChanges(ctx.debtId, [{ ...base, ...change, revision }]);
     revision = saved.find((e) => e.actualTransactionId === target.transactionId)?.revision ?? 0;
   };
+  const prior: PriorEntry = was ? { entryType: was.entryType, installmentDueDate: was.installmentDueDate } : null;
+  const putBack = () => save({ entryType: prior?.entryType ?? null, installmentDueDate: prior?.installmentDueDate });
   return {
+    prior,
+    /** After a save that failed: whether Bench now surely holds what it held before. The answer may be all that got lost. */
+    undoBefore: async (): Promise<boolean> => {
+      try {
+        const now = (await getTrackingBundle(ctx.debtId)).entries.find((e) => e.actualTransactionId === target.transactionId)?.revision ?? 0;
+        if (now !== (was?.revision ?? 0)) { revision = now; await putBack(); }
+        return true;
+      } catch { return false; }
+    },
     before: async () => { if (target.action === "set") await save({ entryType: "interest-payment", installmentDueDate: proposal.dueDate }); },
     after: async (outcome: ExecutorOutcome) => {
       if (target.action === "remove" && outcome.status === "applied" && was) await save({ entryType: null });
-      if (target.action === "set" && outcome.status === "failed" && outcome.error.written === false) await save({ entryType: was?.entryType ?? null, installmentDueDate: was?.installmentDueDate });
+      if (target.action === "set" && outcome.status === "failed" && outcome.error.written === false) await putBack();
     },
   };
 }
@@ -73,22 +89,24 @@ export async function applyProposals(ctx: WriteContext, proposals: readonly Prop
       if (shouldStop?.()) break;
       const proposal = proposals[i];
       const marker = proposal.output.kind === "create" ? proposal.output.operations[0]?.importedId ?? null : null;
+      const record = interestRecord(ctx, proposal);
       let writeId: string;
       try {
-        const write = await startWrite(ctx.debtId, { batchId, kind: kindOf[proposal.kind], installmentDueDate: proposal.dueDate, targetIds: proposal.targetIds, before: proposal.output, after: proposal.output.kind, marker });
+        const write = await startWrite(ctx.debtId, { batchId, kind: kindOf[proposal.kind], installmentDueDate: proposal.dueDate, targetIds: proposal.targetIds, before: proposal.output, after: record ? { kind: proposal.output.kind, priorEntry: record.prior } : proposal.output.kind, marker });
         writeId = write.id;
       } catch (error) {
         outcomes[i] = { proposal, status: "failed", message: error instanceof Error ? error.message : String(error) };
         break;
       }
       let outcome: ExecutorOutcome;
-      const record = interestRecord(ctx, proposal);
       try {
         await record?.before();
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
-        outcomes[i] = { proposal, status: "failed", message: reason };
-        await finishWrite(ctx.debtId, writeId, { status: "failed", error: { stage: "record", message: reason, written: false } }).catch(() => undefined);
+        // Not sure what Bench holds now: the write stays open, and answering "It isn't in Actual" puts the record right.
+        const settled = await record!.undoBefore();
+        outcomes[i] = settled ? { proposal, status: "failed", message: reason } : { proposal, status: "uncertain", message: `Bench could not save its own record of the payment (${reason}).` };
+        await finishWrite(ctx.debtId, writeId, { status: settled ? "failed" : "uncertain", error: { stage: "record", message: reason, written: false } }).catch(() => undefined);
         break;
       }
       try {
@@ -98,6 +116,14 @@ export async function applyProposals(ctx: WriteContext, proposals: readonly Prop
       }
       const status = outcome.status === "applied" ? "applied" : outcome.status === "failed" ? "failed" : "uncertain";
       outcomes[i] = { proposal, status, message: messageOf(outcome) };
+      try {
+        await record?.after(outcome);
+      } catch (error) {
+        // The journal row stays "applying": resolving it saves Bench's record again.
+        outcomes[i] = { proposal, status: "uncertain", message: `${outcomes[i].message ?? "Applied in Actual"}. Bench's own record of the payment could not be updated (${error instanceof Error ? error.message : String(error)}).` };
+        onProgress?.(i + 1, proposals.length);
+        break;
+      }
       let journaled = true;
       await finishWrite(ctx.debtId, writeId, { status, actualIds: outcome.status === "applied" ? outcome.actualIds : null, ...(outcome.status !== "applied" ? { error: outcome.error } : {}) }).catch(() => { journaled = false; });
       if (!journaled) {
@@ -105,11 +131,6 @@ export async function applyProposals(ctx: WriteContext, proposals: readonly Prop
         outcomes[i] = { proposal, status, message: `${outcomes[i].message ?? "Applied in Actual"}. The write journal could not be updated, so further writes to this loan stay paused until it is resolved.` };
         onProgress?.(i + 1, proposals.length);
         break;
-      }
-      try {
-        await record?.after(outcome);
-      } catch (error) {
-        outcomes[i] = { proposal, status, message: `${outcomes[i].message ?? "Applied in Actual"}. Bench's own record of the payment could not be updated (${error instanceof Error ? error.message : String(error)}). Refresh and check this installment.` };
       }
       timing.step(`write ${i + 1}`);
       onProgress?.(i + 1, proposals.length);
