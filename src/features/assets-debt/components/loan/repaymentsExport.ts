@@ -28,7 +28,7 @@ export function repaymentsCsvRows(rows: readonly ExportRow[], options: { digits:
       out.push([
         "Installment", String(inst.no), inst.dueDate, pays?.date ?? "",
         pays ? options.accountName(pays.row.accountId) : "",
-        pays ? (pays.kind === "rule" ? pays.row.payeeName ?? "" : "Transfer") : "",
+        pays ? (pays.kind === "rule" || pays.kind === "interest" ? pays.row.payeeName ?? "" : "Transfer") : "",
         amount(pays ? pays.amountMinor : inst.status === "upcoming" ? inst.scheduledMinor : null),
         hasInterest ? amount(inst.principalMinor) : "",
         hasInterest ? amount(inst.interestMinor) : "",

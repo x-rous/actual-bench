@@ -17,7 +17,7 @@ import { getDebt } from "./debtsApi";
 import { detailToStates, type SimulationState } from "./simulatorModel";
 import { followsHistory, trackedHistory } from "./trackedSchedule";
 import { getTrackingBundle } from "./trackingApi";
-import { readTracking, ruleAccounts } from "./trackingReads";
+import { readTracking, ruleAccounts, savedInputs } from "./trackingReads";
 import { inputFor } from "./projectionInput";
 import { readWindowStart, trackingDebtOf, trackingDetail } from "./trackingSettings";
 
@@ -73,16 +73,17 @@ export async function readTrackedLoan(connection: ConnectionInstance, detail: De
   try {
     const [bundle, directory] = await Promise.all([getTrackingBundle(detail.debt.id), directoryFor(connection, detail.debt.budgetSyncId)]);
     const openAccounts = directory.accounts.filter((a) => !a.closed && !a.offBudget).map((a) => a.id);
+    const saved = savedInputs(bundle, directory.accounts);
     const reads = await readTracking(transport, {
       loanAccountId: debt.liabilityAccountId, from: readWindowStart(debt.trackingStartDueDate), today, sync: false,
-      ruleAccountIds: ruleAccounts(bundle.rules, openAccounts, debt.liabilityAccountId),
+      ruleAccountIds: [...new Set([...ruleAccounts(bundle.rules, openAccounts, debt.liabilityAccountId), ...saved.interestAccountIds])],
     });
     if (reads.complete === false) return unavailable("The loan account did not read completely");
     const built = modelFromDetail(trackingDetail(detail, debt.trackingStartDueDate));
     if (!built.ok) return unavailable(built.blocked.message);
     const plan = planTracking({
       debt, model: built.model, today, openingStatement: bundle.openingStatement, anchors: bundle.anchors, accounts: directory.accounts,
-      transferPayeeByAccount: reads.transferPayeeByAccount, loanRows: reads.loanRows, bankRows: reads.bankRows, entries: bundle.entries, rules: bundle.rules,
+      transferPayeeByAccount: reads.transferPayeeByAccount, loanRows: reads.loanRows, bankRows: reads.bankRows, entries: bundle.entries, rules: bundle.rules, accountKinds: saved.accountKinds,
     });
     if (!plan.ok) return unavailable(plan.message);
     const states = detailToStates(detail);

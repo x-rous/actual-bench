@@ -20,9 +20,10 @@ async function planRepayments({ source }: ChangeReader, debt: { id: string; name
   if (read.state !== "ready") throw new ToolError(`The payments of "${debt.name}" could not be read: ${read.reason}.`);
   const { plan, debt: { liabilityAccountId }, forWrites } = read.loan;
   if (!forWrites || forWrites.unresolved) throw new ToolError(`An earlier write to "${debt.name}" is not settled. The loan's Repayments tab asks what became of it; nothing else is written before that.`);
-  const { accounts, transferPayeeByAccount } = forWrites.context, wanted = plan.installments.filter((i) => !until || i.dueDate <= until), items: ChangeItem[] = [];
+  const { accounts, transferPayeeByAccount } = forWrites.context, wanted = plan.installments.filter((i) => !until || i.dueDate <= until), items: ChangeItem[] = [], interestOnly: string[] = [];
   for (const inst of wanted) {
     if (inst.status !== "unrecorded" || !inst.proposal || !inst.payment) continue;
+    if (inst.proposal.kind === "interest") { interestOnly.push(inst.dueDate); continue; }
     const { row } = inst.payment, used = [liabilityAccountId, row.accountId], split = inst.proposal.kind === "split";
     items.push(item(`Repayment ${inst.no} of ${debt.name}, paid ${row.date} from ${accounts.find((a) => a.id === row.accountId)?.name ?? "an account"}`, `${money(row.amount)} as one transaction`,
       split ? [`principal ${money(inst.principalMinor)}`, `interest ${money(inst.interestMinor)}`, inst.feesMinor ? `fees ${money(inst.feesMinor)}` : null].filter(Boolean).join(", ") : "a transfer to the loan account",
@@ -30,9 +31,11 @@ async function planRepayments({ source }: ChangeReader, debt: { id: string; name
   }
   const check = wanted.filter((i) => i.status === "check"), missing = wanted.filter((i) => i.status === "missing");
   if (check.length) warnings.add(`${plural(check.length, "repayment")} of ${debt.name} ${check.length === 1 ? "needs" : "need"} a decision on its Repayments tab: ${check.slice(0, 5).map((i) => `${i.dueDate}${i.note ? ` (${i.note.replace(/\.$/, "")})` : ""}`).join("; ")}.`);
+  // Bench keeps its own record of such a payment, which only the loan's page writes.
+  if (interestOnly.length) warnings.add(`${plural(interestOnly.length, "repayment")} of ${debt.name} ${interestOnly.length === 1 ? "is" : "are"} interest only (due ${interestOnly.slice(0, 6).join(", ")}${interestOnly.length > 6 ? " and later" : ""}). Record ${interestOnly.length === 1 ? "it" : "them"} on its Repayments tab.`);
   if (missing.length) warnings.add(`No payment was found for ${plural(missing.length, "repayment")} of ${debt.name}, due ${missing.slice(0, 6).map((i) => i.dueDate).join(", ")}${missing.length > 6 ? " and later" : ""}.`);
   if (plan.openingAdjustment) warnings.add(`The opening balance of ${debt.name} differs from Actual by ${money(plan.opening.differenceMinor)}. That is put right on its Repayments tab.`);
-  if (!items.length && !check.length && !missing.length) warnings.add(`Every repayment of ${debt.name} so far is recorded.`);
+  if (!items.length && !check.length && !missing.length && !interestOnly.length) warnings.add(`Every repayment of ${debt.name} so far is recorded.`);
   return items;
 }
 

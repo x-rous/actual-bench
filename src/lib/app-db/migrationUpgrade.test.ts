@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { DEFAULT_PDF_PARSER_GUIDANCE } from "@/lib/reconciliation/statement/pdf/model";
+import { startDebtWrite } from "./debtTrackingRepository";
 import { getAppDb, resetAppDbForTests } from "./connection";
 import { getBackupCredential, listBackupCredentialMeta, upsertBackupCredential } from "@/lib/credentials/backupSecrets";
 import {
@@ -1399,6 +1400,41 @@ it("v82 gives the skills there are room for a group and leaves them as they were
   }
 });
 
+it("v86 widens the loan decisions and the write journal, keeping every row, index and rule", () => {
+  const root = mkdtempSync(join(tmpdir(), "actual-bench-v86-"));
+  try {
+    const db = getAppDb(join(root, "metadata.sqlite"));
+    const sqlOf = (type: string) => db.prepare("SELECT name, sql FROM sqlite_master WHERE type = ? AND tbl_name IN ('debt_ledger_entries','debt_writes') AND sql IS NOT NULL ORDER BY name").all<{ name: string; sql: string }>(type);
+    const indexes = sqlOf("index"), widened = sqlOf("table");
+    // Back to the lists as v60 shipped them, with a loan that has a decision and a write.
+    db.exec("PRAGMA foreign_keys = OFF");
+    for (const { name, sql } of widened) { db.exec(`DROP TABLE ${name}`); db.exec(sql.replace(",'interest-payment'", "").replace(",'interest','undo-interest'", "")); }
+    for (const { sql } of indexes) db.exec(sql);
+    const now = "'2026-12-01T00:00:00.000Z'";
+    insertDebt(db, {
+      id: "d1", budgetSyncId: "b1", name: "Home", debtType: "mortgage", behaviorClass: "term-loan", currency: "USD", currencyMinorDigits: 2, liabilityAccountId: "loan", paymentAccountId: null, signConvention: "negative-is-debt",
+      lenderPattern: "embedded-interest", executionStrategy: "bench-daily", lenderChargeGraceDays: 0, onboardingDate: null, loanPaymentCategoryId: null, drawCategoryId: null, expectedObservationIntervalDays: null, currentConfigJson: "{}", status: "active", currentRevision: 1,
+    });
+    db.exec(`INSERT INTO debt_ledger_entries (budget_sync_id, actual_transaction_id, debt_id, actual_account_id, entry_type, installment_due_date, revision, updated_at) VALUES ('b1','t1','d1','loan','principal-repayment','2026-02-01',3,${now})`);
+    db.exec("PRAGMA foreign_keys = ON");
+    startDebtWrite(db, "d1", { kind: "split", targetIds: ["t1"], before: {}, after: {} });
+    const rows = ["debt_ledger_entries", "debt_writes"].map((t) => db.prepare(`SELECT * FROM ${t}`).all());
+    db.exec("UPDATE app_meta SET value = '85' WHERE key = 'schema_version'");
+
+    expect(runMigrations(db).schemaVersion).toBe(LATEST_SCHEMA_VERSION);
+    expect(["debt_ledger_entries", "debt_writes"].map((t) => db.prepare(`SELECT * FROM ${t}`).all())).toEqual(rows);
+    expect(sqlOf("index")).toEqual(indexes);
+    expect(sqlOf("table").every((t) => /'interest/.test(t.sql))).toBe(true);
+    // One write at a time still holds, and removing the loan still removes both.
+    expect(() => startDebtWrite(db, "d1", { kind: "interest", targetIds: ["t1"], before: {}, after: {} })).toThrow();
+    db.exec("DELETE FROM debts WHERE id = 'd1'");
+    expect(db.prepare("SELECT (SELECT COUNT(*) FROM debt_ledger_entries) + (SELECT COUNT(*) FROM debt_writes) AS n").get()).toEqual({ n: 0 });
+  } finally {
+    resetAppDbForTests();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 describe("v38 Assets & Debt configuration through v43 observations", () => {
   afterEach(() => {
     resetAppDbForTests();
@@ -1408,7 +1444,7 @@ describe("v38 Assets & Debt configuration through v43 observations", () => {
     const root = mkdtempSync(join(tmpdir(), "actual-bench-fresh-v42-"));
     try {
       const db = getAppDb(join(root, "metadata.sqlite"));
-      expect(LATEST_SCHEMA_VERSION).toBe(85);
+      expect(LATEST_SCHEMA_VERSION).toBe(86);
       expect(runMigrations(db).schemaVersion).toBe(LATEST_SCHEMA_VERSION);
       const tables = objectNames(db, "table");
       for (const t of V43_TABLES) expect(tables).toContain(t);

@@ -20,7 +20,7 @@ const minor = z.number().int();
 
 export const accountDirectorySchema = z.strictObject({
   budgetSyncId: id,
-  accounts: z.array(z.strictObject({ id, name: z.string(), offBudget: z.boolean(), closed: z.boolean() })).max(5_000),
+  accounts: z.array(z.strictObject({ id, name: z.string(), offBudget: z.boolean(), closed: z.boolean(), groupId: id.nullish() })).max(5_000),
   categories: z.array(z.strictObject({ id, name: z.string(), groupName: z.string(), isIncome: z.boolean(), hidden: z.boolean() })).max(10_000),
 });
 

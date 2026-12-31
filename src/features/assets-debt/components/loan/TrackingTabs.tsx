@@ -62,6 +62,7 @@ export function useTrackingWorkspace(maybeDetail: DebtDetail | undefined, tracki
       const result = await applyProposals({
         connectionId: connection.id, debtId: debt.id, transport: getTransport(connection), liabilityAccountId: debt.liabilityAccountId,
         transferPayeeByAccount: tracking.reads.transferPayeeByAccount, offBudgetAccountIds: new Set(directory.accounts.filter((a) => a.offBudget).map((a) => a.id)),
+        entries: tracking.bundle?.entries,
       }, proposals, (done, total) => setRun({ done, total }));
       setOutcomes({ list: result.outcomes, clearingProblem: result.clearingProblem });
       await tracking.refresh();
@@ -82,18 +83,23 @@ export function useTrackingWorkspace(maybeDetail: DebtDetail | undefined, tracki
     notThisPayment: (inst: Installment) => {
       const p = inst.payment;
       if (!p) return;
-      void saveEntries([{ actualTransactionId: p.id, actualAccountId: p.row.accountId, entryType: "not-repayment", revision: entryOf(p.id)?.revision ?? 0 }])
+      void saveEntries([{ actualTransactionId: p.id, actualAccountId: (p.loanRows.find((r) => r.id === p.id) ?? p.row).accountId, entryType: "not-repayment", revision: entryOf(p.id)?.revision ?? 0 }])
         .then(() => toast.success("Bench no longer counts that payment as a repayment of this loan."), (e) => toast.error(e instanceof Error ? e.message : "Could not save"));
     },
     restorePayment: (id) => {
       const entry = entryOf(id);
       if (!entry || entry.entryType !== "not-repayment") return;
-      void saveEntries([{ actualTransactionId: id, actualAccountId: entry.actualAccountId, entryType: null, revision: entry.revision }])
+      // Recorded as interest before: only that record finds it, so it comes back with the installment it paid.
+      const last = tracking.bundle?.writes.find((w) => (w.kind === "interest" || w.kind === "undo-interest") && w.status === "applied" && w.targetIds[0] === id);
+      const again = last?.kind === "interest" && last.installmentDueDate ? { entryType: "interest-payment" as const, installmentDueDate: last.installmentDueDate } : { entryType: null };
+      void saveEntries([{ actualTransactionId: id, actualAccountId: entry.actualAccountId, ...again, revision: entry.revision }])
         .then(() => toast.success("Payment restored. Bench can match it again."), (e) => toast.error(e instanceof Error ? e.message : "Could not restore payment"));
     },
     choosePayment: (inst, payment) => {
-      const target = payment.loanRows[0] ?? payment.row;
-      void saveEntries([{ actualTransactionId: target.id, actualAccountId: target.accountId, entryType: "principal-repayment", installmentDueDate: inst.dueDate, revision: entryOf(target.id)?.revision ?? 0 }])
+      // The decision that a payment is interest only is kept on the payment itself; it only moves to this installment.
+      const interestOnly = entryOf(payment.id)?.entryType === "interest-payment";
+      const target = interestOnly ? payment.row : payment.loanRows[0] ?? payment.row;
+      void saveEntries([{ actualTransactionId: target.id, actualAccountId: target.accountId, entryType: interestOnly ? "interest-payment" : "principal-repayment", installmentDueDate: inst.dueDate, revision: entryOf(target.id)?.revision ?? 0 }])
         .then(() => toast.success(`That payment now pays installment ${inst.no}.`), (e) => toast.error(e instanceof Error ? e.message : "Could not save"));
     },
     acceptActual: (inst) => {
@@ -129,7 +135,9 @@ export function useTrackingWorkspace(maybeDetail: DebtDetail | undefined, tracki
 
   /** The user checked Actual: the write is there (applied) or it isn't (nothing written). */
   async function resolveWrite(writeId: string, inActual: boolean) {
+    const write = tracking.bundle?.writes.find((w) => w.id === writeId), entry = write?.kind === "undo-interest" ? entryOf(write.targetIds[0]) : undefined;
     await finishWrite(detail.debt.id, writeId, inActual ? { status: "applied" } : { status: "failed", error: { message: "Checked in Actual: not written" } });
+    if (inActual && entry?.entryType === "interest-payment") await saveLedgerChanges(detail.debt.id, [{ actualTransactionId: entry.actualTransactionId, actualAccountId: entry.actualAccountId, entryType: null, revision: entry.revision }]);
     await tracking.refresh();
   }
 

@@ -193,6 +193,18 @@ export type PostingOutputSnapshot =
       expectedCounterpart: { accountId: string; amountMinor: number; notes: string | null };
       accountBudgetStatus: Record<string, "on-budget" | "off-budget">;
       closing: ClosingState | null;
+      /** Making a transfer again out of one recorded as interest: its own category and notes, and a cleared loan-side row. */
+      restore?: { categoryId: string | null; notes: string | null; counterpartCleared: boolean };
+    }
+  | {
+      format: typeof POSTING_OUTPUT_FORMAT;
+      version: typeof POSTING_OUTPUT_FORMAT_VERSION;
+      /** An ordinary expense takes this category and these notes; nothing else about it changes. */
+      kind: "categorize";
+      before: RowSnapshot;
+      categoryId: string | null;
+      notes: string | null;
+      closing: null;
     }
   | {
       format: typeof POSTING_OUTPUT_FORMAT;

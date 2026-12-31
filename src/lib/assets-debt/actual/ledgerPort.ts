@@ -20,7 +20,7 @@ export type MatchingReadTransport = Pick<ActualBenchTransport, "listTransactions
 /** The only transport methods the port may call. Tests assert nothing else is touched. */
 export const LEDGER_READ_METHODS = ["getAccounts", "getAccountBalances", "getCategoryGroups", "listTransactionsForSync"] as const;
 
-export type DirectoryAccount = { id: string; name: string; offBudget: boolean; closed: boolean };
+export type DirectoryAccount = { id: string; name: string; offBudget: boolean; closed: boolean; /** Its account group, where Actual has one: a group can hold the account type. */ groupId?: string | null };
 export type DirectoryCategory = { id: string; name: string; groupName: string; isIncome: boolean; hidden: boolean };
 
 /** A budget's accounts and categories as read from Actual, labelled with the budget they came from. */
@@ -37,7 +37,7 @@ export async function readAccountDirectory(transport: LedgerReadTransport, budge
   const groupNames = new Map(groups.groups.map((g) => [g.id, g.name]));
   return {
     budgetSyncId,
-    accounts: accounts.map((a) => ({ id: a.id, name: a.name, offBudget: a.offBudget, closed: a.closed })),
+    accounts: accounts.map((a) => ({ id: a.id, name: a.name, offBudget: a.offBudget, closed: a.closed, ...(a.groupId ? { groupId: a.groupId } : {}) })),
     categories: groups.categories.map((c) => ({ id: c.id, name: c.name, groupName: groupNames.get(c.groupId) ?? "", isIncome: c.isIncome, hidden: c.hidden })),
   };
 }

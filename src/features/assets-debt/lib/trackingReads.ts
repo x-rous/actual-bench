@@ -1,7 +1,9 @@
 import type { ActualBenchTransport, SyncSourceTransaction } from "@/lib/actual/transport";
 import type { RuleCondition } from "@/lib/transactions/conditions";
-import { actualUnitsToMinor, DEFAULT_MAX_TRANSACTIONS } from "@/lib/assets-debt/actual/ledgerPort";
+import { classMapsFromRecords, resolveAccountClass } from "@/lib/account-class";
+import { actualUnitsToMinor, DEFAULT_MAX_TRANSACTIONS, type DirectoryAccount } from "@/lib/assets-debt/actual/ledgerPort";
 import { startTiming } from "./debugTiming";
+import type { TrackingBundle } from "./trackingApi";
 
 /**
  * What a loan's tracking reads from Actual, in as few calls as possible (design spec 06 §5.1):
@@ -46,6 +48,25 @@ export function ruleAccounts(rules: readonly { conditions: readonly RuleConditio
   // A rule that names no account looks in every open account; the accounts other rules name are kept as well, open or not.
   const accounts = named.some((ids) => ids.length === 0) ? [...openAccountIds, ...named.flat()] : named.flat();
   return [...new Set(accounts)].filter((id) => id !== loanAccountId);
+}
+
+/**
+ * What a loan's saved decisions add to the reads and the plan, the same for everyone who plans a loan:
+ * - the accounts of its interest-only payments, which no row in the loan account leads to;
+ * - what the other accounts are, as far as their type or another Bench loan says so.
+ */
+export function savedInputs(bundle: Pick<TrackingBundle, "entries" | "writes" | "accountClasses" | "otherLoanAccountIds">, accounts: readonly Pick<DirectoryAccount, "id" | "groupId">[]): { interestAccountIds: string[]; accountKinds: Record<string, "loan" | "other"> } {
+  // One marked "not this payment" is still read, so it can be restored.
+  const wasInterest = (id: string) => bundle.writes.some((w) => w.kind === "interest" && w.targetIds[0] === id);
+  const interestAccountIds = [...new Set(bundle.entries.filter((e) => e.entryType === "interest-payment" || (e.entryType === "not-repayment" && wasInterest(e.actualTransactionId))).map((e) => e.actualAccountId))].sort();
+  const maps = classMapsFromRecords(bundle.accountClasses), loans = new Set(bundle.otherLoanAccountIds);
+  const accountKinds: Record<string, "loan" | "other"> = {};
+  for (const account of accounts) {
+    const type = resolveAccountClass(account.id, account.groupId, maps).accountClass;
+    if (loans.has(account.id) || type === "loan") accountKinds[account.id] = "loan";
+    else if (type) accountKinds[account.id] = "other";
+  }
+  return { interestAccountIds, accountKinds };
 }
 
 export class TrackingReadError extends Error {}

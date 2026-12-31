@@ -88,7 +88,7 @@ import {
 import { KDF_VERSION_META_KEY, SALT_META_KEY, VERIFIER_META_KEY } from "./vaultMetaKeys";
 import { AppDbUnavailableError } from "./errors";
 
-export const LATEST_SCHEMA_VERSION = 85;
+export const LATEST_SCHEMA_VERSION = 86;
 
 type Migration = {
   version: number;
@@ -772,6 +772,8 @@ const MIGRATIONS: readonly Migration[] = [
   { version: 84, statements: TRANSACTION_WORKSPACE_STATEMENTS },
   // The Transactions page takes changes back while it is open, and keeps no history of them any more. Views and decisions stay.
   { version: 85, statements: ["DROP TABLE IF EXISTS transaction_history"] },
+  // Loans: a payment that is all interest is a decision of its own, with its own writes in the journal. Every row is kept.
+  { version: 86, apply: applyInterestPayments },
 ];
 
 const CLOSING_DAYS_BEFORE_DUE_COLUMN =
@@ -863,6 +865,24 @@ export const LOAN_TRACKING_TABLES_SQL = [
   "CREATE UNIQUE INDEX IF NOT EXISTS idx_debt_writes_one_applying ON debt_writes(debt_id) WHERE status = 'applying'",
   "CREATE INDEX IF NOT EXISTS idx_debt_writes_debt ON debt_writes(debt_id, started_at)",
 ] as const;
+
+/** v86: two CHECK lists take new values. SQLite cannot change a CHECK, so each table is made again with its rows and indexes. */
+function applyInterestPayments(db: SqliteDatabase): void {
+  const widen = (table: string, from: string, to: string) => {
+    if (!tableExists(db, table)) return;
+    const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get<{ sql: string }>(table)!;
+    if (!sql.includes(from)) return;
+    const indexes = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL").all<{ sql: string }>(table);
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>().map((c) => c.name).join(", ");
+    db.exec(sql.replace(from, to).replace(table, `${table}_v86`));
+    db.exec(`INSERT INTO ${table}_v86 (${columns}) SELECT ${columns} FROM ${table}`);
+    db.exec(`DROP TABLE ${table}`);
+    db.exec(`ALTER TABLE ${table}_v86 RENAME TO ${table}`);
+    for (const index of indexes) db.exec(index.sql);
+  };
+  widen("debt_ledger_entries", "'adjustment','not-repayment')", "'adjustment','not-repayment','interest-payment')");
+  widen("debt_writes", "'notes','convert')", "'notes','convert','interest','undo-interest')");
+}
 
 function applyLoanTracking(db: SqliteDatabase): void {
   addColumnIfMissing(db, "debts", "tracking_start_due_date", "text CHECK (tracking_start_due_date IS NULL OR length(tracking_start_due_date) = 10)");

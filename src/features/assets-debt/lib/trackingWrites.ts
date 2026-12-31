@@ -4,7 +4,8 @@ import type { Proposal } from "@/lib/assets-debt/tracking/proposals";
 import { generateId } from "@/lib/uuid";
 import { startTiming } from "./debugTiming";
 import { withLoanOperation } from "./operationGate";
-import { finishWrite, startWrite } from "./trackingApi";
+import type { DebtLedgerEntry, DebtWrite, LedgerChange } from "@/lib/app-db/debtTrackingRepository";
+import { finishWrite, saveLedgerChanges, startWrite } from "./trackingApi";
 
 /**
  * Applying a loan's writes to Actual, one at a time (design spec 06 §8). Every write is the user's explicit Apply:
@@ -24,9 +25,33 @@ export type WriteContext = {
   liabilityAccountId: string;
   transferPayeeByAccount: Record<string, string>;
   offBudgetAccountIds: ReadonlySet<string>;
+  /** The loan's saved decisions; only an interest-only payment changes one. */ entries?: readonly DebtLedgerEntry[];
 };
 
-const kindOf: Record<Proposal["kind"], "split" | "convert" | "create" | "adjust-split" | "undo-split"> = { split: "split", convert: "convert", create: "create", "adjust-split": "adjust-split", "undo-split": "undo-split" };
+const kindOf: Record<Proposal["kind"], DebtWrite["kind"]> = { split: "split", convert: "convert", create: "create", "adjust-split": "adjust-split", "undo-split": "undo-split", interest: "interest", "undo-interest": "undo-interest" };
+
+/**
+ * Bench's own record that a payment is interest only. Nothing in the loan account leads to such a payment, so the record is
+ * saved before the write and taken back only when nothing was written; an undo removes it once the write is verified.
+ */
+function interestRecord(ctx: WriteContext, proposal: Proposal) {
+  const target = proposal.interestEntry;
+  if (!target) return null;
+  const was = ctx.entries?.find((e) => e.actualTransactionId === target.transactionId);
+  const base = { actualTransactionId: target.transactionId, actualAccountId: target.accountId };
+  let revision = was?.revision ?? 0;
+  const save = async (change: Pick<LedgerChange, "entryType" | "installmentDueDate">) => {
+    const saved = await saveLedgerChanges(ctx.debtId, [{ ...base, ...change, revision }]);
+    revision = saved.find((e) => e.actualTransactionId === target.transactionId)?.revision ?? 0;
+  };
+  return {
+    before: async () => { if (target.action === "set") await save({ entryType: "interest-payment", installmentDueDate: proposal.dueDate }); },
+    after: async (outcome: ExecutorOutcome) => {
+      if (target.action === "remove" && outcome.status === "applied" && was) await save({ entryType: null });
+      if (target.action === "set" && outcome.status === "failed" && outcome.error.written === false) await save({ entryType: was?.entryType ?? null, installmentDueDate: was?.installmentDueDate });
+    },
+  };
+}
 
 function messageOf(outcome: ExecutorOutcome): string | null {
   if (outcome.status === "applied") return null;
@@ -57,6 +82,15 @@ export async function applyProposals(ctx: WriteContext, proposals: readonly Prop
         break;
       }
       let outcome: ExecutorOutcome;
+      const record = interestRecord(ctx, proposal);
+      try {
+        await record?.before();
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        outcomes[i] = { proposal, status: "failed", message: reason };
+        await finishWrite(ctx.debtId, writeId, { status: "failed", error: { stage: "record", message: reason, written: false } }).catch(() => undefined);
+        break;
+      }
       try {
         outcome = await executeOutput(proposal.output, { transport: ctx.transport, transferPayeeByAccount: ctx.transferPayeeByAccount, offBudgetAccountIds: ctx.offBudgetAccountIds, liabilityAccountId: ctx.liabilityAccountId, clearLater });
       } catch (error) {
@@ -71,6 +105,11 @@ export async function applyProposals(ctx: WriteContext, proposals: readonly Prop
         outcomes[i] = { proposal, status, message: `${outcomes[i].message ?? "Applied in Actual"}. The write journal could not be updated, so further writes to this loan stay paused until it is resolved.` };
         onProgress?.(i + 1, proposals.length);
         break;
+      }
+      try {
+        await record?.after(outcome);
+      } catch (error) {
+        outcomes[i] = { proposal, status, message: `${outcomes[i].message ?? "Applied in Actual"}. Bench's own record of the payment could not be updated (${error instanceof Error ? error.message : String(error)}). Refresh and check this installment.` };
       }
       timing.step(`write ${i + 1}`);
       onProgress?.(i + 1, proposals.length);

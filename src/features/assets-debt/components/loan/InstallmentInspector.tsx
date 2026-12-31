@@ -6,8 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { AccountDirectory } from "@/lib/assets-debt/actual/ledgerPort";
 import { proposalContext, type Installment, type LedgerRow, type Payment } from "@/lib/assets-debt/tracking/plan";
-import { adjustSplitProposal, splitProposal, undoSplitProposal, type Proposal } from "@/lib/assets-debt/tracking/proposals";
-import type { RowSnapshot } from "@/lib/assets-debt/services/snapshot";
+import { adjustSplitProposal, interestProposal, lineNotes, splitProposal, undoInterestProposal, undoSplitProposal, type Proposal } from "@/lib/assets-debt/tracking/proposals";
+import type { PostingOutputSnapshot, RowSnapshot } from "@/lib/assets-debt/services/snapshot";
 import { cn } from "@/lib/utils";
 import { formatAmount } from "../../lib/money";
 import type { LoanTracking } from "../../lib/useLoanTracking";
@@ -111,20 +111,25 @@ export function InstallmentInspector({ row, tracking, directory, digits, busy, w
   const inst = row.kind === "installment" ? row.inst : null;
   const payment = inst?.payment ?? null;
   const split = inst?.proposal?.output.kind === "restructure" ? inst.proposal.output : null;
+  // The lines' Notes as Apply would write them: the payment's own, with the loan's suffix.
+  const notesOf = (kind: "principal" | "interest") => split?.operations.find((c) => c.economicKind === kind)?.notes ?? (payment && ctx ? lineNotes(payment.row.notes, kind === "principal" ? ctx.principalNoteSuffix : ctx.interestNoteSuffix) : "");
   // Editable lines of the split Apply would write.
   const [principal, setPrincipal] = useState<number | null>(inst ? inst.principalMinor : null);
-  const [principalNotes, setPrincipalNotes] = useState(split?.operations.find((c) => c.economicKind === "principal")?.notes ?? "");
-  const [interestNotes, setInterestNotes] = useState(split?.operations.find((c) => c.economicKind === "interest")?.notes ?? "");
+  const [principalNotes, setPrincipalNotes] = useState(notesOf("principal"));
+  const [interestNotes, setInterestNotes] = useState(notesOf("interest"));
   const [editingRecorded, setEditingRecorded] = useState(false);
   const fees = inst?.feesMinor ?? 0;
+  // The payment can be divided here: an unrecorded split or interest payment, or one Bench asks about because of its interest.
+  const divides = !!inst && !!payment && ((inst.status === "unrecorded" && (inst.proposal?.kind === "split" || inst.proposal?.kind === "interest")) || (inst.status === "check" && (inst.checkKind === "interest-only" || inst.checkKind === "short") && payment.kind !== "split"));
   const interest = payment && principal !== null ? payment.amountMinor - principal - fees : null;
-  const edited = inst && (principal !== inst.principalMinor || principalNotes !== (split?.operations.find((c) => c.economicKind === "principal")?.notes ?? "") || interestNotes !== (split?.operations.find((c) => c.economicKind === "interest")?.notes ?? ""));
+  const edited = inst && (principal !== inst.principalMinor || principalNotes !== (notesOf("principal")) || interestNotes !== (notesOf("interest")));
 
   const rebuilt = useMemo((): { proposal: Proposal } | { problem: string } | null => {
     if (!inst || !payment || !ctx) return null;
-    if (inst.status === "unrecorded" && inst.proposal?.kind === "split") {
-      if (interest === null || interest < 0 || principal === null || principal <= 0) return { problem: "Principal must be more than zero and no more than the payment." };
-      const built = splitProposal(ctx, payment.row, { interestMinor: interest, feesMinor: fees, notes: { principal: principalNotes, interest: interestNotes } }, { dueDate: inst.dueDate, loanSide: payment.kind === "transfer" ? payment.loanRows[0] ?? null : null });
+    if (divides) {
+      if (interest === null || interest < 0 || principal === null || principal < 0) return { problem: "Principal can't be more than the payment." };
+      const loanSide = payment.kind === "transfer" ? payment.loanRows[0] ?? null : null;
+      const built = principal === 0 ? interestProposal(ctx, payment.row, { feesMinor: fees, notes: interestNotes }, { dueDate: inst.dueDate, loanSide }) : splitProposal(ctx, payment.row, { interestMinor: interest, feesMinor: fees, notes: { principal: principalNotes, interest: interestNotes } }, { dueDate: inst.dueDate, loanSide });
       return "ok" in built ? { problem: built.reason } : { proposal: built };
     }
     if (payment.kind === "split" && payment.split && (editingRecorded || inst.checkKind === "drift")) {
@@ -134,10 +139,15 @@ export function InstallmentInspector({ row, tracking, directory, digits, busy, w
       return "ok" in built ? { problem: built.reason } : { proposal: built };
     }
     return null;
-  }, [inst, payment, ctx, interest, principal, fees, principalNotes, interestNotes, editingRecorded]);
+  }, [inst, payment, ctx, divides, interest, principal, fees, principalNotes, interestNotes, editingRecorded]);
 
   const undo = useMemo(() => {
-    if (!inst || !payment || payment.kind !== "split" || !ctx) return null;
+    if (!inst || !payment || !ctx) return null;
+    if (payment.kind === "interest") {
+      const write = tracking.bundle?.writes.find((w) => w.kind === "interest" && w.status === "applied" && w.targetIds[0] === payment.id);
+      return undoInterestProposal(ctx, payment.row, { dueDate: inst.dueDate, original: (write?.before ?? null) as PostingOutputSnapshot | null });
+    }
+    if (payment.kind !== "split") return null;
     // What Bench split, from the journal: the payment goes back exactly to it.
     const journal = tracking.bundle?.writes.find((w) => w.kind === "split" && w.status === "applied" && (w.before as { before?: RowSnapshot } | null)?.before?.id === payment.id);
     const before = journal?.before as { before: RowSnapshot; replacesCounterpart?: RowSnapshot | null } | undefined;
@@ -181,13 +191,13 @@ export function InstallmentInspector({ row, tracking, directory, digits, busy, w
   } else if (inst) {
     const benchInterest = inst.calculatedInterestMinor;
     const benchPrincipal = payment ? payment.amountMinor - benchInterest - (payment.split?.feesMinor ?? fees) : inst.principalMinor;
-    const kindWord = payment?.kind === "split" ? "Split" : payment?.kind === "rule" ? "Expense" : "Transfer";
+    const kindWord = payment?.kind === "split" ? "Split" : payment?.kind === "rule" || payment?.kind === "interest" ? "Expense" : payment?.combined ? "Part of a shared split" : "Transfer";
     const paymentSec = payment ? (
       <Sec title="The payment in Actual">
         <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5">
-          <span className="font-medium">{accountName(payment.row.accountId)} → {payment.kind === "rule" ? payment.row.payeeName ?? "-" : loanName}</span>
+          <span className="font-medium">{accountName(payment.row.accountId)} → {payment.kind === "rule" || payment.kind === "interest" ? payment.row.payeeName ?? "-" : loanName}</span>
           <span className="text-[15px] font-semibold tabular-nums">{money(payment.amountMinor)}</span>
-          <span className="text-xs text-muted-foreground">Paid {dt(payment.date)} · {kindWord}{payment.kind === "rule" ? ` · ${categoryName(payment.row.categoryId)}` : ""} · {payment.row.cleared ? "Cleared" : "Not cleared"}</span>
+          <span className="text-xs text-muted-foreground">Paid {dt(payment.date)} · {kindWord}{payment.kind === "rule" || (payment.kind === "interest" && !payment.row.isParent) ? ` · ${categoryName(payment.row.categoryId)}` : ""} · {payment.row.cleared ? "Cleared" : "Not cleared"}</span>
         </div>
         {payment.row.notes ? <p className="mt-2 rounded bg-muted px-2 py-1.5 text-xs break-words text-muted-foreground">{payment.row.notes}</p> : null}
       </Sec>
@@ -204,21 +214,25 @@ export function InstallmentInspector({ row, tracking, directory, digits, busy, w
     ] : [];
     const recordedParts = (p: Payment) => p.split ? [{ kind: "principal" as const, label: "Principal", minor: p.split.principalMinor }, { kind: "interest" as const, label: "Interest", minor: p.split.interestMinor }, { kind: "fee" as const, label: "Fees", minor: p.split.feesMinor }] : [];
 
-    if (inst.status === "unrecorded" && inst.proposal?.kind === "split" && payment) {
-      const resetLines = () => { setPrincipal(inst.principalMinor); setPrincipalNotes(split?.operations.find((c) => c.economicKind === "principal")?.notes ?? ""); setInterestNotes(split?.operations.find((c) => c.economicKind === "interest")?.notes ?? ""); };
+    if (divides && payment) {
+      const resetLines = () => { setPrincipal(inst.principalMinor); setPrincipalNotes(notesOf("principal")); setInterestNotes(notesOf("interest")); };
       const problem = rebuilt && "problem" in rebuilt ? rebuilt.problem : null;
+      const allInterest = principal === 0;
       body = <>
-        {alert(inst.note)}
+        {alert(inst.note, inst.proposal?.kind === "interest" && inst.note?.startsWith("Interest only: ") ? "info" : "attention")}
         {paymentSec}
-        <Sec title="Split this payment into" aside="Edit the principal to change both">
-          <p className="mb-2 text-xs text-muted-foreground">One transaction becomes a split with {fees ? "three" : "two"} lines. The bank account total does not change.</p>
+        <Sec title={allInterest ? "Record this payment as" : "Split this payment into"} aside="Edit the principal to change both">
+          <p className="mb-2 text-xs text-muted-foreground">{allInterest
+            ? <>{fees ? "The payment becomes a split of interest and fees" : <>The whole payment becomes an expense in {interestCategory}</>}. Nothing goes to the loan account{payment.kind === "transfer" ? ", so Actual removes the transfer's row there" : ""}.</>
+            : <>One transaction becomes a split with {fees ? "three" : "two"} lines. The bank account total does not change.</>}</p>
           <SplitBar parts={[{ kind: "principal", label: "Principal", minor: principal ?? 0 }, { kind: "interest", label: "Interest", minor: interest ?? 0 }, { kind: "fee", label: "Fees", minor: fees }]} />
           <SplitLines money={money} total={payment.amountMinor} lines={[
-            { kind: "principal", label: "Principal", goesTo: `Transfer to ${loanName}`, amount: <span className="block w-28"><MoneyField label="Principal amount" hideLabel valueMinor={principal} minorDigits={digits} fixedDecimals onChange={setPrincipal} /></span>, notes: { value: principalNotes, onChange: setPrincipalNotes } },
+            { kind: "principal", label: "Principal", goesTo: `Transfer to ${loanName}`, amount: <span className="block w-28"><MoneyField label="Principal amount" hideLabel valueMinor={principal} minorDigits={digits} fixedDecimals onChange={setPrincipal} /></span>, notes: allInterest ? undefined : { value: principalNotes, onChange: setPrincipalNotes } },
             { kind: "interest", label: "Interest", goesTo: interestCategory, amount: interest === null ? "-" : money(interest), sub: interest === benchInterest ? "Bench's calculation" : `Bench: ${money(benchInterest)}`, notes: { value: interestNotes, onChange: setInterestNotes } },
             ...(fees ? [{ kind: "fee" as const, label: "Fees", goesTo: "Fee category", amount: money(fees) }] : []),
           ]} />
           {problem ? <p role="alert" className="mt-2 text-xs text-destructive">{problem}</p> : <p className="mt-2 text-xs text-emerald-700 dark:text-emerald-400">✓ Adds up to the payment</p>}
+          {!allInterest ? <button type="button" className="mt-1 mr-3 text-xs underline underline-offset-2" onClick={() => setPrincipal(0)}>All interest</button> : null}
           {edited ? <button type="button" className="mt-1 text-xs underline underline-offset-2" onClick={resetLines}>Reset to Bench&apos;s calculation</button> : null}
         </Sec>
         <Sec title="After Apply">
@@ -229,7 +243,7 @@ export function InstallmentInspector({ row, tracking, directory, digits, busy, w
           ]} />
         </Sec>
       </>;
-      footer = <><Button variant="outline" size="sm" onClick={onClose}>Cancel</Button><Button size="sm" disabled={disabled || !rebuilt || "problem" in rebuilt} onClick={() => rebuilt && "proposal" in rebuilt && onApply(rebuilt.proposal)}>Apply split</Button></>;
+      footer = <><Button variant="outline" size="sm" onClick={onClose}>Cancel</Button><Button size="sm" disabled={disabled || !rebuilt || "problem" in rebuilt} onClick={() => rebuilt && "proposal" in rebuilt && onApply(rebuilt.proposal)}>{allInterest ? "Record as interest" : "Apply split"}</Button></>;
     } else if (inst.status === "unrecorded" && inst.proposal) {
       body = <>{alert(inst.note)}{paymentSec}<Sec title="After Apply"><p className="text-xs">The payment becomes a transfer to {loanName}. This loan charges no interest, so there is nothing to split.</p></Sec>{loanSec()}</>;
       footer = <><Button variant="outline" size="sm" onClick={onClose}>Cancel</Button><Button size="sm" disabled={disabled} onClick={() => onApply(inst.proposal!)}>Apply</Button></>;
@@ -298,6 +312,17 @@ export function InstallmentInspector({ row, tracking, directory, digits, busy, w
       footer = editingRecorded
         ? <><Button variant="outline" size="sm" onClick={() => setEditingRecorded(false)}>Back</Button><Button size="sm" disabled={disabled || !rebuilt || "problem" in rebuilt} onClick={() => rebuilt && "proposal" in rebuilt && onApply(rebuilt.proposal)}>Update in Actual</Button></>
         : <><Button variant="ghost" size="sm" className="mr-auto" disabled={disabled || !undo || "ok" in undo} onClick={() => undo && !("ok" in undo) && onApply(undo)}>Undo split</Button><Button variant="outline" size="sm" disabled={disabled} onClick={() => { setPrincipal(payment.split?.principalMinor ?? null); setEditingRecorded(true); }}>Edit split</Button></>;
+    } else if (inst.status === "recorded" && payment?.kind === "interest") {
+      const paid = payment.amountMinor - fees;
+      body = <>{alert(inst.note, "info")}{paymentSec}
+        <Sec title="Recorded in Actual"><SplitLines money={money} total={payment.amountMinor} lines={[
+          { kind: "interest", label: "Interest", goesTo: payment.row.isParent ? interestCategory : categoryName(payment.row.categoryId), amount: money(paid), sub: versus(paid, benchInterest) },
+          ...(fees ? [{ kind: "fee" as const, label: "Fees", goesTo: "Fee category", amount: money(fees) }] : []),
+        ]} /></Sec>
+        {loanSec()}
+        {undo && "ok" in undo ? <Sec><p className="text-xs text-muted-foreground">Undo isn&apos;t available: {undo.reason}</p></Sec> : null}
+      </>;
+      footer = <><Button variant="ghost" size="sm" className="mr-auto" disabled={disabled || !undo || "ok" in undo} onClick={() => undo && !("ok" in undo) && onApply(undo)}>Undo</Button><Button variant="outline" size="sm" onClick={onClose}>Close</Button></>;
     } else {
       body = <>{alert(inst.note, inst.status === "check" ? "attention" : "info")}{paymentSec}{calcSec}</>;
     }

@@ -15,6 +15,8 @@ import type { SqliteDatabase } from "./types";
 
 export const LEDGER_ENTRY_TYPES = [
   "loan-received", "opening-balance", "principal-repayment", "extra-principal", "interest-charged", "fee", "draw", "adjustment", "not-repayment",
+  // On the paying side: the whole payment is interest, so it is an ordinary expense and never reaches the loan account (v86).
+  "interest-payment",
 ] as const;
 export type LedgerEntryType = (typeof LEDGER_ENTRY_TYPES)[number];
 
@@ -30,7 +32,7 @@ export type DebtLedgerEntry = {
 
 export type DebtPaymentRule = { id: string; debtId: string; name: string; match: "all" | "any"; conditions: RuleCondition[]; updatedAt: string };
 
-export const WRITE_KINDS = ["split", "adjust-split", "undo-split", "link", "create", "delete", "notes", "convert"] as const;
+export const WRITE_KINDS = ["split", "adjust-split", "undo-split", "link", "create", "delete", "notes", "convert", "interest", "undo-interest"] as const;
 export type DebtWriteKind = (typeof WRITE_KINDS)[number];
 export type DebtWriteStatus = "applying" | "applied" | "failed" | "uncertain";
 
@@ -113,7 +115,8 @@ export function saveLedgerEntries(db: SqliteDatabase, debtId: string, input: unk
         db.prepare("DELETE FROM debt_ledger_entries WHERE budget_sync_id = ? AND actual_transaction_id = ?").run(debt.budgetSyncId, change.actualTransactionId);
         continue;
       }
-      if (change.installmentDueDate && change.entryType !== "principal-repayment") throw new AppDbValidationError("Only a principal repayment pays an installment.");
+      if (change.installmentDueDate && change.entryType !== "principal-repayment" && change.entryType !== "interest-payment") throw new AppDbValidationError("Only a repayment pays an installment.");
+      if (change.entryType === "interest-payment" && !change.installmentDueDate) throw new AppDbValidationError("An interest payment needs the installment it pays.");
       db.prepare(`INSERT INTO debt_ledger_entries (budget_sync_id, actual_transaction_id, debt_id, actual_account_id, entry_type, installment_due_date, revision, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, 1, ?)
         ON CONFLICT(budget_sync_id, actual_transaction_id) DO UPDATE SET actual_account_id = excluded.actual_account_id, entry_type = excluded.entry_type,
