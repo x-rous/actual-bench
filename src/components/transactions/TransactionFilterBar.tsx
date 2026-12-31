@@ -34,8 +34,8 @@ export type FilterReference = {
  * The picker's filters: a wide search box, one chip per facet and the rules the screen has set. Every change applies
  * at once. Reusable on its own wherever a list of transactions needs narrowing.
  */
-export function TransactionFilterBar({ state, onChange, onClear, offered, constraints, lockedLabels, reference, searchRef, advancedOpen, onAdvancedOpen, extraActive, extra }: {
-  state: PickerFilterState; onChange: (next: PickerFilterState) => void; onClear: () => void; offered: PickerFilterKey[];
+export function TransactionFilterBar({ today, state, onChange, onClear, offered, constraints, lockedLabels, reference, searchRef, advancedOpen, onAdvancedOpen, extraActive, extra }: {
+  /** The day the list counts from (`YYYY-MM-DD`). */ today: string; state: PickerFilterState; onChange: (next: PickerFilterState) => void; onClear: () => void; offered: PickerFilterKey[];
   constraints?: PickerConstraints; lockedLabels?: Partial<Record<LockedKey, string>>; reference: FilterReference;
   searchRef?: RefObject<HTMLInputElement | null>; advancedOpen: boolean; onAdvancedOpen: (open: boolean) => void;
   /** Something outside these filters narrows the list too (a chart selection), so Clear all is offered. */
@@ -50,7 +50,7 @@ export function TransactionFilterBar({ state, onChange, onClear, offered, constr
   return <div className="grid gap-2" role="group" aria-label="Transaction filters">
     {has("search") && <SearchInput size="default" inputRef={searchRef} autoFocus aria-label="Search transactions" placeholder="Search payee, notes, category, account or amount" className="w-full" value={state.search} onValueChange={(search) => set({ search })} />}
     <div className="flex flex-wrap items-center gap-1.5">
-      {has("date") && <DateChip value={state.date} onChange={(date) => set({ date })} />}
+      {has("date") && <DateChip today={today} value={state.date} onChange={(date) => set({ date })} />}
       {has("accounts") && <FacetChip name="Account" plural="accounts" options={reference.accountOptions} value={state.accounts} onChange={(accounts) => set({ accounts })} onReset={() => set({ accounts: { ids: [], not: false } })} nameOf={reference.names.account} />}
       {has("categories") && <FacetChip name="Category" plural="categories" options={reference.categoryOptions} value={state.categories} onChange={(v) => set({ categories: { ...state.categories, ...v } })} onReset={() => set({ categories: { ids: [], not: false, uncategorized: false } })} nameOf={reference.names.category} extra={{ label: "Uncategorized", checked: state.categories.uncategorized, onChange: (uncategorized) => set({ categories: { ...state.categories, uncategorized } }) }} />}
       {has("payees") && <FacetChip name="Payee" plural="payees" options={reference.payeeOptions} value={state.payees} onChange={(v) => set({ payees: { ...state.payees, ...v } })} onReset={() => set({ payees: { ids: [], not: false, none: false } })} nameOf={reference.names.payee} extra={{ label: "No payee", checked: state.payees.none, onChange: (none) => set({ payees: { ...state.payees, none } }) }} />}

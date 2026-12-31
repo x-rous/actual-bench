@@ -8,3 +8,6 @@ it("chooses the text as Actual does", () => {
   expect(tagStyle("#16a34a").color).toBe("#ffffff");
   expect(tagStyle("#facc15").color).toBe("#000000");
 });
+it("reads a short colour as the long one", () => {
+  expect(tagStyle("#fff")).toEqual({ backgroundColor: "#fff", color: "#000000" }); expect(tagStyle("#00f").color).toBe("#ffffff");
+});

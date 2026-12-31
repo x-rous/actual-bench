@@ -32,6 +32,11 @@ export function wholeMonths(date: DateFilter, today: string): { first: number; c
     default: return null;
   }
 }
+/** The months to mark as chosen: "This year" steps as a whole year, but asks only for what is over of it. */
+export function chosenMonths(date: DateFilter, today: string): { first: number; count: number } | null {
+  const months = wholeMonths(date, today);
+  return months && date.preset === "this-year" ? { ...months, count: monthOf(today) - months.first + 1 } : months;
+}
 /** Months as a filter, under the name they have today when there is one. "This year" ends today, so it is not the name of a whole year. */
 export function filterOf(first: number, count: number, today: string): DateFilter {
   const named = (["this-month", "last-month", "last-year"] as const).find((preset) => { const m = wholeMonths({ preset }, today)!; return m.first === first && m.count === count; });

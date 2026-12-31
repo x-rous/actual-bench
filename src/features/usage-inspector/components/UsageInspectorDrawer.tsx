@@ -62,9 +62,11 @@ export function UsageInspectorDrawer({ entityId, entityType, open, onOpenChange 
   const usage = useEntityUsage(entityId, entityType, open);
 
   const members = useStagedStore((s) => s.categories);
+  // The notes carry a tag under its saved name, whatever becomes of a new one that is not saved yet.
+  const savedTag = useStagedStore((s) => (entityType === "tag" && entityId ? s.tags[entityId]?.original?.name : undefined));
   const openTransactions = useOpenTransactions();
   const url = entityId && entityType && usage?.ruleCount ? rulesUrl(entityType, entityId) : null;
-  const filter = entityId && entityType && usage && (entityType === "tag" || !!usage.txCount) ? transactionsFilter(entityType, entityId, usage.entityLabel, members) : null;
+  const filter = entityId && entityType && usage && (entityType === "tag" || !!usage.txCount) ? transactionsFilter(entityType, entityId, savedTag ?? usage.entityLabel, members) : null;
   const links = [
     ...(filter ? [{ label: "View transactions →", go: () => openTransactions(filter) }] : []),
     ...(url ? [{ label: "View rules →", go: () => router.push(url) }] : []),

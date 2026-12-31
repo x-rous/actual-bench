@@ -111,7 +111,7 @@ export function LoanLedgerTab({ tracking, digits, onLinkToActual, onSaveEntries,
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
           <InfoHint label="Loan Ledger">Every transaction in the loan&apos;s account in Actual, with what it is. Its balance is the debt Actual shows.</InfoHint>
           <SearchInput size="sm" aria-label="Search entries" className="w-48" value={search} onValueChange={setSearch} />
-          <DateChip value={range} onChange={setRange} />
+          <DateChip today={tracking.today} value={range} onChange={setRange} />
           <FacetChip name="Type" plural="types" options={(Object.keys(ENTRY_LABELS) as EntryType[]).map((id) => ({ id, name: ENTRY_LABELS[id] }))} value={types} onChange={setTypes} onReset={() => setTypes({ ids: [], not: false })} nameOf={(id) => ENTRY_LABELS[id as EntryType] ?? id} />
           {search || types.ids.length || range.preset !== "all" ? <Button size="sm" variant="ghost" onClick={() => { setSearch(""); setTypes({ ids: [], not: false }); setRange(ALL_TIME); }}>Clear filters</Button> : null}
           <span className="ml-auto" />

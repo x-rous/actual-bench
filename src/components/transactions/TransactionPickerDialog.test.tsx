@@ -74,6 +74,9 @@ it("takes a sign that is typed as the direction, and lets go of it with the sign
   type("-50"); await waitFor(() => expect(lastState()).toMatchObject({ type: "expenses", amount: { mode: "equals", a: 5000 } })); expect(screen.getByRole("button", { name: /^Amount filter: Money out/ })).toBeInTheDocument();
   type("+50"); await waitFor(() => expect(lastState().type).toBe("income"));
   type("50"); await waitFor(() => expect(lastState()).toMatchObject({ type: "all", amount: { mode: "equals", a: 5000 } }));
+  // An amount that is not shown any more says nothing about the direction.
+  fireEvent.click(screen.getByRole("button", { name: "Between" })); fireEvent.change(await screen.findByLabelText("Amount to"), { target: { value: "-100" } }); await waitFor(() => expect(lastState().type).toBe("expenses"));
+  fireEvent.click(screen.getByRole("button", { name: "Equals" })); type("+50"); await waitFor(() => expect(lastState().type).toBe("income")); type("50"); await waitFor(() => expect(lastState().type).toBe("all"));
   type("-50"); fireEvent.click(screen.getByRole("button", { name: "Any" })); expect(field).toHaveValue("50"); await waitFor(() => expect(lastState().type).toBe("all"));
 });
 it("chooses a month, all months up to another one, and steps to the time before", async () => {

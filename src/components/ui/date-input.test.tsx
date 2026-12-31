@@ -85,11 +85,11 @@ describe("DateInput", () => {
 
     fireEvent.change(field, { target: { value: "31/02/2026" } })
     fireEvent.blur(field)
-    expect(onValidityChange).toHaveBeenLastCalledWith(false)
+    expect(onValidityChange).toHaveBeenLastCalledWith(false, "31/02/2026")
 
     fireEvent.click(screen.getByRole("button", { name: "Choose start date from a calendar" }))
     fireEvent.click((await screen.findAllByRole("button", { name: /20/ })).find((day) => day.textContent === "20")!)
-    expect(onValidityChange).toHaveBeenLastCalledWith(true)
+    expect(onValidityChange).toHaveBeenLastCalledWith(true, "2026-08-20")
   })
 
   it("zooms out from the month to pick another month and year", async () => {

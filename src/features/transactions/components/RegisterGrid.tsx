@@ -46,7 +46,7 @@ const cellId = (base: string, id: string, c: ColumnKey) => `${base}-${id}-${c}`;
 /** What a row can ask for. It stays the same object, so that nothing is drawn again because of it. */
 type Act = {
   press: (event: MouseEvent, row: LedgerRow, index: number, c: ColumnKey) => void; edit: (id: string, c: ColumnKey) => void; select: (index: number, range: boolean) => void; turn: (entryId: string) => void; details: (id: string) => void;
-  clear: (row: LedgerRow, cleared: boolean) => void; commit: (row: LedgerRow, c: ColumnKey, patch: Patch | null, move: Move) => void; cancel: () => void;
+  clear: (row: LedgerRow, cleared: boolean) => void; untag: (row: LedgerRow, notes: string | null) => void; commit: (row: LedgerRow, c: ColumnKey, patch: Patch | null, move: Move) => void; cancel: () => void;
 };
 type LineProps = {
   row: LedgerRow; entry: LedgerEntry; line: boolean; open: boolean; index: number; height: number; template: CSSProperties; columns: ColumnKey[]; budget: Budget; format: ReturnType<typeof useBudgetDateFormat>; base: string;
@@ -69,7 +69,7 @@ const GridLine = memo(function GridLine({ row, entry, line, open, index, height,
         return r.categoryId ? words(r.categoryName ?? "Unknown category") : none ? <span className="truncate text-muted-foreground" title={none}>{kind ?? "-"}</span> : <span className="truncate text-muted-foreground italic">Uncategorized</span>;
       }
       case "group": return words((r.categoryId && budget.groupNames.get(budget.names.categories.get(r.categoryId)?.groupId ?? "")) || null, true);
-      case "notes": return hasPieces(r.notes) ? <NoteText notes={r.notes} colors={budget.tagColors} onRemove={(notes) => act.commit(row, "notes", { notes }, "stay")} /> : words(r.notes);
+      case "notes": return hasPieces(r.notes) ? <NoteText notes={r.notes} colors={budget.tagColors} onRemove={(notes) => act.untag(row, notes)} /> : words(r.notes);
       case "amount": return <span className="ml-auto truncate tabular-nums">{formatAmount(r.amountMinor, 2)}</span>;
       case "cleared": return line ? null : row.reconciled
         ? <ClearedStatus cleared reconciled title="Reconciled: the date, amount and state stay" className="mx-auto" />
@@ -168,12 +168,13 @@ export function RegisterGrid(props: Props) {
     },
     edit: (id, c) => { if (c !== "cleared" && !(editing && active?.id === id && column === c) && !held()) onEdit({ id, column: c }); },
     select, turn: onTurn, details: (id) => { if (held()) return; onActive({ id, column }); onDetails(id); },
-    clear: (row, cleared) => { onActive({ id: row.id, column: "cleared" }); onCommit(row, "cleared", { cleared }, "stay"); }, commit: onCommit, cancel: () => onEdit(null),
+    untag: (row, notes) => { if (!held()) onCommit(row, "notes", { notes }, "stay"); },
+    clear: (row, cleared) => { if (held()) return; onActive({ id: row.id, column: "cleared" }); onCommit(row, "cleared", { cleared }, "stay"); }, commit: onCommit, cancel: () => onEdit(null),
   };
   useLayoutEffect(() => { now.current = latest; });
   const [act] = useState<Act>(() => ({
     press: (...a) => now.current.press(...a), edit: (...a) => now.current.edit(...a), select: (...a) => now.current.select(...a), turn: (...a) => now.current.turn(...a), details: (...a) => now.current.details(...a),
-    clear: (...a) => now.current.clear(...a), commit: (...a) => now.current.commit(...a), cancel: () => now.current.cancel(),
+    clear: (...a) => now.current.clear(...a), untag: (...a) => now.current.untag(...a), commit: (...a) => now.current.commit(...a), cancel: () => now.current.cancel(),
   }));
   return (
     <div ref={scroll} role="grid" aria-label="Transactions" aria-rowcount={rows.length + 1} aria-colcount={columns.length + 2} aria-multiselectable aria-busy={stale || undefined} tabIndex={0} aria-activedescendant={index >= 0 ? cellId(base, rows[index].row.id, column) : undefined}

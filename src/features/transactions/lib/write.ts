@@ -67,9 +67,13 @@ function soon(connection: ConnectionInstance, client: QueryClient, names: boolea
     void client.invalidateQueries({ queryKey: ledgerKey(connection), predicate: (q) => all.lists || q.queryKey[2] !== "page" || !q.isActive() });
   }, LATER_MS) });
 }
+let findingsTurn: Promise<void> = Promise.resolve();
 async function refresh(connection: ConnectionInstance, client: QueryClient, items: readonly ChangeItem[], undo: readonly ChangeItem[]): Promise<void> {
   const names = items.some((i) => i.steps.some((s) => s.do === "create")), ids = [...new Set([...entriesOf(items), ...entriesOf(undo)])];
-  void refreshFindings(connection, client, ids);
+  // One after another, or a slow answer from before the last change would come last.
+  findingsTurn = findingsTurn.then(() => refreshFindings(connection, client, ids));
+  // Lists that are not open are out of date from now on: one can be opened before the rest is read again.
+  void client.invalidateQueries({ queryKey: ledgerKey(connection, "page"), type: "inactive", refetchType: "none" });
   // A payee that was just made has to have its name before the entry shows it.
   if (names) void client.invalidateQueries({ queryKey: ["payees"] });
   const { right, added } = ids.length && ids.length <= FEW ? await patchList(connection, client, ids).catch(() => ({ right: false, added: true })) : { right: false, added: true };

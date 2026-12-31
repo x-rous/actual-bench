@@ -290,7 +290,6 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
     showPayee: (id, accountId) => { setGiven(null); setAdvanced(false); setViewId("all"); setFilter(emptyFilter({ closed: true, base: emptyFilterState({ payees: { ids: [id], not: false, none: false }, ...(accountId ? { accounts: { ids: [accountId], not: false } } : {}) }) })); }, show: showIds,
   };
   const named = budget.accounts.length > 0, add = () => { if (named) startAdding({ accountId, date: today }); };
-  const refresh = () => { void client.invalidateQueries({ queryKey: ledgerKey(connection) }); if (reviewed) void checked.refetch(); };
   const toggleDetails = () => { if (!roomy) { setSheet((s) => !s); return; } setDetails((d) => { keep({ details: !d }); return !d; }); };
   // Ctrl+Z works wherever the keyboard is on the page, in Review too, but leaves the text of a field to the browser.
   const undoLast = useRef<() => boolean>(() => false);
@@ -338,7 +337,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
       </div>
       {missing.length > 0 && <p role="alert" className="text-xs text-destructive">This view names {missing.join(" and ")} that {missing.length === 1 && missing[0].startsWith("1 ") ? "is" : "are"} not in the budget any more, so it may show less than you expect. Correct the filters below and save it again.</p>}
       {given && <div className="flex flex-wrap items-center gap-2 text-xs"><span className="inline-flex h-7 max-w-full items-center gap-1 rounded-md border border-foreground/30 bg-accent/40 pl-2"><span className="truncate">Only: {given.title}</span><button type="button" aria-label="Show all entries again" onClick={() => openView("all")} className="mr-1 inline-flex size-5 items-center justify-center rounded hover:bg-muted"><X className="size-3" aria-hidden /></button></span>{given.back && <Link href={given.back} className="underline underline-offset-2">Go back</Link>}{given.review && <Button size="sm" variant="outline" onClick={() => setTab("review")}><ArrowLeft aria-hidden />Back to possible issues</Button>}</div>}
-      <TransactionFilterBar state={filter.base} onChange={(base) => setFilter({ base })} onClear={() => { setFilter(emptyFilter()); setAdvanced(false); }} offered={FILTERS} constraints={given ? { ...given.constraints, where: undefined } : undefined} lockedLabels={given?.labels}
+      <TransactionFilterBar today={today} state={filter.base} onChange={(base) => setFilter({ base })} onClear={() => { setFilter(emptyFilter()); setAdvanced(false); }} offered={FILTERS} constraints={given ? { ...given.constraints, where: undefined } : undefined} lockedLabels={given?.labels}
         reference={{ accountOptions: reference.accountOptions, categoryOptions: reference.categoryOptions, payeeOptions: reference.payeeOptions, tagOptions, names: reference.names }} advancedOpen={advanced} onAdvancedOpen={setAdvanced} extraActive={extraActive}
         extra={<>
           <Select size="sm" className={cn("w-auto", filter.bank !== "any" && CHOSEN)} aria-label="State" value={filter.bank} onValueChange={(bank) => setFilter({ bank: bank as LedgerFilter["bank"] })} options={[{ value: "any", label: "Any state" }, { value: "cleared", label: "Cleared" }, { value: "uncleared", label: "Not cleared" }, { value: "reconciled", label: "Reconciled" }, { value: "unreconciled", label: "Not reconciled" }]} />
@@ -372,7 +371,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   const left = checked.data && choices.decisions ? openOnes.length : 0;
   return <PageLayout scrollManaged title="Transactions" header={tab === "review" ? <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2"><PageButton size="sm" variant="outline" onClick={() => setTab("list")}><ArrowLeft aria-hidden />Transactions</PageButton><h1 className="text-sm font-semibold">Possible issues</h1>{left > 0 && <span role="status" className="ml-auto text-xs text-muted-foreground tabular-nums">{left.toLocaleString("en-US")} left</span>}</div> : undefined} actions={<>
     <PageButton size="sm" variant="outline" title="Possible duplicates, unlinked transfers, unusual amounts and other things to check" onClick={() => setTab("review")}><ListChecks aria-hidden />Possible issues{left > 0 && <span className="text-muted-foreground tabular-nums">{left.toLocaleString("en-US")}</span>}</PageButton>
-    <SyncBanksButton onSettled={refresh} />
+    <SyncBanksButton />
     <Link href="/reconciliation" className={cn(buttonVariants({ variant: "outline", size: "sm" }))}><ClipboardCheck aria-hidden />Import or reconcile</Link>
     <PageButton size="sm" disabled={!named} onClick={add}><Plus aria-hidden />Add Transaction</PageButton>
   </>}>

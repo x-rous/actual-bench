@@ -25,7 +25,7 @@ import { NotesInput } from "./Notes";
 
 /** What an entry starts from: an account and a day, or another entry. Nothing of what the bank sent goes with a copy. */
 export type EntryStart = { accountId: string | null; date: string; copy?: LedgerEntry };
-export type NewRow = { key: string; accountId: string; date: string; payeeId: string | null; newPayee?: string; categoryId: string | null; notes: string; amount: string; out: boolean; cleared: boolean; lines: TypedLine[] | null; /** What is typed as its date is none. */ badDate?: boolean; /** Why it is not added. */ why?: string };
+export type NewRow = { key: string; accountId: string; date: string; payeeId: string | null; newPayee?: string; categoryId: string | null; notes: string; amount: string; out: boolean; cleared: boolean; lines: TypedLine[] | null; /** What is typed as its date, when that is none. */ badDate?: string; /** Why it is not added. */ why?: string };
 export type AddHandle = { add: (start: EntryStart) => void };
 
 export function newRow({ accountId, date, copy }: EntryStart): NewRow {
@@ -58,6 +58,14 @@ const typedBefore = new Map<string, NewRow[]>();
 export const typedRows = (connectionId: string): NewRow[] | null => typedBefore.get(connectionId) ?? null;
 const keepTyped = (connectionId: string, rows: readonly NewRow[]) => { const filled = rows.filter((r) => !isBlank(r)); if (filled.length) typedBefore.set(connectionId, filled); else typedBefore.delete(connectionId); };
 
+/** The rows that are open now, for each budget: they take what a save from before came back with. */
+const openRows = new Map<string, (rows: NewRow[]) => void>();
+/** Rows whose save failed after the page was left. Nothing that was typed since is touched. */
+function bringBack(connectionId: string, rows: NewRow[]): void {
+  const take = openRows.get(connectionId);
+  if (take) take(rows); else typedBefore.set(connectionId, [...(typedBefore.get(connectionId) ?? []), ...rows]);
+}
+
 /** New entries typed as rows, in the columns of the list. Enter goes on with the next one, and one Save adds them all. */
 export function AddRows({ connection, budget, columns, start, ref, onSaved, onClose }: {
   connection: ConnectionInstance; budget: Budget; columns: readonly ColumnKey[]; start: NewRow[]; ref?: Ref<AddHandle>;
@@ -68,6 +76,13 @@ export function AddRows({ connection, budget, columns, start, ref, onSaved, onCl
   /** The rows as they are after every key, also within the one that saves or goes on: a date is taken over by the same Enter. */
   const now = useRef(rows), put = (next: NewRow[]) => { now.current = next; keepTyped(connection.id, next); setRows(next); };
   const end = () => { typedBefore.delete(connection.id); onClose(); };
+  /** Whether this is still what is on the page: a save can come back after it was left. */
+  const alive = useRef(false);
+  useEffect(() => {
+    const take = (more: NewRow[]) => { const next = [...now.current.filter((r) => !isBlank(r)), ...more]; now.current = next; /* What is being saved right now is not kept, or it could be saved twice. */ keepTyped(connection.id, writing.current ? more : next); setRows(next); };
+    alive.current = true; openRows.set(connection.id, take);
+    return () => { alive.current = false; if (openRows.get(connection.id) === take) openRows.delete(connection.id); };
+  }, [connection.id]);
   const filled = rows.filter((r) => !isBlank(r)), dirty = filled.length > 0;
   useEffect(() => { if (!dirty) return; const stay = (e: BeforeUnloadEvent) => { e.preventDefault(); }; window.addEventListener("beforeunload", stay); return () => window.removeEventListener("beforeunload", stay); }, [dirty]);
   // A row that was just made takes the keyboard.
@@ -75,7 +90,7 @@ export function AddRows({ connection, budget, columns, start, ref, onSaved, onCl
   const append = (row: NewRow) => { focus.current = { key: row.key, field: row.amount ? "amount" : row.accountId ? "payee" : "account" }; put([...now.current.filter((r) => !isBlank(r)), row]); };
   useImperativeHandle(ref, () => ({ add: (from) => { if (!writing.current) append(newRow(from)); } }));
   const set = (key: string, patch: Partial<NewRow>) => put(now.current.map((r) => (r.key === key ? { ...r, ...patch, why: undefined } : r)));
-  const setValid = (key: string, valid: boolean) => { if (now.current.some((r) => r.key === key && !!r.badDate === valid)) set(key, { badDate: !valid }); };
+  const setValid = (key: string, valid: boolean, text: string) => { const badDate = valid ? undefined : text; if (now.current.some((r) => r.key === key && r.badDate !== badDate)) set(key, { badDate }); };
   const next = (key: string) => {
     const at = now.current.findIndex((x) => x.key === key), r = now.current[at];
     if (!r) return;
@@ -93,14 +108,19 @@ export function AddRows({ connection, budget, columns, start, ref, onSaved, onCl
     writing.current = true; setBusy(true); setError(null);
     // Whoever leaves the page meanwhile and comes back must not find them there to be saved a second time.
     typedBefore.delete(connection.id);
+    const mine = new Set(checked.map((r) => r.key)), back = (failed: NewRow[]) => {
+      if (!alive.current) { if (failed.length) bringBack(connection.id, failed); return; }
+      const all = [...failed, ...now.current.filter((r) => !mine.has(r.key) && !isBlank(r))];
+      if (all.length) put(all); else end();
+    };
     try {
       const items = itemsOf(checked, await namesNow(connection, budget.names, checked.find((r) => r.newPayee)?.newPayee)), { outcome, record } = await writeItems(connection, client, checked.length === 1 ? "Add an entry" : `Add ${checked.length} entries`, items);
       const left = checked.flatMap((r, i) => { const o = outcome.items[i]; return o?.ok ? [] : [{ ...r, why: o?.reason ?? "It was not added." }]; }), added = items.filter((_, i) => outcome.items[i]?.ok);
       // The way back holds the entries as Actual made them, the last one first.
       const ways = outcome.undo.filter((u) => u.steps.some((s) => s.do === "deleteEntry")).reverse(), changed = ways.length === added.length ? added.flatMap((item, i) => { const other = madeOtherwise(budget.names, item, [ways[i]]); return other.length ? [`${item.what}: ${other.join(", ")}`] : []; }) : [];
       if (added.length) onSaved(record, `Added ${added.length === 1 ? added[0].what : count(added.length, "entry", "entries")}${changed.length ? `. Actual's rules changed ${changed.join("; ")}` : ""}`);
-      if (left.length) put(left); else end();
-    } catch (e) { put(checked); setError(e instanceof Error ? e.message : "They could not be added."); } finally { writing.current = false; setBusy(false); }
+      back(left);
+    } catch (e) { const why = e instanceof Error ? e.message : "They could not be added."; back(alive.current ? checked : checked.map((r) => ({ ...r, why }))); setError(why); } finally { writing.current = false; setBusy(false); }
   };
   const close = () => { if (busy) return; if (dirty) setLeaving(true); else end(); };
   const remove = (key: string) => { const left = now.current.filter((r) => r.key !== key); if (left.length) put(left); else end(); };
@@ -118,7 +138,7 @@ export function AddRows({ connection, budget, columns, start, ref, onSaved, onCl
   const field = (r: NewRow, c: ColumnKey, i: number) => {
     const of = `of new entry ${i + 1}`, to = transferOf(r, budget), split = to ? null : r.lines, none = r.accountId ? takesCategory(budget.names, { accountId: r.accountId, payeeId: r.payeeId, isParent: false }) : null;
     switch (c) {
-      case "date": return <DateInput size="sm" openOnClick aria-label={`Date ${of}`} value={r.date} onValueChange={(date) => set(r.key, { date })} onValidityChange={(valid) => setValid(r.key, valid)} />;
+      case "date": return <DateInput size="sm" openOnClick aria-label={`Date ${of}`} value={r.date} onValueChange={(date) => set(r.key, { date })} unreadText={r.badDate} onValidityChange={(valid, text) => setValid(r.key, valid, text)} />;
       case "account": return <div className="w-full"><AccountPicker size="sm" ariaLabel={`Account ${of}`} accounts={open} value={r.accountId} onChange={(accountId) => set(r.key, { accountId })} /></div>;
       case "payee": return <div className="w-full"><PayeePicker size="sm" ariaLabel={`Payee ${of}`} payees={budget.payees} filter={(p) => !r.accountId || p.transferAccountId !== r.accountId} value={r.payeeId ?? ""} allowNone noneLabel="No payee" placeholder={r.newPayee ? `${r.newPayee} (new)` : "Payee"} onChange={(id) => set(r.key, { payeeId: id || null, newPayee: undefined })} footer={(search) => <NewPayee search={search} budget={budget} onNew={(newPayee) => set(r.key, { newPayee, payeeId: null })} />} /></div>;
       case "category": return <div className="flex w-full min-w-0 items-center gap-1">

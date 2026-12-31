@@ -35,6 +35,7 @@ function DateInput({
   "aria-invalid": ariaInvalid,
   "aria-describedby": ariaDescribedBy,
   onValidityChange,
+  unreadText,
   openOnClick = false,
   ...dataProps
 }: {
@@ -58,15 +59,17 @@ function DateInput({
    * text is committed, so a form can refuse to submit text that the field
    * itself has refused, rather than submitting the last good value.
    */
-  onValidityChange?: (valid: boolean) => void
+  onValidityChange?: (valid: boolean, text: string) => void
+  /** What was typed here before and could not be read. The field starts with it, marked. */
+  unreadText?: string
   /** A click in the text opens the calendar too. The keyboard stays in the text. */
   openOnClick?: boolean
   [dataAttribute: `data-${string}`]: string | undefined
 }) {
   const budgetFormat = useBudgetDateFormat()
   const dateFormat = dateFormatOverride ?? budgetFormat
-  const [draft, setDraft] = React.useState(() => formatTypedDate(value, dateFormat))
-  const [invalid, setInvalid] = React.useState(false)
+  const [draft, setDraft] = React.useState(() => unreadText ?? formatTypedDate(value, dateFormat))
+  const [invalid, setInvalid] = React.useState(!!unreadText)
   const [open, setOpen] = React.useState(false)
   /** Opened by a click in the text, so the calendar does not take the keyboard. */
   const [beside, setBeside] = React.useState(false)
@@ -97,18 +100,18 @@ function DateInput({
   function commit(text: string) {
     if (!text.trim()) {
       setInvalid(false)
-      onValidityChange?.(true)
+      onValidityChange?.(true, "")
       if (value) save("")
       return
     }
     const iso = parseTypedDate(text, dateFormat)
     if (!iso) {
       setInvalid(true)
-      onValidityChange?.(false)
+      onValidityChange?.(false, text)
       return
     }
     setInvalid(false)
-    onValidityChange?.(true)
+    onValidityChange?.(true, text)
     // The same date written another way still tidies up on screen.
     setDraft(formatTypedDate(iso, dateFormat))
     save(iso)
@@ -176,7 +179,7 @@ function DateInput({
             onSelect={(date) => {
               const iso = format(date, "yyyy-MM-dd")
               setInvalid(false)
-              onValidityChange?.(true)
+              onValidityChange?.(true, iso)
               setDraft(formatTypedDate(iso, dateFormat))
               save(iso)
               setOpen(false)

@@ -28,6 +28,9 @@ describe("findings", () => {
     expect(more).toEqual([]); expect(found.entryIds).toEqual(["a1", "a2"]); expect(found.twin?.key).toBe("duplicate:b1+b2");
     // What was put away in the other account before stays away.
     expect(openFindings([found], [{ ...found.twin!, state: "dismissed", until: null }], "2026-12-10")).toEqual([]);
+    // Decided about in both, it is open again as soon as one side is another.
+    const both = [found, found.twin!].map(({ key, fingerprint }) => ({ key, fingerprint, state: "dismissed" as const, until: null })); expect(openFindings([found], both, "2026-12-10")).toEqual([]);
+    expect(openFindings([{ ...found, fingerprint: "new" }], both, "2026-12-10")).toHaveLength(1); expect(openFindings([{ ...found, twin: { ...found.twin!, fingerprint: "new" } }], both, "2026-12-10")).toHaveLength(1);
   });
   it("finds the two sides of a transfer only with something to go by", () => {
     const out = entry("2026-12-01", -50000, { payeeId: "a", payeeName: "To savings" }), into = entry("2026-12-02", 50000, { accountId: "savings", payeeId: "b", payeeName: "Incoming" });

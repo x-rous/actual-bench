@@ -3,7 +3,7 @@ import { runQuery } from "@/lib/api/query";
 import type { ConnectionInstance } from "@/store/connection";
 import { fetchEntries, fetchLedgerPage, fetchLedgerTotals, ledgerConstraints, parseLedger, splitsWithText, type LedgerFilter } from "./ledger";
 
-jest.mock("@/lib/api/query", () => ({ runQuery: jest.fn() }));
+jest.mock("@/lib/api/query", () => ({ ...jest.requireActual("@/lib/api/query"), runQuery: jest.fn() }));
 const run = jest.mocked(runQuery), connection = { id: "c" } as ConnectionInstance;
 const filter = (more: Partial<LedgerFilter> = {}): LedgerFilter => ({ base: emptyFilterState(), picks: emptyPicks(), bank: "any", scope: "all", closed: false, uncategorized: false, scheduled: false, ...more });
 const raw = (id: string, amount: number, more: object = {}) => ({ id, date: "2026-11-03", amount, account: "bank", "account.name": "Bank", payee: "shop", "payee.name": "Shop", category: "food", "category.name": "Food", ...more });

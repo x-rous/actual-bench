@@ -77,7 +77,8 @@ it("reads an amount as it is typed, and refuses what is not one", () => {
   expect(["(3.20", "3.20)", "-(3)", "(-3)"].map(typedAmount)).toEqual([null, null, null, null]);
   expect(["", "abc", "1.234", "12,5", "1,23", "--1", "99999999999999999"].map(typedAmount)).toEqual(Array(7).fill(null));
   expect(["12.50+3", "-10+2.5", "(10+2)*3", "100/3", "2*(1,000-0.5)", "0.1+0.2", "-(3+1)", "5-5"].map(typedAmount)).toEqual([1550, -750, 3600, 3333, 199900, 30, -400, 0]);
-  expect(["1+", "1//2", "(1+2", "1/0", "2(3)", "1.2.3+1", "1+a"].map(typedAmount)).toEqual(Array(7).fill(null));
+  expect(["1+", "1//2", "(1+2", "1/0", "2(3)", "1.2.3+1", "1+a", "1/(1/0)", "0/0"].map(typedAmount)).toEqual(Array(9).fill(null));
+  expect(["1.004999999+0", "1.005+0", "-1.005+0", "2.675*1", "10000000000.01+0"].map(typedAmount)).toEqual([100, 101, -101, 268, 1000000000001]);
   // Brackets around one number are money out, as banks write it. Around a sum they are only brackets.
   expect(["-5", "+5", "(3.20)", "(10+2)*3", "5-3"].map(hasSign)).toEqual([true, true, true, false, false]);
 });

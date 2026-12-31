@@ -18,9 +18,9 @@ RUN node demo/generate-metadata.cjs && npm run build
 
 FROM jhonderson/actual-http-api:26.12.1
 USER root
-# Refresh Alpine's own packages (musl, openssl) rather than relying on the
-# snapshot the upstream image was built against. APK_REFRESH and the edge musl
-# are explained in docker/Dockerfile.prod. Unlike the Bench runtime, the
+# Refresh Alpine's own packages (musl, busybox, openssl) rather than relying on the
+# snapshot the upstream image was built against. APK_REFRESH and what comes
+# from edge are explained in docker/Dockerfile.prod. Unlike the Bench runtime, the
 # upstream image also has musl-dev (g++ below needs it too), which pins musl to
 # its own version, so musl-dev moves to edge in the same transaction.
 ARG APK_REFRESH=
@@ -29,6 +29,7 @@ RUN echo "apk refresh: ${APK_REFRESH:-local}" \
  && apk add --no-cache --upgrade \
       --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main \
       'musl>=1.2.6-r6' 'musl-utils>=1.2.6-r6' 'musl-dev>=1.2.6-r6' \
+      'busybox>=1.38.0-r12' 'busybox-binsh>=1.38.0-r12' 'ssl_client>=1.38.0-r12' \
  && apk add --no-cache python3 make g++ \
  && npm install -g @actual-app/sync-server@26.12.0
 # The API image uses Node 22. Bench and its native modules are built with Node

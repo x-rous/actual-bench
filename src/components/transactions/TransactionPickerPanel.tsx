@@ -168,7 +168,7 @@ export function TransactionPickerPanel({ constraints, lockedLabels, defaults, mu
     if (event.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) && !target.isContentEditable) { event.preventDefault(); searchRef.current?.focus(); }
   };
   return <div className="flex min-h-0 flex-1 flex-col gap-3" onKeyDown={onKeyDown}>
-    <TransactionFilterBar state={{ ...filters, search: searchDraft }} onChange={(next) => { setSearchDraft(next.search); setFilters((f) => ({ ...next, search: f.search })); }} onClear={clear} offered={offered} constraints={constraints} lockedLabels={lockedLabels}
+    <TransactionFilterBar today={today} state={{ ...filters, search: searchDraft }} onChange={(next) => { setSearchDraft(next.search); setFilters((f) => ({ ...next, search: f.search })); }} onClear={clear} offered={offered} constraints={constraints} lockedLabels={lockedLabels}
       reference={{ accountOptions: reference.accountOptions, categoryOptions: reference.categoryOptions, payeeOptions: reference.payeeOptions, tagOptions, names: reference.names }}
       searchRef={searchRef} advancedOpen={advancedOpen} onAdvancedOpen={setAdvancedOpen} extraActive={hasPicks(picks)} />
     {chartsOn && insights && showCharts && <PickerInsights options={insights} state={insightsState} constraints={baseConstraints} picks={picks} onPicks={setPicks} reference={{ names: reference.names, groupOf: reference.groupOf }} today={today} onHide={() => setShowCharts(false)} />}

@@ -50,6 +50,7 @@ it("matches whole tags only, with Any, All, No tags and is-not", () => {
   const tags = (names: string[], extra: Partial<PickedTransaction["notes"] extends never ? never : { match: "any" | "all"; none: boolean; not: boolean }> = {}) => emptyFilterState({ tags: { names, match: "any", none: false, not: false, ...extra } });
   const unit4 = row({ notes: "Rent #Unit-4 #rent" });
   expect(tagsOf("Rent #Unit-4 #rent")).toEqual(["#unit-4", "#rent"]);
+  expect(rowMatchesState(row({ notes: "Hotel #Trip.2026" }), tags(["#trip.2026"]))).toBe(true); expect(rowMatchesState(row({ notes: "Hotel (#trip), late" }), tags(["#trip"]))).toBe(true);
   expect(rowMatchesState(unit4, tags(["#unit"]))).toBe(false); // #unit is not #unit-4
   expect(rowMatchesState(unit4, tags(["#unit-4", "#vat"]))).toBe(true);
   expect(rowMatchesState(unit4, tags(["#unit-4", "#vat"], { match: "all" }))).toBe(false);

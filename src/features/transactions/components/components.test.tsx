@@ -176,6 +176,19 @@ describe("adding in rows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" })); expect(typedRows(own.id)).toBeNull();
     await act(async () => finish({ outcome: { items: [{ ok: true }], undo: [], wrote: true, notes: [] }, record: null })); await waitFor(() => expect(again.close).toHaveBeenCalled()); expect(typedRows(own.id)).toBeNull();
   });
+  it("shows a day that could not be read as it was typed, also after another page", () => {
+    const { view } = open(); type(1, "7"); fireEvent.change(date(1), { target: { value: "2026-02-31" } }); fireEvent.blur(date(1)); view.unmount();
+    open(); expect(date(1)).toHaveValue("2026-02-31"); expect(date(1)).toHaveAttribute("aria-invalid", "true");
+  });
+  it("brings back what failed after the page was left, beside what was typed since", async () => {
+    let fail: (e: Error) => void = () => {}; write.mockReturnValueOnce(new Promise((_, no) => { fail = no; })); const first = open(); type(1, "7"); fireEvent.click(screen.getByRole("button", { name: "Save" })); await waitFor(() => expect(write).toHaveBeenCalledTimes(1)); first.view.unmount();
+    open(); type(1, "9"); await act(async () => fail(new Error("No connection."))); expect(amount(1)).toHaveValue("9"); expect(amount(2)).toHaveValue("7"); expect(screen.getByText("No connection.")).toBeInTheDocument();
+    expect(typedRows(first.own.id)).toMatchObject([{ amount: "9" }, { amount: "7" }]);
+  });
+  it("leaves what was typed since alone when a save from before worked", async () => {
+    let finish: (value: unknown) => void = () => {}; write.mockReturnValueOnce(new Promise((r) => { finish = r as typeof finish; })); const first = open(); type(1, "7"); fireEvent.click(screen.getByRole("button", { name: "Save" })); await waitFor(() => expect(write).toHaveBeenCalledTimes(1)); first.view.unmount();
+    open(); type(1, "9"); await act(async () => finish({ outcome: { items: [{ ok: true }], undo: [], wrote: true, notes: [] }, record: null })); expect(amount(1)).toHaveValue("9"); expect(typedRows(first.own.id)).toMatchObject([{ amount: "9" }]);
+  });
   it("makes a payee that is new in two rows once", () => {
     const rows = ["Baker", "baker ", "Other"].map((newPayee) => ({ ...newRow({ accountId: "bank", date: "2026-12-01" }), newPayee, amount: "1" })), items = itemsOf(rows, testBudget.names);
     expect(items.map((i) => i.steps.map((s) => (s.do === "create" ? s.ref : s.do === "addEntry" ? s.values.payeeId : s.do)))).toEqual([["new:payee:0", "new:payee:0"], ["new:payee:0"], ["new:payee:2", "new:payee:2"]]);

@@ -185,7 +185,7 @@ export function RepaymentsTab({ tracking, directory, digits, loanName, onLinkToA
         {f.overdue ? <p role="status" className="shrink-0 border-b bg-amber-50 px-4 py-2 text-sm dark:bg-amber-950/30">{overdueNote(f.overdue, digits, tracking.today)}</p> : null}
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
           <SearchInput size="sm" aria-label="Search repayments" className="w-48" value={search} onValueChange={setSearch} />
-          <DateChip value={range} onChange={setRange} />
+          <DateChip today={tracking.today} value={range} onChange={setRange} />
           <PillGroup<Filter> value={filter} onChange={(v) => { setFilter(v); setSelected(new Set()); }} options={[
             { value: "all", label: "All", count: rows.length },
             { value: "unrecorded", label: "Unrecorded", count: rows.filter((r) => r.kind === "opening" || (r.kind === "installment" && r.inst.status === "unrecorded")).length },

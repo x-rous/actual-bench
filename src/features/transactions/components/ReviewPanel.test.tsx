@@ -41,4 +41,17 @@ describe("Review", () => {
     expect(screen.getByText("Nothing to look at")).toBeInTheDocument(); fireEvent.click(screen.getByRole("button", { name: /put away/ }));
     expect(screen.getByText("Until 2026-12-09")).toBeInTheDocument(); fireEvent.click(screen.getAllByRole("button", { name: "Put back" })[0]); expect(reopen).toHaveBeenCalledWith([f.key]);
   });
+  it("draws only so many pairs of one payee", () => {
+    const [f] = findings.filter((x) => x.detector === "duplicate"), many = Array.from({ length: 70 }, (_, i) => ({ ...f, key: `duplicate:${i}` }));
+    show({ findings: many, open: many }); expect(screen.getAllByRole("button", { name: "Merge" })).toHaveLength(20); expect(screen.getByText(/And 50 more/)).toBeInTheDocument(); expect(screen.getByRole("button", { name: "Keep all 140" })).toBeInTheDocument();
+  });
+  it("says when something could not be put back, where that was tried", () => {
+    show({ open: [], decideError: "It could not be saved." }); fireEvent.click(screen.getByRole("button", { name: /put away/ })); expect(screen.getByRole("alert")).toHaveTextContent("It could not be saved.");
+  });
+  it("keeps the direction of a split and its lines apart, and decides about both sides of a transfer", () => {
+    const entry = testSplit("s", { amountMinor: 10_000, cleared: true }), found = findFindings({ entries: [entry], accounts: testBudget.names.accounts, schedules: [], payeeName: () => "", today: "2026-11-25" }).filter((f) => f.detector === "split");
+    const { unmount } = show({ findings: found, open: found, entries: new Map([["s", entry]]) }); expect(screen.getByText("-100.00")).toBeInTheDocument(); expect(screen.getAllByText("100.00").length).toBeGreaterThan(0); unmount();
+    const [f] = findings.filter((x) => x.detector === "duplicate"), twin = { key: "duplicate:c+d", fingerprint: "t" }; show({ findings: [{ ...f, twin }], open: [{ ...f, twin }] });
+    fireEvent.click(screen.getByRole("button", { name: "Keep both" })); expect(decide.mock.lastCall[0]).toMatchObject([{ key: f.key }, { ...twin, state: "dismissed" }]);
+  });
 });

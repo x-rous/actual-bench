@@ -149,5 +149,7 @@ export type Decision = { key: string; state: "dismissed" | "deferred"; fingerpri
 export function openFindings(findings: readonly Finding[], decisions: readonly Decision[], today: string): Finding[] {
   const by = new Map(decisions.map((d) => [d.key, d]));
   const holds = (f: { key: string; fingerprint: string }) => { const d = by.get(f.key); return !!d && d.fingerprint === f.fingerprint && !(d.state === "deferred" && !!d.until && d.until <= today); };
-  return findings.filter((f) => !holds(f) && !(f.twin && holds(f.twin)));
+  // Decided about in one of the two accounts of a transfer is enough, unless what was decided about in the other has changed since.
+  const changed = (f: { key: string; fingerprint: string }) => { const d = by.get(f.key); return !!d && d.fingerprint !== f.fingerprint; };
+  return findings.filter((f) => { const sides = f.twin ? [f, f.twin] : [f]; return sides.some(changed) || !sides.some(holds); });
 }

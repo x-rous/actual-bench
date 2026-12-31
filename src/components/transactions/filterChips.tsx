@@ -7,11 +7,10 @@ import type { ComboboxOption } from "@/components/ui/combobox";
 import { DateInput } from "@/components/ui/date-input";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { localToday } from "@/features/assets-debt/lib/calendarDate";
 import { formatAmount, minorToMajorText, parseMajorToMinor } from "@/features/assets-debt/lib/money";
 import { cn } from "@/lib/utils";
 import { useBudgetDateFormat } from "@/hooks/useBudgetDateFormat";
-import { DATE_PRESETS, filterOf, monthOf, MONTHS, periodLabel, stepped, wholeMonths } from "./datePeriods";
+import { chosenMonths, DATE_PRESETS, filterOf, monthOf, MONTHS, periodLabel, stepped } from "./datePeriods";
 import { FacetList, type FacetOption } from "./FacetList";
 import { resolveDateRange, type IdFilter, type PickerFilterState } from "./transactionPickerQuery";
 
@@ -50,8 +49,9 @@ export function LockedChip({ label, reason }: { label: string; reason: string })
 }
 
 type DateFilter = PickerFilterState["date"];
-export function DateChip({ value, onChange }: { value: DateFilter; onChange: (v: DateFilter) => void }) {
-  const [today] = useState(() => localToday()), summary = periodLabel(value, today, useBudgetDateFormat()), back = stepped(value, -1, today), next = stepped(value, 1, today);
+/** `today`: the day the list counts from, so that a month chosen here is the month that is asked for. */
+export function DateChip({ value, onChange, today }: { value: DateFilter; onChange: (v: DateFilter) => void; today: string }) {
+  const summary = periodLabel(value, today, useBudgetDateFormat()), back = stepped(value, -1, today), next = stepped(value, 1, today);
   return <Chip name="Date" summary={summary} onClear={() => onChange({ preset: "all" })} width="w-[21rem]" step={back && next ? { back: () => onChange(back), next: () => onChange(next) } : undefined}>
     {(close) => <DatePanel value={value} onChange={onChange} today={today} onNamed={close} />}
   </Chip>;
@@ -59,7 +59,7 @@ export function DateChip({ value, onChange }: { value: DateFilter; onChange: (v:
 const PLAIN = "rounded px-2 py-1 text-xs hover:bg-muted", PRESSED = "bg-muted font-medium";
 /** Periods with a name, the months of a year, and any two days: each is one click or one date away. */
 function DatePanel({ value, onChange, today, onNamed }: { value: DateFilter; onChange: (v: DateFilter) => void; today: string; onNamed: () => void }) {
-  const range = resolveDateRange(value, today), chosen = wholeMonths(value, today), [year, setYear] = useState(() => Number((range.to ?? today).slice(0, 4))), [clicked, setFirst] = useState<number | null>(null);
+  const range = resolveDateRange(value, today), chosen = chosenMonths(value, today), [year, setYear] = useState(() => Number((range.to ?? today).slice(0, 4))), [clicked, setFirst] = useState<number | null>(null);
   // Only while the filter still is that month: it can be cleared or moved on from outside.
   const first = clicked !== null && chosen?.first === clicked && chosen.count === 1 ? clicked : null;
   const isOn = (month: number) => !!chosen && month >= chosen.first && month < chosen.first + chosen.count;
@@ -95,7 +95,7 @@ const money = (minor?: number) => minor === undefined ? "" : formatAmount(minor,
 type Direction = PickerFilterState["type"];
 const DIRECTIONS: { value: Direction; label: string }[] = [{ value: "all", label: "Any" }, { value: "expenses", label: "Money out" }, { value: "income", label: "Money in" }];
 /** The way a typed sign says, if there is one. */
-const signOf = ({ a, b }: { a: string; b: string }): Direction | null => { const sign = /^\s*([+-])/.exec(a)?.[1] ?? /^\s*([+-])/.exec(b)?.[1]; return sign ? (sign === "-" ? "expenses" : "income") : null; };
+const signOf = ({ a, b }: { a: string; b: string }, /** Only what can be seen counts. */ both: boolean): Direction | null => { const sign = /^\s*([+-])/.exec(a)?.[1] ?? (both ? /^\s*([+-])/.exec(b)?.[1] : undefined); return sign ? (sign === "-" ? "expenses" : "income") : null; };
 const unsigned = (text: string) => text.replace(/^\s*[+-]/, "");
 /** `direction`: which way the money goes is asked for too, and a sign that is typed decides it. Without it only the size counts. */
 export function AmountChip({ value, onChange, direction }: { value: PickerFilterState["amount"]; onChange: (v: PickerFilterState["amount"], direction?: Direction) => void; direction?: Direction }) {
@@ -115,7 +115,7 @@ export function AmountChip({ value, onChange, direction }: { value: PickerFilter
     const a = parse(d.a); const b = parse(d.b);
     const result: PickerFilterState["amount"] = a === undefined || (m === "between" && b === undefined) ? { mode: "any" } : { mode: m, a, ...(m === "between" ? { b } : {}) };
     // A sign that was typed and is taken away again takes its direction along.
-    const said = signOf(d), before = signOf(draft);
+    const said = signOf(d, m === "between"), before = signOf(draft, mode === "between");
     setEmitted(result); if (direction === undefined) onChange(result); else onChange(result, said ?? (before ? "all" : direction));
   };
   const turn = (to: Direction) => { setDraft({ a: unsigned(draft.a), b: unsigned(draft.b) }); onChange(value, to); };

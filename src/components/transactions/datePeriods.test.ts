@@ -1,4 +1,4 @@
-import { filterOf, monthOf, periodLabel, stepped, wholeMonths } from "./datePeriods";
+import { chosenMonths, filterOf, monthOf, periodLabel, stepped, wholeMonths } from "./datePeriods";
 import { resolveDateRange } from "./transactionPickerQuery";
 
 const TODAY = "2026-01-15", ISO = "yyyy-MM-dd";
@@ -25,4 +25,7 @@ it("says a period in words, and other dates in the format of the budget", () => 
 });
 it("has an end of the calendar", () => {
   const all = { preset: "custom", from: "2026-01-01", to: "9999-12-31" } as const; expect(wholeMonths(all, TODAY)?.count).toBe((9999 - 2026 + 1) * 12); expect(stepped(all, 1, TODAY)).toBeNull(); expect(periodLabel(all, TODAY, ISO)).toBe("Jan 2026 - Dec 9999");
+});
+it("marks only what this year asks for, and still steps by whole years", () => {
+  expect(chosenMonths({ preset: "this-year" }, "2026-03-15")).toEqual({ first: monthOf("2026-01-01"), count: 3 }); expect(stepped({ preset: "this-year" }, -1, "2026-03-15")).toEqual({ preset: "last-year" });
 });

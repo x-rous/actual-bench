@@ -174,8 +174,9 @@ export function rowMatchesState(row: PickedTransaction, state: PickerFilterState
   if (!inSplit && /[%_]/.test(term) && ![row.payeeName, row.categoryName, row.accountName, row.notes].some((field) => field?.toLocaleLowerCase().includes(term))) return false;
   const { names, match, none, not } = state.tags;
   if (names.length || none) {
-    const have = new Set(tagsOf(row.notes));
-    const named = names.length ? (match === "all" ? names.every((n) => have.has(n)) : names.some((n) => have.has(n))) : false;
+    // A tag as Actual reads it runs up to the next space, so "#trip.2026" is found too.
+    const have = new Set(tagsOf(row.notes)), whole = new Set([...tagsInNote(row.notes ?? "")].map((t) => `#${t.toLocaleLowerCase()}`)), carries = (n: string) => have.has(n) || whole.has(n);
+    const named = names.length ? (match === "all" ? names.every(carries) : names.some(carries)) : false;
     const hit = named || (none && have.size === 0);
     if (not ? hit : !hit) return false;
   }

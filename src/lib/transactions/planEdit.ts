@@ -107,15 +107,18 @@ function sumOf(plain: string): number | null {
   const parts = plain.match(/(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+|[-+*/()]/g) ?? [];
   if (parts.join("") !== plain) return null;
   let at = 0;
+  // Divided by nothing, or too large: no number, also when more is worked out with it.
+  const sure = (v: number) => (Number.isFinite(v) ? v : NaN);
   const one = (): number => {
     const p = parts[at++];
     if (p === "-") return 0 - one();
     if (p === "+") return one();
     if (p === "(") { const v = sum(); return parts[at++] === ")" ? v : NaN; }
-    return p && /[\d.]/.test(p) ? Number(p.replace(/,/g, "")) : NaN;
+    return p && /[\d.]/.test(p) ? sure(Number(p.replace(/,/g, ""))) : NaN;
   };
-  const product = (): number => { let v = one(); while (parts[at] === "*" || parts[at] === "/") v = parts[at++] === "*" ? v * one() : v / one(); return v; };
+  const product = (): number => { let v = one(); while (parts[at] === "*" || parts[at] === "/") v = sure(parts[at++] === "*" ? v * one() : v / one()); return v; };
   const sum = (): number => { let v = product(); while (parts[at] === "+" || parts[at] === "-") v = parts[at++] === "+" ? v + product() : v - product(); return v; };
-  const value = sum(), cents = Math.sign(value) * Math.round(Number((Math.abs(value) * 100).toFixed(6)));
+  // 1.005 is held as a little less than that: only so much is made up for.
+  const value = sum(), size = Math.abs(value) * 100, cents = Math.sign(value) * Math.round(size + Math.min(1e-7, size * Number.EPSILON * 8));
   return at === parts.length && Number.isSafeInteger(cents) ? cents || 0 : null;
 }

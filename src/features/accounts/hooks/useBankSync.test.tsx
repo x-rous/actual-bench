@@ -105,3 +105,18 @@ describe("useBankSync availability", () => {
     await waitFor(() => expect(result.current.supported).toBe(true));
   });
 });
+
+it("has the transactions read again also when the button is gone before the sync ends", async () => {
+  let finish: (value: unknown) => void = () => {};
+  mockGetTransport.mockReturnValue(transport({ canRunBankSync: async () => true, runBankSync: () => new Promise((resolve) => { finish = resolve; }) }));
+  const client = new QueryClient(), own = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  client.setQueryData(["ledger", "conn-1", "page"], {}); client.setQueryData(["ledgerFindings", "conn-1"], {});
+  const { result, unmount } = renderHook(() => useBankSync(), { wrapper: own });
+  await waitFor(() => expect(result.current.supported).toBe(true));
+  result.current.syncBanks(undefined);
+  await waitFor(() => expect(result.current.isSyncing).toBe(true));
+  unmount();
+  finish({ status: "success", results: [], countsObserved: false });
+  await waitFor(() => expect(client.getQueryState(["ledger", "conn-1", "page"])!.isInvalidated).toBe(true));
+  expect(client.getQueryState(["ledgerFindings", "conn-1"])!.isInvalidated).toBe(true);
+});

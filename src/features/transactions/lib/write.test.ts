@@ -77,6 +77,17 @@ it("reads only what was written again for the checks", async () => {
   expect(client.getQueryData<{ entries: { id: string; categoryId: string }[] }>(findingsKey(connection))!.entries.map((e) => [e.id, e.categoryId])).toEqual([["2", "food"], ["1", "fun"]]);
 });
 
+it("keeps the last change in the checks when an earlier answer is slow", async () => {
+  const client = new QueryClient(); apply.mockResolvedValue(outcome(true)); client.setQueryData(findingsKey(connection), { entries: [testEntry("1")], more: false });
+  let slow: (e: ReturnType<typeof testEntry>[]) => void = () => {}; jest.mocked(fetchEntries).mockReturnValueOnce(new Promise((r) => { slow = r; })).mockResolvedValue([testEntry("1", { amountMinor: -3_000 })]);
+  await writeItems(connection, client, "x", [item("1")]); await writeItems(connection, client, "x", [item("1")]); slow([testEntry("1", { amountMinor: -2_000 })]); await new Promise((r) => setTimeout(r, 0));
+  expect(client.getQueryData<{ entries: { amountMinor: number }[] }>(findingsKey(connection))!.entries.map((e) => e.amountMinor)).toEqual([-3_000]);
+});
+it("knows at once that a list that is not open is out of date", async () => {
+  const client = new QueryClient(), other = ledgerKey(connection, "page", "other"); apply.mockResolvedValue(outcome(true)); client.setQueryData(other, { pages: [], pageParams: [] });
+  await writeItems(connection, client, "x", [item("1")]); expect(client.getQueryState(other)!.isInvalidated).toBe(true);
+});
+
 it("takes the other side of a deleted transfer out of the checks, and nothing older than they look at in", async () => {
   const client = new QueryClient(); apply.mockResolvedValue(outcome(true)); client.setQueryData(findingsKey(connection), { entries: [testEntry("1", { transferId: "far" }), testEntry("far", { transferId: "1" }), testEntry("2")], more: false });
   jest.mocked(fetchEntries).mockResolvedValueOnce([testEntry("1", { date: "2001-01-01" })]).mockResolvedValue([]);
