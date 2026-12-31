@@ -136,13 +136,17 @@ export async function readLoans(connection: ConnectionInstance, span: Span): Pro
       const detail = { ...read, debt: { ...read.debt, status: "active" as const } }, first = await readTrackedLoan(connection, detail, span.cutoff, span.today);
       if (first.state === "untracked") continue;
       if (first.state === "unavailable") { loans.push({ id, name, problem: first.reason }); continue; }
-      const graceEnd = addDays(span.cutoff, first.loan.debt.missingGraceDays + 1), asOf = graceEnd < span.today ? graceEnd : span.today;
-      // One paid a day late, in the days the loan allows for that, is not missed.
-      const late = first.loan.plan.figures.overdue && asOf > span.cutoff ? await readTrackedLoan(connection, detail, asOf, span.today) : first;
-      if (late.state !== "ready") { loans.push({ id, name, problem: late.state === "unavailable" ? late.reason : "The loan is not tracked any more" }); continue; }
-      // Each installment has its own days: one paid after them was missed, although the month's last one still had time.
-      const open = new Set(late === first ? [] : first.loan.plan.installments.filter((i) => i.status === "missing" || i.status === "upcoming").map((i) => i.no)), grace = first.loan.debt.missingGraceDays;
-      loans.push({ id, name, installments: late.loan.plan.installments.filter((i) => i.dueDate <= span.cutoff).map((i) => (open.has(i.no) && i.payment && i.payment.date > addDays(i.dueDate, grace) ? { ...i, status: "missing" as const } : i)) });
+      const due = first.loan.plan.installments.filter((i) => i.dueDate <= span.cutoff), untilOf = (i: { dueDate: string }) => addDays(i.dueDate, first.loan.debt.missingGraceDays);
+      // One that is open at the month end and still has days left is settled by its own last day, whatever came after it.
+      const waits = (i: (typeof due)[number]) => (i.status === "missing" || i.status === "upcoming" || i.checkKind === "short") && untilOf(i) > span.cutoff && span.today > span.cutoff;
+      const later = new Map<number, (typeof due)[number]>();
+      let problem: string | null = null;
+      for (const until of new Set(due.filter(waits).map(untilOf))) {
+        const read = await readTrackedLoan(connection, detail, until < span.today ? until : span.today, span.today);
+        if (read.state !== "ready") { problem = read.state === "unavailable" ? read.reason : "The loan is not tracked any more"; break; }
+        for (const i of read.loan.plan.installments) if (untilOf(i) === until) later.set(i.no, i.status === "upcoming" && until < span.today ? { ...i, status: "missing" } : i);
+      }
+      loans.push(problem ? { id, name, problem } : { id, name, installments: due.map((i) => (waits(i) ? later.get(i.no) ?? i : i)) });
     } catch (error) { loans.push({ id, name, problem: (error as { message?: string } | null)?.message || "The loan could not be read" }); }
   }
   return loans;

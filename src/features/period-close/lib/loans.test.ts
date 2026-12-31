@@ -21,18 +21,22 @@ it("reads a past month as it stood then, against the balance of today", async ()
 it("looks again after the days a late repayment is allowed", async () => {
   readTrackedLoan.mockResolvedValueOnce(ready({}, [installment(3, "2026-10-28", "missing")])).mockResolvedValueOnce(ready(null, [installment(3, "2026-10-28", "paid")]));
   const [loan] = await readLoans({ budgetSyncId: "b" } as never, span);
-  expect(readTrackedLoan.mock.calls[1]!.slice(2)).toEqual(["2026-11-06", "2026-12-31"]);
+  expect(readTrackedLoan.mock.calls[1]!.slice(2)).toEqual(["2026-11-02", "2026-12-31"]);
   expect("installments" in loan! && loan.installments[0]!.status).toBe("paid");
 });
 
 it("does not let a repayment after the installment's own days settle the month", async () => {
-  // Due on 28 October with five days: until 2 November.
-  const paid = (date: string) => ({ ...installment(3, "2026-10-28", "recorded"), payment: { date } }), at = async (date: string) => {
-    readTrackedLoan.mockResolvedValueOnce(ready({}, [installment(3, "2026-10-28", "upcoming")])).mockResolvedValueOnce(ready(null, [paid(date)]));
-    const [loan] = await readLoans({ budgetSyncId: "b" } as never, span);
-    return "installments" in loan! && loan.installments[0]!.status;
+  // Due on 28 October with five days, until 2 November, and an older one whose days were over in October.
+  const at = async (paidOn: string, span_ = span) => {
+    readTrackedLoan.mockReset(); readTrackedLoan.mockImplementation(async (_c, _d, asOf: string) => ready({}, [installment(2, "2026-10-01", asOf >= paidOn ? "recorded" : "missing"), installment(3, "2026-10-28", asOf >= paidOn ? "recorded" : "upcoming")]));
+    const [loan] = await readLoans({ budgetSyncId: "b" } as never, span_);
+    return "installments" in loan! && loan.installments.map((i) => i.status);
   };
-  expect(await at("2026-11-02")).toBe("recorded"); expect(await at("2026-11-04")).toBe("missing");
+  expect(await at("2026-10-28")).toEqual(["recorded", "recorded"]);
+  expect(await at("2026-11-02")).toEqual(["missing", "recorded"]);
+  expect(await at("2026-11-04")).toEqual(["missing", "missing"]);
+  // Its days are not over yet.
+  expect(await at("2026-11-04", { ...span, today: "2026-11-01" })).toEqual(["missing", "upcoming"]);
 });
 it("keeps a loan in the months before it was archived", async () => {
   readTrackedLoan.mockResolvedValue(ready(null, [installment(3, "2026-10-28", "recorded")]));
