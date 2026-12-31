@@ -4,6 +4,12 @@ import { useRouter } from "next/navigation";
 import {
   Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription,
 } from "@/components/ui/sheet";
+import { emptyFilterState } from "@/components/transactions/transactionPickerQuery";
+import type { LedgerFilter } from "@/lib/transactions/ledger";
+import { useOpenTransactions } from "@/lib/transactions/useOpenTransactions";
+import { useStagedStore } from "@/store/staged";
+import type { Category } from "@/types/entities";
+import type { StagedMap } from "@/types/staged";
 import { useEntityUsage } from "../hooks/useEntityUsage";
 import type { EntityUsageData } from "../types";
 
@@ -36,11 +42,33 @@ function rulesUrl(entityType: EntityUsageData["entityType"], entityId: string): 
   }
 }
 
+/** What the Transactions page shows for one of these; closed accounts too, as they are counted here. Null where it has no such filter. */
+export function transactionsFilter(entityType: EntityUsageData["entityType"], id: string, name: string, categories: StagedMap<Category>): Partial<LedgerFilter> | null {
+  const of = (base: Parameters<typeof emptyFilterState>[0]) => ({ base: emptyFilterState(base), closed: true });
+  switch (entityType) {
+    case "account": return of({ accounts: { ids: [id], not: false } });
+    case "payee": return of({ payees: { ids: [id], not: false, none: false } });
+    case "category": return of({ categories: { ids: [id], not: false, uncategorized: false } });
+    case "categoryGroup": return of({ categories: { ids: Object.values(categories).filter((c) => c.entity.groupId === id && !c.isNew && !c.isDeleted).map((c) => c.entity.id), not: false, uncategorized: false } });
+    case "tag": return of({ tags: { names: [`#${name.replace(/^#/, "")}`.toLocaleLowerCase()], match: "any", none: false, not: false } });
+    default: return null;
+  }
+}
+
 // ─── UsageInspectorDrawer ─────────────────────────────────────────────────────
 
 export function UsageInspectorDrawer({ entityId, entityType, open, onOpenChange }: Props) {
   const router = useRouter();
   const usage = useEntityUsage(entityId, entityType, open);
+
+  const members = useStagedStore((s) => s.categories);
+  const openTransactions = useOpenTransactions();
+  const url = entityId && entityType && usage?.ruleCount ? rulesUrl(entityType, entityId) : null;
+  const filter = entityId && entityType && usage && (entityType === "tag" || !!usage.txCount) ? transactionsFilter(entityType, entityId, usage.entityLabel, members) : null;
+  const links = [
+    ...(filter ? [{ label: "View transactions →", go: () => openTransactions(filter) }] : []),
+    ...(url ? [{ label: "View rules →", go: () => router.push(url) }] : []),
+  ];
 
   const isEmpty =
     usage &&
@@ -99,7 +127,7 @@ export function UsageInspectorDrawer({ entityId, entityType, open, onOpenChange 
               {/* ── Tags note ────────────────────────────────────────────── */}
               {usage.entityType === "tag" && (
                 <p className="text-xs text-muted-foreground italic">
-                  Transaction data is not available for tags.
+                  Transactions are not counted for tags.
                 </p>
               )}
 
@@ -132,23 +160,24 @@ export function UsageInspectorDrawer({ entityId, entityType, open, onOpenChange 
               )}
 
               {/* ── Quick links ───────────────────────────────────────────── */}
-              {usage.ruleCount > 0 && entityId && entityType && (
-                (() => {
-                  const url = rulesUrl(entityType, entityId);
-                  return url ? (
-                    <section>
-                      <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        Quick Links
-                      </h3>
+              {links.length > 0 && (
+                <section>
+                  <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Quick Links
+                  </h3>
+                  <div className="flex flex-col items-start gap-1.5">
+                    {links.map(({ label, go }) => (
                       <button
+                        key={label}
+                        type="button"
                         className="text-xs text-primary underline hover:opacity-80"
-                        onClick={() => { router.push(url); onOpenChange(false); }}
+                        onClick={() => { go(); onOpenChange(false); }}
                       >
-                        View rules →
+                        {label}
                       </button>
-                    </section>
-                  ) : null;
-                })()
+                    ))}
+                  </div>
+                </section>
               )}
             </>
           )}

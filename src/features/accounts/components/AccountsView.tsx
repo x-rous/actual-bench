@@ -3,7 +3,7 @@
 import type { PendingAccountFlags } from "@/types/staged";
 
 import { useRef, useState } from "react";
-import { Plus, Download, Upload, RefreshCw, Landmark, FolderTree, BookOpen } from "lucide-react";
+import { Plus, Download, Upload, RefreshCw, FolderTree, BookOpen } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { PageLayout } from "@/components/layout/PageLayout";
@@ -13,8 +13,8 @@ import { useStagedStore } from "@/store/staged";
 import { generateId } from "@/lib/uuid";
 import { useAccounts } from "../hooks/useAccounts";
 import { useAccountBalances } from "../hooks/useAccountBalances";
-import { useBankSync } from "../hooks/useBankSync";
 import { AccountsTable } from "./AccountsTable";
+import { SyncBanksButton } from "./SyncBanksButton";
 import { AccountFormDrawer } from "./AccountFormDrawer";
 import type { AccountFormValues } from "../schemas/account.schema";
 import dynamic from "next/dynamic";
@@ -56,7 +56,6 @@ export function AccountsView() {
 
   const { isLoading, isError, error, refetch } = useAccounts();
   const { refetch: refetchBalances, isFetching: isRefreshingBalances } = useAccountBalances();
-  const { supported: bankSyncSupported, syncBanks, isSyncing } = useBankSync();
   const { supported: groupsSupported } = useAccountGroups();
   const { createGroup } = useAccountGroupActions();
   const accountClasses = useAccountClasses();
@@ -247,18 +246,7 @@ export function AccountsView() {
             className="hidden"
             onChange={handleImportCsv}
           />
-          {bankSyncSupported && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => syncBanks(undefined)}
-              disabled={isSyncing}
-              title="Ask Actual to pull new transactions from your connected banks"
-            >
-              <Landmark className={cn(isSyncing && "animate-pulse")} />
-              {isSyncing ? "Syncing banks…" : "Sync banks"}
-            </Button>
-          )}
+          <SyncBanksButton />
           <Button
             variant="outline"
             size="sm"

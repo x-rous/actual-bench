@@ -1,5 +1,6 @@
 "use client";
 
+import { DEFAULT_TAG_COLOR, tagStyle } from "@/lib/tagColor";
 import { ColorPicker } from "@/components/ui/color-picker";
 import { memo } from "react";
 import { Info, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
@@ -11,20 +12,6 @@ import type { Tag } from "@/types/entities";
 import type { StagedEntity } from "@/types/staged";
 import { Checkbox } from "@/components/ui/checkbox";
 
-const DEFAULT_TAG_COLOR = "#E4D4FF";
-
-/** Returns "#ffffff" or "#1a1a1a" for readable contrast against a hex background. */
-function contrastText(hex: string): string {
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  const toLinear = (c: number) => {
-    const s = c / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-  };
-  const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
-  return luminance > 0.179 ? "#1a1a1a" : "#ffffff";
-}
 
 type TagRow = StagedEntity<Tag>;
 type NavigableCol = "name" | "description";
@@ -171,7 +158,7 @@ function TagsTableRowComponent({
               isDeleted && "opacity-60",
               isDuplicate && "ring-2 ring-amber-400",
             )}
-            style={{ backgroundColor: effectiveColor, color: contrastText(effectiveColor) }}
+            style={tagStyle(entity.color)}
           >
             {entity.name
               ? `#${entity.name}`

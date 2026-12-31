@@ -1,6 +1,6 @@
 import type { Account, Category, Payee } from "@/types/entities";
 import type { LedgerRow } from "./ledger";
-import { editTags, planEdit, typedAmount, type Names } from "./planEdit";
+import { editTags, hasSign, planEdit, takesCategory, typedAmount, type Names } from "./planEdit";
 
 const names: Names = {
   accounts: new Map([["bank", { id: "bank", name: "Bank", offBudget: false, closed: false }], ["card", { id: "card", name: "Card", offBudget: false, closed: false }], ["loan", { id: "loan", name: "Loan", offBudget: true, closed: false }], ["old", { id: "old", name: "Old", offBudget: false, closed: true }]] as unknown as [string, Account][]),
@@ -10,6 +10,11 @@ const names: Names = {
 const row = (more: Partial<LedgerRow> = {}): LedgerRow => ({ id: "t1", accountId: "bank", accountName: "Bank", date: "2026-11-03", amountMinor: -1250, payeeId: "shop", payeeName: "Shop", categoryId: null, categoryName: null, notes: null, transferId: null, cleared: false, reconciled: false, scheduleId: null, importedPayee: null, imported: false, isParent: false, parentId: null, matched: true, ...more });
 
 describe("editing entries", () => {
+  it("does not call an entry uncategorized while the accounts or payees are still being read", () => {
+    const none = new Map<string, never>();
+    expect(takesCategory({ ...names, accounts: none }, row())).toMatch(/still being read/); expect(takesCategory({ ...names, payees: none }, row())).toMatch(/still being read/);
+    expect(takesCategory(names, row())).toBeNull(); expect(planEdit({ ...names, accounts: none }, [row()], { categoryId: "food" }).items).toEqual([]);
+  });
   it("sends only what changes, and leaves alone what is like that already", () => {
     const plan = planEdit(names, [row(), row({ id: "t2", categoryId: "food" }), row({ id: "t3", categoryId: "fun" })], { categoryId: "food" });
     expect(plan.unchanged.map((r) => r.id)).toEqual(["t2"]);
@@ -42,6 +47,11 @@ describe("editing entries", () => {
     const transfer = row({ transferId: "x", payeeId: "to-card" });
     expect(planEdit(names, [transfer], { amount: -900 }, new Map([["t1", row({ id: "x", accountId: "card", accountName: "Card", reconciled: true })]])).blocked[0].why).toMatch(/Card, is reconciled/);
     expect(planEdit(names, [transfer], { amount: -900 }, new Map([["t1", null]])).blocked[0].why).toMatch(/missing/);
+    // Each side has a date of its own, as in Actual.
+    expect(planEdit(names, [transfer], { date: "2026-11-09" }, new Map([["t1", row({ id: "x", accountId: "card", reconciled: true })]])).items).toHaveLength(1);
+    expect(planEdit(names, [transfer], { date: "2026-11-09" }, new Map([["t1", null]])).blocked[0].why).toMatch(/missing/);
+    // Another payee would move or delete the other side.
+    expect(planEdit(names, [transfer], { payeeId: "to-loan" }).blocked[0].why).toMatch(/Undo the transfer first/);
     expect(planEdit(names, [transfer], { cleared: true }, new Map([["t1", row({ id: "x", accountId: "card", reconciled: true })]])).items).toHaveLength(1);
   });
   it("makes a new payee once, with the first entry that takes it", () => {
@@ -66,4 +76,8 @@ it("reads an amount as it is typed, and refuses what is not one", () => {
   expect(["12", "-12.5", "1,234.56", "(3.20)", "+4", ".5"].map(typedAmount)).toEqual([1200, -1250, 123456, -320, 400, 50]);
   expect(["(3.20", "3.20)", "-(3)", "(-3)"].map(typedAmount)).toEqual([null, null, null, null]);
   expect(["", "abc", "1.234", "12,5", "1,23", "--1", "99999999999999999"].map(typedAmount)).toEqual(Array(7).fill(null));
+  expect(["12.50+3", "-10+2.5", "(10+2)*3", "100/3", "2*(1,000-0.5)", "0.1+0.2", "-(3+1)", "5-5"].map(typedAmount)).toEqual([1550, -750, 3600, 3333, 199900, 30, -400, 0]);
+  expect(["1+", "1//2", "(1+2", "1/0", "2(3)", "1.2.3+1", "1+a"].map(typedAmount)).toEqual(Array(7).fill(null));
+  // Brackets around one number are money out, as banks write it. Around a sum they are only brackets.
+  expect(["-5", "+5", "(3.20)", "(10+2)*3", "5-3"].map(hasSign)).toEqual([true, true, true, false, false]);
 });

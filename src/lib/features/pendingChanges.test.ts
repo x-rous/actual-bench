@@ -25,3 +25,10 @@ it("requires saved data wherever the global panel is hidden", () => {
   expect(getFeatureEntryState(getFeatureForPath("/query"), true, true).blocked).toBe(false);
   expect(getFeatureForPath("/loans-unrelated")).toBeUndefined();
 });
+
+it("shows staged changes on Transactions only while some wait, and asks for them to be saved before it opens", () => {
+  const feature = getFeatureForPath("/transactions");
+  expect(getFeatureEntryState(feature, false, false)).toEqual({ blocked: false, usesBudgetActions: false, showStagedActions: false });
+  expect(getFeatureEntryState(feature, true, false)).toEqual({ blocked: true, usesBudgetActions: false, showStagedActions: true });
+  expect(getFeatureEntryState(feature, false, true)).toEqual({ blocked: true, usesBudgetActions: true, showStagedActions: true });
+});

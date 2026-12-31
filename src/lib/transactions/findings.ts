@@ -17,11 +17,13 @@ export type Finding = {
   /** The entries it is about, the one to look at first. */ entryIds: string[]; accountIds: string[]; date: string; amountMinor: number;
   /** What it was decided on: when this changes, a finding that was put away comes back. Notes and categories are not in it. */ fingerprint: string;
   scheduleId?: string;
+  /** The amounts and days behind the evidence, to draw it: `usual` and `highest` of what came before, `was` the last time, `lines` what a split adds up to. */ facts?: { usual?: number; highest?: number; was?: number; lines?: number; days?: number };
+  /** The same thing seen from the other account of a transfer. What is decided about one is decided about both. */ twin?: { key: string; fingerprint: string };
 };
 /** How far back the entries that are checked go. */
 export const CHECKED_DAYS = 365;
 /** Days and counts the checks go by. */
-export const LIMITS = { apartDays: 3, unclearedDays: 30, unusualDays: 60, unusualTimes: 3, sample: 5, unusualMinor: 2_000, graceDays: 3 };
+export const LIMITS = { apartDays: 3, unclearedDays: 30, unusualDays: 60, unusualTimes: 3, sample: 5, unusualMinor: 2_000, graceDays: 3, /** From so many of one amount a year on, a payee simply takes it often. */ often: 3 };
 
 const DAY = 86_400_000;
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY);
@@ -52,19 +54,30 @@ function duplicates(entries: readonly LedgerEntry[]): Finding[] {
   const groups = new Map<string, LedgerEntry[]>(), found: Finding[] = [];
   for (const e of entries) if (e.amountMinor && !e.scheduleId) push(groups, `${e.accountId}|${e.amountMinor}`, e);
   for (const group of groups.values()) {
-    const rows = [...group].sort((a, b) => a.date.localeCompare(b.date)), used = new Set<string>();
+    const rows = [...group].sort((a, b) => a.date.localeCompare(b.date)), used = new Set<string>(), whoOf = (e: LedgerEntry) => e.payeeId ?? words(e.importedPayee), times = new Map<string, number>();
+    for (const e of rows) times.set(whoOf(e), (times.get(whoOf(e)) ?? 0) + 1);
     rows.forEach((a, i) => {
       if (used.has(a.id)) return;
       const b = rows.slice(i + 1).find((x) => !used.has(x.id) && daysBetween(a.date, x.date) <= LIMITS.apartDays && !(a.transferId && x.transferId && a.payeeId !== x.payeeId) &&
         // Two entries the bank itself sent are two payments.
-        !(a.imported && x.imported) && ((a.payeeId && a.payeeId === x.payeeId) || (words(a.importedPayee) && words(a.importedPayee) === words(x.importedPayee))));
+        !(a.imported && x.imported) &&
+        // The same coffee every other day is not a mistake. One typed by hand next to one from the bank still can be.
+        (a.imported !== x.imported || times.get(whoOf(a))! < LIMITS.often) && ((a.payeeId && a.payeeId === x.payeeId) || (words(a.importedPayee) && words(a.importedPayee) === words(x.importedPayee))));
       if (!b) return;
       used.add(a.id); used.add(b.id);
       const apart = daysBetween(a.date, b.date);
       found.push(finding("duplicate", [a, b], nameOf(a), `Two entries of ${show(a.amountMinor)} in ${a.accountName}, ${apart ? `${apart} ${apart === 1 ? "day" : "days"} apart` : "on the same day"}, with the same ${a.payeeId && a.payeeId === b.payeeId ? "payee" : "text from the bank"}.`));
     });
   }
-  return found;
+  return onceEach(found, entries);
+}
+/** A transfer that was entered twice is there twice in both accounts. It is said once, for the account the money left. */
+function onceEach(found: Finding[], entries: readonly LedgerEntry[]): Finding[] {
+  const byId = new Map(entries.map((e) => [e.id, e])), key = (ids: readonly string[]) => [...ids].sort().join("+"), by = new Map(found.map((f) => [key(f.entryIds), f]));
+  return found.flatMap((f) => {
+    const others = f.entryIds.map((id) => byId.get(id)?.transferId ?? ""), twin = others.every(Boolean) ? by.get(key(others)) : undefined;
+    return !twin || twin === f ? [f] : f.amountMinor < 0 ? [{ ...f, twin: { key: twin.key, fingerprint: twin.fingerprint } }] : [];
+  });
 }
 
 function transfers(entries: readonly LedgerEntry[], accounts: ReadonlyMap<string, Account>): Finding[] {
@@ -88,11 +101,11 @@ function uncleared(entries: readonly LedgerEntry[], today: string): Finding[] {
   const last = new Map<string, string>();
   for (const e of entries) if (e.cleared && e.date > (last.get(e.accountId) ?? "")) last.set(e.accountId, e.date);
   return entries.filter((e) => !e.cleared && e.date <= today && daysBetween(e.date, today) > LIMITS.unclearedDays && (last.get(e.accountId) ?? "") > e.date)
-    .map((e) => finding("uncleared", [e], nameOf(e), `Not cleared for ${daysBetween(e.date, today)} days, while later entries in ${e.accountName} are.`));
+    .map((e) => ({ ...finding("uncleared", [e], nameOf(e), `Not cleared for ${daysBetween(e.date, today)} days, while later entries in ${e.accountName} are.`), facts: { days: daysBetween(e.date, today) } }));
 }
 
 const splits = (entries: readonly LedgerEntry[]) => entries.filter((e) => e.isParent && e.lines.reduce((s, l) => s + l.amountMinor, 0) !== e.amountMinor)
-  .map((e) => { const sum = e.lines.reduce((s, l) => s + l.amountMinor, 0); return finding("split", [e], nameOf(e), `The lines add up to ${show(sum)}, and the entry is ${show(e.amountMinor)}: ${show(e.amountMinor - sum)} is not in any line.`); });
+  .map((e) => { const sum = e.lines.reduce((s, l) => s + l.amountMinor, 0); return { ...finding("split", [e], nameOf(e), `The lines add up to ${show(sum)}, and the entry is ${show(e.amountMinor)}: ${show(e.amountMinor - sum)} is not in any line.`), facts: { lines: sum } }; });
 
 /** Amounts out of line with what the same payee took before, and regular ones that took another amount. */
 function amounts(entries: readonly LedgerEntry[], today: string): Finding[] {
@@ -109,11 +122,11 @@ function amounts(entries: readonly LedgerEntry[], today: string): Finding[] {
       const now = 0 - e.amountMinor, last = rows.slice(Math.max(0, i - 3), i);
       const monthly = last.length === 3 && [...last, e].every((r, n, all) => { if (!n) return true; const gap = daysBetween(all[n - 1].date, r.date); return gap >= 25 && gap <= 35; }), was = i ? 0 - rows[i - 1].amountMinor : 0;
       if (monthly && last.every((r) => 0 - r.amountMinor === was) && now !== was) {
-        found.push(finding("price", [e], nameOf(e), `It was ${show(was)} the last ${last.length} times and is ${show(now)} now: ${show(Math.abs(now - was))} ${now > was ? "more" : "less"}, about ${((Math.abs(now - was) / was) * 100).toFixed(1)}%.`, last.map((r) => r.amountMinor))); return;
+        found.push({ facts: { was }, ...finding("price", [e], nameOf(e), `It was ${show(was)} the last ${last.length} times and is ${show(now)} now: ${show(Math.abs(now - was))} ${now > was ? "more" : "less"}, about ${((Math.abs(now - was) / was) * 100).toFixed(1)}%.`, last.map((r) => r.amountMinor)) }); return;
       }
       if (before.length < LIMITS.sample) return;
       const usual = median(before), highest = before[before.length - 1];
-      if (now >= usual * LIMITS.unusualTimes && now - usual >= LIMITS.unusualMinor && now > highest) found.push(finding("amount", [e], nameOf(e), `${show(now)}, where the ${before.length} entries before it are usually around ${show(usual)}, at most ${show(highest)}.`, before));
+      if (now >= usual * LIMITS.unusualTimes && now - usual >= LIMITS.unusualMinor && now > highest) found.push({ facts: { usual, highest }, ...finding("amount", [e], nameOf(e), `${show(now)}, where the ${before.length} entries before it are usually around ${show(usual)}, at most ${show(highest)}.`, before) });
     });
   }
   return found;
@@ -123,7 +136,7 @@ const schedules = (list: readonly Schedule[], names: { payee: (id: string) => st
   if (s.completed || !s.nextDate || daysBetween(s.nextDate, today) <= LIMITS.graceDays) return [];
   const name = s.name?.trim() || (s.payeeId ? names.payee(s.payeeId) : "A schedule without a name");
   // There is no entry to point at: the schedule and the day it was due stand for it.
-  return [{ key: `schedule:${s.id}:${s.nextDate}`, detector: "schedule" as const, title: name, evidence: `Due on ${s.nextDate}, ${daysBetween(s.nextDate, today)} days ago, and no entry has been linked to it.`, entryIds: [], accountIds: s.accountId ? [s.accountId] : [], date: s.nextDate, amountMinor: 0, fingerprint: s.nextDate, scheduleId: s.id }];
+  return [{ key: `schedule:${s.id}:${s.nextDate}`, detector: "schedule" as const, title: name, evidence: `Due on ${s.nextDate}, ${daysBetween(s.nextDate, today)} days ago, and no entry has been linked to it.`, entryIds: [], accountIds: s.accountId ? [s.accountId] : [], date: s.nextDate, amountMinor: 0, fingerprint: s.nextDate, scheduleId: s.id, facts: { days: daysBetween(s.nextDate, today) } }];
 });
 
 export function findFindings({ entries, accounts, schedules: list, payeeName, today }: { /** All entries of the time looked at, splits whole. */ entries: readonly LedgerEntry[]; accounts: ReadonlyMap<string, Account>; schedules: readonly Schedule[]; payeeName: (id: string) => string; today: string }): Finding[] {
@@ -135,5 +148,6 @@ export type Decision = { key: string; state: "dismissed" | "deferred"; fingerpri
 /** Those that are open: never decided about, put off until a day that has come, or changed since. */
 export function openFindings(findings: readonly Finding[], decisions: readonly Decision[], today: string): Finding[] {
   const by = new Map(decisions.map((d) => [d.key, d]));
-  return findings.filter((f) => { const d = by.get(f.key); return !d || d.fingerprint !== f.fingerprint || (d.state === "deferred" && !!d.until && d.until <= today); });
+  const holds = (f: { key: string; fingerprint: string }) => { const d = by.get(f.key); return !!d && d.fingerprint === f.fingerprint && !(d.state === "deferred" && !!d.until && d.until <= today); };
+  return findings.filter((f) => !holds(f) && !(f.twin && holds(f.twin)));
 }

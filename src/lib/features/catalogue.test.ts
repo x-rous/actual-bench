@@ -8,7 +8,7 @@ describe("feature presentation contracts", () => {
     expect(FEATURE_SECTIONS.flatMap((section) => section.items)).toEqual(FEATURES);
     expect(FEATURES.filter((feature) => feature.maturity === "experimental")).toHaveLength(8);
     expect(FEATURES.filter((feature) => feature.groupId === "financial-management").map((feature) => feature.id)).toEqual([
-      "transactions", "financial-insights", "budget-management", "cashflow-planning", "reconciliation", "credit-cards", "assets", "loans",
+      "financial-insights", "budget-management", "cashflow-planning", "credit-cards", "assets", "loans", "reconciliation", "transactions",
     ]);
     expect(FEATURES.filter((feature) => feature.groupId === "sync-automations").map((feature) => feature.id)).toEqual([
       "sync", "backups", "automations", "fx-rates",
@@ -38,7 +38,7 @@ describe("feature presentation contracts", () => {
   it("exposes staged actions only where existing entity or budget edits use them", () => {
     expect(FEATURES.filter((feature) => feature.usesStagedActions).map((feature) => feature.href)).toEqual([
       "/accounts", "/categories", "/payees", "/tags", "/rules", "/schedules",
-      "/transactions", "/budget-management", "/payees/cleanup", "/rules/diagnostics",
+      "/budget-management", "/payees/cleanup", "/rules/diagnostics",
     ]);
   });
 

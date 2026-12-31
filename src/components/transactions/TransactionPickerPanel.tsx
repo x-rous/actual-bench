@@ -5,14 +5,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { Checkbox } from "@/components/ui/checkbox";
 import { selectActiveInstance, useConnectionStore } from "@/store/connection";
-import type { ComboboxOption } from "@/components/ui/combobox";
 import { DataTable, Text, type Column, type SortState } from "@/features/credit-cards/components/primitives/DataTable";
 import { useTransactionsLink } from "@/lib/transactions/link";
 import { shortDate } from "@/features/credit-cards/components/primitives/format";
 import { formatAmount } from "@/features/assets-debt/lib/money";
 import { ALL_FILTERS, TransactionFilterBar, type LockedKey, type PickerFilterKey } from "./TransactionFilterBar";
 import { PickerInsights, pickChips, type InsightsOptions } from "./PickerInsights";
-import { emptyFilterState, emptyPicks, fetchNoteTags, hasPicks, tagsOf, withPicks, type InsightPicks, type PickedTransaction, type PickerConstraints, type PickerFilterState } from "./transactionPickerQuery";
+import { tagChoices, emptyFilterState, emptyPicks, fetchNoteTags, hasPicks, tagsOf, withPicks, type InsightPicks, type PickedTransaction, type PickerConstraints, type PickerFilterState } from "./transactionPickerQuery";
 import { useTransactionReference } from "./useTransactionReference";
 import { useTransactionSearch } from "./useTransactionSearch";
 
@@ -109,12 +108,7 @@ export function TransactionPickerPanel({ constraints, lockedLabels, defaults, mu
   // Tags: Actual's defined ones, every #word used in any Notes in the budget, and any in the loaded rows.
   const connection = useConnectionStore(selectActiveInstance);
   const used = useQuery({ queryKey: ["transactionPickerTags", connection?.id], enabled: !!connection, queryFn: () => fetchNoteTags(connection!) });
-  const tagOptions = useMemo<ComboboxOption[]>(() => {
-    const defined = new Map(reference.tags.map((t) => [t.id, t.name]));
-    for (const tag of used.data ?? []) if (!defined.has(tag)) defined.set(tag, tag);
-    for (const r of search.rows) for (const tag of tagsOf(r.notes)) if (!defined.has(tag)) defined.set(tag, tag);
-    return [...defined].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => ({ id, name }));
-  }, [reference.tags, used.data, search.rows]);
+  const tagOptions = useMemo(() => tagChoices(reference.tags, [...(used.data ?? []), ...search.rows.flatMap((r) => tagsOf(r.notes))]), [reference.tags, used.data, search.rows]);
   const dateSorted = sort?.key === "date";
   const rows = useMemo(() => {
     const list = [...loaded];
@@ -198,7 +192,7 @@ export function TransactionPickerPanel({ constraints, lockedLabels, defaults, mu
         </span>
       ))}
       {chartsOn && !showCharts && <button type="button" className="hover:text-foreground" onClick={() => setShowCharts(true)}>Show charts</button>}
-      {canOpen && <OpenInTransactions onHand={() => useTransactionsLink.getState().hand({ budgetSyncId: connection.budgetSyncId, title: linkTitle ?? "the list you came from", base: { ...filters, search: searchDraft }, picks, constraints: baseConstraints, labels: lockedLabels, back: window.location.pathname + window.location.search })} />}
+      {canOpen && <OpenInTransactions onHand={() => useTransactionsLink.getState().hand({ budgetSyncId: connection.budgetSyncId, title: linkTitle ?? "the list you came from", base: { ...filters, search: searchDraft }, picks, constraints: { ...baseConstraints, anyWithoutCategory: true }, labels: lockedLabels, back: window.location.pathname + window.location.search })} />}
       {!readOnly && <label className="ml-auto flex cursor-pointer items-center gap-1.5"><Checkbox checked={onlySelected} onCheckedChange={(c) => setOnlySelected(c === true)} aria-label="Show selected only" disabled={picked.length === 0 && !onlySelected} />Show selected only</label>}
     </div>
     {search.isError && <p role="alert" className="text-sm text-destructive">{search.error instanceof Error ? search.error.message : "The transaction query failed"}</p>}

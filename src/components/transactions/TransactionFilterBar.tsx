@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import type { ComboboxOption } from "@/components/ui/combobox";
 import { SearchInput } from "@/components/ui/search-input";
 import { ConditionsEditor, newCondition } from "./ConditionsEditor";
-import { AmountChip, DateChip, FacetChip, LockedChip, Segmented, TagsChip, TransfersChip } from "./filterChips";
+import type { FacetOption } from "./FacetList";
+import { AmountChip, DateChip, FacetChip, LockedChip, TagsChip, TransfersChip } from "./filterChips";
 import type { PickerConstraints, PickerFilterState } from "./transactionPickerQuery";
 
 /** The filters a caller can offer. A filter that is not offered keeps the value the caller's `defaults` gave it (a fixed rule). */
@@ -26,7 +27,7 @@ export function lockedChipsFor(constraints: PickerConstraints = {}, labels: Part
 }
 
 export type FilterReference = {
-  accountOptions: ComboboxOption[]; categoryOptions: ComboboxOption[]; payeeOptions: ComboboxOption[]; tagOptions: ComboboxOption[];
+  accountOptions: ComboboxOption[]; categoryOptions: ComboboxOption[]; payeeOptions: ComboboxOption[]; tagOptions: FacetOption[];
   names: { account: (id: string) => string; category: (id: string) => string; payee: (id: string) => string };
 };
 /**
@@ -50,18 +51,17 @@ export function TransactionFilterBar({ state, onChange, onClear, offered, constr
     {has("search") && <SearchInput size="default" inputRef={searchRef} autoFocus aria-label="Search transactions" placeholder="Search payee, notes, category, account or amount" className="w-full" value={state.search} onValueChange={(search) => set({ search })} />}
     <div className="flex flex-wrap items-center gap-1.5">
       {has("date") && <DateChip value={state.date} onChange={(date) => set({ date })} />}
-      {has("amount") && <AmountChip value={state.amount} onChange={(amount) => set({ amount })} />}
-      {has("type") && !constraints?.amountSign && <Segmented label="Type" value={state.type} options={[{ value: "all", label: "All" }, { value: "expenses", label: "Expenses" }, { value: "income", label: "Income" }]} onChange={(type) => set({ type })} />}
       {has("accounts") && <FacetChip name="Account" plural="accounts" options={reference.accountOptions} value={state.accounts} onChange={(accounts) => set({ accounts })} onReset={() => set({ accounts: { ids: [], not: false } })} nameOf={reference.names.account} />}
       {has("categories") && <FacetChip name="Category" plural="categories" options={reference.categoryOptions} value={state.categories} onChange={(v) => set({ categories: { ...state.categories, ...v } })} onReset={() => set({ categories: { ids: [], not: false, uncategorized: false } })} nameOf={reference.names.category} extra={{ label: "Uncategorized", checked: state.categories.uncategorized, onChange: (uncategorized) => set({ categories: { ...state.categories, uncategorized } }) }} />}
       {has("payees") && <FacetChip name="Payee" plural="payees" options={reference.payeeOptions} value={state.payees} onChange={(v) => set({ payees: { ...state.payees, ...v } })} onReset={() => set({ payees: { ids: [], not: false, none: false } })} nameOf={reference.names.payee} extra={{ label: "No payee", checked: state.payees.none, onChange: (none) => set({ payees: { ...state.payees, none } }) }} />}
+      {has("amount") && <AmountChip value={state.amount} direction={has("type") && !constraints?.amountSign ? state.type : undefined} onChange={(amount, type) => set({ amount, ...(type ? { type } : {}) })} />}
       {has("tags") && <TagsChip options={reference.tagOptions} value={state.tags} onChange={(tags) => set({ tags })} />}
       {has("transfers") && !constraints?.excludeTransfers && !constraints?.excludeTransferPayees && !constraints?.transfersOnly && <TransfersChip value={state.transfers} onChange={(transfers) => set({ transfers })} />}
       {extra}
       {locked.map((l) => <LockedChip key={`${l.key}:${l.label}`} label={l.label} reason={l.reason} />)}
       <span className="ml-auto flex items-center gap-1">
-        {has("advanced") && <Button size="xs" variant="ghost" aria-expanded={advancedOpen} onClick={() => { const open = !advancedOpen; onAdvancedOpen(open); set({ advanced: open ? (state.advanced ?? { match: "all", conditions: [newCondition()] }) : null }); }}>Advanced</Button>}
-        {active && <Button size="xs" variant="ghost" onClick={onClear}><X className="size-3" aria-hidden />Clear all</Button>}
+        {has("advanced") && <Button size="xs" variant="ghost" className="font-normal" aria-expanded={advancedOpen} onClick={() => { const open = !advancedOpen; onAdvancedOpen(open); set({ advanced: open ? (state.advanced ?? { match: "all", conditions: [newCondition()] }) : null }); }}>Advanced</Button>}
+        {active && <Button size="xs" variant="ghost" className="font-normal" onClick={onClear}><X className="size-3" aria-hidden />Clear all</Button>}
       </span>
     </div>
     {has("advanced") && advancedOpen && state.advanced && <div className="rounded-lg border bg-muted/20 p-3"><ConditionsEditor value={state.advanced} onChange={(advanced) => set({ advanced })} excludeAccountIds={constraints?.excludeAccountIds} excludeTransferPayees={!!(constraints?.excludeTransfers || constraints?.excludeTransferPayees)} /></div>}

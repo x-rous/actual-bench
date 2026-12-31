@@ -33,7 +33,9 @@ import {
 import { cn } from "@/lib/utils";
 import { PillGroup } from "@/components/ui/pill-group";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { formatMonthLabel, monthsInRange } from "@/lib/budget/monthMath";
+import { emptyFilterState } from "@/components/transactions/transactionPickerQuery";
+import { useOpenTransactions } from "@/lib/transactions/useOpenTransactions";
+import { firstDayOfMonth, formatMonthLabel, lastDayOfMonth, monthsInRange } from "@/lib/budget/monthMath";
 import { AnalysisHeader } from "./analysis/AnalysisHeader";
 import {
   amountTone,
@@ -508,6 +510,20 @@ function EmptyState({ message }: { message: string }) {
 }
 
 // ─── dialog ───────────────────────────────────────────────────────────────────
+
+/** The same entries on the Transactions page, where they can be changed. */
+function OpenInTransactions({ target }: { target: BudgetTransactionsDrilldown }) {
+  const open = useOpenTransactions();
+  return (
+    <button
+      type="button"
+      onClick={() => open({ scope: "on", closed: true, base: emptyFilterState({ date: { preset: "custom", from: firstDayOfMonth(target.monthStart), to: lastDayOfMonth(target.monthEnd) }, categories: { ids: target.categoryIds, not: false, uncategorized: false } }) })}
+      className="h-7 shrink-0 text-xs underline underline-offset-2 hover:text-foreground"
+    >
+      Open in Transactions
+    </button>
+  );
+}
 
 export function BudgetTransactionsDialog({ target, browserOptions, onClose, varianceLink }: Props) {
   // Not compiled. The table object stays the same while its rows and sort order change, so the React Compiler would cache what is
@@ -1607,6 +1623,7 @@ export function BudgetTransactionsDialog({ target, browserOptions, onClose, vari
                       writes out the rows as filtered and sorted below, and
                       belonged next to them.
                     */}
+                    {effectiveTarget && <OpenInTransactions target={effectiveTarget} />}
                     <button
                       type="button"
                       onClick={() =>

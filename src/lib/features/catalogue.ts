@@ -21,7 +21,7 @@ export type FeatureDefinition = {
   /** Visibility of existing staged-Actual controls; never selects a save handler. */
   usesStagedActions: boolean;
   /** Global panel shown alongside this feature; local workflow panels are separate. */
-  pendingChangesPanel: "entities" | "budget" | "none";
+  pendingChangesPanel: "entities" | /** Only while something waits in it, on a page that writes at once. */ "entities-when-any" | "budget" | "none";
   /** Resolve incompatible global drafts before mounting the workspace. */
   requiresSavedData: boolean;
 };
@@ -133,20 +133,6 @@ export const FEATURES: readonly FeatureDefinition[] = [
     requiresSavedData: false,
   },
   {
-    id: "transactions",
-    label: "Transactions",
-    href: "/transactions",
-    groupId: "financial-management",
-    icon: ReceiptText,
-    description: "Find, edit and split entries in one list, change many at once with a preview, and go through duplicates, unlinked transfers and other things worth a look.",
-    accessSummary: "Create, edit, split, merge and delete transactions. Each change is written at once and can mostly be undone.",
-    maturity: "experimental",
-    docsUrl: `${DOCS_BASE_URL}user-guide/transactions/`,
-    usesStagedActions: true,
-    pendingChangesPanel: "entities",
-    requiresSavedData: true,
-  },
-  {
     id: "financial-insights",
     label: "Financial Insights",
     href: "/financial-insights",
@@ -193,21 +179,6 @@ export const FEATURES: readonly FeatureDefinition[] = [
     requiresSavedData: true,
   },
   {
-    id: "reconciliation",
-    label: "Bank Reconciliation",
-    href: "/reconciliation",
-    groupId: "financial-management",
-    icon: ClipboardCheck,
-    description: "Import transactions from bank statements, including PDFs, and reconcile them row by row with Actual. Review changes before applying.",
-    accessSummary: "Create, edit and delete transactions on Apply.",
-    maturity: "stable",
-    docsUrl: `${DOCS_BASE_URL}user-guide/bank-reconciliation/`,
-    feedbackUrl: `${ISSUE_BASE_URL}200`,
-    usesStagedActions: false,
-    pendingChangesPanel: "none",
-    requiresSavedData: true,
-  },
-  {
     id: "credit-cards",
     label: "Credit Cards",
     href: "/credit-cards",
@@ -243,6 +214,35 @@ export const FEATURES: readonly FeatureDefinition[] = [
     feedbackUrl: `${ISSUE_BASE_URL}399`,
     usesStagedActions: false,
     pendingChangesPanel: "none",
+    requiresSavedData: true,
+  },
+  {
+    id: "reconciliation",
+    label: "Bank Reconciliation",
+    href: "/reconciliation",
+    groupId: "financial-management",
+    icon: ClipboardCheck,
+    description: "Import transactions from bank statements, including PDFs, and reconcile them row by row with Actual. Review changes before applying.",
+    accessSummary: "Create, edit and delete transactions on Apply.",
+    maturity: "stable",
+    docsUrl: `${DOCS_BASE_URL}user-guide/bank-reconciliation/`,
+    feedbackUrl: `${ISSUE_BASE_URL}200`,
+    usesStagedActions: false,
+    pendingChangesPanel: "none",
+    requiresSavedData: true,
+  },
+  {
+    id: "transactions",
+    label: "Transactions",
+    href: "/transactions",
+    groupId: "financial-management",
+    icon: ReceiptText,
+    description: "Find, edit and split entries in one list, change many at once with a preview, and go through duplicates, unlinked transfers and other things worth a look.",
+    accessSummary: "Create, edit, split, merge and delete transactions. Each change is written at once and can mostly be undone.",
+    maturity: "experimental",
+    docsUrl: `${DOCS_BASE_URL}user-guide/transactions/`,
+    usesStagedActions: false,
+    pendingChangesPanel: "entities-when-any",
     requiresSavedData: true,
   },
   {

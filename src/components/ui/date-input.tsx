@@ -35,6 +35,7 @@ function DateInput({
   "aria-invalid": ariaInvalid,
   "aria-describedby": ariaDescribedBy,
   onValidityChange,
+  openOnClick = false,
   ...dataProps
 }: {
   value: string
@@ -58,6 +59,8 @@ function DateInput({
    * itself has refused, rather than submitting the last good value.
    */
   onValidityChange?: (valid: boolean) => void
+  /** A click in the text opens the calendar too. The keyboard stays in the text. */
+  openOnClick?: boolean
   [dataAttribute: `data-${string}`]: string | undefined
 }) {
   const budgetFormat = useBudgetDateFormat()
@@ -65,6 +68,10 @@ function DateInput({
   const [draft, setDraft] = React.useState(() => formatTypedDate(value, dateFormat))
   const [invalid, setInvalid] = React.useState(false)
   const [open, setOpen] = React.useState(false)
+  /** Opened by a click in the text, so the calendar does not take the keyboard. */
+  const [beside, setBeside] = React.useState(false)
+  const box = React.useRef<HTMLDivElement>(null)
+  const calendar = React.useRef<HTMLDivElement>(null)
   const [shown, setShown] = React.useState({ value, dateFormat })
   // A new value from outside (or a format change) replaces what is shown.
   if (shown.value !== value || shown.dateFormat !== dateFormat) {
@@ -110,7 +117,7 @@ function DateInput({
   const selected = value ? parse(value, "yyyy-MM-dd", new Date()) : undefined
 
   return (
-    <div className={cn("relative flex w-full min-w-0 items-center", className)}>
+    <div ref={box} className={cn("relative flex w-full min-w-0 items-center", className)}>
       <Input
         {...dataProps}
         id={id}
@@ -126,16 +133,29 @@ function DateInput({
           setDraft(event.target.value)
           if (invalid) setInvalid(false)
         }}
-        onBlur={(event) => commit(event.target.value)}
+        onClick={openOnClick ? () => { setBeside(true); setOpen(true) } : undefined}
+        onBlur={(event) => {
+          commit(event.target.value)
+          if (beside && !calendar.current?.contains(event.relatedTarget)) setOpen(false)
+        }}
         onKeyDown={(event) => {
           if (event.key === "Enter") {
             event.preventDefault()
             commit(event.currentTarget.value)
+            if (beside) setOpen(false)
           }
         }}
         className={cn("pr-7 tabular-nums", inputClassName)}
       />
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover
+        open={open}
+        onOpenChange={(next, { reason, event }) => {
+          // A click in the text belongs to the field.
+          if (!next && reason === "outside-press" && event.target instanceof HTMLInputElement && box.current?.contains(event.target)) return
+          if (next) setBeside(false)
+          setOpen(next)
+        }}
+      >
         <PopoverTrigger
           render={
             <button
@@ -148,8 +168,10 @@ function DateInput({
             </button>
           }
         />
-        <PopoverContent align="end" className="w-auto p-0">
+        <PopoverContent ref={calendar} align={beside ? "start" : "end"} anchor={beside ? box : undefined} sideOffset={beside ? 4 : 8} className="w-auto p-0" initialFocus={beside ? false : undefined} finalFocus={beside ? false : undefined} onMouseDown={(event) => { if (beside) event.preventDefault() }}>
           <DatePickerPanel
+            key={beside ? value : "own"}
+            autoFocus={!beside}
             selected={selected}
             onSelect={(date) => {
               const iso = format(date, "yyyy-MM-dd")

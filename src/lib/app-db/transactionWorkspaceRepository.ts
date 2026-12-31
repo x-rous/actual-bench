@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Decision } from "@/lib/transactions/findings";
-import { decisionRequest, historyRequest, MAX_HISTORY, MAX_VIEWS, undoStepRequest, viewDefinition, viewRequest, type HistoryRecord, type SavedView, type ViewDefinition } from "@/lib/transactions/views";
+import { decisionRequest, MAX_VIEWS, viewDefinition, viewRequest, type SavedView, type ViewDefinition } from "@/lib/transactions/views";
 import { AppDbConflictError, AppDbValidationError } from "./errors";
 import type { SqliteDatabase } from "./types";
 
@@ -54,47 +54,3 @@ export function reopenTransactionFindings(db: SqliteDatabase, budgetSyncId: stri
   if (key) db.prepare("DELETE FROM transaction_decisions WHERE budget_sync_id = ? AND finding_key = ?").run(budget, key); else db.prepare("DELETE FROM transaction_decisions WHERE budget_sync_id = ?").run(budget);
   return listTransactionDecisions(db, budget);
 }
-
-type HistoryRow = { id: string; created_at: string; title: string; body: string; undone_at: string | null };
-const toRecord = (row: HistoryRow): HistoryRecord[] => { try { const { lines, undo } = JSON.parse(row.body) as Pick<HistoryRecord, "lines" | "undo">; return [{ id: row.id, at: row.created_at, title: row.title, lines, undo, undoneAt: row.undone_at }]; } catch { return []; } };
-/** The latest changes made from the page, or those that touched one entry. */
-export function listTransactionHistory(db: SqliteDatabase, budgetSyncId: string, entryId: string | null, limit = 50): HistoryRecord[] {
-  const rows = entryId
-    ? db.prepare("SELECT id, created_at, title, body, undone_at FROM transaction_history WHERE budget_sync_id = ? AND EXISTS (SELECT 1 FROM json_each(entry_ids) WHERE value = ?) ORDER BY created_at DESC, id LIMIT ?").all<HistoryRow>(budgetSyncId, entryId, limit)
-    : db.prepare("SELECT id, created_at, title, body, undone_at FROM transaction_history WHERE budget_sync_id = ? ORDER BY created_at DESC, id LIMIT ?").all<HistoryRow>(budgetSyncId, limit);
-  return rows.flatMap(toRecord);
-}
-/** How many there are to undo or look at. */
-export const countTransactionHistory = (db: SqliteDatabase, budgetSyncId: string): number => db.prepare("SELECT COUNT(*) AS n FROM transaction_history WHERE budget_sync_id = ?").get<{ n: number }>(budgetSyncId)!.n;
-export function addTransactionHistory(db: SqliteDatabase, budgetSyncId: string, request: unknown): HistoryRecord {
-  const budget = requireBudget(budgetSyncId), { title, lines, undo, entryIds } = read(historyRequest, request, "The change"), id = randomUUID(), at = new Date().toISOString();
-  return db.transaction(() => {
-    db.prepare("INSERT INTO transaction_history (id, budget_sync_id, created_at, title, entry_ids, body) VALUES (?, ?, ?, ?, ?, ?)").run(id, budget, at, title, JSON.stringify(entryIds), JSON.stringify({ lines, undo }));
-    db.prepare("DELETE FROM transaction_history WHERE budget_sync_id = ? AND id NOT IN (SELECT id FROM transaction_history WHERE budget_sync_id = ? ORDER BY created_at DESC, id LIMIT ?)").run(budget, budget, MAX_HISTORY);
-    return { id, at, title, lines: lines as HistoryRecord["lines"], undo: undo as unknown as HistoryRecord["undo"], undoneAt: null };
-  })();
-}
-export function readTransactionHistory(db: SqliteDatabase, budgetSyncId: string, id: string): HistoryRecord {
-  const row = db.prepare("SELECT id, created_at, title, body, undone_at FROM transaction_history WHERE budget_sync_id = ? AND id = ?").get<HistoryRow>(requireBudget(budgetSyncId), id), [record] = row ? toRecord(row) : [];
-  if (!record) throw new AppDbConflictError("This change is not in the list any more.");
-  return record;
-}
-/**
- * Claims one step of the way back just before it is written, lets go of it when nothing was written, or says that it is done. Only the
- * window that claimed a step can go on with it, so two of them never add a deleted entry twice. The change counts as undone when every step is done.
- */
-export function markTransactionUndoStep(db: SqliteDatabase, budgetSyncId: string, id: string, request: unknown): HistoryRecord {
-  const { at, what, token } = read(undoStepRequest, request, "The step");
-  return db.transaction(() => {
-    const record = readTransactionHistory(db, budgetSyncId, id), step = record.undo[at];
-    if (!step) throw new AppDbValidationError("The step is not valid");
-    if (step.done) { if (what === "claim") throw new AppDbConflictError("this was taken back already."); return record; }
-    if (step.claim ? step.claim !== token : what === "done") throw new AppDbConflictError("this was begun in another window.");
-    if (what === "claim") step.claim = token; else delete step.claim;
-    if (what === "done") step.done = true;
-    const undoneAt = record.undo.every((u) => u.done) ? new Date().toISOString() : null;
-    db.prepare("UPDATE transaction_history SET body = ?, undone_at = ? WHERE budget_sync_id = ? AND id = ?").run(JSON.stringify({ lines: record.lines, undo: record.undo }), undoneAt, budgetSyncId.trim(), id);
-    return { ...record, undoneAt };
-  })();
-}
-export function clearTransactionHistory(db: SqliteDatabase, budgetSyncId: string): void { db.prepare("DELETE FROM transaction_history WHERE budget_sync_id = ?").run(requireBudget(budgetSyncId)); }

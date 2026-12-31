@@ -35,7 +35,7 @@ Other planning and historical docs are context only; their status text is never 
 | Budget amounts, transfers, holds | Staged in `src/store/budgetEdits.ts`; written on **Save** |
 | Carryover toggle | Immediate write (`useCarryoverToggle`), per-item results |
 | Notes | Immediate save via transport note methods |
-| Transactions | Immediate, through `src/features/transactions/lib/write.ts` only: each entry is compared with what was shown, written by `applyItems` and read back; many at once only after a preview; the way back is kept in App DB |
+| Transactions | Immediate, through `src/features/transactions/lib/write.ts` only: each entry is compared with what was shown, written by `applyItems` and read back; many at once only after a preview; the way back is kept only while the page is open |
 | Cross Budget Sync | Preview first; written on **Apply** or opted-in safe-only automation |
 | Bank Reconciliation | Staged in session; written on **Apply** after a pre-flight re-read confirms rows are unchanged; never writes a category |
 | Sync flows, run history, FX registry, health metadata | App DB |

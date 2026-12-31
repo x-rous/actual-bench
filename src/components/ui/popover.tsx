@@ -28,6 +28,7 @@ function PopoverContent({
   align = "center",
   sideOffset = 8,
   positionerClassName,
+  anchor,
   children,
   ...props
 }: PopoverPrimitive.Popup.Props & {
@@ -35,10 +36,13 @@ function PopoverContent({
   align?: "start" | "center" | "end";
   sideOffset?: number;
   positionerClassName?: string;
+  /** What the popup lines up with, when that is not its trigger. */
+  anchor?: PopoverPrimitive.Positioner.Props["anchor"];
 }) {
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Positioner
+        anchor={anchor}
         side={side}
         align={align}
         sideOffset={sideOffset}

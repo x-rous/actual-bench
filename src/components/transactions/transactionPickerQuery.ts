@@ -1,4 +1,5 @@
-import { runQuery } from "@/lib/api/query";
+import { tagStyle } from "@/lib/tagColor";
+import { runQuery, tagsInNote } from "@/lib/api/query";
 import { ruleConditionSchema, ruleMatches, ruleWhere, tagsOf, type ConditionSet } from "@/lib/transactions/conditions";
 import type { ConnectionInstance } from "@/store/connection";
 
@@ -28,11 +29,15 @@ export type PickerConstraints = {
   namedIds?: string[];
   /** Transactions that never appear (a few, each becomes a condition). */
   excludeIds?: string[];
+  /** "Uncategorized" leaves out what needs no category: transfers inside the budget, and off-budget accounts. */
+  needsCategory?: boolean;
+  /** The list comes from a page where "Uncategorized" is everything without a category, so it stays that here. */
+  anyWithoutCategory?: boolean;
   /** Splits whose own text has the search words: all their lines count as found. */
   searchParentIds?: string[];
 };
 
-export type DatePreset = "30d" | "90d" | "this-year" | "last-year" | "all" | "custom";
+export type DatePreset = "30d" | "90d" | "this-month" | "last-month" | "this-year" | "last-year" | "all" | "custom";
 /** A set of ids with an "is" / "is not" switch. */
 export type IdFilter = { ids: string[]; not: boolean };
 /** What the user has chosen in the picker. Amounts are absolute integer minor units (the sign is the Type filter's job). */
@@ -66,6 +71,10 @@ export function resolveDateRange(date: PickerFilterState["date"], today: string)
   switch (date.preset) {
     case "30d": return { from: daysBefore(today, 30), to: today };
     case "90d": return { from: daysBefore(today, 90), to: today };
+    case "this-month": case "last-month": {
+      const month = new Date(Date.UTC(year, Number(today.slice(5, 7)) - (date.preset === "this-month" ? 1 : 2), 1));
+      return { from: isoDay(month), to: isoDay(new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 0))) };
+    }
     case "this-year": return { from: `${year}-01-01`, to: today };
     case "last-year": return { from: `${year - 1}-01-01`, to: `${year - 1}-12-31` };
     case "custom": return { ...(date.from ? { from: date.from } : {}), ...(date.to ? { to: date.to } : {}) };
@@ -96,6 +105,9 @@ const validConditions = (set: ConditionSet | null): ConditionSet | null => {
   const conditions = set.conditions.filter((c) => ruleConditionSchema.safeParse(c).success);
   return conditions.length ? { match: set.match, conditions } : null;
 };
+/** Everything that needs a category and has none, as Actual counts it, and the opposite. */
+export const UNCATEGORIZED = { $and: [{ category: null }, { "account.offbudget": false }, { $or: [{ "payee.transfer_acct": null }, { "payee.transfer_acct.offbudget": true }] }] };
+const NEEDS_NONE = { $or: [{ category: { $ne: null } }, { "account.offbudget": true }, { $and: [{ "payee.transfer_acct": { $ne: null } }, { "payee.transfer_acct.offbudget": false }] }] };
 const notEqualAny = (field: string, ids: string[], nullable: boolean) => ({ $and: ids.map((id) => nullable ? { $or: [{ [field]: null }, { [field]: { $ne: id } }] } : { [field]: { $ne: id } }) });
 
 /**
@@ -110,11 +122,11 @@ export function buildSearchFilter(state: PickerFilterState, constraints: PickerC
   if (to) and.push({ date: { $lte: to } });
   if (state.accounts.ids.length) and.push(state.accounts.not ? notEqualAny("account", state.accounts.ids, false) : { account: { $oneof: state.accounts.ids } });
   for (const id of constraints.excludeAccountIds ?? []) and.push({ account: { $ne: id } });
-  const cats = state.categories;
+  const cats = state.categories, bare = constraints.needsCategory ? UNCATEGORIZED : { category: null };
   if (cats.ids.length || cats.uncategorized) {
-    if (cats.not) { if (cats.ids.length) and.push(notEqualAny("category", cats.ids, true)); if (cats.uncategorized) and.push({ category: { $ne: null } }); }
+    if (cats.not) { if (cats.ids.length) and.push(notEqualAny("category", cats.ids, true)); if (cats.uncategorized) and.push(constraints.needsCategory ? NEEDS_NONE : { category: { $ne: null } }); }
     else if (!cats.uncategorized) and.push({ category: { $oneof: cats.ids } });
-    else and.push(cats.ids.length ? { $or: [{ category: { $oneof: cats.ids } }, { category: null }] } : { category: null });
+    else and.push(cats.ids.length ? { $or: [{ category: { $oneof: cats.ids } }, bare] } : bare);
   }
   const payees = state.payees;
   if (payees.ids.length || payees.none) {
@@ -191,14 +203,27 @@ export async function fetchPickerPage(connection: ConnectionInstance, state: Pic
   const splits = new Set(constraints.searchParentIds), lines = new Set(splits.size ? (response.data as { id: string; parent_id?: string }[]).flatMap((r) => (r.parent_id && splits.has(r.parent_id) ? [r.id] : [])) : []);
   return { rows: all.filter((r) => rowMatchesState(r, state, lines.has(r.id))), fetched: all.length };
 }
-/** Every `#tag` used in any transaction's Notes (lower case), read as the distinct Notes values so it stays small. */
-export async function fetchNoteTags(connection: ConnectionInstance): Promise<string[]> {
+/** The different notes that have a # in them, so that reading the tags stays small. */
+async function notesWithTags(connection: ConnectionInstance): Promise<string[]> {
   const response = await runQuery<{ data: unknown }>(connection, { ActualQLquery: { table: "transactions", filter: { notes: { $like: "%#%" } }, groupBy: ["notes"], select: ["notes"], limit: 50_000 } });
   if (!response || !Array.isArray(response.data)) throw new Error("The tag query returned an invalid response");
-  const tags = new Set<string>();
-  for (const raw of response.data as { notes?: unknown }[]) for (const tag of tagsOf(typeof raw.notes === "string" ? raw.notes : null)) tags.add(tag);
-  return [...tags].sort();
+  return (response.data as { notes?: unknown }[]).flatMap(({ notes }) => (typeof notes === "string" ? [notes] : []));
 }
+/** Tags as they are listed: those that start with a number, such as months, the latest first, then the words. */
+export function byTag(a: string, b: string): number {
+  const digits = [a, b].map((t) => /^#?\d/.test(t));
+  return digits[0] && digits[1] ? b.localeCompare(a, undefined, { numeric: true }) : digits[0] ? -1 : digits[1] ? 1 : a.localeCompare(b);
+}
+/** The tags to choose from: those that were made, and those that are only written in notes. */
+export function tagChoices(made: { id: string; name: string; color?: string | null }[], written: Iterable<string>) {
+  const all = new Map(made.map((t) => [t.id, t.name])), colors = new Map(made.map((t) => [t.id, t.color ?? undefined]));
+  for (const tag of written) if (!all.has(tag)) all.set(tag, tag);
+  return [...all].sort((a, b) => byTag(a[1], b[1])).map(([id, name]) => ({ id, name, color: tagStyle(colors.get(id)).backgroundColor }));
+}
+/** Every `#tag` used in any transaction's Notes (lower case). */
+export const fetchNoteTags = async (connection: ConnectionInstance): Promise<string[]> => [...new Set((await notesWithTags(connection)).flatMap((n) => tagsOf(n)))].sort();
+/** The same without the #, written as they are in the notes. */
+export const fetchTagNames = async (connection: ConnectionInstance): Promise<string[]> => [...new Set((await notesWithTags(connection)).flatMap((n) => [...tagsInNote(n)]))];
 
 // ─── Charts: aggregates over the same filter ─────────────────────────────────
 
@@ -242,7 +267,7 @@ export function withPicks(constraints: PickerConstraints, picks: InsightPicks, s
 }
 
 /** One total. For category, account and payee the totals are by month too (`month`), so averages can leave out a partial month. */
-export type FacetRow = { key: string | null; amountMinor: number; count: number; month?: string };
+export type FacetRow = { key: string | null; amountMinor: number; count: number; month?: string; /** Of the entries without a category, how many are transfers, which need none. */ transfers?: number };
 /** Total and number of matches by category, account, payee or month, for the same filter the list uses. */
 export async function fetchFacet(connection: ConnectionInstance, state: PickerFilterState, constraints: PickerConstraints, today: string, dim: FacetDim): Promise<FacetRow[]> {
   const month = { $month: "$date" };
@@ -252,11 +277,15 @@ export async function fetchFacet(connection: ConnectionInstance, state: PickerFi
     select: [dim === "month" ? { month } : dim === "day" ? "date" : dim, ...(dim === "month" || dim === "day" ? [] : [{ month }]), { amt: { $sum: "$amount" } }, { n: { $count: "$id" } }],
   } });
   if (!response || !Array.isArray(response.data)) throw new Error("The chart query returned an invalid response");
-  const rows: FacetRow[] = [];
+  const rows: FacetRow[] = [], moved = new Map<string, number>();
+  if (dim === "category" && (response.data as Record<string, unknown>[]).some((r) => !r.category)) {
+    const only = { category: null, transfer_id: { $ne: null } }, found = await runQuery<{ data: unknown }>(connection, { ActualQLquery: { table: "transactions", filter: buildSearchFilter(state, { ...constraints, where: constraints.where ? { $and: [constraints.where, only] } : only }, today), groupBy: [month], select: [{ month }, { n: { $count: "$id" } }] } });
+    for (const r of Array.isArray(found?.data) ? (found.data as Record<string, unknown>[]) : []) if (typeof r.month === "string" && typeof r.n === "number") moved.set(r.month, r.n);
+  }
   for (const raw of response.data as Record<string, unknown>[]) {
     const key = raw[dim === "month" ? "month" : dim === "day" ? "date" : dim];
     if (typeof raw.amt !== "number" || typeof raw.n !== "number") continue;
-    rows.push({ key: typeof key === "string" && key ? key : null, amountMinor: raw.amt, count: raw.n, ...(dim !== "month" && dim !== "day" && typeof raw.month === "string" ? { month: raw.month } : {}) });
+    rows.push({ key: typeof key === "string" && key ? key : null, amountMinor: raw.amt, count: raw.n, ...(dim !== "month" && dim !== "day" && typeof raw.month === "string" ? { month: raw.month } : {}), ...(!key && typeof raw.month === "string" && moved.has(raw.month) ? { transfers: moved.get(raw.month) } : {}) });
   }
   return rows;
 }
@@ -303,7 +332,7 @@ export function facetFromRows(rows: readonly PickedTransaction[], picks: Insight
     const month = r.date.slice(0, 7);
     const id = dim === "month" || dim === "day" ? key : `${key}|${month}`;
     const row = out.get(id) ?? { key, amountMinor: 0, count: 0, ...(dim === "month" || dim === "day" ? {} : { month }) };
-    row.amountMinor += r.amountMinor; row.count += 1; out.set(id, row);
+    row.amountMinor += r.amountMinor; row.count += 1; if (dim === "category" && key === null && r.transferId) row.transfers = (row.transfers ?? 0) + 1; out.set(id, row);
   }
   return [...out.values()];
 }

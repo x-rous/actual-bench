@@ -93,7 +93,7 @@ export function LoanLedgerTab({ tracking, digits, onLinkToActual, onSaveEntries,
     { key: "type", header: "Type", width: 230, sortable: true, cell: (l) => <span className="inline-flex max-w-full items-center gap-1">{typeMenu(l)}{l.includesInterestMinor ? <InfoHint label={`Includes ${money(l.includesInterestMinor)} interest`}>This whole transfer still includes {money(l.includesInterestMinor)} of interest. Apply installment {l.installment} in Repayments to split it.</InfoHint> : null}</span> },
     { key: "installment", header: "Installment", width: 92, align: "right", cell: (l) => <span className="tabular-nums">{l.installment ?? "-"}</span> },
     { key: "amount", header: "Amount", width: 124, align: "right", sortable: true, cell: (l) => <span className="tabular-nums">{l.row.amount > 0 ? "+" : ""}{money(l.row.amount)}</span> },
-    { key: "cleared", header: "Cleared", headerIcon: <ClearedHeader />, width: 32, align: "center", cell: (l) => <ClearedStatus cleared={l.row.cleared} /> },
+    { key: "cleared", header: "Cleared", headerIcon: <ClearedHeader />, width: 32, align: "center", cell: (l) => <ClearedStatus cleared={l.row.cleared} reconciled={l.row.reconciled} /> },
     { key: "running", header: "Balance", width: 132, align: "right", cell: (l) => <span className="tabular-nums">{money(l.runningMinor)}</span> },
     { key: "actions", header: "Actions", hiddenHeader: true, width: 44, align: "right", sticky: "end", cell: (l) => <Button size="icon-xs" variant="ghost" aria-label={`Edit ${l.row.payeeName ?? "row"} on ${l.row.date}`} onClick={() => setEditing(l.row.id)}><Pencil className="size-3" /></Button> },
   ];
