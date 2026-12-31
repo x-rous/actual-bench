@@ -76,11 +76,14 @@ function DateInput({
   const box = React.useRef<HTMLDivElement>(null)
   const calendar = React.useRef<HTMLDivElement>(null)
   const [shown, setShown] = React.useState({ value, dateFormat })
-  // A new value from outside (or a format change) replaces what is shown.
+  // A new value from outside (or a format change) replaces what is shown. Text
+  // that could not be read stays, marked, when only the format changes.
   if (shown.value !== value || shown.dateFormat !== dateFormat) {
     setShown({ value, dateFormat })
-    setDraft(formatTypedDate(value, dateFormat))
-    setInvalid(false)
+    if (shown.value !== value || !invalid) {
+      setDraft(formatTypedDate(value, dateFormat))
+      setInvalid(false)
+    }
   }
 
   // The last date handed to `onValueChange`, so Enter followed by the field
