@@ -41,7 +41,8 @@ beforeEach(() => {
     return { ok: true, json: async () => state };
   }) as never;
 });
-const show = () => render(<QueryClientProvider client={new QueryClient()}><PeriodCloseView /></QueryClientProvider>);
+let client: QueryClient;
+const show = () => render(<QueryClientProvider client={(client = new QueryClient())}><PeriodCloseView /></QueryClientProvider>);
 const openDialog = async () => { const button = await screen.findByRole("button", { name: "Close month" }); await waitFor(() => expect(button).toBeEnabled()); await userEvent.click(button); return screen.findByRole("dialog"); };
 
 it("shows what applies, hides what the budget does not use, and never passes a read that failed", async () => {
@@ -245,12 +246,48 @@ it("shows entries meant for another month only where month tags are used", async
   show(); await screen.findByText(/checks passed/); expect(screen.queryByText("Planning review")).not.toBeInTheDocument(); expect(reads.readTagged).not.toHaveBeenCalled();
 });
 it("lists what a month tag moves, and keeps it with the close", async () => {
-  state = { ...state, settings: { ...state.settings, planningTags: true } }; reads.readTagged.mockResolvedValue([entry("e", "2026-02-02", { notes: "#2026-01 Electricity" }), entry("o", "2026-01-28", { notes: "#2026-02" })]);
+  state = { ...state, settings: { ...state.settings, planningTags: true } }; reads.readTagged.mockResolvedValue({ entries: [entry("e", "2026-02-02", { notes: "#2026-01 Electricity" }), entry("o", "2026-01-28", { notes: "#2026-02" })], accountOf: new Map() });
   show(); expect(await screen.findByText("1 entry assigned in, 1 assigned out")).toBeInTheDocument();
   const dialog = await openDialog(), confirm = within(dialog).getByRole("button", { name: "Confirm close" }); await waitFor(() => expect(confirm).toBeEnabled()); await userEvent.click(confirm);
   await screen.findByText(/as recorded at close/); expect(sent.at(-1)).toMatchObject({ snapshot: { receivedMinor: 900, planning: { in: 1, out: 1, conflicts: 0, details: [expect.stringContaining("January 2026"), expect.stringContaining("February 2026")] } } });
 });
 it("still shows a month that was closed before tasks had more than a tick", async () => {
   state = { ...state, months: { "2026-01": "closed-with-exceptions" }, close: { id: "old", month: "2026-01", closedAt: "2026-02-01T00:00:00Z", backup: null, snapshot: { version: 1, month: "2026-01", periodEnd: "2026-01-31", budgetMode: "envelope", accounts: [], excluded: [], receivedMinor: 1, spentMinor: 1, netMinor: 0, netNote: null, plannedMinor: null, checks: [], tasks: [{ id: "t", name: "Check receipts", done: true }, { id: "u", name: "Call bank", done: false }], accepted: { reason: "Later", checks: [], tasks: ["u"] } } } };
-  show(); expect(await screen.findByText("Accepted · Not done")).toBeInTheDocument(); expect(screen.getByText("Done")).toBeInTheDocument(); expect(screen.getByText(/1 of 2 tasks done/)).toBeInTheDocument();
+  show(); expect(await screen.findByText("Accepted · Not done")).toBeInTheDocument(); expect(screen.getByText("Done")).toBeInTheDocument(); expect(screen.getByText(/Closed with 1 exception .*1 of 2 tasks done/)).toBeInTheDocument();
+});
+
+it("tries again to clear a balance when that could not be saved", async () => {
+  show(); await balanceField();
+  const answer = global.fetch as jest.Mock, before = answer.getMockImplementation()!; let proofs = 0;
+  answer.mockImplementation(async (url: string, init?: RequestInit) => { if (init?.body && String(init.body).includes('"proof"')) { proofs += 1; expect(JSON.parse(String(init.body))).toMatchObject({ proof: null }); return { ok: false, json: async () => ({ error: "Disk is full" }) }; } return before(url, init); });
+  await userEvent.click(screen.getByRole("button", { name: "Clear the balance entered for Everyday" })); await screen.findByText(/Disk is full/);
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(proofs).toBe(2));
+});
+it("does not write an old task over one that another tab changed", async () => {
+  show(); await screen.findByText(/checks passed/);
+  await userEvent.click(card().getByRole("button", { name: "Check receipts" })); await userEvent.click(card().getByRole("button", { name: /^Edit/ }));
+  const sheet = await screen.findByRole("dialog"); await userEvent.type(within(sheet).getByRole("textbox", { name: "Note (optional)" }), "Paper ones too");
+  state = { ...state, revision: 2, settings: { ...state.settings, tasks: [{ ...state.settings.tasks[0], name: "Check all receipts" }] } };
+  await act(async () => { await client.invalidateQueries({ queryKey: ["periodClose", "state"] }); });
+  await screen.findByText("Check all receipts");
+  await userEvent.click(within(sheet).getByRole("button", { name: "Save task" }));
+  expect(await within(sheet).findByText(/changed in another tab/)).toBeInTheDocument(); expect(sent).toEqual([]);
+});
+it("shows nothing of a test when the rule was changed meanwhile", async () => {
+  let answer: (value: unknown) => void = () => {}; state = { ...state, settings: { ...state.settings, tasks: [parents] } }; reads.readTaskEntries.mockResolvedValue(found(entry("x", "2026-01-26")));
+  show(); await screen.findByText("Matched");
+  await userEvent.click(card().getByRole("button", { name: "Send money home" })); await userEvent.click(card().getByRole("button", { name: /^Edit/ }));
+  const sheet = await screen.findByRole("dialog"); reads.readTaskEntries.mockReturnValue(new Promise((r) => { answer = r; }));
+  await userEvent.click(within(sheet).getByRole("button", { name: "Test rule" }));
+  await userEvent.type(within(sheet).getByRole("textbox", { name: "Note (optional)" }), "Changed");
+  await act(async () => { answer(found(entry("x", "2026-01-26"))); });
+  await waitFor(() => expect(within(sheet).getByRole("button", { name: "Test rule" })).toBeEnabled()); expect(within(sheet).queryByText("Match found")).not.toBeInTheDocument();
+});
+it("says when a backup cannot be followed any more, and starts no other one by itself", async () => {
+  state = { ...state, months: { "2026-01": "closed" }, close: { id: "old", month: "2026-01", closedAt: "2026-02-01T00:00:00Z", backup: { policyId: "p", policyName: "Nightly", holdsBench: false, state: "running", attempt: "elsewhere", runId: "r", startedAt: "2026-02-01T00:00:00Z", finishedAt: null, message: null }, snapshot: { version: 1, month: "2026-01", periodEnd: "2026-01-31", budgetMode: "envelope", accounts: [], excluded: [], receivedMinor: 1, spentMinor: 1, netMinor: 0, netNote: null, plannedMinor: null, checks: [], tasks: [], accepted: null } } };
+  const answer = global.fetch as jest.Mock, before = answer.getMockImplementation()!;
+  answer.mockImplementation(async (url: string, init?: RequestInit) => (String(url).includes("/runs/") ? { ok: false, status: 404, json: async () => ({ error: "Run not found" }) } : before(url, init)));
+  show();
+  expect(await screen.findByText("Not known")).toBeInTheDocument(); expect(screen.getByRole("button", { name: "Start another" })).toBeInTheDocument(); expect(runPolicyNow).not.toHaveBeenCalled();
 });

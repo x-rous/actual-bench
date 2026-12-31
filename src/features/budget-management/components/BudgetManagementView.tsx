@@ -289,7 +289,7 @@ export function BudgetManagementView() {
   const scrollCurrentMonthIntoView = useCallback((linked?: string) => {
     const deadline = performance.now() + 3000;
     const tick = () => {
-      const el = document.querySelector(linked ? `[data-month-header="${linked}"]` : "[data-current-month-header]");
+      const el = document.querySelector(linked ? `[data-month-column="${linked}"]` : "[data-current-month-header]");
       if (el) {
         el.scrollIntoView({ inline: "center", block: "nearest" });
         return;

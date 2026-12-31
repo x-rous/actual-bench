@@ -113,6 +113,9 @@ export function changePeriodClose(db: SqliteDatabase, budgetSyncId: string, requ
         if (command.snapshot.month !== month || command.snapshot.periodEnd !== lastDayOf(month)) throw new AppDbValidationError("The snapshot is of another month");
         if (!isOver(month, now)) throw new AppDbValidationError("This month has not ended yet.");
         if (db.prepare("SELECT id FROM period_closes WHERE id = ?").get(command.id)) throw new AppDbConflictError("This close was already recorded and reopened.");
+        // Another month may have taken an entry since this one was looked at.
+        const claims = claimsOutside(db, budget, month), twice = command.snapshot.tasks.flatMap((t) => claims.find((c) => c.taskId === t.id && c.id === t.evidence?.id) ?? [])[0];
+        if (twice) throw new AppDbConflictError(`The entry for one of the tasks stands for the same task in ${twice.month} already. Look at the tasks again before you close.`);
         const backup: CloseBackup | null = command.backup && { ...command.backup, state: "wanted", attempt: null, runId: null, startedAt: null, finishedAt: null, message: null };
         db.prepare("INSERT INTO period_closes (id, budget_sync_id, month, closed_at, snapshot, backup) VALUES (?, ?, ?, ?, ?, ?)").run(command.id, budget, month, at, JSON.stringify(command.snapshot), backup && JSON.stringify(backup));
         break;

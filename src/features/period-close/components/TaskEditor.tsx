@@ -60,15 +60,15 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => <
 
 /** One task: how it is done, and when it comes back. The same editor on the page and in the settings; nothing is kept before it is saved. */
 export function TaskEditor({ task, isNew, month, tags, cards, onTest, saveLabel, saveNote, onSave, onCancel, onDirty }: TaskEditorProps) {
-  const [f, setF] = useState(() => fieldsOf(task)), [busy, setBusy] = useState<"test" | "save" | null>(null), [problem, setProblem] = useState<string | null>(null), [found, setFound] = useState<TaskResult | null>(null), [tried, setTried] = useState(false), nameId = useId(), noteId = useId();
-  const reference = useTransactionReference();
-  const set = (more: Partial<Fields>) => { setF((was) => ({ ...was, ...more })); setFound(null); setProblem(null); onDirty?.(true); };
+  const [f, setF] = useState(() => fieldsOf(task)), [busy, setBusy] = useState<"test" | "save" | null>(null), [problem, setProblem] = useState<string | null>(null), [tested, setTested] = useState<{ of: Fields; result: TaskResult } | null>(null), [tried, setTried] = useState(false), nameId = useId(), noteId = useId();
+  const reference = useTransactionReference(), /** Of the rule as it is now: a test of what it was before a change says nothing any more. */ found = tested?.of === f ? tested.result : null;
+  const set = (more: Partial<Fields>) => { setF((was) => ({ ...was, ...more })); setProblem(null); onDirty?.(true); };
   const choose = (kind: Kind) => set({ kind, ...(kind === "card" ? { evidence: "cleared" as const } : kind === "transaction" ? { evidence: "recorded" as const } : {}) });
   const parsed = taskSchema.safeParse(draftOf(f, task)), wrong = parsed.success ? null : f.kind === "card" && !f.card ? "Choose a credit card" : parsed.error.issues[0].message;
   // The page's month, or the first one after it that the task is for.
   const at = parsed.success ? Array.from({ length: 13 }, (_, i) => addMonths(month, i)).find((m) => appliesTo(parsed.data.schedule, m)) ?? null : null, occurrence = parsed.success && at ? occurrenceOf(parsed.data, at) : null;
   const starts = [...new Set([...Array.from({ length: 25 }, (_, i) => addMonths(month, i - 12)), ...(f.first ? [f.first] : [])])].sort();
-  const test = async () => { if (!parsed.success || !at) { setTried(true); return; } setBusy("test"); setProblem(null); try { setFound(await onTest(parsed.data, at)); } catch (error) { setProblem(reasonOf(error)); } finally { setBusy(null); } };
+  const test = async () => { if (!parsed.success || !at) { setTried(true); return; } setBusy("test"); setProblem(null); try { setTested({ of: f, result: await onTest(parsed.data, at) }); } catch (error) { setProblem(reasonOf(error)); } finally { setBusy(null); } };
   const save = async () => { if (!parsed.success) { setTried(true); return; } setBusy("save"); setProblem(null); try { await onSave(parsed.data); } catch (error) { setProblem(`Not saved: ${reasonOf(error)}`); setBusy(null); } };
   const looks = f.kind !== "manual", window = occurrence?.window;
   return (

@@ -77,6 +77,16 @@ describe("schedules", () => {
     expect(check(monthly(), [entry("2026-11-05")]).status).toBe("unavailable");
     expect(check(monthly({ nextDate: undefined })).status).toBe("unavailable");
   });
+  it("keeps a schedule that was completed since, up to its last date", () => {
+    const done = monthly({ completed: true, nextDate: "2026-12-05" });
+    expect(check(done, [entry("2026-12-05")]).status).toBe("passed");
+    expect(check(done)).toMatchObject({ status: "unavailable", findings: [{ detail: expect.stringContaining("completed without one") }] });
+    expect(check(monthly({ completed: true, nextDate: "2026-11-05" })).findings).toEqual([]);
+  });
+  it("is another result when only the amount changed", () => {
+    const of = (amount: number) => fingerprintOf({ schedules: check(monthly({ nextDate: "2026-12-05", amount })) });
+    expect(of(-900)).not.toBe(of(-90_000));
+  });
   it("points at an entry of the same payee that is not linked", () => {
     const [found] = check(monthly({ nextDate: "2026-12-05" }), [], [entry("2026-12-06", { id: "loose", schedule: null })]).findings;
     expect(found).toMatchObject({ detail: expect.stringContaining("may be it"), fix: { to: "entries", ids: ["loose"] } });

@@ -65,3 +65,8 @@ it("cannot be checked without the card, its transactions or enough of them", () 
   expect(pay([], {}, { issues: ["A page is missing"] }).state).toBe("unavailable");
   expect(pay([], {}, { from: "2026-12-01" }).state).toBe("unavailable");
 });
+
+it("does not take money from another card, also when the task names it", () => {
+  expect(pay(both(transfer("p", day, 620_000, "other-card")), { funding: ["other-card", BANK_ACCOUNT] }).state).toBe("missing");
+  expect(pay(both(transfer("p", day, 620_000, "other-card")), { funding: ["other-card"] })).toMatchObject({ state: "unavailable", detail: expect.stringContaining("only moves the debt") });
+});

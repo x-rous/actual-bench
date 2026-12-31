@@ -49,7 +49,7 @@ export function useChecks(connection: ConnectionInstance, span: Span, kept: Kept
   };
 
   const classesFrom = (r: Got<NonNullable<typeof accounts.data>>): TaskSources["classes"] => ({ data: r.data && new Map(r.data.accounts.map((a) => [a.id, a.accountClass])), error: r.error });
-  const planningFrom = (r: TaskSources["tagged"], { planningTags }: CloseSettings, at: Span): PlanningLook | null => (!planningTags ? null : r.error ? { data: null, problem: reasonOf(r.error).slice(0, 1_000) } : { data: r.data ? planningOf(r.data, at) : null, problem: null });
+  const planningFrom = (r: TaskSources["tagged"], { planningTags }: CloseSettings, at: Span): PlanningLook | null => (!planningTags ? null : r.error ? { data: null, problem: reasonOf(r.error).slice(0, 1_000) } : { data: r.data ? planningOf(r.data.entries, at) : null, problem: null });
   const tasks = evaluateTasks(settings.tasks, kept, { entries, tagged, cards, classes: classesFrom(accounts) }, span, settings.planningTags);
   /** Reads something for the tasks once more; a failure is a result like any other. */
   const fresh = async <T,>(query: { queryKey: unknown[]; queryFn: () => Promise<T> }): Promise<Got<T>> => { try { return { data: await client.fetchQuery({ ...query, staleTime: 0, retry: false }), error: null }; } catch (error) { return { data: undefined, error }; } };

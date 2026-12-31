@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { backupOutcomeFromRun, fetchRecoveryCenter, type ManualBackupOutcome, type PolicyWithAutomation } from "@/features/backups/lib/backupsApi";
 import { runPolicyNow } from "@/features/backups/lib/runPolicy";
-import { RunStillGoingError, waitForRun } from "@/features/automations/lib/runPolling";
+import { RunReadError, RunStillGoingError, waitForRun } from "@/features/automations/lib/runPolling";
 import type { CloseRecord } from "@/lib/period-close/model";
 import { connectionFingerprint } from "@/lib/sync/connectionRef";
 import { generateId } from "@/lib/uuid";
@@ -22,12 +22,15 @@ export const useBackupRules = (connection: ConnectionInstance, enabled: boolean)
 
 /** Attempts this tab is running itself. */
 const own = new Set<string>();
-const said = (o: ManualBackupOutcome) => ({ verified: o.stored && o.verified, message: o.message ?? (o.stored && !o.verified ? "It was stored, and could not be verified." : null) });
+const said = (o: ManualBackupOutcome) => ({ verified: o.stored && o.verified, message: (o.message ?? (o.stored && !o.verified ? "It was stored, and could not be verified." : null))?.slice(0, 1_000) ?? null });
+
+/** A backup that cannot be followed. `gone`: its run is not in the history any more, so nobody can tell. */
+export type BackupLost = { gone: boolean; message: string; again: () => void };
 
 /** The backup asked for with a close: made with an existing rule, once the close is kept. Whatever becomes of it, the month stays closed. */
 export function useCloseBackup(connection: ConnectionInstance, close: CloseRecord | null) {
   const client = useQueryClient(), budget = connection.budgetSyncId;
-  const send = async (command: Parameters<typeof callPeriodClose>[2] & object) => { const data = await callPeriodClose(budget, command.month, command); client.setQueryData(stateKey(budget, data.month), data); return data; };
+  const send = async (command: Parameters<typeof callPeriodClose>[2] & object) => { const data = await callPeriodClose(budget, command.month, command); await client.cancelQueries({ queryKey: stateKey(budget, data.month) }); client.setQueryData(stateKey(budget, data.month), data); return data; };
   const start = async (record: CloseRecord) => {
     if (!record.backup) return;
     const { id, month, backup } = record, attempt = generateId();
@@ -52,7 +55,7 @@ export function useCloseBackup(connection: ConnectionInstance, close: CloseRecor
     void client.invalidateQueries({ queryKey: ["backups"] });
   };
   const backup = close?.backup, follow = backup?.state === "running" && backup.runId && backup.attempt && !own.has(backup.attempt) ? { runId: backup.runId, attempt: backup.attempt } : null;
-  useQuery({
+  const run = useQuery({
     queryKey: ["periodClose", "backupRun", budget, follow?.runId], enabled: !!follow && !!close, retry: false, staleTime: Infinity,
     queryFn: async () => {
       const outcome = said(backupOutcomeFromRun(await waitForRun(follow!.runId)));
@@ -60,5 +63,7 @@ export function useCloseBackup(connection: ConnectionInstance, close: CloseRecor
       return outcome;
     },
   });
-  return { start };
+  // The run history keeps only so much, and a server can be away for a while: neither says that the backup failed.
+  const lost: BackupLost | null = follow && run.isError && !run.isFetching ? { gone: run.error instanceof RunReadError && run.error.status === 404, message: run.error.message, again: () => void run.refetch() } : null;
+  return { start, lost };
 }

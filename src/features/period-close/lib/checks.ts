@@ -106,16 +106,17 @@ export function checkSchedules(read: SchedulesRead, span: Span): CheckResult {
     if (start && start > span.cutoff) continue;
     // From its beginning, as far as its rule says now: Actual keeps no list of what was due when.
     const all = start ? scheduleDates({ completed: false, nextDate: start, date: s.date }, addDays(span.cutoff, EARLY * 3)) : null;
+    const known = all?.ok ? all.dates.filter((d) => !s.completed || !s.nextDate || d <= s.nextDate) : [];
     if (!all?.ok || !s.nextDate) { findings.push({ key: `unknown:${s.id}`, text: name, detail: all && !all.ok ? `Its dates are not known: ${all.problem}` : "Actual gives no date for it", unknown: true, fix }); continue; }
     // With the ones around the month, so an entry of the month before or after is not taken for one of this month.
-    const near = all.dates.filter((d) => d >= addDays(span.start, -31)), dates = near.filter((d) => d >= span.start && d <= span.cutoff);
+    const near = known.filter((d) => d >= addDays(span.start, -31)), dates = near.filter((d) => d >= span.start && d <= span.cutoff);
     due += dates.length;
     const linked = read.linked.filter((e) => e.schedule === s.id).map((e) => e.date), open = unrecorded(near, linked);
     for (const date of dates.filter((d) => open.includes(d))) {
       const alike = read.loose.find((e: ScheduleEntry) => e.payee === s.payeeId && (!s.accountId || e.account === s.accountId) && Math.abs(daysBetween(date, e.date)) <= EARLY && (amountMinor === undefined || Math.sign(e.amount) === Math.sign(amountMinor)));
       const hint = alike ? ` An entry of the same payee on ${formatDay(alike.date)}, linked to no schedule, may be it.` : "", look: Fix = alike ? { label: "View transaction", to: "entries", title: name, ids: [alike.id] } : fix;
       // Actual has moved on from this date, which it does for one that was recorded and for one that was skipped.
-      if (s.nextDate > date) findings.push({ key: `past:${s.id}:${date}:${alike?.id ?? ""}`, text: name, detail: `Due on ${formatDay(date)}. No entry is linked, and it may have been skipped or changed since.${hint}`, amountMinor, unknown: true, fix: look });
+      if (s.completed || s.nextDate > date) findings.push({ key: `past:${s.id}:${date}:${alike?.id ?? ""}`, text: name, detail: `Due on ${formatDay(date)}. No entry is linked, and it may have been skipped or ${s.completed ? "completed without one" : "changed since"}.${hint}`, amountMinor, unknown: true, fix: look });
       else findings.push({ key: `missed:${s.id}:${date}:${alike?.id ?? ""}`, text: name, detail: `Due on ${formatDay(date)}, not recorded${daysBetween(date, span.today) <= 3 ? " yet" : ""}.${hint}`, amountMinor, fix: look });
     }
   }
@@ -153,7 +154,6 @@ export function checkCards({ workspace, entries, unsupported }: CardsRead, span:
     const { card, name, view, snapshot, today } = entry, saved = view.statements.filter((s) => !s.estimate && s.closingDate <= span.cutoff);
     const link = (statement?: string | null): Fix => ({ label: statement ? "View statement" : "Open card", to: "page", href: `/credit-cards?card=${encodeURIComponent(card.id)}&tab=statements${statement ? `&statement=${encodeURIComponent(statement)}` : ""}` });
     const { days, lines, since } = coverageOf(entry, span), statements: CardLine[] = [], payments: CardLine[] = [];
-    looked += saved.length;
     if (days || saved.length) {
       if (!snapshot) findings.push({ key: `unread:${card.id}`, text: name, detail: "The transactions of this card could not be read", unknown: true, fix: link() });
       for (const l of lines) {
@@ -165,10 +165,12 @@ export function checkCards({ workspace, entries, unsupported }: CardsRead, span:
       }
       // Bills as they stood at the end of the month: one that is due later is not late yet, and what was paid since was not paid by then.
       const billsAt = (day: string) => (snapshot ? statementPayments(card, view.statementWorkspace, snapshot, day) : []), then = billsAt(span.cutoff), now = today > span.cutoff ? billsAt(today) : then;
+      // A bill due on the last day is still to come on that day, and late once it is over.
+      const judgedOn = span.today > span.cutoff ? addDays(span.cutoff, 1) : span.cutoff;
       for (const s of snapshot ? saved.filter((x) => x.dueDate <= span.cutoff) : []) {
         const superseded = hasLaterStatement(saved, s);
         if (superseded && s.dueDate < span.start) continue;
-        const row = view.rows.find((r) => r.statement.id === s.id), of = (all: typeof then) => all.find((p) => p.statementId === s.id), payment = of(then), status = paymentStatus(s, payment, span.cutoff, row?.startingPoint, superseded), when = `Bill due on ${formatDay(s.dueDate)}`, fix = link(s.id);
+        const row = view.rows.find((r) => r.statement.id === s.id), of = (all: typeof then) => all.find((p) => p.statementId === s.id), payment = of(then), status = paymentStatus(s, payment, judgedOn, row?.startingPoint, superseded), when = `Bill due on ${formatDay(s.dueDate)}`, fix = link(s.id);
         if (status.key === "starting-point") continue;
         if (status.key === "unknown") {
           findings.push({ key: `bill-unknown:${s.id}`, text: name, detail: `${when}: its payments could not be read completely`, unknown: true, fix });
@@ -180,6 +182,8 @@ export function checkCards({ workspace, entries, unsupported }: CardsRead, span:
         } else payments.push({ key: s.id, text: when, detail: [status.label, status.line].filter(Boolean).join(", "), tone: status.paid ? "good" : "quiet", fix });
       }
     }
+    // A statement from before the card is followed says nothing about the month.
+    if (days || payments.length) looked += 1;
     cards.push({ id: card.id, name, note: !days ? "No statement is saved for this month or before it" : since ? `Followed from ${formatDay(since)} on. The days before that are not known.` : null, statements, payments });
   }
   if (unsupported) findings.push({ key: "unsupported", text: "Credit Cards", detail: `${count(unsupported, "saved record")} cannot be read by this version`, unknown: true, fix: { label: "Open Credit Cards", to: "page", href: "/credit-cards" } });
@@ -208,4 +212,4 @@ export function checkLoans(loans: readonly LoanRead[], span: Span): CheckResult 
 }
 
 /** What a result says, without when it was made: when this changes, the user has not seen it yet. */
-export const fingerprintOf = (results: Partial<Record<CheckId, CheckResult>>) => JSON.stringify(Object.entries(results).sort(([a], [b]) => a.localeCompare(b)).map(([id, r]) => [id, r?.status, r?.status === "passed" || r?.status === "not-applicable" ? "" : [r?.summary, r?.findings.map((f) => f.key).sort()]]));
+export const fingerprintOf = (results: Partial<Record<CheckId, CheckResult>>) => JSON.stringify(Object.entries(results).sort(([a], [b]) => a.localeCompare(b)).map(([id, r]) => [id, r?.status, r?.status === "passed" || r?.status === "not-applicable" ? "" : [r?.summary, r?.findings.map((f) => JSON.stringify([f.key, f.text, f.detail, f.amountMinor])).sort()]]));

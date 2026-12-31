@@ -77,3 +77,14 @@ describe("the statements that account for a month", () => {
 it("has nothing to say about a budget without cards", () => {
   expect(checkCards({ workspace: { cards: [] }, entries: [], unsupported: 0 } as unknown as CardsRead, spanOf("2026-03", today)).status).toBe("not-applicable");
 });
+
+it("reports a bill that was due on the last day of the month and not paid", () => {
+  const due = (dueDate: string) => [facts("2026-02-10", 0, { periodStart: "2026-01-11", previousBalanceMinor: 0 }), facts("2026-03-10", 50_000, { minimumDueMinor: 2_500, dueDate })];
+  expect(bills(check("2026-03", [purchase], due("2026-03-31")))).toHaveLength(1);
+  expect(bills(check("2026-03", [purchase, transfer("pay", "2026-03-31", 50_000, BANK_ACCOUNT).card], due("2026-03-31")))).toEqual([]);
+  // Not over yet: it can still be paid today.
+  expect(bills(check("2026-03", [purchase], due("2026-03-31"), {}, "2026-03-31"))).toEqual([]);
+});
+it("does not pass a month for the opening statement alone", () => {
+  expect(check("2026-02", [], [facts("2026-02-28", 0, { periodStart: "2026-02-01", previousBalanceMinor: 0 })], { closingDay: 28 })).toMatchObject({ status: "not-applicable", findings: [] });
+});

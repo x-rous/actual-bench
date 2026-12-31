@@ -49,7 +49,8 @@ export function SettingsSheet({ connection, settings, revision, accounts, accoun
         {task ? <><div className="border-b border-border px-4 py-2 text-[13px] font-semibold">{task.isNew ? "Add task" : "Edit task"}</div>
           {leaving && <Leaving onStay={() => setLeaving(false)} onLeave={onClose} />}
           <TaskEditor key={task.task.id} task={task.task} isNew={task.isNew} month={month} tags={draft.planningTags} cards={cards} onTest={(t, m) => onTest(t, m, draft.planningTags)} saveLabel="Keep task" saveNote="It is saved together with the settings." onSave={(next) => keep(next, task.isNew)} onCancel={back} onDirty={(on) => { setTyping(on); setLeaving(false); }} /></> : <>
-        <Tabs value={part} onValueChange={(v) => setPart(v as SettingsPart)} className="min-h-0 flex-1">
+        {/* What is changed while it is being saved would be lost when the panel closes. */}
+        <Tabs inert={saving} value={part} onValueChange={(v) => setPart(v as SettingsPart)} className="min-h-0 flex-1">
           <TabsList className="px-2"><TabsTrigger value="general">General</TabsTrigger><TabsTrigger value="accounts">Accounts</TabsTrigger><TabsTrigger value="tasks">My tasks</TabsTrigger><TabsTrigger value="backup">Backup</TabsTrigger></TabsList>
           <TabsContent value="general" className="overflow-auto p-4"><General draft={draft} set={set} month={month} today={today} onPreviewTags={onPreviewTags} /></TabsContent>
           <TabsContent value="accounts" className="overflow-auto p-4"><Accounts draft={draft} accounts={accounts} problem={accountsProblem} set={set} /></TabsContent>

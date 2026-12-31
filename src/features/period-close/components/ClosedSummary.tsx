@@ -10,6 +10,7 @@ import { isTaskOpen, type CheckId, type CloseRecord, type CloseSnapshot } from "
 import { cn } from "@/lib/utils";
 import { count, STATUS_LABEL } from "../lib/checks";
 import { moment, monthName } from "../lib/months";
+import type { BackupLost } from "../hooks/useCloseBackup";
 import { BackupStatus } from "./BackupStatus";
 import { TASK_LABEL } from "../lib/tasks";
 import { CheckSection } from "./CheckSection";
@@ -19,8 +20,8 @@ import { taskLook } from "./TasksCard";
 
 const head = "pb-2 text-[13px] font-semibold";
 /** A month that is done: what was recorded when it was closed. None of it is read again, and it says so. */
-export function ClosedSummary({ close, opened, onToggle, onBackup }: { close: CloseRecord; opened: readonly (CheckId | "planning")[]; onToggle: (id: CheckId | "planning") => void; onBackup: () => void }) {
-  const { snapshot: s } = close, checks = s.checks.filter((c) => c.status !== "not-applicable"), passed = checks.filter((c) => c.status === "passed").length, exceptions = s.accepted?.checks.length ?? 0, done = s.tasks.filter((t) => t.done).length, skipped = s.tasks.filter((t) => t.state === "skipped").length, clean = !s.accepted;
+export function ClosedSummary({ close, lost, opened, onToggle, onBackup }: { close: CloseRecord; lost: BackupLost | null; opened: readonly (CheckId | "planning")[]; onToggle: (id: CheckId | "planning") => void; onBackup: () => void }) {
+  const { snapshot: s } = close, checks = s.checks.filter((c) => c.status !== "not-applicable"), passed = checks.filter((c) => c.status === "passed").length, exceptions = s.accepted ? s.accepted.checks.length + s.accepted.tasks.length : 0, done = s.tasks.filter((t) => t.done).length, skipped = s.tasks.filter((t) => t.state === "skipped").length, clean = !s.accepted;
   const figures: [string, number | null][] = [["Income", s.receivedMinor], ["Spending", s.spentMinor], ["Net", s.netMinor], ...(s.plannedMinor === null ? [] : [[s.budgetMode === "envelope" ? "Assigned" : "Planned spending", s.plannedMinor] as [string, number]])];
   const Icon = clean ? CheckCircle2 : CircleAlert;
   return (
@@ -32,7 +33,7 @@ export function ClosedSummary({ close, opened, onToggle, onBackup }: { close: Cl
         <dl className="grid grid-cols-2 gap-x-8 gap-y-3 sm:flex sm:flex-wrap sm:gap-x-12">{figures.map(([label, value]) => <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="text-xl leading-7 font-semibold tabular-nums">{value === null ? "-" : money(value)}</dd></div>)}</dl>
         {s.netNote && <p className="text-xs text-muted-foreground">{s.netNote}</p>}
         <p className="text-xs text-muted-foreground">Everything here is <strong className="font-semibold text-foreground">as recorded at close</strong>, not as it is now. Actual was not locked.</p>
-        <div className="border-t border-border pt-3"><BackupStatus close={close} onBackup={onBackup} /></div>
+        <div className="border-t border-border pt-3"><BackupStatus close={close} lost={lost} onBackup={onBackup} /></div>
       </section>
       {s.accepted && <p className="text-[13px] break-words"><span className="font-semibold">Reason for closing with exceptions:</span> {s.accepted.reason}</p>}
       <section aria-labelledby="recorded-checks"><h2 id="recorded-checks" className={head}>Recorded checks</h2>

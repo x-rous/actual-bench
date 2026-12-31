@@ -126,7 +126,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   const openView = (id: string) => {
     const saved = views.views.find((v) => v.id === id), basic = BUILT_IN.find((v) => v.id === id);
     if (saved) { setDef(saved.definition); setAdvanced(!!saved.definition.filter.base.advanced); } else if (basic) { setDef((d) => ({ ...d, filter: basic.filter })); setAdvanced(false); }
-    setViewId(id); setGiven(null); setOrigin(null); setSelection(new Map()); setTab("list");
+    setViewId(id); setGiven(null); setOrigin(null); setScope(null); setSelection(new Map()); setTab("list");
   };
   // The count in the top bar opens its view here too, while the page is open.
   useEffect(() => useTransactionsLink.subscribe(({ asked }) => { if (asked?.view && asked.budgetSyncId === budgetId) { useTransactionsLink.getState().take(budgetId); openView(asked.view); } }));

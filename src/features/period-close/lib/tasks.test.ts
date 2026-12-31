@@ -12,7 +12,7 @@ const nothing = { data: undefined, error: null };
 type Rule = Extract<TaskCompletion, { kind: "transaction" }>;
 const task = (rule: Partial<Rule> = {}, more: Partial<CloseTask> = {}): CloseTask => taskSchema.parse({ ...newTask("t", "Parents", "2026-01"), schedule: { frequency: "monthly", first: "2026-01", due: { offset: 0, day: 27 } }, completion: { kind: "transaction", match: "all", conditions: [{ field: "payee", operator: "equals", value: "parents" }], other: null, direction: "out", amount: { kind: "any" }, evidence: "recorded", scope: { kind: "due", before: 7, after: 7 }, ...rule }, ...more });
 const said = (more: Partial<Said> = {}): Said => ({ done: [], choices: {}, claims: [], ...more });
-const judge = (tasks: CloseTask[], entries: LedgerEntry[], { today = "2026-12-10", say = said(), sources = {} as Partial<TaskSources>, tags = false, month = "2026-11" } = {}) => evaluateTasks(tasks, say, { entries: { data: read(entries), error: null }, tagged: { data: entries, error: null }, cards: nothing, classes: nothing, ...sources }, spanOf(month, today), tags);
+const judge = (tasks: CloseTask[], entries: LedgerEntry[], { today = "2026-12-10", say = said(), sources = {} as Partial<TaskSources>, tags = false, month = "2026-11" } = {}) => evaluateTasks(tasks, say, { entries: { data: read(entries), error: null }, tagged: { data: read(entries), error: null }, cards: nothing, classes: nothing, ...sources }, spanOf(month, today), tags);
 const paid = (id: string, date: string, amountMinor: number, more: Partial<Given> = {}) => entry({ id, date, amountMinor, payeeId: "parents", payeeName: "Parents", ...more });
 
 describe("ticked tasks", () => {
@@ -137,4 +137,15 @@ describe("month tags", () => {
     expect(of([entry({ id: "x", date: "2026-12-02", amountMinor: -5, transferId: "y", notes: "#2026-11" }), entry({ id: "y", date: "2026-12-02", amountMinor: 5, transferId: "x", notes: "#2026-11", accountId: "savings" })]).in).toHaveLength(1);
     expect(of([entry({ id: "s", date: "2026-12-02", amountMinor: -9, notes: "#2026-11" }, [{ id: "s1", date: "", amountMinor: -4 }, { id: "s2", date: "", amountMinor: -5, notes: "#2026-12" }])])).toEqual({ in: ["s1"], out: [], conflicts: [] });
   });
+});
+
+it("is not settled by the tag of a third month, and leaves out what the tag gives to the other one", () => {
+  const wide = task({ scope: { kind: "due", before: 21, after: 21 } }), at = (notes: string | null, month: string) => judge([wide], [paid("a", "2026-12-12", -100, { notes })], { tags: true, month, today: "2027-01-20" })[0];
+  expect([at(null, "2026-11").state, at("#2027-01", "2026-11").state, at("#2027-01", "2026-12").state]).toEqual(["review", "review", "review"]);
+  expect(at("#2026-12", "2026-12").state).toBe("matched"); expect(at("#2026-12", "2026-11").evidence).toBeNull();
+});
+it("knows the other side of a transfer that only its tag brings in", () => {
+  const out = paid("o", "2026-08-03", -100, { notes: "#2026-11", transferId: "i" }), rule = task({ conditions: [], other: "savings", scope: { kind: "planning" } });
+  const tagged = { data: { entries: [out], accountOf: new Map([["o", { accountId: "bank", accountName: "Bank" }], ["i", { accountId: "savings", accountName: "Savings" }]]) }, error: null };
+  expect(judge([rule], [], { tags: true, sources: { tagged } })[0].state).toBe("matched");
 });

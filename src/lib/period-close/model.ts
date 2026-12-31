@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isIsoDate } from "@/lib/financial-models/calendar/dates";
 import { comparesRecord, ruleConditionSchema, type RuleCondition } from "@/lib/transactions/conditions";
 
 /**
@@ -9,7 +10,7 @@ import { comparesRecord, ruleConditionSchema, type RuleCondition } from "@/lib/t
 const id = z.string().trim().min(1).max(200);
 const minor = z.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER);
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const date = z.string().refine(isIsoDate, "Use a date that exists, as YYYY-MM-DD");
 const reason = z.string().trim().min(3, "Give a short reason").max(500);
 const accountIds = z.array(id).max(1_000);
 

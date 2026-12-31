@@ -19,7 +19,9 @@ export function usePeriodClose(budget: string, month: string) {
     // One after the other, so an answer never puts back what was changed after it.
     mutationKey: changeKey(budget), scope: { id: `period-close:${budget}` },
     mutationFn: (command: CloseCommand) => callPeriodClose(budget, command.month, command),
-    onSuccess: (data, command) => {
+    onSuccess: async (data, command) => {
+      // A read that began before this was saved must not put the older state back.
+      await client.cancelQueries({ queryKey: stateKey(budget, data.month) });
       client.setQueryData(stateKey(budget, data.month), data);
       // Every other month that was looked at has the same settings and months, and must know which entries are taken.
       if (command.action === "settings" || command.action === "choice" || command.action === "close" || command.action === "reopen") void client.invalidateQueries({ queryKey: stateKey(budget, data.month).slice(0, 3), predicate: (q) => q.queryKey[3] !== data.month });

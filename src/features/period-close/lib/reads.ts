@@ -82,7 +82,7 @@ export async function readQuality(connection: ConnectionInstance, client: QueryC
   const filter = uncategorizedFilter(span), totals = await fetchLedgerTotals(connection, filter.base, ledgerConstraints(filter), span.today);
   if (!totals) throw new Error("There are too many entries to count.");
   const first = addDays(span.start, -LIMITS.apartDays), after = addDays(span.cutoff, LIMITS.apartDays), inReview = first >= addDays(span.today, -CHECKED_DAYS);
-  const read = inReview ? await client.fetchQuery({ ...checkedEntriesQuery(connection, span.today), staleTime: 5 * 60_000 }) : await (async () => {
+  const read = inReview ? await client.fetchQuery({ ...checkedEntriesQuery(connection, span.today), staleTime: 0 }) : await (async () => {
     const base = emptyFilterState({ date: { preset: "custom", from: addDays(after, -CHECKED_DAYS), to: after } });
     return fetchLedger(connection, base, ledgerConstraints(emptyFilter({ base })), { key: "date", direction: "desc" }, CHECKED_MOST, span.today);
   })();
@@ -98,7 +98,8 @@ export type SchedulesRead = { schedules: Awaited<ReturnType<ReturnType<typeof ge
 /** How far around the month an entry of a schedule can be and still be the one of an occurrence in it. */
 const AROUND = 45;
 export async function readSchedules(connection: ConnectionInstance, span: Span): Promise<SchedulesRead> {
-  const schedules = (await getTransport(connection).getSchedules()).filter((s) => !s.completed);
+  // One that was completed since was still due in this month: Actual leaves its last date as it was.
+  const schedules = (await getTransport(connection).getSchedules()).filter((s) => !s.completed || (!!s.nextDate && s.nextDate >= span.start));
   if (!schedules.length) return { schedules, linked: [], loose: [], payees: new Map() };
   const range = [{ date: { $gte: addDays(span.start, -AROUND) } }, { date: { $lte: addDays(span.end, AROUND) } }], select = ["id", "date", "schedule", "payee", "account", "amount"];
   const linked = await rowsOf<ScheduleEntry>(connection, { table: "transactions", options: { splits: "none" }, filter: { $and: [...range, { schedule: { $ne: null } }] }, select });
@@ -125,18 +126,23 @@ export type CardsRead = Awaited<ReturnType<typeof readCards>>;
 export type LoanRead = { id: string; name: string } & ({ installments: Pick<Installment, "no" | "dueDate" | "status" | "scheduledMinor" | "note" | "checkKind">[] } | { problem: string });
 /** The loans tracked in Actual by the end of the month, planned as they stood then. Repayments still in their grace days may be a little later. */
 export async function readLoans(connection: ConnectionInstance, span: Span): Promise<LoanRead[]> {
-  const tracked = (await listDebts(connection.budgetSyncId)).filter((d) => d.status === "active" && d.trackingStartDueDate && d.trackingStartDueDate <= span.cutoff && !(d.paidOffOn && d.paidOffOn < span.start));
+  const tracked = (await listDebts(connection.budgetSyncId, true)).filter((d) => d.status !== "draft" && d.trackingStartDueDate && d.trackingStartDueDate <= span.cutoff && !(d.paidOffOn && d.paidOffOn < span.start));
   const loans: LoanRead[] = [];
   for (const { id, name } of tracked) {
     try {
-      const detail = await getDebt(id), first = await readTrackedLoan(connection, detail, span.cutoff, span.today);
+      const read = await getDebt(id);
+      // One that was archived after the month still had its repayments in it.
+      if (read.debt.status === "archived" && !(read.debt.archivedAt && read.debt.archivedAt.slice(0, 10) > span.cutoff)) continue;
+      const detail = { ...read, debt: { ...read.debt, status: "active" as const } }, first = await readTrackedLoan(connection, detail, span.cutoff, span.today);
       if (first.state === "untracked") continue;
       if (first.state === "unavailable") { loans.push({ id, name, problem: first.reason }); continue; }
       const graceEnd = addDays(span.cutoff, first.loan.debt.missingGraceDays + 1), asOf = graceEnd < span.today ? graceEnd : span.today;
       // One paid a day late, in the days the loan allows for that, is not missed.
       const late = first.loan.plan.figures.overdue && asOf > span.cutoff ? await readTrackedLoan(connection, detail, asOf, span.today) : first;
       if (late.state !== "ready") { loans.push({ id, name, problem: late.state === "unavailable" ? late.reason : "The loan is not tracked any more" }); continue; }
-      loans.push({ id, name, installments: late.loan.plan.installments.filter((i) => i.dueDate <= span.cutoff) });
+      // Each installment has its own days: one paid after them was missed, although the month's last one still had time.
+      const open = new Set(late === first ? [] : first.loan.plan.installments.filter((i) => i.status === "missing" || i.status === "upcoming").map((i) => i.no)), grace = first.loan.debt.missingGraceDays;
+      loans.push({ id, name, installments: late.loan.plan.installments.filter((i) => i.dueDate <= span.cutoff).map((i) => (open.has(i.no) && i.payment && i.payment.date > addDays(i.dueDate, grace) ? { ...i, status: "missing" as const } : i)) });
     } catch (error) { loans.push({ id, name, problem: (error as { message?: string } | null)?.message || "The loan could not be read" }); }
   }
   return loans;
@@ -153,26 +159,30 @@ export async function readFigures(connection: ConnectionInstance, span: Span): P
 
 /** Entries for the tasks that look for one. `known` are the records there are, so a rule about one that is gone is noticed. */
 export type EntriesRead = { entries: LedgerEntry[]; known: Record<"payee" | "category" | "account", ReadonlySet<string>>; /** Where the other side of a transfer is, by its id. */ accountOf: ReadonlyMap<string, { accountId: string; accountName: string }> };
+async function accountsOf(connection: ConnectionInstance, entries: readonly LedgerEntry[]): Promise<EntriesRead["accountOf"]> {
+  const rows = entries.flatMap((e) => [e, ...e.lines]), found = new Map(rows.map((r) => [r.id, { accountId: r.accountId, accountName: r.accountName }]));
+  // The other side can have a date of its own, outside the days that were read.
+  const missing = [...new Set(rows.flatMap((r) => (r.transferId && !found.has(r.transferId) ? [r.transferId] : [])))];
+  if (missing.length) for (const r of (await fetchEntries(connection, missing)).flatMap((e) => [e, ...e.lines])) found.set(r.id, { accountId: r.accountId, accountName: r.accountName });
+  return found;
+}
 /** One read for all tasks: the days any of them looks at. */
 export async function readTaskEntries(connection: ConnectionInstance, range: { from: string; to: string }, today: string): Promise<EntriesRead> {
   const base = emptyFilterState({ date: { preset: "custom", ...range } }), transport = getTransport(connection);
   const read = range.from > range.to ? { entries: [], more: false } : await fetchLedger(connection, base, ledgerConstraints(emptyFilter({ base, closed: true })), { key: "date", direction: "desc" }, CHECKED_MOST, today);
   if (read.more) throw new Error("There are too many entries to look through for this task.");
-  const accounts = await transport.getAccounts(), payees = await transport.getPayees(), { categories } = await transport.getCategoryGroups(), rows = read.entries.flatMap((e) => [e, ...e.lines]);
-  const accountOf = new Map(rows.map((r) => [r.id, { accountId: r.accountId, accountName: r.accountName }]));
-  // The other side can have a date of its own, outside these days.
-  const missing = [...new Set(rows.flatMap((r) => (r.transferId && !accountOf.has(r.transferId) ? [r.transferId] : [])))];
-  for (const r of (await fetchEntries(connection, missing)).flatMap((e) => [e, ...e.lines])) accountOf.set(r.id, { accountId: r.accountId, accountName: r.accountName });
+  const accounts = await transport.getAccounts(), payees = await transport.getPayees(), { categories } = await transport.getCategoryGroups(), accountOf = await accountsOf(connection, read.entries);
   return { entries: read.entries, known: { account: new Set(accounts.map((a) => a.id)), payee: new Set(payees.map((p) => p.id)), category: new Set(categories.map((c) => c.id)) }, accountOf };
 }
 
+export type TaggedRead = Pick<EntriesRead, "entries" | "accountOf">;
 /** Entries with the tag of this month, whatever their date, and entries of the month with any tag. The query is only rough: `meantFor` reads the tags. */
-export async function readTagged(connection: ConnectionInstance, { month, start, cutoff, today }: Span): Promise<LedgerEntry[]> {
+export async function readTagged(connection: ConnectionInstance, { month, start, cutoff, today }: Span): Promise<TaggedRead> {
   const tagged = { $and: [{ date: { $lte: today } }, { $or: [{ notes: { $like: `%#${month}%` } }, { $and: [{ date: { $gte: start } }, { date: { $lte: cutoff } }, { notes: { $like: "%#____-__%" } }] }] }] }, base = emptyFilterState();
   const read = await fetchLedger(connection, base, { ...ledgerConstraints(emptyFilter({ base, closed: true })), where: tagged }, { key: "date", direction: "desc" }, CHECKED_MOST, today);
   // The note of a split counts for its lines, which have none of their own.
   const splits = await rowsOf<{ id: string }>(connection, { table: "transactions", options: { splits: "all" }, filter: { $and: [{ is_parent: true }, tagged] }, select: ["id"], orderBy: [{ date: "desc" }, { id: "desc" }], limit: CHECKED_MOST });
   if (read.more || splits.length >= CHECKED_MOST) throw new Error("Too many entries have a month tag to read them all.");
-  const have = new Set(read.entries.map((e) => e.id));
-  return [...read.entries, ...await fetchEntries(connection, splits.map((s) => s.id).filter((id) => !have.has(id)))];
+  const have = new Set(read.entries.map((e) => e.id)), entries = [...read.entries, ...await fetchEntries(connection, splits.map((s) => s.id).filter((id) => !have.has(id)))];
+  return { entries, accountOf: await accountsOf(connection, entries) };
 }

@@ -21,6 +21,9 @@ export function cardPayments({ card, name, snapshot }: Pick<CardEntry, "card" | 
   if (snapshot.issues.length) throw new Error(`The transactions of ${name} did not read completely.`);
   const cards = new Set(workspace.cards.map((c) => c.accountId)), names = new Map(snapshot.accounts?.map((a) => [a.id, a.name]));
   const typeOf = (row: ActivityRow) => transactionType(row, card, workspace, snapshot), other = (row: ActivityRow) => peerOf(row, snapshot);
+  // Money from another card or a loan moves the debt, and pays nothing.
+  const isDebt = (accountId: string) => cards.has(accountId) || isLiability(classes.get(accountId) ?? null);
+  if (funding.length && funding.every(isDebt)) throw new Error("It is set to be paid from a card or a loan. That only moves the debt. Choose another account in the task.");
   const found = snapshot.rows.flatMap((row): { row: ActivityRow; from: string | null; doubt: string | null }[] => {
     if (row.amountMinor <= 0 || isPlanAccountTransfer(row, snapshot, workspace)) return [];
     const type = typeOf(row), peer = other(row), from = peer?.accountId ?? null;
@@ -28,11 +31,10 @@ export function cardPayments({ card, name, snapshot }: Pick<CardEntry, "card" | 
     if (type.changed) return [{ row, from, doubt: "It was changed after you called it a payment" }];
     if (row.transferId) {
       if (!peer) return funding.length || type.source !== "user" ? [{ row, from, doubt: "The account it came from could not be read" }] : [{ row, from, doubt: null }];
+      if (isDebt(peer.accountId)) return [];
       if (funding.length) return funding.includes(peer.accountId) ? [{ row, from, doubt: null }] : [];
       if (type.source === "user") return [{ row, from, doubt: null }];
       const kind = classes.get(peer.accountId) ?? null;
-      // Money from another card or a loan moves the debt, and pays nothing.
-      if (cards.has(peer.accountId) || isLiability(kind)) return [];
       return [{ row, from, doubt: kind ? null : `The type of ${names.get(peer.accountId) ?? "the account it came from"} is not set, so it may be another card` }];
     }
     if (funding.length) return [{ row, from, doubt: "It is no linked transfer, so the account it came from is not known" }];

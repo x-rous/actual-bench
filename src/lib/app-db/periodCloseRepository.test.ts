@@ -103,3 +103,13 @@ it("does not lend an entry of a closed month to the month after", () => {
   run({ action: "reopen", id: "c1", reason: "again" });
   expect(readPeriodClose(db, "b1", "2027-01").claims).toEqual([]);
 });
+
+it("does not close with an entry another month has taken for the same task meanwhile, or with a date that does not exist", () => {
+  const settings = { ...DEFAULT_SETTINGS, tasks: [task] }, kept = (more: object = {}): CloseSnapshot["tasks"][number] => ({ id: "t1", name: "Pay", done: true, state: "matched", kind: "transaction", due: null, detail: "", evidence: { id: "entry", date: "2026-12-31", amountMinor: -5, text: "Bank" }, reason: null, ...more });
+  run({ action: "settings", settings, revision: 0 });
+  run({ action: "choice", taskId: "t1", choice: { kind: "evidence", id: "entry", sign: "s" }, month: "2027-01" });
+  expect(() => close("c", { snapshot: snapshot({ tasks: [kept()] }) })).toThrow(/2027-01 already/);
+  // Another task may go by the same entry.
+  expect(close("c", { snapshot: snapshot({ tasks: [kept({ id: "t2" })] }) }).close?.id).toBe("c");
+  expect(() => run({ action: "close", id: "d", month: "2026-11", backup: null, snapshot: snapshot({ month: "2026-11", periodEnd: "2026-11-30", target: "2026-99-99" }) })).toThrow(/date that exists/);
+});

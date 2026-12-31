@@ -10,14 +10,14 @@ import { reasonOf } from "./checks";
 import { monthName } from "./months";
 import { neighbours, occurrencesIn, type Occurrence } from "./occurrences";
 import { oneSide, unitsOf, wholeOf, type Meant, type Unit } from "./planning";
-import type { CardsRead, EntriesRead, Span } from "./reads";
+import type { CardsRead, EntriesRead, Span, TaggedRead } from "./reads";
 
 /** An entry that may stand for a task. `amountMinor` keeps Actual's sign. */
 export type Candidate = { /** One for both sides of a transfer. */ id: string; /** The entries to show for it. */ ids: string[]; date: string; amountMinor: number; cleared: boolean; text: string; /** Why it is not taken by itself. */ doubt: string | null; meant: Meant; /** What it says now: when this changes, it is not what the user chose any more. */ sign: string };
 export type TaskResult = Occurrence & { /** Null while it is being read. */ state: TaskState | null; detail: string; evidence: Candidate | null; candidates: Candidate[]; reason: string | null; /** The user said so, and can take it back. */ decided: boolean; /** Other tasks the same entry stands for. */ also: string[] };
 export type Said = Pick<PeriodCloseState, "done" | "choices" | "claims">;
 /** What the tasks go by. A part is only there when it is needed; an error stays an error. */
-export type TaskSources = { entries: Source<EntriesRead>; /** Entries with a month tag. */ tagged: Source<LedgerEntry[]>; cards: Source<CardsRead>; classes: Source<ReadonlyMap<string, AccountClass | null>> };
+export type TaskSources = { entries: Source<EntriesRead>; /** Entries with a month tag. */ tagged: Source<TaggedRead>; cards: Source<CardsRead>; classes: Source<ReadonlyMap<string, AccountClass | null>> };
 type Source<T> = { data: T | undefined; error: unknown };
 
 export const isComplete = (state: TaskState | null) => state === "done" || state === "matched" || state === "manual";
@@ -57,11 +57,11 @@ function candidatesFor(o: Occurrence, sources: TaskSources, span: Span, tags: bo
     all = cardPayments(entry, cards.workspace, classes, rule.funding);
     if (entry.snapshot!.from > from) throw new Error(`${entry.name} is only kept from ${formatDay(entry.snapshot!.from)} on.`);
   } else {
-    const read = need(sources.entries), tagged = rule.scope.kind === "planning" ? need(sources.tagged) : [];
+    const read = need(sources.entries), tagged = rule.scope.kind === "planning" ? need(sources.tagged) : { entries: [], accountOf: new Map() };
     if (!read || !tagged) return null;
     const gone = recordsIn(rule).find((r) => !read.known[r.field].has(r.id)) ?? (rule.other && !read.known.account.has(rule.other) ? { field: "account" } : undefined);
     if (gone) throw new Error(`A ${gone.field} in its rule does not exist any more. Change the task.`);
-    all = matchingEntries(rule, [...new Map([...read.entries, ...tagged].map((e) => [e.id, e])).values()], read.accountOf);
+    all = matchingEntries(rule, [...new Map([...read.entries, ...tagged.entries].map((e) => [e.id, e])).values()], new Map([...read.accountOf, ...tagged.accountOf]));
   }
   all = all.filter((c) => c.date <= span.today && (rule.kind !== "card" || fits(rule.amount, c.amountMinor)));
   if (!o.window) return { inside: all.filter((c) => c.meant.month === o.month), outside: [] };
@@ -69,8 +69,9 @@ function candidatesFor(o: Occurrence, sources: TaskSources, span: Span, tags: bo
   for (const c of all) {
     if (c.date < from || c.date > to) { if (c.date >= addDays(from, 0 - NEAR) && c.date <= addDays(to, NEAR)) outside.push(c); continue; }
     const also = near.filter((n) => c.date >= n.window!.from && c.date <= n.window!.to);
-    // A month tag settles which of two months it is for; the dates alone do not.
-    if (also.length && tags && c.meant.tagged) { if (c.meant.month === o.month || !also.some((n) => n.month === c.meant.month)) inside.push(c); continue; }
+    // A month tag settles which of two months it is for; the dates alone do not, and neither does the tag of a third month.
+    if (also.length && tags && c.meant.tagged && c.meant.month === o.month) { inside.push(c); continue; }
+    if (tags && c.meant.tagged && also.some((n) => n.month === c.meant.month)) continue;
     inside.push(also.length ? { ...c, doubt: c.doubt ?? `It could also be the one for ${monthName(also[0].month)}` } : c);
   }
   return { inside, outside };

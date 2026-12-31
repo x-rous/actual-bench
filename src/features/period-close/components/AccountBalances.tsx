@@ -36,7 +36,7 @@ const Label = ({ children }: { children: string }) => <span className="text-xs t
 const cell = "flex items-baseline justify-between gap-2 @3xl:block @3xl:text-right";
 
 function Line({ row: { account, balanceMinor, proof, owed }, fix, onSave, onDraft, onFix }: { row: BalanceRow; fix?: NonNullable<Finding["fix"]> } & Pick<Props, "onSave" | "onDraft" | "onFix">) {
-  const kept = proof?.source === "manual" ? minorToMajorText(owed ? 0 - proof.amountMinor : proof.amountMinor, 2) : "", [draft, setDraft] = useState<string | null>(null), [saving, setSaving] = useState(false), [failed, setFailed] = useState<string | null>(null), noteId = useId(), typed = useRef<string | null>(null);
+  const kept = proof?.source === "manual" ? minorToMajorText(owed ? 0 - proof.amountMinor : proof.amountMinor, 2) : "", [draft, setDraft] = useState<string | null>(null), [saving, setSaving] = useState(false), [failed, setFailed] = useState<{ message: string; amountMinor: number | null } | null>(null), noteId = useId(), typed = useRef<string | null>(null);
   const text = draft ?? kept, read = readBalance(text, owed), open = draft !== null && draft !== kept;
   const value = read.ok ? read.value ?? (proof?.source === "reconciliation" && !open ? proof.amountMinor : null) : null, difference = value === null ? null : value - balanceMinor;
   const type = (next: string | null) => { typed.current = next; setDraft(next); setFailed(null); onDraft(account.id, next !== null && next !== kept); };
@@ -44,7 +44,7 @@ function Line({ row: { account, balanceMinor, proof, owed }, fix, onSave, onDraf
     const sent = typed.current;
     setSaving(true); setFailed(null);
     // What was typed meanwhile stays, and is not saved yet.
-    try { await onSave(account.id, amountMinor, balanceMinor); if (typed.current === sent) type(null); } catch (error) { setFailed(error instanceof Error ? error.message : "It could not be saved."); } finally { setSaving(false); }
+    try { await onSave(account.id, amountMinor, balanceMinor); if (typed.current === sent) type(null); } catch (error) { setFailed({ message: error instanceof Error ? error.message : "It could not be saved.", amountMinor }); } finally { setSaving(false); }
   };
   // Leaving the field keeps what is in it; one that cannot be read is only marked.
   const keep = () => { if (open && read.ok && !saving) void save(read.value); };
@@ -64,7 +64,7 @@ function Line({ row: { account, balanceMinor, proof, owed }, fix, onSave, onDraf
       <span className="justify-self-start"><StatusBadge status={status} label={label} /></span>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 @3xl:col-span-5">
         <span id={noteId} className="min-w-0 text-xs text-muted-foreground">
-          {!read.ok ? <span className="text-destructive">{read.message}</span> : failed ? <span role="alert" className="text-destructive">Not saved: {failed} <Button size="xs" variant="outline" onClick={keep}>Try again</Button></span> : (source || hint) && <>{source}{source && hint && " · "}{hint}</>}
+          {!read.ok ? <span className="text-destructive">{read.message}</span> : failed ? <span role="alert" className="text-destructive">Not saved: {failed.message} <Button size="xs" variant="outline" onClick={() => void save(failed.amountMinor)}>Try again</Button></span> : (source || hint) && <>{source}{source && hint && " · "}{hint}</>}
         </span>
         <span className="-ml-2 flex flex-wrap items-center gap-1 empty:hidden @3xl:ml-auto">
           {fix && !open && <><FixButton quiet fix={fix} about={`Account balances · ${account.name}`} onFix={onFix} /><FixButton quiet fix={{ label: "Reconcile", to: "page", href: "/reconciliation" }} about={account.name} onFix={onFix} /></>}
