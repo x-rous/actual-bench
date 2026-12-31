@@ -199,7 +199,7 @@ Tables and grids are Actual Bench's primary working surfaces. Optimize **scan sp
 - For large lists, show total and matching counts when known; avoid inventing totals from partial data.
 - **Table rows are one line.** Don't stack a muted second line under a value; give a secondary fact its own column, a tooltip, or put it in the row's inspector. Don't stack lines just to fit more in: if a fact deserves a place in the row, give it its own column. The one exception is an **entity summary list** (Loans, All cards), where each row is a record the user opens: rows may be two lines when line 1 is the figure to scan and line 2 a related, self-labelled figure ("minimum 100.00", "verified 08 Oct"), the same kind of fact on every row of that column. A badge never has text under it.
 - **Missing values use a plain hyphen (`-`)**, never an em dash; `-` means unknown or not applicable, never `0`.
-- **Cleared status (app-wide):** use `ClearedStatus` / `ClearedHeader` from `src/components/ui/cleared-status.tsx`, matching Actual: a filled green circle with a check for cleared, an empty circle for not cleared, a question mark when unknown. The column header is a check icon (with "Cleared" for screen readers), centred in a narrow column.
+- **Cleared status (app-wide):** use `ClearedStatus` / `ClearedHeader` from `src/components/ui/cleared-status.tsx`, matching Actual: a filled green circle with a check for cleared, the same circle and check in a grey outline for not cleared, a green lock for reconciled (`reconciled`, where the list knows it), a question mark when unknown. The column header is a check icon (with "Cleared" for screen readers), centred in a narrow column.
 
 ### 4.2 Selection, filters and bulk operations
 

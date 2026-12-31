@@ -20,5 +20,8 @@
   },
   "allowScripts": {
     "electron-winstaller": false
+  },
+  "overrides": {
+    "tar": "^8.2.3"
   }
 }

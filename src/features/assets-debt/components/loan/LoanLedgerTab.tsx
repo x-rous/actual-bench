@@ -93,7 +93,7 @@ export function LoanLedgerTab({ tracking, digits, onLinkToActual, onSaveEntries,
     { key: "type", header: "Type", width: 230, sortable: true, cell: (l) => <span className="inline-flex max-w-full items-center gap-1">{typeMenu(l)}{l.includesInterestMinor ? <InfoHint label={`Includes ${money(l.includesInterestMinor)} interest`}>This whole transfer still includes {money(l.includesInterestMinor)} of interest. Apply installment {l.installment} in Repayments to split it.</InfoHint> : null}</span> },
     { key: "installment", header: "Installment", width: 92, align: "right", cell: (l) => <span className="tabular-nums">{l.installment ?? "-"}</span> },
     { key: "amount", header: "Amount", width: 124, align: "right", sortable: true, cell: (l) => <span className="tabular-nums">{l.row.amount > 0 ? "+" : ""}{money(l.row.amount)}</span> },
-    { key: "cleared", header: "Cleared", headerIcon: <ClearedHeader />, width: 32, align: "center", cell: (l) => <ClearedStatus cleared={l.row.cleared} /> },
+    { key: "cleared", header: "Cleared", headerIcon: <ClearedHeader />, width: 32, align: "center", cell: (l) => <ClearedStatus cleared={l.row.cleared} reconciled={l.row.reconciled} /> },
     { key: "running", header: "Balance", width: 132, align: "right", cell: (l) => <span className="tabular-nums">{money(l.runningMinor)}</span> },
     { key: "actions", header: "Actions", hiddenHeader: true, width: 44, align: "right", sticky: "end", cell: (l) => <Button size="icon-xs" variant="ghost" aria-label={`Edit ${l.row.payeeName ?? "row"} on ${l.row.date}`} onClick={() => setEditing(l.row.id)}><Pencil className="size-3" /></Button> },
   ];
@@ -111,7 +111,7 @@ export function LoanLedgerTab({ tracking, digits, onLinkToActual, onSaveEntries,
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
           <InfoHint label="Loan Ledger">Every transaction in the loan&apos;s account in Actual, with what it is. Its balance is the debt Actual shows.</InfoHint>
           <SearchInput size="sm" aria-label="Search entries" className="w-48" value={search} onValueChange={setSearch} />
-          <DateChip value={range} onChange={setRange} />
+          <DateChip today={tracking.today} value={range} onChange={setRange} />
           <FacetChip name="Type" plural="types" options={(Object.keys(ENTRY_LABELS) as EntryType[]).map((id) => ({ id, name: ENTRY_LABELS[id] }))} value={types} onChange={setTypes} onReset={() => setTypes({ ids: [], not: false })} nameOf={(id) => ENTRY_LABELS[id as EntryType] ?? id} />
           {search || types.ids.length || range.preset !== "all" ? <Button size="sm" variant="ghost" onClick={() => { setSearch(""); setTypes({ ids: [], not: false }); setRange(ALL_TIME); }}>Clear filters</Button> : null}
           <span className="ml-auto" />

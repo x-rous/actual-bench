@@ -2,6 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { PickerConstraints } from "@/components/transactions/transactionPickerQuery";
 import { fetchBalance, fetchLedger, fetchLedgerPage, fetchLedgerTotals, LEDGER_PAGE, ledgerConstraints, splitsWithText, type LedgerFilter, type LedgerSort } from "@/lib/transactions/ledger";
+import { transferKind } from "@/lib/transactions/transferKind";
+import { useAccountGroups } from "@/features/accounts/hooks/useAccountGroups";
+import { useAccountClasses } from "@/features/accounts/hooks/useAccountClasses";
+import { resolveAccountClass, type AccountClass } from "@/lib/account-class";
 import type { Names } from "@/lib/transactions/planEdit";
 import { addDays, emptyFilterState } from "@/components/transactions/transactionPickerQuery";
 import type { ConnectionInstance } from "@/store/connection";
@@ -10,7 +14,7 @@ import type { BaseEntity } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
 import { emptyFilter } from "../lib/startingViews";
 import { CHECKED_DAYS } from "@/lib/transactions/findings";
-import { findingsKey, ledgerKey } from "../lib/write";
+import { findingsKey, ledgerKey, type ListMeta } from "../lib/write";
 
 const SETTLE_MS = 250;
 /** A value once it has stopped changing, so typing does not ask Actual for every letter. */
@@ -27,7 +31,7 @@ export function useLedger(connection: ConnectionInstance, wanted: LedgerFilter, 
   const constraints = useMemo(() => ({ ...ledgerConstraints(filter, given), ...(term && splits.data?.length ? { searchParentIds: splits.data } : {}) }), [filter, given, term, splits.data]);
   const ready = !term || splits.isSuccess, key = JSON.stringify([filter.base, constraints, today]);
   const list = useInfiniteQuery({
-    queryKey: ledgerKey(connection, "page", key, sort), enabled: ready, initialPageParam: 0, gcTime: 60_000, placeholderData: keepPreviousData,
+    queryKey: ledgerKey(connection, "page", key, sort), enabled: ready, initialPageParam: 0, gcTime: 60_000, meta: { base: filter.base, constraints, sort, today } satisfies ListMeta, placeholderData: keepPreviousData,
     queryFn: ({ pageParam }) => fetchLedgerPage(connection, filter.base, constraints, sort, today, pageParam),
     getNextPageParam: (page, pages) => (page.fetched < LEDGER_PAGE ? undefined : pages.length * LEDGER_PAGE),
   });
@@ -60,11 +64,28 @@ const saved = <T extends BaseEntity>(rows: StagedMap<T>): T[] => Object.values(r
 /** Accounts, categories and payees as Actual has them, without edits that are not saved yet. */
 export function useNames() {
   const accounts = useStagedStore((s) => s.accounts), categories = useStagedStore((s) => s.categories), groups = useStagedStore((s) => s.categoryGroups), payees = useStagedStore((s) => s.payees), rules = useStagedStore((s) => s.rules), schedules = useStagedStore((s) => s.schedules), tags = useStagedStore((s) => s.tags);
+  const accountGroups = useStagedStore((s) => s.accountGroups), { maps } = useAccountClasses();
+  // A class is often set on a group, and the groups are otherwise only read by the Accounts page.
+  useAccountGroups();
   return useMemo(() => {
     const lists = { accounts: saved(accounts), categories: saved(categories), groups: saved(groups), payees: saved(payees), rules: saved(rules), schedules: saved(schedules), tags: saved(tags) };
     const by = <T extends BaseEntity>(rows: T[]) => new Map(rows.map((r) => [r.id, r]));
-    const names: Names = { accounts: by(lists.accounts), categories: by(lists.categories), payees: by(lists.payees) };
-    return { ...lists, names };
-  }, [accounts, categories, groups, payees, rules, schedules, tags]);
+    const names: Names = { accounts: by(lists.accounts), categories: by(lists.categories), payees: by(lists.payees) }, live = new Set(saved(accountGroups).map((g) => g.id));
+    const classes: ReadonlyMap<string, AccountClass | null> = new Map(lists.accounts.map((a) => [a.id, resolveAccountClass(a.id, a.groupId && live.has(a.groupId) ? a.groupId : null, maps).accountClass]));
+    const groupNames: ReadonlyMap<string, string> = new Map(lists.groups.map((g) => [g.id, g.name])), tagColors: ReadonlyMap<string, string> = new Map(lists.tags.flatMap((t) => (t.color ? [[t.name.replace(/^#/, ""), t.color] as const] : [])));
+    return { ...lists, names, classes, groupNames, tagColors };
+  }, [accountGroups, maps, accounts, categories, groups, payees, rules, schedules, tags]);
 }
 export type Budget = ReturnType<typeof useNames>;
+/** What a transfer is for, by the classes the user gave its two accounts; null for what is no transfer. */
+export function transferLabel(budget: Budget, r: { accountId: string; payeeId: string | null; amountMinor: number }): string | null {
+  const to = r.payeeId ? budget.names.payees.get(r.payeeId)?.transferAccountId : null;
+  return to ? transferKind(r.amountMinor, budget.classes.get(r.accountId), budget.classes.get(to)) : null;
+}
+/** The same for a split: a loan payment has the principal as a transfer in one of its lines. */
+export const splitLabel = (budget: Budget, e: { lines: readonly { accountId: string; payeeId: string | null; amountMinor: number }[] }): string | null => e.lines.map((l) => transferLabel(budget, l)).find((l) => !!l) ?? null;
+/** What stands in the category of a split. */
+export function splitText(budget: Budget, e: Parameters<typeof splitLabel>[1]): string {
+  const paid = splitLabel(budget, e);
+  return paid ? `${paid}, split into ${e.lines.length}` : `Split into ${e.lines.length}`;
+}

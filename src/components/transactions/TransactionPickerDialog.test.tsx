@@ -48,14 +48,16 @@ it("re-queries as you type, and Clear all returns to the defaults", async () => 
   fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
   await waitFor(() => expect(lastState().search).toBe(""));
 });
-it("filters by tags with Any or All, and applies the choice at once", async () => {
+it("filters by tags with any, all or none of them, and applies the choice at once", async () => {
   renderPicker();
   await screen.findByText("Payee 1");
   fireEvent.click(screen.getByRole("button", { name: "Tags filter" }));
   fireEvent.click(await screen.findByRole("checkbox", { name: "#rent" }));
   await waitFor(() => expect(lastState().tags).toMatchObject({ names: ["#rent"], match: "any" }));
-  fireEvent.click(within(screen.getByRole("group", { name: "Tag match" })).getByRole("button", { name: "All" }));
-  await waitFor(() => expect(lastState().tags).toMatchObject({ names: ["#rent"], match: "all" }));
+  fireEvent.click(within(screen.getByRole("group", { name: "Tag match" })).getByRole("button", { name: "All of" }));
+  await waitFor(() => expect(lastState().tags).toMatchObject({ names: ["#rent"], match: "all", not: false }));
+  fireEvent.click(within(screen.getByRole("group", { name: "Tag match" })).getByRole("button", { name: "None of" }));
+  await waitFor(() => expect(lastState().tags).toMatchObject({ names: ["#rent"], match: "any", not: true }));
   expect(screen.getByRole("button", { name: "Clear Tags filter" })).toBeInTheDocument();
 });
 it("filters by amount without the sign", async () => {
@@ -64,6 +66,32 @@ it("filters by amount without the sign", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Amount filter" }));
   fireEvent.change(await screen.findByLabelText("Amount"), { target: { value: "65,300.00" } });
   await waitFor(() => expect(lastState().amount).toEqual({ mode: "equals", a: 6530000 }));
+  expect(lastState().type).toBe("all");
+});
+it("takes a sign that is typed as the direction, and lets go of it with the sign", async () => {
+  renderPicker(); await screen.findByText("Payee 1"); fireEvent.click(screen.getByRole("button", { name: "Amount filter" }));
+  const field = await screen.findByLabelText("Amount"), type = (value: string) => fireEvent.change(field, { target: { value } });
+  type("-50"); await waitFor(() => expect(lastState()).toMatchObject({ type: "expenses", amount: { mode: "equals", a: 5000 } })); expect(screen.getByRole("button", { name: /^Amount filter: Money out/ })).toBeInTheDocument();
+  type("+50"); await waitFor(() => expect(lastState().type).toBe("income"));
+  type("50"); await waitFor(() => expect(lastState()).toMatchObject({ type: "all", amount: { mode: "equals", a: 5000 } }));
+  // An amount that is not shown any more says nothing about the direction.
+  fireEvent.click(screen.getByRole("button", { name: "Between" })); fireEvent.change(await screen.findByLabelText("Amount to"), { target: { value: "-100" } }); await waitFor(() => expect(lastState().type).toBe("expenses"));
+  fireEvent.click(screen.getByRole("button", { name: "Equals" })); type("+50"); await waitFor(() => expect(lastState().type).toBe("income")); type("50"); await waitFor(() => expect(lastState().type).toBe("all"));
+  type("-50"); fireEvent.click(screen.getByRole("button", { name: "Any" })); expect(field).toHaveValue("50"); await waitFor(() => expect(lastState().type).toBe("all"));
+});
+it("chooses a month, all months up to another one, and steps to the time before", async () => {
+  renderPicker(); await screen.findByText("Payee 1"); fireEvent.click(screen.getByRole("button", { name: /^Date filter/ }));
+  const year = (await screen.findByRole("group", { name: /^Months of/ })).getAttribute("aria-label")!.slice(-4), before = String(Number(year) - 1); fireEvent.click(screen.getByRole("button", { name: "The year before" }));
+  fireEvent.click(screen.getByRole("button", { name: `May ${before}` })); await waitFor(() => expect(lastState().date).toEqual({ preset: "custom", from: `${before}-05-01`, to: `${before}-05-31` }));
+  fireEvent.click(screen.getByRole("button", { name: `Mar ${before}` })); await waitFor(() => expect(lastState().date).toEqual({ preset: "custom", from: `${before}-03-01`, to: `${before}-05-31` }));
+  expect(screen.getByRole("button", { name: `Date filter: Mar - May ${before}` })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "The period before", hidden: true })); await waitFor(() => expect(lastState().date).toEqual({ preset: "custom", from: `${Number(before) - 1}-12-01`, to: `${before}-02-${new Date(Date.UTC(Number(before), 2, 0)).getUTCDate()}` }));
+});
+it("starts no range from a month that was clicked before the filter was cleared", async () => {
+  renderPicker(); await screen.findByText("Payee 1"); fireEvent.click(screen.getByRole("button", { name: /^Date filter/ }));
+  const before = String(Number((await screen.findByRole("group", { name: /^Months of/ })).getAttribute("aria-label")!.slice(-4)) - 1); fireEvent.click(screen.getByRole("button", { name: "The year before" }));
+  fireEvent.click(screen.getByRole("button", { name: `Mar ${before}` })); fireEvent.click(screen.getByRole("button", { name: "Clear" })); fireEvent.click(screen.getByRole("button", { name: `Jun ${before}` }));
+  expect(screen.getByRole("button", { name: `Date filter: Jun ${before}` })).toBeInTheDocument();
 });
 it("reports the selection total, can show only what is selected, and selects a range with shift", async () => {
   jest.mocked(fetchPickerPage).mockResolvedValue(page([row("1"), row("2"), row("3"), row("4")]));
@@ -154,4 +182,11 @@ it("forgets a typed amount when the filters are cleared", async () => {
   await waitFor(() => expect(lastState().amount.mode).toBe("any"));
   fireEvent.click(screen.getByRole("button", { name: "Amount filter" }));
   expect(await screen.findByLabelText("Amount")).toHaveValue("");
+});
+it("shows only money out or money in, from the Amount filter", async () => {
+  renderPicker(); await screen.findByText("Payee 1"); expect(screen.queryByRole("button", { name: "Expenses" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Amount filter" })); const press = (name: string) => fireEvent.click(within(screen.getByRole("group", { name: "Direction" })).getByRole("button", { name }));
+  await screen.findByRole("group", { name: "Direction" });
+  press("Money out"); await waitFor(() => expect(lastState().type).toBe("expenses")); press("Money in"); await waitFor(() => expect(lastState().type).toBe("income"));
+  fireEvent.click(screen.getByRole("button", { name: "Clear Amount filter", hidden: true })); await waitFor(() => expect(lastState().type).toBe("all"));
 });

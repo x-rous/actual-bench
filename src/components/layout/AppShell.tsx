@@ -73,7 +73,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   usePreloadEntities(pathname !== "/overview");
   // Undo and redo on the Cashflow Planning page belong to the open plan, not to the staged drafts.
   const isCashflowPage = pathname === "/cashflow-planning" || pathname?.startsWith("/cashflow-planning/") === true;
-  useKeyboardShortcuts({ manageStagedHistory: !isCashflowPage });
+  // On the Transactions page they take back what was written there.
+  useKeyboardShortcuts({ manageStagedHistory: !isCashflowPage && pathname !== "/transactions" });
   useBudgetPreferences();
 
   const hydrated = useIsHydrated();
@@ -180,7 +181,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const feature = getFeatureForPath(pathname);
   const { blocked, usesBudgetActions } = getFeatureEntryState(feature, hasEntities, hasBudget);
-  const pendingPanel = pathname === "/overview" || isAssistantPage(pathname) ? "none" : blocked ? (usesBudgetActions ? "budget" : "entities") : feature?.pendingChangesPanel ?? "entities";
+  const pendingPanel = pathname === "/overview" || isAssistantPage(pathname) ? "none" : blocked ? (usesBudgetActions ? "budget" : "entities") : feature?.pendingChangesPanel === "entities-when-any" ? (hasEntities ? "entities" : "none") : feature?.pendingChangesPanel ?? "entities";
 
   return (
     <PendingPanelProvider forceExpanded={blocked}>

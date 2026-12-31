@@ -2,17 +2,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { shouldTakeRecoveryPoint, takeRecoveryPoint } from "@/features/backups/lib/safetyPoint";
 import { useBudgetDateFormat } from "@/hooks/useBudgetDateFormat";
 import { isReversible, type ChangeItem, type ItemOutcome } from "@/lib/ai/changes/types";
-import type { HistoryRecord } from "@/lib/transactions/views";
 import type { ConnectionInstance } from "@/store/connection";
 import { withDates } from "../lib/dates";
 import { count, type Job, type JobMaker } from "../lib/jobs";
-import { entriesOf, writeItems, type WriteResult } from "../lib/write";
+import { entriesOf, writeItems, type UndoRecord, type WriteResult } from "../lib/write";
+import { Button } from "./controls";
 
 /** Leaves lines out. What the first line makes for the others, a payee, goes with the first that stays. */
 export function without(items: readonly ChangeItem[], left: ReadonlySet<number>): { at: number; item: ChangeItem }[] {
@@ -29,7 +28,7 @@ export function grouped(items: readonly ChangeItem[]): { now: string; next: stri
 type State = { step: "reading" } | { step: "error"; message: string } | { step: "ready"; job: Job } | { step: "writing"; job: Job; done: number; of: number; stopping: boolean } | { step: "done"; job: Job; tried: { at: number; item: ChangeItem }[]; result: WriteResult };
 
 /** Shows what a change does to each entry before anything is written, writes it, and says what became of every line. */
-export function PlanDialog({ connection, make, action, onDone, onClose }: { connection: ConnectionInstance; make: JobMaker; action: string; onDone: (record: HistoryRecord | null, title: string) => void; onClose: () => void }) {
+export function PlanDialog({ connection, make, action, onWritten, onDone, onClose }: { connection: ConnectionInstance; make: JobMaker; action: string; /** What was written so far, when the rest is looked at again. */ onWritten: (record: UndoRecord | null, title: string) => void; onDone: (record: UndoRecord | null, title: string) => void; onClose: () => void }) {
   const client = useQueryClient(), format = useBudgetDateFormat(), day = (text: string) => withDates(text, format), [state, setState] = useState<State>({ step: "reading" }), [left, setLeft] = useState<ReadonlySet<number>>(new Set()), stop = useRef<AbortController | null>(null), maker = useRef(make);
   const read = (only?: ReadonlySet<string>) => maker.current(only).then((job) => { setLeft(new Set()); setState({ step: "ready", job }); }, (error: unknown) => setState({ step: "error", message: error instanceof Error ? error.message : "The entries could not be read." }));
   const again = (only?: ReadonlySet<string>) => { setState({ step: "reading" }); void read(only); };
@@ -50,7 +49,7 @@ export function PlanDialog({ connection, make, action, onDone, onClose }: { conn
         if (point.status === "failed") throw new Error(`Nothing was changed, because no recovery point could be taken first: ${point.message}`);
       }
       const result = await writeItems(connection, client, items.length === job.items.length ? job.title : `${job.title}, ${items.length} of them`, items, { signal: stop.current.signal, onProgress: (done) => setState((s) => (s.step === "writing" ? { ...s, done } : s)) });
-      if (result.outcome.items.every((i) => i.ok) && !result.outcome.notes.length && (result.record || !result.outcome.wrote)) { onDone(result.record, job.title); onClose(); return; }
+      if (result.outcome.items.every((i) => i.ok) && !result.outcome.notes.length) { onDone(result.record, job.title); onClose(); return; }
       setState({ step: "done", job, tried: chosen, result });
     } catch (error) { setState({ step: "error", message: error instanceof Error ? error.message : "Nothing could be written." }); }
   };
@@ -60,7 +59,7 @@ export function PlanDialog({ connection, make, action, onDone, onClose }: { conn
       <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-4xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>{job?.title ?? action}</DialogTitle>
-          <DialogDescription>{state.step === "done" ? "What became of each entry." : "This is what will change in Actual. Nothing is written yet."}</DialogDescription>
+          <DialogDescription className="text-xs">{state.step === "done" ? "What became of each entry." : "This is what will change in Actual. Nothing is written yet."}</DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto text-xs">
           {state.step === "reading" && <p role="status" className="py-6 text-center text-muted-foreground">Reading the entries as they are now…</p>}
@@ -70,12 +69,12 @@ export function PlanDialog({ connection, make, action, onDone, onClose }: { conn
           {job && state.step !== "done" && <>
             {job.warnings.map((w) => <p key={w} className="flex gap-2 rounded-md border border-border bg-muted/40 p-2"><TriangleAlert className="mt-px size-3.5 shrink-0 text-amber-600" aria-hidden />{w}</p>)}
             {!job.items.length && <p className="py-4 text-center text-muted-foreground">{job.unchanged ? `Nothing to change: ${count(job.unchanged, "entry is", "entries are")} like this already.` : "There is nothing to change."}</p>}
-            {groups.length > 0 && groups.length < kept.length && groups.length <= 8 && <ul aria-label="In short" className="grid gap-1 rounded-md border border-border p-2">{groups.map((g) => <li key={`${g.now} ${g.next}`} className="flex gap-2"><span className="w-10 shrink-0 text-right font-medium tabular-nums">{g.n}</span><span className="min-w-0 truncate text-muted-foreground">{g.now}</span><span aria-label="becomes">→</span><span className="min-w-0 truncate">{g.next}</span></li>)}</ul>}
+            {groups.length > 0 && groups.length < kept.length && groups.length <= 8 && <ul aria-label="In short" className="grid gap-1 rounded-md border border-border p-2">{groups.map((g) => <li key={`${g.now} ${g.next}`} className="flex gap-2"><span className="shrink-0 font-medium tabular-nums">{g.n}</span><span className="min-w-0 truncate text-muted-foreground">{g.now}</span><span aria-label="becomes">→</span><span className="min-w-0 truncate">{g.next}</span></li>)}</ul>}
             {job.items.length > 0 && <div className="overflow-x-auto rounded-md border border-border">
               <table className="w-full min-w-[640px] table-fixed"><thead className="text-left text-muted-foreground"><tr className="border-b border-border">
-                <th className="w-9 px-2 py-1.5"><Checkbox aria-label="All entries" disabled={busy} checked={!left.size} indeterminate={left.size > 0 && kept.length > 0} onCheckedChange={(on) => setLeft(on ? new Set() : new Set(job.items.map((_, i) => i)))} /></th><th className="px-2 font-medium">Entry</th><th className="px-2 font-medium">Now</th><th className="px-2 font-medium">Will be</th></tr></thead>
+                <th className="w-9 px-2 py-1.5 align-middle"><Checkbox className="block" aria-label="All entries" disabled={busy} checked={!left.size} indeterminate={left.size > 0 && kept.length > 0} onCheckedChange={(on) => setLeft(on ? new Set() : new Set(job.items.map((_, i) => i)))} /></th><th className="w-1/2 px-2 font-medium">Entry</th><th className="px-2 font-medium">Now</th><th className="px-2 font-medium">Will be</th></tr></thead>
                 <tbody>{job.items.map((item, i) => <tr key={i} className={left.has(i) ? "border-b border-border/50 text-muted-foreground" : "border-b border-border/50"}>
-                  <td className="px-2 py-1"><Checkbox aria-label={`Include ${item.what}`} disabled={busy} checked={!left.has(i)} onCheckedChange={(on) => setLeft((s) => { const next = new Set(s); if (on) next.delete(i); else next.add(i); return next; })} /></td>
+                  <td className="px-2 py-1.5 align-middle"><Checkbox className="block" aria-label={`Include ${item.what}`} disabled={busy} checked={!left.has(i)} onCheckedChange={(on) => setLeft((s) => { const next = new Set(s); if (on) next.delete(i); else next.add(i); return next; })} /></td>
                   <td className="truncate px-2" title={day(item.what)}>{day(item.what)}</td><td className="truncate px-2 text-muted-foreground" title={item.now ?? undefined}>{day(item.now ?? "-")}</td><td className="truncate px-2" title={[item.next, item.note].filter(Boolean).join(". ") || undefined}>{day(item.next ?? "Deleted")}</td>
                 </tr>)}</tbody></table>
             </div>}
@@ -86,7 +85,7 @@ export function PlanDialog({ connection, make, action, onDone, onClose }: { conn
         <DialogFooter>
           {state.step === "ready" && kept.length > 0 && <span className="mr-auto self-center text-xs text-muted-foreground">{final ? "Some of this cannot be undone from here." : "You can undo this afterwards."}</span>}
           {state.step === "writing" ? <Button variant="outline" disabled={state.stopping} onClick={() => { stop.current?.abort(); setState((s) => (s.step === "writing" ? { ...s, stopping: true } : s)); }}>Stop</Button>
-            : state.step === "done" ? <><Retry tried={state.tried} result={state.result} onAgain={again} /><Button onClick={() => { onDone(state.result.record, state.job.title); onClose(); }}>Close</Button></>
+            : state.step === "done" ? <><Retry tried={state.tried} result={state.result} onAgain={(only) => { onWritten(state.result.record, state.job.title); again(only); }} /><Button onClick={() => { onDone(state.result.record, state.job.title); onClose(); }}>Close</Button></>
               : <><Button variant="outline" onClick={onClose}>{state.step === "ready" && !job?.items.length ? "Close" : "Cancel"}</Button>{state.step === "error" && <Button onClick={() => again()}>Read again</Button>}{state.step === "ready" && state.job.items.length > 0 && <Button disabled={!kept.length} onClick={() => void write(state.job)}>{action === "Merge" ? action : `${action} ${count(kept.length, "entry", "entries")}`}</Button>}</>}
         </DialogFooter>
       </DialogContent>
@@ -100,12 +99,11 @@ function Retry({ tried, result, onAgain }: { tried: { item: ChangeItem }[]; resu
   const ids = entriesOf(failedOf(tried, result.outcome.items));
   return ids.length ? <Button variant="outline" onClick={() => onAgain(new Set(ids))}>Look at the {ids.length === 1 ? "one" : count(ids.length, "entry", "entries")} left again</Button> : null;
 }
-function Outcome({ tried, result: { outcome, record } }: { tried: { item: ChangeItem }[]; result: WriteResult }) {
+function Outcome({ tried, result: { outcome } }: { tried: { item: ChangeItem }[]; result: WriteResult }) {
   const format = useBudgetDateFormat(), ok = outcome.items.filter((i) => i.ok).length, rows = tried.map((t, i) => ({ ...t, o: outcome.items[i] })).sort((a, b) => Number(!!a.o?.ok) - Number(!!b.o?.ok));
   return <>
     <p role="status" className="font-medium">{ok} of {tried.length} changed{ok < tried.length ? `, ${tried.length - ok} not` : ""}.</p>
     {outcome.notes.map((n) => <p key={n} className="text-muted-foreground">{n}</p>)}
-    {outcome.wrote && !record && <p role="alert" className="text-destructive">The change is in Actual, but Bench could not keep it in its history, so it cannot be undone from here.</p>}
     <ul className="grid gap-1">{rows.map(({ item, o }, i) => <li key={i} className="flex gap-2">{o?.ok ? <CircleCheck className="mt-px size-3.5 shrink-0 text-green-600" aria-label="Changed" /> : <CircleAlert className="mt-px size-3.5 shrink-0 text-destructive" aria-label="Not changed" />}<span className="min-w-0 truncate" title={item.what}>{withDates(item.what, format)}</span>{o && !o.ok && <span className="shrink-0 text-destructive">{o.reason}</span>}</li>)}</ul>
   </>;
 }

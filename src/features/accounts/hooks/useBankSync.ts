@@ -65,6 +65,12 @@ export function useBankSync() {
       void queryClient.invalidateQueries({ queryKey: ["accountBalances"] });
       void queryClient.invalidateQueries({ queryKey: ["accounts"] });
     },
+    // Also after an error, which can come after some of it was imported. Here and
+    // not at the button, which may be gone from the page by then.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["ledger", connection?.id] });
+      void queryClient.invalidateQueries({ queryKey: ["ledgerFindings", connection?.id] });
+    },
     // Per-account failures are sanitized inside the run; an error thrown
     // *before* the loop — opening the runtime, downloading the budget, the
     // account read — arrives raw from the server and can carry URL userinfo or

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { TransactionsView } from "@/features/transactions/components/TransactionsWorkspace";
 
 export const metadata: Metadata = {
@@ -6,5 +7,6 @@ export const metadata: Metadata = {
 };
 
 export default function TransactionsPage() {
-  return <TransactionsView />;
+  // `useSearchParams` (Review has its own address) needs a boundary to prerender.
+  return <Suspense fallback={null}><TransactionsView /></Suspense>;
 }

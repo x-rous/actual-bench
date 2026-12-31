@@ -232,7 +232,8 @@ export function SearchableCombobox({
   const depths = rowDepths(filtered);
   const indexOf = new Map(navigable.map((id, index) => [id, index]));
 
-  const [activeIndex, setActiveIndex] = useState(0);
+  // Opened at once, it starts on what is selected too: Enter then changes nothing.
+  const [activeIndex, setActiveIndex] = useState(autoFocus ? indexOf.get(value) ?? 0 : 0);
   const listRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
     if (autoFocus) openDropdown();
@@ -240,6 +241,15 @@ export function SearchableCombobox({
     // close.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // A long list opens where the selected option is.
+  useEffect(() => {
+    if (!open) return;
+    // The popup is there one frame later.
+    const frame = requestAnimationFrame(() =>
+      listRef.current?.querySelector("[aria-selected=true]")?.scrollIntoView?.({ block: "center" })
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
   // Ties the highlighted row to the input, so assistive technology announces
   // what the arrow keys are moving over instead of silence.
   const listId = useId();

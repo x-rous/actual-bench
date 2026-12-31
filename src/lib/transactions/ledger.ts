@@ -1,4 +1,4 @@
-import { buildSearchFilter, dateMatch, fetchAllRows, needsExactRows, parseSearchTerm, rowMatchesState, withPicks, type InsightPicks, type PickedTransaction, type PickerConstraints, type PickerFilterState } from "@/components/transactions/transactionPickerQuery";
+import { buildSearchFilter, dateMatch, fetchAllRows, needsExactRows, parseSearchTerm, rowMatchesState, UNCATEGORIZED, withPicks, type InsightPicks, type PickedTransaction, type PickerConstraints, type PickerFilterState } from "@/components/transactions/transactionPickerQuery";
 import { runQuery } from "@/lib/api/query";
 import type { ConnectionInstance } from "@/store/connection";
 import type { BANK_STATES, SORT_KEYS } from "./views";
@@ -27,10 +27,9 @@ export type LedgerFilter = {
 
 export type SortKey = (typeof SORT_KEYS)[number];
 export type LedgerSort = { key: SortKey; direction: "asc" | "desc" };
-const SORT_FIELD: Record<SortKey, string> = { date: "date", account: "account.name", payee: "payee.name", category: "category.name", notes: "notes", amount: "amount" };
+const SORT_FIELD: Record<SortKey, string> = { date: "date", account: "account.name", payee: "payee.name", category: "category.name", group: "category.group.name", notes: "notes", amount: "amount" };
 
-/** Everything that needs a category and has none, as Actual counts it. */
-export const UNCATEGORIZED = { $and: [{ category: null }, { "account.offbudget": false }, { $or: [{ "payee.transfer_acct": null }, { "payee.transfer_acct.offbudget": true }] }] };
+export { UNCATEGORIZED };
 const BANK_WHERE: Record<BankState, object | null> = { any: null, cleared: { cleared: true }, uncleared: { cleared: false }, reconciled: { reconciled: true }, unreconciled: { reconciled: false } };
 
 export function ledgerConstraints(filter: LedgerFilter, given: PickerConstraints = {}): PickerConstraints {
@@ -40,7 +39,7 @@ export function ledgerConstraints(filter: LedgerFilter, given: PickerConstraints
     filter.closed || (filter.base.accounts.ids.length && !filter.base.accounts.not) ? null : { "account.closed": false },
     filter.uncategorized ? UNCATEGORIZED : null, filter.scheduled ? { schedule: { $ne: null } } : null, given.where ?? null,
   ].filter((c) => c !== null);
-  return withPicks({ ...given, ...(and.length ? { where: and.length === 1 ? and[0] : { $and: and } } : { where: undefined }) }, filter.picks);
+  return withPicks({ ...given, ...(filter.base.categories.uncategorized && !given.anyWithoutCategory ? { needsCategory: true } : {}), ...(and.length ? { where: and.length === 1 ? and[0] : { $and: and } } : { where: undefined }) }, filter.picks);
 }
 
 const FIELDS = ["id", "date", "amount", "account", "account.name", "payee", "payee.name", "category", "category.name", "notes", "transfer_id", "cleared", "reconciled", "schedule", "imported_payee", "imported_id", "is_parent", "parent_id"] as const;

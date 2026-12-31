@@ -7,13 +7,13 @@ import {
   Circle,
   CircleCheck,
   Link2,
-  Lock,
   Pencil,
   Plus,
   Split,
   Trash2,
   TriangleAlert,
 } from "lucide-react";
+import { ClearedStatus } from "@/components/ui/cleared-status";
 import { cn } from "@/lib/utils";
 import type {
   ActualTransactionSnapshot,
@@ -466,7 +466,7 @@ export function WorkbenchRow({
               )}
             </span>
             {item.guards.protectedReconciled && (
-              <Lock className="h-3 w-3 shrink-0 text-muted-foreground" aria-label="Reconciled" />
+              <ClearedStatus cleared reconciled className="shrink-0" />
             )}
             {item.guards.splitParent && (
               <Split

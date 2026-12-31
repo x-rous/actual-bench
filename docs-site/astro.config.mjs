@@ -102,17 +102,17 @@ export default defineConfig({
 				{
 					label: 'Financial Management',
 					items: [
-						{ label: 'Transactions', link: '/user-guide/transactions/' },
 						{ label: 'Financial Insights', link: '/user-guide/financial-insights/' },
 						{ label: 'AI Assistant', link: '/user-guide/assistant/' },
 						{ label: 'Connect AI apps (MCP)', link: '/user-guide/mcp-server/' },
 						{ label: 'Budget Cockpit', link: '/user-guide/budget-management/' },
 						{ label: 'Cashflow Planning', link: '/user-guide/cashflow-planning/' },
-						{ label: 'Bank Reconciliation', link: '/user-guide/bank-reconciliation/' },
-						{ label: 'How Matching Works', link: '/user-guide/reconciliation-matching/' },
 						{ label: 'Credit Cards', link: '/user-guide/credit-cards/' },
 						{ label: 'Assets', link: '/user-guide/asset-registry/' },
 						{ label: 'Loans', link: '/user-guide/assets-debt/' },
+						{ label: 'Bank Reconciliation', link: '/user-guide/bank-reconciliation/' },
+						{ label: 'How Matching Works', link: '/user-guide/reconciliation-matching/' },
+						{ label: 'Transactions', link: '/user-guide/transactions/' },
 					],
 				},
 				{

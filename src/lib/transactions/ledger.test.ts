@@ -1,9 +1,9 @@
-import { emptyFilterState, emptyPicks } from "@/components/transactions/transactionPickerQuery";
+import { buildSearchFilter, emptyFilterState, emptyPicks, UNCATEGORIZED } from "@/components/transactions/transactionPickerQuery";
 import { runQuery } from "@/lib/api/query";
 import type { ConnectionInstance } from "@/store/connection";
 import { fetchEntries, fetchLedgerPage, fetchLedgerTotals, ledgerConstraints, parseLedger, splitsWithText, type LedgerFilter } from "./ledger";
 
-jest.mock("@/lib/api/query", () => ({ runQuery: jest.fn() }));
+jest.mock("@/lib/api/query", () => ({ ...jest.requireActual("@/lib/api/query"), runQuery: jest.fn() }));
 const run = jest.mocked(runQuery), connection = { id: "c" } as ConnectionInstance;
 const filter = (more: Partial<LedgerFilter> = {}): LedgerFilter => ({ base: emptyFilterState(), picks: emptyPicks(), bank: "any", scope: "all", closed: false, uncategorized: false, scheduled: false, ...more });
 const raw = (id: string, amount: number, more: object = {}) => ({ id, date: "2026-11-03", amount, account: "bank", "account.name": "Bank", payee: "shop", "payee.name": "Shop", category: "food", "category.name": "Food", ...more });
@@ -50,6 +50,11 @@ it("shows a closed account when it is asked for by name, and otherwise not", () 
   expect(ledgerConstraints(filter({ closed: true, scope: "off" }), { where: { id: "x" } }).where).toEqual({ $and: [{ "account.offbudget": true }, { id: "x" }] });
 });
 
+it("takes Uncategorized in the Category filter for what needs a category, except in a list from another page", () => {
+  const filter = { base: emptyFilterState({ categories: { ids: [], not: false, uncategorized: true } }), picks: emptyPicks(), bank: "any", scope: "all", closed: true, uncategorized: false, scheduled: false } as LedgerFilter;
+  const asked = (given = {}) => JSON.stringify(buildSearchFilter(filter.base, ledgerConstraints(filter, given), "2026-12-01"));
+  expect(asked()).toContain(JSON.stringify(UNCATEGORIZED)); expect(asked({ anyWithoutCategory: true })).not.toContain("account.offbudget");
+});
 it("looks for the words of a search in the split itself too", async () => {
   run.mockResolvedValue({ data: [{ id: "p" }] });
   expect(await splitsWithText(connection, " ")).toEqual([]);

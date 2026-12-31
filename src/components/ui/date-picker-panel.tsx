@@ -52,9 +52,12 @@ function ZoomCaption(captionProps: MonthCaptionProps) {
 export function DatePickerPanel({
   selected,
   onSelect,
+  autoFocus = true,
 }: {
   selected: Date | undefined
   onSelect: (date: Date) => void
+  /** Off where the calendar only stands beside a text that is being typed. */
+  autoFocus?: boolean
 }) {
   const [view, setView] = React.useState<View>("days")
   const [month, setMonth] = React.useState<Date>(() => selected ?? new Date())
@@ -127,7 +130,7 @@ export function DatePickerPanel({
           if (date) onSelect(date)
         }}
         components={{ MonthCaption: ZoomCaption }}
-        autoFocus
+        autoFocus={autoFocus}
       />
     </ZoomOutContext.Provider>
   )

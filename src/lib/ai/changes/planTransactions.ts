@@ -207,7 +207,7 @@ function planEdit(dir: Directory, found: EntryNow[], set: NonNullable<ChangeInpu
   let skipped = 0, already = 0;
   for (const entry of found) {
     const { row, parent } = entry, before = entryOf(entry);
-    // Actual keeps a transfer's payee, amount and date the same on both sides, and a split's in its parent.
+    // A transfer's payee says which account the other side is in, and a split's in its parent.
     const fixed = (row.transferId && set.payee !== undefined) || (row.isParent && (categoryId !== undefined || set.amount !== undefined)) || (parent && (set.date || set.amount !== undefined || set.cleared !== undefined)) || (categoryId && offBudget.has(row.accountId)) || (row.reconciled && (set.date || set.amount !== undefined || set.cleared !== undefined));
     if (fixed) { skipped += 1; continue; }
     const after: Partial<EntryValues> = {}, steps: Step[] = [], was: string[] = [], will: string[] = [];

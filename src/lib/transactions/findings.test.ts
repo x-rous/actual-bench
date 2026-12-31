@@ -17,6 +17,21 @@ describe("findings", () => {
     expect(find([entry("2026-12-01", -1200), entry("2026-12-05", -1200)])).toEqual([]);
     expect(find([entry("2026-12-01", -1200), entry("2026-12-01", -1200, { payeeId: "other", payeeName: "Other" })])).toEqual([]);
   });
+  it("leaves a payee alone that takes the same amount often, unless one was typed next to one from the bank", () => {
+    const coffee = [entry("2026-11-01", -450), entry("2026-11-20", -450), entry("2026-12-01", -450), entry("2026-12-02", -450)];
+    expect(find(coffee)).toEqual([]);
+    expect(kinds(find([...coffee.slice(0, 3), entry("2026-12-02", -450, { imported: true })]))).toEqual(["duplicate"]);
+  });
+  it("says once that a transfer was entered twice, and decides about both accounts together", () => {
+    const side = (id: string, transferId: string, date: string, amountMinor: number, accountId: string, payeeId: string) => entry(date, amountMinor, { id, transferId, accountId, payeeId });
+    const [found, ...more] = find([side("a1", "b1", "2026-12-01", -500, "bank", "to-savings"), side("a2", "b2", "2026-12-02", -500, "bank", "to-savings"), side("b1", "a1", "2026-12-01", 500, "savings", "to-bank"), side("b2", "a2", "2026-12-02", 500, "savings", "to-bank")]);
+    expect(more).toEqual([]); expect(found.entryIds).toEqual(["a1", "a2"]); expect(found.twin?.key).toBe("duplicate:b1+b2");
+    // What was put away in the other account before stays away.
+    expect(openFindings([found], [{ ...found.twin!, state: "dismissed", until: null }], "2026-12-10")).toEqual([]);
+    // Decided about in both, it is open again as soon as one side is another.
+    const both = [found, found.twin!].map(({ key, fingerprint }) => ({ key, fingerprint, state: "dismissed" as const, until: null })); expect(openFindings([found], both, "2026-12-10")).toEqual([]);
+    expect(openFindings([{ ...found, fingerprint: "new" }], both, "2026-12-10")).toHaveLength(1); expect(openFindings([{ ...found, twin: { ...found.twin!, fingerprint: "new" } }], both, "2026-12-10")).toHaveLength(1);
+  });
   it("finds the two sides of a transfer only with something to go by", () => {
     const out = entry("2026-12-01", -50000, { payeeId: "a", payeeName: "To savings" }), into = entry("2026-12-02", 50000, { accountId: "savings", payeeId: "b", payeeName: "Incoming" });
     expect(kinds(find([out, into]))).toEqual(["transfer"]);

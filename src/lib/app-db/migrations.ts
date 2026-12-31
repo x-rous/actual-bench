@@ -88,7 +88,7 @@ import {
 import { KDF_VERSION_META_KEY, SALT_META_KEY, VERIFIER_META_KEY } from "./vaultMetaKeys";
 import { AppDbUnavailableError } from "./errors";
 
-export const LATEST_SCHEMA_VERSION = 84;
+export const LATEST_SCHEMA_VERSION = 85;
 
 type Migration = {
   version: number;
@@ -770,6 +770,8 @@ const MIGRATIONS: readonly Migration[] = [
   { version: 83, statements: AI_USAGE_AND_PIN_STATEMENTS },
   // The Transactions page: saved views, decisions about findings and its change history. New tables only.
   { version: 84, statements: TRANSACTION_WORKSPACE_STATEMENTS },
+  // The Transactions page takes changes back while it is open, and keeps no history of them any more. Views and decisions stay.
+  { version: 85, statements: ["DROP TABLE IF EXISTS transaction_history"] },
 ];
 
 const CLOSING_DAYS_BEFORE_DUE_COLUMN =

@@ -94,6 +94,7 @@ it("summarises the entries shown, and follows the search and the date range exce
   fireEvent.click(screen.getByRole("button", { name: "Date filter" }));
   fireEvent.click(screen.getByRole("button", { name: "Last year" }));
   expect(tile("Entries shown")).toHaveTextContent("0"); expect(tile("Unclassified").textContent).toBe(unclassified);
+  fireEvent.click(screen.getByRole("button", { name: "Date filter: Last year" })); // a named period closes the filter
   fireEvent.click(screen.getByRole("button", { name: "This year" }));
   expect(tile("Entries shown")).toHaveTextContent("3");
 });

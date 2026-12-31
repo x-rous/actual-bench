@@ -2,9 +2,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { plainView } from "@/features/transactions/lib/startingViews";
-import { MAX_HISTORY, missingIn, sameView } from "@/lib/transactions/views";
+import { missingIn, sameView } from "@/lib/transactions/views";
 import { getAppDb, resetAppDbForTests } from "./connection";
-import { addTransactionHistory, countTransactionHistory, decideTransactionFinding, deleteTransactionView, listTransactionDecisions, listTransactionHistory, listTransactionViews, markTransactionUndoStep, reopenTransactionFindings, saveTransactionView } from "./transactionWorkspaceRepository";
+import { decideTransactionFinding, deleteTransactionView, listTransactionDecisions, listTransactionViews, reopenTransactionFindings, saveTransactionView } from "./transactionWorkspaceRepository";
+import { LATEST_SCHEMA_VERSION, runMigrations } from "./migrations";
 import type { SqliteDatabase } from "./types";
 
 let root: string, db: SqliteDatabase;
@@ -46,24 +47,12 @@ it("keeps one decision for a finding, and opens it again", () => {
   expect(reopenTransactionFindings(db, "b1", "duplicate:1+2")).toEqual([]);
 });
 
-it("finds what touched an entry, undoes a change once, and keeps the latest", () => {
-  const line = { what: "Shop", now: "No category", next: "Food", ok: true };
-  const first = addTransactionHistory(db, "b1", { title: "Change category", lines: [line], undo: [{ what: "Shop", now: "Food", next: null, steps: [{ do: "editEntry", id: "t1" }] }], entryIds: ["t1"] });
-  addTransactionHistory(db, "b1", { title: "Other", lines: [line], undo: [], entryIds: ["t2", "t11"] });
-  expect(listTransactionHistory(db, "b1", "t1").map((h) => h.title)).toEqual(["Change category"]);
-  expect(first.undo[0].steps).toEqual([{ do: "editEntry", id: "t1" }]);
-  const step = (what: string, token = "a", at = 0) => markTransactionUndoStep(db, "b1", first.id, { at, what, token }).undoneAt;
-  expect(() => step("done")).toThrow(/another window/);
-  // The same window can say it twice; begun is not undone, and nobody else goes on with it.
-  expect([step("claim"), step("claim")]).toEqual([null, null]);
-  for (const what of ["claim", "release", "done"]) expect(() => step(what, "b")).toThrow(/another window/);
-  expect([step("release"), step("claim", "b")]).toEqual([null, null]);
-  expect(step("done", "b")).not.toBeNull(); expect(step("done", "b")).not.toBeNull();
-  expect(() => step("claim")).toThrow(/already/);
-  expect(() => step("claim", "a", 1)).toThrow(/not valid/);
-  expect(() => markTransactionUndoStep(db, "b2", first.id, { at: 0, what: "claim", token: "a" })).toThrow(/not in the list/);
-  expect(listTransactionHistory(db, "b2", null)).toEqual([]);
-  db.transaction(() => { for (let i = 0; i < MAX_HISTORY; i++) addTransactionHistory(db, "b1", { title: `n${i}`, lines: [], undo: [], entryIds: [] }); })();
-  expect(listTransactionHistory(db, "b1", null, 1_000)).toHaveLength(MAX_HISTORY);
-  expect([countTransactionHistory(db, "b1"), countTransactionHistory(db, "b2")]).toEqual([MAX_HISTORY, 0]);
+it("drops the change history of the first version, and keeps views and decisions", () => {
+  saveTransactionView(db, "b1", null, { name: "Trips", pinned: true, definition: plainView() });
+  decideTransactionFinding(db, "b1", { key: "duplicate:1+2", state: "dismissed", fingerprint: "f", until: null });
+  db.exec("CREATE TABLE transaction_history (id text PRIMARY KEY); INSERT INTO transaction_history VALUES ('h')");
+  db.prepare("UPDATE app_meta SET value = '84' WHERE key = 'schema_version'").run();
+  expect(runMigrations(db).schemaVersion).toBe(LATEST_SCHEMA_VERSION);
+  expect(db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'transaction_history%'").all()).toEqual([]);
+  expect([listTransactionViews(db, "b1").length, listTransactionDecisions(db, "b1").length]).toEqual([1, 1]);
 });

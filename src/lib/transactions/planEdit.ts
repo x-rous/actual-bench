@@ -37,7 +37,9 @@ export function editTags(notes: string | null, add: readonly string[] = [], remo
 export function takesCategory(names: Names, r: Pick<LedgerRow, "accountId" | "payeeId" | "isParent">): string | null {
   if (r.isParent) return "A split has its categories in its lines.";
   const account = names.accounts.get(r.accountId), other = r.payeeId ? names.payees.get(r.payeeId)?.transferAccountId : null;
-  if (account?.offBudget) return `${account.name} is off budget, so its entries have no category.`;
+  // Without its account nothing is known, and "Uncategorized" would be a guess.
+  if (!account || (r.payeeId && !names.payees.size)) return "The names of this budget are still being read.";
+  if (account.offBudget) return `${account.name} is off budget, so its entries have no category.`;
   if (other && !names.accounts.get(other)?.offBudget) return "A transfer between two budget accounts has no category.";
   return null;
 }
@@ -52,6 +54,8 @@ export function whyNot(names: Names, r: LedgerRow, field: keyof EntryValues, oth
   if (r.transferId && field === "payeeId") return "It is a transfer. Undo the transfer first to give it another payee.";
   if (r.transferId && (field === "date" || field === "amount")) {
     if (other === null) return "The other side of this transfer is missing. Check it in Actual.";
+    // Actual gives a new amount to both sides, but leaves the other one its own date.
+    if (field === "date") return null;
     if (other?.reconciled) return `The other side, in ${other.accountName}, is reconciled.`;
     if (other && names.accounts.get(other.accountId)?.closed) return `The other side is in ${other.accountName}, which is closed.`;
     if (other?.parentId) return "The other side is a line of a split. Change the split instead.";
@@ -89,8 +93,32 @@ export function planEdit(names: Names, rows: readonly LedgerRow[], patch: Patch,
 
 /** Signed minor units from what a person types: `12`, `-12.50`, `1,234.5`. Null when it is not an amount. */
 export function typedAmount(text: string): number | null {
-  const plain = text.trim().replace(/\s/g, ""), inBrackets = /^\((.*)\)$/.exec(plain), negative = !!inBrackets || plain.startsWith("-"), digits = inBrackets ? inBrackets[1] : plain.replace(/^[-+]/, "");
-  if (!/^(\d+|\d{1,3}(,\d{3})+)(\.\d{0,2})?$|^\.\d{1,2}$/.test(digits)) return null;
+  const plain = text.trim().replace(/\s/g, ""), inBrackets = /^\(([^()+*/-]*)\)$/.exec(plain), negative = !!inBrackets || plain.startsWith("-"), digits = inBrackets ? inBrackets[1] : plain.replace(/^[-+]/, "");
+  if (!/^(\d+|\d{1,3}(,\d{3})+)(\.\d{0,2})?$|^\.\d{1,2}$/.test(digits)) return isSum(text) ? sumOf(plain) : null;
   const [whole, part = ""] = digits.replace(/,/g, "").split("."), minor = Number(whole || "0") * 100 + Number(part.padEnd(2, "0"));
   return Number.isSafeInteger(minor) ? (negative ? 0 - minor : minor) : null;
+}
+/** Whether something is to be worked out in it, as in 12.50+3. */
+export const isSum = (text: string) => /[\d.)]\s*[-+*/]/.test(text);
+/** Whether an amount says itself which way the money goes: with a sign in front, or in brackets as banks write it. */
+export const hasSign = (text: string) => /^\s*([-+]|\([^()+*/-]*\)\s*$)/.test(text);
+/** A sum with + - * / and brackets, rounded to hundredths once at the end. */
+function sumOf(plain: string): number | null {
+  const parts = plain.match(/(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+|[-+*/()]/g) ?? [];
+  if (parts.join("") !== plain) return null;
+  let at = 0;
+  // Divided by nothing, or too large: no number, also when more is worked out with it.
+  const sure = (v: number) => (Number.isFinite(v) ? v : NaN);
+  const one = (): number => {
+    const p = parts[at++];
+    if (p === "-") return 0 - one();
+    if (p === "+") return one();
+    if (p === "(") { const v = sum(); return parts[at++] === ")" ? v : NaN; }
+    return p && /[\d.]/.test(p) ? sure(Number(p.replace(/,/g, ""))) : NaN;
+  };
+  const product = (): number => { let v = one(); while (parts[at] === "*" || parts[at] === "/") v = sure(parts[at++] === "*" ? v * one() : v / one()); return v; };
+  const sum = (): number => { let v = product(); while (parts[at] === "+" || parts[at] === "-") v = parts[at++] === "+" ? v + product() : v - product(); return v; };
+  // 1.005 is held as a little less than that: only so much is made up for.
+  const value = sum(), size = Math.abs(value) * 100, cents = Math.sign(value) * Math.round(size + Math.min(1e-7, size * Number.EPSILON * 8));
+  return at === parts.length && Number.isSafeInteger(cents) ? cents || 0 : null;
 }

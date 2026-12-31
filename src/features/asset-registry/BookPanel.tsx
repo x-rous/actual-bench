@@ -163,7 +163,7 @@ export function BookPanel({ asset, registry, snapshot, fresh, onSaved, view, onV
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
       <InfoHint label="Asset Ledger">The entries in this asset&apos;s own account in Actual. They set its recorded value, and this list matches that account in Actual.</InfoHint>
       <SearchInput size="sm" aria-label="Search entries" className={panelOpen ? "w-36" : "w-48"} value={search} onValueChange={(value) => { setSearch(value); setSelected([]); }} />
-      {!focus && <DateChip value={range} onChange={(next) => { setRange(next); setSelected([]); }} />}
+      {!focus && <DateChip today={snapshot.date} value={range} onChange={(next) => { setRange(next); setSelected([]); }} />}
       <AmountChip value={filters.amount} onChange={(amount) => { setFilters((f) => ({ ...f, amount })); setSelected([]); }} />
       <FacetChip name="Payee" plural="payees" options={optionsFrom(book.rows.map((r): [string, string] => [r.label, r.label]))} value={filters.payees} onChange={(payees) => { setFilters((f) => ({ ...f, payees })); setSelected([]); }} onReset={() => { setFilters((f) => ({ ...f, payees: { ids: [], not: false } })); setSelected([]); }} nameOf={(id) => id} />
       <FacetChip name="Type" plural="types" options={[...Object.entries(BOOK_TYPES).map(([id, name]) => ({ id, name })), { id: "unclassified", name: "Unclassified" }]} value={filters.types} onChange={(types) => { setFilters((f) => ({ ...f, types })); setSelected([]); }} onReset={() => { setFilters((f) => ({ ...f, types: { ids: [], not: false } })); setSelected([]); }} nameOf={(id) => id === "unclassified" ? "Unclassified" : bookTypeLabel(id)} />

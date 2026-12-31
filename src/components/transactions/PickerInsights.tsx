@@ -104,6 +104,9 @@ type Row = { id: string; label: string; amountMinor: number; averageMinor: numbe
 type Bar = { id: string; top: string; bottom: string; amountMinor: number; members: string[]; partial: boolean; /** The text of its tooltip and screen reader label. */ name: string };
 type Range = "week" | "month" | "year";
 
+/** A long timeline opens at its end, where the months are that matter now. */
+const toEnd = (line: HTMLDivElement | null) => { if (line) line.scrollLeft = line.scrollWidth; };
+
 export function PickerInsights({ options, state, constraints, picks, onPicks, reference, today, onHide }: {
   options: InsightsOptions;
   state: PickerFilterState;
@@ -194,6 +197,9 @@ export function PickerInsights({ options, state, constraints, picks, onPicks, re
   const completeTotal = averaged.reduce((a, m) => a + (byMonth.get(m)?.amountMinor ?? 0), 0);
   const perMonth = monthsUsed ? shown(completeTotal) / monthsUsed : null;
 
+  // Transfers have no category because they need none, which is something else than one that is missing.
+  const bare = useMemo(() => { const none = (left.data ?? []).filter((r) => r.key === null), moved = none.reduce((n, r) => n + (r.transfers ?? 0), 0), n = none.reduce((sum, r) => sum + r.count, 0); return !moved ? "Uncategorized" : moved >= n ? "Transfers" : "Transfers and uncategorized"; }, [left.data]);
+
   // ── Left chart rows: totals, and the complete months' share for the monthly average ──
   const rows = useMemo((): Row[] => {
     const averagedSet = new Set(averaged);
@@ -208,13 +214,13 @@ export function PickerInsights({ options, state, constraints, picks, onPicks, re
     const data = [...sums].map(([key, s]) => ({ key, ...s }));
     if (view === "categories") {
       return data.map((r) => r.key === null
-        ? { id: "none", label: "Uncategorized", amountMinor: r.amountMinor, averageMinor: avg(r.complete), count: r.count, selected: picks.uncategorized, pick: (multi) => onPicks({ ...picks, uncategorized: multi ? !picks.uncategorized : !(picks.uncategorized && picks.categories.length === 0), categories: multi ? picks.categories : [] }) }
+        ? { id: "none", label: bare, amountMinor: r.amountMinor, averageMinor: avg(r.complete), count: r.count, selected: picks.uncategorized, pick: (multi) => onPicks({ ...picks, uncategorized: multi ? !picks.uncategorized : !(picks.uncategorized && picks.categories.length === 0), categories: multi ? picks.categories : [] }) }
         : { id: r.key, label: reference.names.category(r.key), amountMinor: r.amountMinor, averageMinor: avg(r.complete), count: r.count, selected: picks.categories.includes(r.key), pick: (multi) => onPicks({ ...picks, categories: toggled(picks.categories, r.key!, multi), uncategorized: multi ? picks.uncategorized : false }) });
     }
     if (view === "groups") {
       const groups = new Map<string, { amountMinor: number; complete: number; count: number; ids: string[]; uncategorized: boolean }>();
       for (const r of data) {
-        const name = r.key === null ? "Uncategorized" : reference.groupOf(r.key);
+        const name = r.key === null ? bare : reference.groupOf(r.key);
         const g = groups.get(name) ?? { amountMinor: 0, complete: 0, count: 0, ids: [], uncategorized: false };
         g.amountMinor += r.amountMinor; g.complete += r.complete; g.count += r.count;
         if (r.key === null) g.uncategorized = true; else g.ids.push(r.key);
@@ -237,7 +243,7 @@ export function PickerInsights({ options, state, constraints, picks, onPicks, re
     return data.map((r) => r.key === null
       ? { id: "none", label: "No payee", amountMinor: r.amountMinor, averageMinor: avg(r.complete), count: r.count, selected: picks.noPayee, pick: (multi) => onPicks({ ...picks, noPayee: multi ? !picks.noPayee : !(picks.noPayee && picks.payees.length === 0), payees: multi ? picks.payees : [] }) }
       : { id: r.key, label: reference.names.payee(r.key), amountMinor: r.amountMinor, averageMinor: avg(r.complete), count: r.count, selected: picks.payees.includes(r.key), pick: (multi) => onPicks({ ...picks, payees: toggled(picks.payees, r.key!, multi), noPayee: multi ? picks.noPayee : false }) });
-  }, [left.data, view, picks, onPicks, reference, averaged, monthsUsed]);
+  }, [left.data, view, picks, onPicks, reference, averaged, monthsUsed, bare]);
   const ranked = useMemo(() => [...rows].sort((a, b) => Math.abs(b.amountMinor) - Math.abs(a.amountMinor)), [rows]);
   const sumAbs = ranked.reduce((a, r) => a + Math.abs(r.amountMinor), 0) || 1;
   const anySelected = ranked.some((r) => r.selected);
@@ -303,7 +309,7 @@ export function PickerInsights({ options, state, constraints, picks, onPicks, re
               <Segmented label="Timeline grouping" value={range} options={[{ value: "week", label: "Weeks" }, { value: "month", label: "Months" }, { value: "year", label: "Years" }]} onChange={setRange} />
             </div>
             {bars.length === 0 ? <p className="mt-3 text-xs text-muted-foreground">{range === "week" && daily.isPending ? "Reading the weeks…" : "Nothing to show for these filters."}</p> : (
-              <div className="relative mt-2 overflow-x-auto" role="list" aria-label="Timeline">
+              <div key={`${range}:${bars[0].id}:${bars[bars.length - 1].id}`} ref={toEnd} className="relative mt-2 overflow-x-auto" role="list" aria-label="Timeline">
                 <div className="relative flex gap-1 px-1" style={{ minWidth: `${Math.min(bars.length, 200) * 44}px`, height: `${BAR_AREA_REM + 3.4}rem` }}>
                   {averagedBars.length > 0 && <div className="pointer-events-none absolute inset-x-0 border-t border-dashed border-foreground/40" style={{ bottom: `calc(2.125rem + ${(Math.abs(average) / span) * BAR_AREA_REM}rem)` }} aria-hidden />}
                   
@@ -321,7 +327,7 @@ export function PickerInsights({ options, state, constraints, picks, onPicks, re
                           {v !== 0 && (
                             <span
                               className="absolute inset-x-0 block rounded-t"
-                              style={{ height: `max(${h}rem, 2px)`, bottom: 0, background: v < 0 ? negativeColour : accent, opacity: selected ? 1 : 0.72, backgroundImage: b.partial ? "repeating-linear-gradient(45deg, transparent 0 3px, rgba(255,255,255,0.55) 3px 6px)" : undefined }} aria-hidden
+                              style={{ height: `max(${h}rem, 2px)`, bottom: 0, backgroundColor: v < 0 ? negativeColour : accent, opacity: selected ? 1 : 0.72, backgroundImage: b.partial ? "repeating-linear-gradient(45deg, transparent 0 3px, rgba(255,255,255,0.55) 3px 6px)" : undefined }} aria-hidden
                             />
                           )}
                           {v !== 0 && <span className="absolute inset-x-0 block text-center tabular-nums text-muted-foreground" style={{ bottom: `calc(${h}rem + 1px)` }} aria-hidden>{whole(v)}</span>}
