@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { usePersistedFilters } from "@/hooks/usePersistedFilters";
 import { addMonths } from "@/lib/budget/monthMath";
 import type { CellView } from "../types";
@@ -52,8 +53,10 @@ export function BudgetManagementView() {
   const discardEntityChanges = useStagedStore((s) => s.discardAll);
 
   // The window start is the first of the 12 displayed months.
-  // Defaults to January of the current year; user can navigate freely.
-  const [windowStart, setWindowStart] = useState<string>(defaultWindowStart);
+  // Defaults to January of the current year, or of the year of the month another
+  // page links to (`?month=YYYY-MM`); user can navigate freely.
+  const linkedMonth = useSearchParams()?.get("month") ?? "";
+  const [windowStart, setWindowStart] = useState<string>(() => /^\d{4}-(0[1-9]|1[0-2])$/.test(linkedMonth) ? `${linkedMonth.slice(0, 4)}-01` : defaultWindowStart());
   const activeMonths = useMemo(() => compute12Months(windowStart), [windowStart]);
   const hasBudgetPendingEdits = Object.keys(edits).length > 0;
   const hasPushedNavigationGuard = useRef(false);
@@ -283,10 +286,10 @@ export function BudgetManagementView() {
   // cold load the header may not exist for several frames — retry until the
   // marker mounts, capped at ~3s so we never spin. The marker is always present
   // on the current-month header, even when that month isn't yet available.
-  const scrollCurrentMonthIntoView = useCallback(() => {
+  const scrollCurrentMonthIntoView = useCallback((linked?: string) => {
     const deadline = performance.now() + 3000;
     const tick = () => {
-      const el = document.querySelector("[data-current-month-header]");
+      const el = document.querySelector(linked ? `[data-month-header="${linked}"]` : "[data-current-month-header]");
       if (el) {
         el.scrollIntoView({ inline: "center", block: "nearest" });
         return;
@@ -312,8 +315,9 @@ export function BudgetManagementView() {
   useEffect(() => {
     if (didInitialScroll.current || isLoading || hasError || hasEntityChanges) return;
     didInitialScroll.current = true;
-    scrollCurrentMonthIntoView();
-  }, [isLoading, hasError, hasEntityChanges, scrollCurrentMonthIntoView]);
+    // Another page can link to a month, which is then the one to begin at.
+    scrollCurrentMonthIntoView(/^\d{4}-(0[1-9]|1[0-2])$/.test(linkedMonth) ? linkedMonth : undefined);
+  }, [isLoading, hasError, hasEntityChanges, scrollCurrentMonthIntoView, linkedMonth]);
 
   if (isLoading) {
     return (

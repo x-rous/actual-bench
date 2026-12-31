@@ -39,9 +39,8 @@ import { RetentionPreviewDialog } from "./RetentionPreviewDialog";
 import { deleteArtifact, forgetPassphrase, setPinned, type PolicyWithAutomation } from "../lib/backupsApi";
 import type { BackupDestination } from "@/lib/app-db/backupRepository";
 import type { PruneResult } from "@/lib/backup/prune";
-import { exportBrowserApiBudgetZip } from "@/lib/actual/browser/runtime";
-import { isBrowserApiConnection, useConnectionStore } from "@/store/connection";
-import { connectionFingerprint } from "@/lib/sync/connectionRef";
+import { runPolicyNow } from "../lib/runPolicy";
+import { useConnectionStore } from "@/store/connection";
 
 /**
  * The Recovery Center (RD-077 / PR-047).
@@ -152,43 +151,10 @@ export function BackupsView() {
     void queryClient.invalidateQueries({ queryKey: ["backups"] });
   };
 
-  /*
-   * A manual rule is backed up from here, not from the server.
-   *
-   * Its budget lives in this browser, so the export has to happen in this
-   * browser: `exportBrowserApiBudgetZip` syncs first and then asks Actual for
-   * the same archive the server would have fetched over HTTP. The bytes go up
-   * with the request and the server does the rest, so a direct copy lands in the
-   * same inventory, under the same retention, verified the same way.
-   */
   const runNow = useMutation({
     mutationFn: async (policyId: string) => {
       const policy = data?.policies.find((entry) => entry.id === policyId) ?? null;
-      if (!policy || policy.scheduleKind !== "manual") return backUpNow(policyId);
-
-      // A rule that backs up only Bench's own database has no budget to
-      // export: the server makes that copy itself, straight from the file it
-      // is already holding. Asking the browser for one meant looking up a
-      // connection the rule never had, so the only way to run an app-db rule
-      // was to be connected to whatever budget happened to be open when it was
-      // created - which has nothing to do with what it backs up.
-      if (policy.contents === "app-db") return backUpNow(policyId);
-
-      const fingerprint = policy.sourceRef.data.connectionFingerprint;
-      const connection = connections.find(
-        (entry) => connectionFingerprint(entry) === fingerprint
-      );
-      if (!connection || !isBrowserApiConnection(connection)) {
-        throw new Error(
-          "This rule's budget is not open in this browser. Connect to it, then back up."
-        );
-      }
-
-      return backUpNow(policyId, {
-        bytes: await exportBrowserApiBudgetZip(connection),
-        budgetId: connection.budgetSyncId,
-        budgetName: connection.label,
-      });
+      return policy ? runPolicyNow(policy, connections) : backUpNow(policyId);
     },
     onSuccess: (result) => {
       // Say what happened. A backup that stored nothing comes back as a 200 with

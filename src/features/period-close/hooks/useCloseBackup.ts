@@ -1,0 +1,64 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { backupOutcomeFromRun, fetchRecoveryCenter, type ManualBackupOutcome, type PolicyWithAutomation } from "@/features/backups/lib/backupsApi";
+import { runPolicyNow } from "@/features/backups/lib/runPolicy";
+import { RunStillGoingError, waitForRun } from "@/features/automations/lib/runPolling";
+import type { CloseRecord } from "@/lib/period-close/model";
+import { connectionFingerprint } from "@/lib/sync/connectionRef";
+import { generateId } from "@/lib/uuid";
+import { isBrowserApiConnection, useConnectionStore, type ConnectionInstance } from "@/store/connection";
+import { callPeriodClose, stateKey } from "./usePeriodClose";
+
+/** The backup rules that copy this budget. One run from the browser needs the budget open in it. */
+export function rulesFor(connection: ConnectionInstance, center: { policies: PolicyWithAutomation[]; sources: { connectionFingerprint: string; budgetSyncId: string }[] }): PolicyWithAutomation[] {
+  const own = connectionFingerprint(connection), same = new Set(center.sources.filter((s) => s.budgetSyncId === connection.budgetSyncId).map((s) => s.connectionFingerprint));
+  return center.policies.filter((p) => {
+    const from = p.sourceRef.data.connectionFingerprint;
+    if (!p.enabled || p.contents === "app-db" || !p.destinationIds.length || typeof from !== "string") return false;
+    return p.scheduleKind === "manual" ? from === own && isBrowserApiConnection(connection) : from === own || same.has(from);
+  });
+}
+export const useBackupRules = (connection: ConnectionInstance, enabled: boolean) => useQuery({ queryKey: ["backups", "period-close", connection.id], queryFn: async () => rulesFor(connection, await fetchRecoveryCenter()), enabled, retry: false, staleTime: 30_000 });
+
+/** Attempts this tab is running itself. */
+const own = new Set<string>();
+const said = (o: ManualBackupOutcome) => ({ verified: o.stored && o.verified, message: o.message ?? (o.stored && !o.verified ? "It was stored, and could not be verified." : null) });
+
+/** The backup asked for with a close: made with an existing rule, once the close is kept. Whatever becomes of it, the month stays closed. */
+export function useCloseBackup(connection: ConnectionInstance, close: CloseRecord | null) {
+  const client = useQueryClient(), budget = connection.budgetSyncId;
+  const send = async (command: Parameters<typeof callPeriodClose>[2] & object) => { const data = await callPeriodClose(budget, command.month, command); client.setQueryData(stateKey(budget, data.month), data); return data; };
+  const start = async (record: CloseRecord) => {
+    if (!record.backup) return;
+    const { id, month, backup } = record, attempt = generateId();
+    own.add(attempt);
+    try {
+      // Bench gives a close to one attempt only, so a second tab or a second click starts nothing.
+      await send({ action: "backup-start", month, id, attempt });
+    } catch (error) { own.delete(attempt); toast.error(error instanceof Error ? error.message : "The backup could not be started"); void client.invalidateQueries({ queryKey: stateKey(budget, month) }); return; }
+    let end: { verified: boolean; message: string | null };
+    try {
+      const rule = rulesFor(connection, await fetchRecoveryCenter()).find((p) => p.id === backup.policyId);
+      if (!rule) throw new Error("The backup rule was deleted, switched off, or belongs to another budget. Look at it in Backups.");
+      end = said(await runPolicyNow(rule, useConnectionStore.getState().instances, (runId) => void send({ action: "backup-run", month, id, attempt, runId }).catch(() => {})));
+    } catch (error) {
+      own.delete(attempt);
+      // It goes on at the server, and is followed from there when the page is opened again.
+      if (error instanceof RunStillGoingError) return;
+      end = { verified: false, message: error instanceof Error ? error.message : "The backup did not work." };
+    }
+    await send({ action: "backup-end", month, id, attempt, ...end, message: end.message?.slice(0, 1_000) ?? null }).catch((error: Error) => toast.error(error.message));
+    own.delete(attempt);
+    void client.invalidateQueries({ queryKey: ["backups"] });
+  };
+  const backup = close?.backup, follow = backup?.state === "running" && backup.runId && backup.attempt && !own.has(backup.attempt) ? { runId: backup.runId, attempt: backup.attempt } : null;
+  useQuery({
+    queryKey: ["periodClose", "backupRun", budget, follow?.runId], enabled: !!follow && !!close, retry: false, staleTime: Infinity,
+    queryFn: async () => {
+      const outcome = said(backupOutcomeFromRun(await waitForRun(follow!.runId)));
+      await send({ action: "backup-end", month: close!.month, id: close!.id, attempt: follow!.attempt, ...outcome });
+      return outcome;
+    },
+  });
+  return { start };
+}

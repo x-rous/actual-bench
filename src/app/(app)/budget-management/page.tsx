@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { BudgetManagementView } from "@/features/budget-management/components/BudgetManagementView";
 
 export const metadata: Metadata = {
@@ -6,5 +7,6 @@ export const metadata: Metadata = {
 };
 
 export default function BudgetManagementPage() {
-  return <BudgetManagementView />;
+  // `useSearchParams` (a link can name the month) needs a boundary to prerender.
+  return <Suspense fallback={null}><BudgetManagementView /></Suspense>;
 }

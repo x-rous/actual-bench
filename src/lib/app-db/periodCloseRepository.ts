@@ -1,0 +1,138 @@
+import { lastDayOf } from "@/lib/financial-insights/period";
+import { BACKUP_SILENT_MS, backupSchema, choiceSchema, commandSchema, DEFAULT_SETTINGS, monthSchema, settingsSchema, snapshotSchema, type CloseBackup, type CloseProof, type CloseRecord, type CloseSettings, type MonthState, type PeriodCloseState, type TaskChoice } from "@/lib/period-close/model";
+import { AppDbConflictError, AppDbValidationError } from "./errors";
+import type { SqliteDatabase } from "./types";
+
+/** What Period Close keeps about a budget: its settings, what was done in each month, and the closes. Actual is never touched. */
+
+const requireBudget = (id: string) => { const budget = id.trim(); if (!budget) throw new AppDbValidationError("budgetSyncId is required"); return budget; };
+const requireMonth = (month: string) => { if (!monthSchema.safeParse(month).success) throw new AppDbValidationError("month must be YYYY-MM"); return month; };
+const parsed = (text: string): unknown => { try { return JSON.parse(text); } catch { return null; } };
+
+type CloseRow = { id: string; month: string; closed_at: string; snapshot: string; backup: string | null; reopened_at: string | null };
+function toRecord(row: CloseRow): CloseRecord {
+  const snapshot = snapshotSchema.safeParse(parsed(row.snapshot)), backup = row.backup ? backupSchema.safeParse(parsed(row.backup)) : null;
+  // Never shown as a month that is open: closing it again would put a second record beside one that is there.
+  if (!snapshot.success) throw new Error("This month was closed, and its record cannot be read by this version of Bench.");
+  return { id: row.id, month: row.month, closedAt: row.closed_at, snapshot: snapshot.data, backup: backup?.success ? backup.data : null };
+}
+function settingsOf(db: SqliteDatabase, budget: string): { settings: CloseSettings; revision: number } {
+  const row = db.prepare("SELECT body, revision FROM period_close_settings WHERE budget_sync_id = ?").get<{ body: string; revision: number }>(budget);
+  if (!row) return { settings: DEFAULT_SETTINGS, revision: 0 };
+  const settings = settingsSchema.safeParse(parsed(row.body));
+  if (!settings.success) throw new Error("The settings of Period Close cannot be read by this version of Bench.");
+  return { settings: settings.data, revision: row.revision };
+}
+/** Entries that stand for a task in another month: chosen by the user there, or kept with its close. */
+const claimsOutside = (db: SqliteDatabase, budget: string, month: string) => db.prepare(`SELECT month, task_id AS taskId, json_extract(body, '$.id') AS id FROM period_close_task_choices WHERE budget_sync_id = ? AND month <> ? AND json_extract(body, '$.kind') = 'evidence'
+  UNION SELECT c.month, json_extract(t.value, '$.id'), json_extract(t.value, '$.evidence.id') FROM period_closes c, json_each(c.snapshot, '$.tasks') t WHERE c.budget_sync_id = ? AND c.month <> ? AND c.reopened_at IS NULL AND json_extract(t.value, '$.evidence.id') IS NOT NULL`)
+  .all<{ month: string; taskId: string; id: string }>(budget, month, budget, month);
+const choicesIn = (db: SqliteDatabase, budget: string, month: string): Record<string, TaskChoice> => Object.fromEntries(db.prepare("SELECT task_id AS id, body FROM period_close_task_choices WHERE budget_sync_id = ? AND month = ?").all<{ id: string; body: string }>(budget, month).map((r) => {
+  const choice = choiceSchema.safeParse(parsed(r.body));
+  if (!choice.success) throw new Error("What was decided about a task cannot be read by this version of Bench.");
+  return [r.id, choice.data];
+}));
+const openClose = (db: SqliteDatabase, budget: string, month: string) => db.prepare("SELECT * FROM period_closes WHERE budget_sync_id = ? AND month = ? AND reopened_at IS NULL").get<CloseRow>(budget, month);
+
+export function readPeriodClose(db: SqliteDatabase, budgetSyncId: string, forMonth: string): PeriodCloseState {
+  const budget = requireBudget(budgetSyncId), month = requireMonth(forMonth), close = openClose(db, budget, month);
+  const months: Record<string, MonthState> = {};
+  const touched = db.prepare("SELECT month FROM period_close_tasks_done WHERE budget_sync_id = ? UNION SELECT month FROM period_close_proofs WHERE budget_sync_id = ? UNION SELECT month FROM period_close_task_choices WHERE budget_sync_id = ? UNION SELECT month FROM period_closes WHERE budget_sync_id = ?").all<{ month: string }>(budget, budget, budget, budget);
+  for (const row of touched) months[row.month] = "in-progress";
+  for (const row of db.prepare("SELECT month, json_type(snapshot, '$.accepted') AS accepted FROM period_closes WHERE budget_sync_id = ? AND reopened_at IS NULL").all<{ month: string; accepted: string | null }>(budget)) months[row.month] = row.accepted === "object" ? "closed-with-exceptions" : "closed";
+  const reopened = db.prepare("SELECT reopened_at AS at, reopen_reason AS reason FROM period_closes WHERE budget_sync_id = ? AND month = ? AND reopened_at IS NOT NULL ORDER BY reopened_at DESC LIMIT 1").get<{ at: string; reason: string }>(budget, month);
+  return {
+    month, ...settingsOf(db, budget), months, close: close ? toRecord(close) : null, reopened: reopened ? { at: reopened.at, reason: reopened.reason } : null,
+    done: db.prepare("SELECT task_id AS id FROM period_close_tasks_done WHERE budget_sync_id = ? AND month = ?").all<{ id: string }>(budget, month).map((r) => r.id),
+    choices: choicesIn(db, budget, month), claims: claimsOutside(db, budget, month),
+    proofs: db.prepare("SELECT account_id AS accountId, amount_minor AS amountMinor, actual_minor AS actualMinor, checked_at AS checkedAt FROM period_close_proofs WHERE budget_sync_id = ? AND month = ?").all<CloseProof>(budget, month),
+  };
+}
+
+/** Whether a month can be over where the user is: the server does not know the time zone, and the furthest is 14 hours ahead. The page goes by the user's own day. */
+const isOver = (month: string, now: Date) => lastDayOf(month) < new Date(now.getTime() + 14 * 3_600_000).toISOString().slice(0, 10);
+
+/** Everything that is changed on the page, each in one transaction. Returns what is kept afterwards. */
+export function changePeriodClose(db: SqliteDatabase, budgetSyncId: string, request: unknown, now = new Date()): PeriodCloseState {
+  const budget = requireBudget(budgetSyncId), read = commandSchema.safeParse(request);
+  if (!read.success) throw new AppDbValidationError(read.error.issues[0]?.message ?? "The request is not valid");
+  const command = read.data, { month } = command, at = now.toISOString();
+  const mustBeOpen = () => { if (openClose(db, budget, month)) throw new AppDbConflictError("This month is closed. Reopen it to change it."); };
+  const mustHaveTask = (taskId: string) => { if (!settingsOf(db, budget).settings.tasks.some((t) => t.id === taskId)) throw new AppDbConflictError("This task was deleted."); };
+  const setBackup = (id: string, change: (backup: CloseBackup) => CloseBackup) => {
+    const row = openClose(db, budget, month);
+    if (!row || row.id !== id) throw new AppDbConflictError("This close was reopened or replaced.");
+    const { backup } = toRecord(row);
+    if (!backup) throw new AppDbConflictError("No backup was asked for with this close.");
+    db.prepare("UPDATE period_closes SET backup = ? WHERE id = ?").run(JSON.stringify(change(backup)), id);
+  };
+  /** Only the attempt that is running may say how it goes. */
+  const running = (backup: CloseBackup, attempt: string) => { if (backup.state !== "running" || backup.attempt !== attempt) throw new AppDbConflictError("Another backup of this close was started meanwhile."); return backup; };
+
+  return db.transaction(() => {
+    switch (command.action) {
+      case "settings": {
+        if (settingsOf(db, budget).revision !== command.revision) throw new AppDbConflictError("The settings were changed in another tab. Open them again.");
+        db.prepare("INSERT INTO period_close_settings (budget_sync_id, body, revision, updated_at) VALUES (?, ?, 1, ?) ON CONFLICT (budget_sync_id) DO UPDATE SET body = excluded.body, revision = revision + 1, updated_at = excluded.updated_at").run(budget, JSON.stringify(command.settings), at);
+        break;
+      }
+      case "task": {
+        mustBeOpen();
+        if (!command.done) db.prepare("DELETE FROM period_close_tasks_done WHERE budget_sync_id = ? AND month = ? AND task_id = ?").run(budget, month, command.taskId);
+        else {
+          mustHaveTask(command.taskId);
+          db.prepare("DELETE FROM period_close_task_choices WHERE budget_sync_id = ? AND month = ? AND task_id = ?").run(budget, month, command.taskId);
+          db.prepare("INSERT OR IGNORE INTO period_close_tasks_done (budget_sync_id, month, task_id, done_at) VALUES (?, ?, ?, ?)").run(budget, month, command.taskId, at);
+        }
+        break;
+      }
+      case "choice": {
+        mustBeOpen();
+        const { taskId, choice } = command;
+        db.prepare("DELETE FROM period_close_task_choices WHERE budget_sync_id = ? AND month = ? AND task_id = ?").run(budget, month, taskId);
+        if (!choice) break;
+        mustHaveTask(taskId);
+        const elsewhere = choice.kind === "evidence" ? claimsOutside(db, budget, month).find((c) => c.taskId === taskId && c.id === choice.id) : undefined;
+        if (elsewhere) throw new AppDbConflictError(`This entry stands for the same task in ${elsewhere.month} already.`);
+        db.prepare("DELETE FROM period_close_tasks_done WHERE budget_sync_id = ? AND month = ? AND task_id = ?").run(budget, month, taskId);
+        db.prepare("INSERT INTO period_close_task_choices (budget_sync_id, month, task_id, body, decided_at) VALUES (?, ?, ?, ?, ?)").run(budget, month, taskId, JSON.stringify(choice), at);
+        break;
+      }
+      case "proof": {
+        mustBeOpen();
+        if (!command.proof) db.prepare("DELETE FROM period_close_proofs WHERE budget_sync_id = ? AND month = ? AND account_id = ?").run(budget, month, command.accountId);
+        else db.prepare("INSERT INTO period_close_proofs (budget_sync_id, month, account_id, amount_minor, actual_minor, checked_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (budget_sync_id, month, account_id) DO UPDATE SET amount_minor = excluded.amount_minor, actual_minor = excluded.actual_minor, checked_at = excluded.checked_at")
+          .run(budget, month, command.accountId, command.proof.amountMinor, command.proof.actualMinor, at);
+        break;
+      }
+      case "close": {
+        const kept = openClose(db, budget, month);
+        // The same confirmation sent twice is one close.
+        if (kept?.id === command.id) break;
+        if (kept) throw new AppDbConflictError("This month was closed in another tab.");
+        if (command.snapshot.month !== month || command.snapshot.periodEnd !== lastDayOf(month)) throw new AppDbValidationError("The snapshot is of another month");
+        if (!isOver(month, now)) throw new AppDbValidationError("This month has not ended yet.");
+        if (db.prepare("SELECT id FROM period_closes WHERE id = ?").get(command.id)) throw new AppDbConflictError("This close was already recorded and reopened.");
+        const backup: CloseBackup | null = command.backup && { ...command.backup, state: "wanted", attempt: null, runId: null, startedAt: null, finishedAt: null, message: null };
+        db.prepare("INSERT INTO period_closes (id, budget_sync_id, month, closed_at, snapshot, backup) VALUES (?, ?, ?, ?, ?, ?)").run(command.id, budget, month, at, JSON.stringify(command.snapshot), backup && JSON.stringify(backup));
+        break;
+      }
+      case "reopen": {
+        const changed = db.prepare("UPDATE period_closes SET reopened_at = ?, reopen_reason = ? WHERE id = ? AND budget_sync_id = ? AND month = ? AND reopened_at IS NULL").run(at, command.reason, command.id, budget, month);
+        if (!changed.changes) throw new AppDbConflictError("This month was reopened already.");
+        break;
+      }
+      case "backup-start":
+        setBackup(command.id, (backup) => {
+          const silent = backup.state === "running" && !!backup.startedAt && now.getTime() - Date.parse(backup.startedAt) > BACKUP_SILENT_MS;
+          if (backup.state === "verified") throw new AppDbConflictError("The backup of this close was made already.");
+          if (backup.state === "running" && !silent) throw new AppDbConflictError("A backup of this close is running already.");
+          return { ...backup, state: "running", attempt: command.attempt, runId: null, startedAt: at, finishedAt: null, message: null };
+        });
+        break;
+      case "backup-run": setBackup(command.id, (backup) => ({ ...running(backup, command.attempt), runId: command.runId })); break;
+      case "backup-end": setBackup(command.id, (backup) => ({ ...running(backup, command.attempt), state: command.verified ? "verified" : "failed", finishedAt: at, message: command.message })); break;
+    }
+    return readPeriodClose(db, budget, month);
+  })();
+}

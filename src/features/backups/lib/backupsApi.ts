@@ -204,7 +204,9 @@ export async function backUpNow(
    * way: pressing "Back up now" should not depend on knowing which kind of rule
    * you are pressing.
    */
-  archive?: { bytes: ArrayBuffer; budgetId: string | null; budgetName: string | null }
+  archive?: { bytes: ArrayBuffer; budgetId: string | null; budgetName: string | null },
+  /** Told the run's id as soon as there is one, so it can be followed from another page. */
+  onStarted?: (runId: string) => void
 ): Promise<ManualBackupOutcome> {
   const body = archive
     ? (() => {
@@ -235,7 +237,10 @@ export async function backUpNow(
   // The engine started the backup and answered with its id rather than making
   // the request wait for it (F-191). Follow it to the end and report the same
   // three facts the direct paths return.
-  if (answer.mode === "run") return backupOutcomeFromRun(await waitForRun(answer.runId));
+  if (answer.mode === "run") {
+    onStarted?.(answer.runId);
+    return backupOutcomeFromRun(await waitForRun(answer.runId));
+  }
   return answer.result;
 }
 

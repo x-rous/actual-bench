@@ -101,6 +101,7 @@ export function MonthColumnHeader({
       )}
       aria-label={`Month: ${label}${isCurrentMonth ? ` (current month${elapsedText})` : ""}`}
       {...(headerTitle ? { title: headerTitle } : {})}
+      data-month-header={month}
       // Always present on the current-month header (even when the month is not
       // yet available/selectable) so orientation can reliably scroll to it.
       {...(isCurrentMonth ? { "aria-current": "date" as const, "data-current-month-header": "" } : {})}

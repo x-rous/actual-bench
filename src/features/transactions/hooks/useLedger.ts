@@ -53,10 +53,11 @@ export const useBalance = (connection: ConnectionInstance, accountId: string | n
 
 /** At how many entries the checks look. */
 export const CHECKED_MOST = 30_000;
-export const useCheckedEntries = (connection: ConnectionInstance, today: string, enabled: boolean) => useQuery({
-  queryKey: findingsKey(connection), enabled, retry: false,
-  queryFn: () => { const base = emptyFilterState({ date: { preset: "custom", from: addDays(today, -CHECKED_DAYS) } }), filter = emptyFilter({ base }); return fetchLedger(connection, base, ledgerConstraints(filter), { key: "date", direction: "desc" }, CHECKED_MOST, today); },
+export const checkedEntriesQuery = (connection: ConnectionInstance, today: string) => ({
+  queryKey: findingsKey(connection),
+  queryFn: () => { const base = emptyFilterState({ date: { preset: "custom" as const, from: addDays(today, -CHECKED_DAYS) } }), filter = emptyFilter({ base }); return fetchLedger(connection, base, ledgerConstraints(filter), { key: "date", direction: "desc" }, CHECKED_MOST, today); },
 });
+export const useCheckedEntries = (connection: ConnectionInstance, today: string, enabled: boolean) => useQuery({ ...checkedEntriesQuery(connection, today), enabled, retry: false });
 
 const saved = <T extends BaseEntity>(rows: StagedMap<T>): T[] => Object.values(rows).flatMap((r) => (r.isNew ? [] : [r.original ?? r.entity]));
 /** Accounts, categories and payees as Actual has them, without edits that are not saved yet. */

@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 import {
-  ArrowLeftRight, Banknote, Calendar, CalendarRange, ChartNoAxesCombined, ClipboardCheck, CreditCard, Database,
+  ArrowLeftRight, Banknote, Calendar, CalendarCheck2, CalendarRange, ChartNoAxesCombined, ClipboardCheck, CreditCard, Database,
   DatabaseBackup, HandCoins, Landmark, LayoutList, ReceiptText, ScrollText, ShieldCheck,
   Sparkles, Stethoscope, Tag, Terminal, Timer, Users, Wallet,
 } from "lucide-react";
@@ -243,6 +243,21 @@ export const FEATURES: readonly FeatureDefinition[] = [
     docsUrl: `${DOCS_BASE_URL}user-guide/transactions/`,
     usesStagedActions: false,
     pendingChangesPanel: "entities-when-any",
+    requiresSavedData: true,
+  },
+  {
+    id: "period-close",
+    label: "Period Close",
+    href: "/period-close",
+    groupId: "financial-management",
+    icon: CalendarCheck2,
+    description: "Review your accounts, transactions and monthly obligations, then record a completed month.",
+    accessSummary: "Read-only. The record of a close is kept in Bench.",
+    maturity: "experimental",
+    docsUrl: `${DOCS_BASE_URL}user-guide/period-close/`,
+    feedbackUrl: `${ISSUE_BASE_URL}541`,
+    usesStagedActions: false,
+    pendingChangesPanel: "none",
     requiresSavedData: true,
   },
   {

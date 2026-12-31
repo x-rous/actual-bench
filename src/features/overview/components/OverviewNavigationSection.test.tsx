@@ -16,9 +16,9 @@ it("shows the AI Assistant only where AI is available", () => {
 
 it("shows every feature's purpose, navigation and direct resources without search or information controls", () => {
   render(<OverviewNavigationSection />);
-  expect(screen.getAllByRole("article")).toHaveLength(23);
+  expect(screen.getAllByRole("article")).toHaveLength(24);
   expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(4);
-  expect(screen.getAllByText("Experimental")).toHaveLength(8);
+  expect(screen.getAllByText("Experimental")).toHaveLength(9);
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
   expect(screen.queryByText("All features")).not.toBeInTheDocument();

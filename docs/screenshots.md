@@ -9,7 +9,7 @@ Two scripts take them, and both write into `docs-site/src/assets/screenshots/`:
 | Script | Photographs | Groups |
 |---|---|---|
 | `docs-site/scripts/capture-pages.mjs` | Getting started, Budget Setup, the Budget Cockpit grid, Analyze & Cleanup, Bank Reconciliation, Sync & Automations, App Health | `start`, `setup`, `cockpit`, `tools`, `recon`, `ops` |
-| `docs-site/scripts/capture-guides.mjs` | Financial Insights, the Cockpit drill-throughs, Loans, Credit Cards, Assets, Cashflow Planning, Payee Cleanup | `insights`, `budget`, `loans`, `cards`, `assets`, `cashflow`, `payee-cleanup` |
+| `docs-site/scripts/capture-guides.mjs` | Financial Insights, the Cockpit drill-throughs, Loans, Credit Cards, Assets, Cashflow Planning, Payee Cleanup, Period Close | `insights`, `budget`, `loans`, `cards`, `assets`, `cashflow`, `payee-cleanup`, `close` |
 
 Name groups on the command line to take only those; name none to take them all.
 The front page's images come from `capture-landing.mjs`. All three share
@@ -25,8 +25,9 @@ page that it is fictional. Never photograph a real statement, budget or install.
 
 ## Take them from a local seed
 
-Run both scripts against a private copy of the demo seed. The `recon` and `ops`
-groups create things (a reconciliation session, backups, a sync flow), so they
+Run both scripts against a private copy of the demo seed. The `recon`, `ops` and
+`close` groups create things (a reconciliation session, backups, a sync flow, a
+closed month), so they
 refuse to run against the shared public demo; the other groups can, but a local
 seed is also how you photograph a regenerated seed before it is deployed.
 

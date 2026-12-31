@@ -215,7 +215,8 @@ function trackingCell(spent: number, plan: number, balance: number): PlanCell | 
   return { spentMinor: spent, planMinor: plan, balanceMinor: balance, state, level: state === "over" ? (ratio > 1.25 ? 2 : 1) : state === "under" ? (ratio < 0.75 ? 2 : 1) : 1 };
 }
 
-function cellOf(mode: PlanMode, c: LoadedCategory): PlanCell | null {
+/** How one category stands in one month; null when nothing was planned, spent or left. */
+export function cellOf(mode: PlanMode, c: LoadedCategory): PlanCell | null {
   const spent = spentOf(c);
   const plan = c.budgeted;
   if (mode === "envelope") {

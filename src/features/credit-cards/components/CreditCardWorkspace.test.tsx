@@ -402,7 +402,7 @@ it("keeps the card, tab and panel in the URL so Back works and views are linkabl
   expect(currentSearch().get("tab")).toBe("statements");
   fireEvent.click(bodyRows(screen.getByRole("table", { name: "Statements for Actual Visa" }))[0]);
   expect(currentSearch().get("statement")).toBe(statement.id);
-  expect(screen.getByRole("complementary", { name: "Statement 30 Sep" })).toBeVisible();
+  expect(screen.getByRole("complementary", { /* With its year from the next one on. */ name: /^Statement 30 Sep( 2026)?$/ })).toBeVisible();
   expect(await axeViolations(container)).toEqual([]);
   act(() => navigationRouter.back());
   expect(screen.getByRole("tab", { name: /^Overview/ })).toHaveAttribute("aria-selected", "true");

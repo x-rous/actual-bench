@@ -1,0 +1,112 @@
+import { emptyFilterState } from "@/components/transactions/transactionPickerQuery";
+import type { LoadedCategory } from "@/features/budget-management/types";
+import { DEFAULT_SETTINGS } from "@/lib/period-close/model";
+import type { Schedule } from "@/types/entities";
+import { balanceRows, checkBalances, checkBudget, checkLoans, checkQuality, checkSchedules, checkUnreconciled, couldNotCheck, fingerprintOf, unrecorded } from "./checks";
+import { spanOf, type AccountsRead, type BudgetRead, type CloseAccount, type ScheduleEntry } from "./reads";
+import { statementBalance } from "./statementProof";
+
+const span = spanOf("2026-12", "2027-01-05");
+const account = (id: string, more: Partial<CloseAccount> = {}): CloseAccount => ({ id, name: id, closed: false, accountClass: "bank", ...more });
+const read = (more: Partial<AccountsRead> = {}): AccountsRead => ({ accounts: [account("a")], balances: new Map([["a", 100]]), active: new Set(["a"]), statements: new Map(), ...more });
+const typed = (accountId: string, amountMinor: number) => ({ accountId, amountMinor, actualMinor: 0, checkedAt: "" });
+
+it("looks at a month up to its last day, and up to today while it is running", () => {
+  expect(spanOf("2028-02", "2028-06-01")).toMatchObject({ start: "2028-02-01", end: "2028-02-29", cutoff: "2028-02-29" });
+  expect(spanOf("2027-01", "2027-01-05").cutoff).toBe("2027-01-05");
+});
+
+describe("account balances", () => {
+  it("takes open bank accounts in use, never guesses an account without a type, and follows the user's choice", () => {
+    const accounts = [account("a"), account("old", { closed: true }), account("dormant"), account("cash", { accountClass: "cash" }), account("My bank account", { accountClass: null }), account("s", { accountClass: "savings" })];
+    const r = read({ accounts, balances: new Map([["a", 1], ["old", 5], ["cash", 3], ["My bank account", 9], ["s", 2]]), active: new Set() });
+    expect(balanceRows(r, DEFAULT_SETTINGS, []).map((x) => x.account.id)).toEqual(["a", "s"]);
+    expect(balanceRows(r, { ...DEFAULT_SETTINGS, include: ["cash"], exclude: ["s"] }, []).map((x) => x.account.id)).toEqual(["a", "cash"]);
+    expect(checkBalances([], span).status).toBe("not-applicable");
+  });
+  it("passes only when every balance is equal to the last hundredth, and compares with what Actual has now", () => {
+    const status = (r: AccountsRead, amount?: number) => checkBalances(balanceRows(r, DEFAULT_SETTINGS, amount === undefined ? [] : [typed("a", amount)]), span).status;
+    expect(status(read())).toBe("review");
+    expect(status(read(), 100)).toBe("passed");
+    expect(status(read(), 101)).toBe("review");
+    expect(status(read({ balances: new Map([["a", 250]]) }), 100)).toBe("review");
+    expect(status(read({ statements: new Map([["a", { amountMinor: 100, statement: "Dec" }]]) }))).toBe("passed");
+  });
+  it("takes a statement only as far as it establishes the balance of that day", async () => {
+    const session = (asOf: string, statementStart: string | null, statementEnd: string | null) => ({ statementName: "S", statementStart, statementEnd, totals: { closingBalance: { amount: 1_000, asOf, source: "closing-line", polarity: "deposit" } } });
+    const rows = async () => [{ postedDate: "2026-12-20", amount: 7 }, { postedDate: "2027-01-03", amount: 300 }, { postedDate: "2027-01-10", amount: -50 }];
+    expect((await statementBalance(session("2026-12-31", null, null), "2026-12-31", rows))?.amountMinor).toBe(1_000);
+    expect((await statementBalance(session("2027-01-15", "2026-12-16", "2027-01-15"), "2026-12-31", rows))?.amountMinor).toBe(750);
+    expect(await statementBalance(session("2027-01-31", "2027-01-03", "2027-01-31"), "2026-12-31", rows)).toBeNull();
+    expect(await statementBalance(session("2026-12-28", "2026-12-01", "2026-12-28"), "2026-12-31", rows)).toBeNull();
+    expect(await statementBalance({ ...session("2026-12-31", null, null), totals: { net: 1 } }, "2026-12-31", rows)).toBeNull();
+  });
+});
+
+it("counts unreconciled entries of the chosen accounts only, and says so when there are none chosen", () => {
+  const found = new Map([["a", { count: 2, inMinor: 500, outMinor: -700 }], ["b", { count: 9, inMinor: 0, outMinor: -1 }]]), accounts = [account("a"), account("b")];
+  expect(checkUnreconciled(found, accounts, { reconcile: [] }, span).status).toBe("not-applicable");
+  const result = checkUnreconciled(found, accounts, { reconcile: ["a"] }, span);
+  expect(result).toMatchObject({ status: "review", summary: expect.stringContaining("2 entries") });
+  // Everything up to the end of the month, however old.
+  expect(result.findings[0].fix).toMatchObject({ filter: { bank: "unreconciled", base: emptyFilterState({ date: { preset: "custom", to: "2026-12-31" }, accounts: { ids: ["a"], not: false } }) } });
+  expect(checkUnreconciled(new Map(), accounts, { reconcile: ["a"] }, span).status).toBe("passed");
+});
+
+it("lists the kinds of transaction findings apart", () => {
+  expect(checkQuality({ uncategorized: 3, duplicates: [{ key: "duplicate:x+y", ids: ["x", "y"] }], transfers: [], inReview: true }, span)).toMatchObject({ status: "review", summary: "3 uncategorized entries · 1 possible duplicate" });
+  // Review looks back a year; for an older month the entries themselves are shown.
+  const pair = { uncategorized: 0, duplicates: [], transfers: [{ key: "transfer:x+y", ids: ["x", "y"] }] };
+  expect(checkQuality({ ...pair, inReview: true }, span).findings[0].fix).toEqual({ label: "Review", to: "review", keys: ["transfer:x+y"] });
+  expect(checkQuality({ ...pair, inReview: false }, span).findings[0].fix).toMatchObject({ to: "entries", ids: ["x", "y"] });
+  expect(checkQuality({ uncategorized: 0, duplicates: [], transfers: [], inReview: true }, span).status).toBe("passed");
+});
+
+describe("schedules", () => {
+  const monthly = (more: Partial<Schedule> = {}): Schedule => ({ id: "s", name: "Rent", completed: false, postsTransaction: false, nextDate: "2027-01-05", payeeId: "p", accountId: "a", amount: -900, date: { frequency: "monthly", start: "2026-01-05", endMode: "never" }, ...more });
+  const entry = (date: string, more: Partial<ScheduleEntry> = {}): ScheduleEntry => ({ id: date, date, schedule: "s", payee: "p", account: "a", amount: -900, ...more });
+  const check = (s: Schedule, linked: ScheduleEntry[] = [], loose: ScheduleEntry[] = []) => checkSchedules({ schedules: [s], linked, loose, payees: new Map() }, span);
+  it("passes one that was recorded, early or late", () => {
+    for (const day of ["2026-11-28", "2026-12-05", "2026-12-15"]) expect(check(monthly(), [entry("2026-11-05"), entry(day)]).status).toBe("passed");
+  });
+  it("reports one that is still due, and ignores what is due later", () => {
+    expect(check(monthly({ nextDate: "2026-12-05" }), [entry("2026-11-05")])).toMatchObject({ status: "review", findings: [{ text: "Rent" }] });
+    expect(check(monthly({ date: { frequency: "monthly", start: "2027-01-05", endMode: "never" } })).status).toBe("passed");
+  });
+  it("does not say a date was missed when Actual moved on without an entry: it can have been skipped", () => {
+    expect(check(monthly(), [entry("2026-11-05")]).status).toBe("unavailable");
+    expect(check(monthly({ nextDate: undefined })).status).toBe("unavailable");
+  });
+  it("points at an entry of the same payee that is not linked", () => {
+    const [found] = check(monthly({ nextDate: "2026-12-05" }), [], [entry("2026-12-06", { id: "loose", schedule: null })]).findings;
+    expect(found).toMatchObject({ detail: expect.stringContaining("may be it"), fix: { to: "entries", ids: ["loose"] } });
+  });
+  it("takes one entry for one occurrence", () => {
+    expect(unrecorded(["2026-12-01", "2026-12-08", "2026-12-15"], ["2026-12-01", "2026-12-14"])).toEqual(["2026-12-08"]);
+    expect(unrecorded(["2026-12-01", "2026-12-02"], ["2026-12-02"])).toEqual(["2026-12-01"]);
+  });
+});
+
+it("reads overspending by the kind of budget", () => {
+  const category = (id: string, more: Partial<LoadedCategory>): LoadedCategory => ({ id, name: id, groupId: "g", groupName: "g", isIncome: false, hidden: false, budgeted: 0, actuals: 0, balance: 0, carryover: false, ...more });
+  const state = (list: LoadedCategory[]) => ({ categoriesById: Object.fromEntries(list.map((c) => [c.id, c])) }) as unknown as BudgetRead["state"];
+  const envelope = state([category("covered", { budgeted: 100, actuals: -150, balance: 20 }), category("carried", { actuals: -10, balance: -10, carryover: true }), category("short", { actuals: -30, balance: -30 })]);
+  expect(checkBudget({ mode: "envelope", state: envelope }, span).findings).toMatchObject([{ text: "short", amountMinor: 30 }]);
+  const tracking = state([category("under", { budgeted: 100, actuals: -90 }), category("over", { budgeted: 100, actuals: -140 }), category("unplanned", { actuals: -20 }), category("salary", { isIncome: true, actuals: 5 })]);
+  expect(checkBudget({ mode: "tracking", state: tracking }, span)).toMatchObject({ status: "review", findings: [{ text: "over", amountMinor: 40 }, { text: "unplanned", amountMinor: 20 }] });
+});
+
+it("reports missed and short installments, and a loan that could not be read as not checked", () => {
+  const i = (no: number, dueDate: string, status: "recorded" | "missing" | "check", checkKind?: "short" | "drift") => ({ no, dueDate, status, scheduledMinor: 10, note: null, checkKind });
+  expect(checkLoans([], span).status).toBe("not-applicable");
+  expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-12-01", "recorded")] }], span).status).toBe("passed");
+  expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-10-01", "missing"), i(2, "2026-11-01", "check", "drift"), i(3, "2026-11-15", "check", "short")] }], span).findings.map((f) => f.key.split(":")[2])).toEqual(["1", "3"]);
+  expect(checkLoans([{ id: "l", name: "Car", problem: "No terms" }], span).status).toBe("unavailable");
+});
+
+it("never passes what could not be read, and notices when a finding changed", () => {
+  expect(couldNotCheck(new Error("offline"))).toMatchObject({ status: "unavailable", summary: "offline" });
+  const one = checkQuality({ uncategorized: 1, duplicates: [], transfers: [], inReview: true }, span), two = checkQuality({ uncategorized: 2, duplicates: [], transfers: [], inReview: true }, span);
+  expect(fingerprintOf({ quality: one })).not.toBe(fingerprintOf({ quality: two }));
+  expect(fingerprintOf({ quality: one })).toBe(fingerprintOf({ quality: { ...one } }));
+});

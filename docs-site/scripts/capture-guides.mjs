@@ -5,7 +5,7 @@
  *   node docs-site/scripts/capture-guides.mjs              # everything
  *   node docs-site/scripts/capture-guides.mjs loans cards  # named groups
  *
- * Groups: insights, budget, loans, cards, assets, cashflow, payee-cleanup.
+ * Groups: insights, budget, loans, cards, assets, cashflow, payee-cleanup, close.
  *
  * capture-pages.mjs photographs the rest of the app. These pages read what
  * Bench itself stores about the demo household (loan terms, card statements,
@@ -17,7 +17,8 @@
  * sidebar and top bar stay out, and a dialog is photographed on its own.
  *
  * The "cashflow" group creates a plan in the shared demo, photographs it and
- * deletes it again.
+ * deletes it again. The "close" group closes a month, so it only runs against a
+ * local seed.
  *
  * Requires Playwright's Chromium (`npx playwright install chromium-headless-shell`).
  */
@@ -28,6 +29,7 @@ import {
   belowChrome,
   closeDialog,
   groupsWanted,
+  isLocal,
   nav,
   openCockpitMonth,
   openDemo,
@@ -250,6 +252,96 @@ try {
       await page.getByRole("button", { name: /Unused payees/ }).click();
       await page.waitForTimeout(5000);
       await shoot(page, "payee-cleanup-unused", belowChrome(505, 1880));
+    });
+  }
+  if (want("close") && !isLocal()) console.log("skipped  close: it closes a month, so it needs a local seed (BENCH_URL)");
+  else if (want("close")) {
+    await nav(page, "Period Close", 9000);
+    await page.getByRole("button", { name: "Previous month" }).click();
+    await page.waitForTimeout(9000);
+    const balances = page.getByRole("button", { name: "Account balances", exact: true });
+    await step("period-close-settings", async () => {
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.waitForTimeout(2000);
+      await dialog().getByText("On the first weekday after a date").click();
+      await dialog().getByRole("tab", { name: "Accounts" }).click();
+      await page.getByRole("button", { name: "Reconcile all bank accounts" }).click();
+      await element(dialog(), "period-close-settings");
+      await page.getByRole("button", { name: "Save settings" }).click();
+      await dialog().waitFor({ state: "hidden" });
+      await page.waitForTimeout(5000);
+    });
+    await step("period-close", async () => {
+      const pick = async (label, option) => {
+        await dialog().getByLabel(label, { exact: true }).click();
+        await page.getByRole("option", { name: option, exact: true }).click();
+      };
+      const add = async (name, fill) => {
+        await page.getByRole("button", { name: "Add task" }).click();
+        await fill?.();
+        if (name) await dialog().getByLabel("Task", { exact: true }).fill(name);
+      };
+      const save = async () => {
+        await dialog().getByRole("button", { name: "Save task" }).click();
+        await dialog().waitFor({ state: "hidden" });
+      };
+      await add(null, async () => {
+        await dialog().getByText("Credit card payment", { exact: true }).click();
+        await pick("Credit card", "Everyday Rewards Card");
+        await pick("Due day", "Day 25");
+      });
+      await save();
+      await add("Pay the mortgage", async () => {
+        await dialog().getByText("Match a transaction", { exact: true }).click();
+        await pick("Condition value", "Oak Street Mortgage");
+        await pick("Due day", "Day 3");
+      });
+      await dialog().getByRole("button", { name: "Test rule" }).click();
+      await dialog().getByText(/Match found|Needs review|No match/).waitFor();
+      await element(dialog(), "period-close-task-rule");
+      await save();
+      await add("File the receipts");
+      await save();
+      await page.waitForTimeout(5000);
+      await page.getByRole("checkbox", { name: "File the receipts" }).click();
+      await balances.click();
+      // One account that agrees with the bank, and one that does not.
+      const fields = page.getByRole("textbox", { name: /^Bank closing balance/ });
+      for (const [index, off] of [[0, 0], [1, 25]]) {
+        const row = page.locator("#found-balances li").nth(index);
+        const actual = Number((await row.innerText()).match(/-?[\d,]+\.\d{2}/)[0].replace(/,/g, ""));
+        await fields.nth(index).fill((actual - off).toFixed(2));
+        await fields.nth(index).press("Enter");
+        await page.waitForTimeout(1500);
+      }
+      await page.mouse.move(0, 0);
+      await shoot(page, "period-close", belowChrome(640));
+      await balances.click();
+    });
+    await step("period-close-cards", async () => {
+      const cards = page.getByRole("button", { name: "Credit cards", exact: true });
+      await cards.click();
+      await element(page.getByRole("region", { name: "Credit cards" }), "period-close-cards");
+      await cards.click();
+    });
+    await step("period-close-tasks", async () => {
+      const tasks = page.getByRole("region", { name: "My tasks" });
+      await tasks.getByRole("button", { name: "Pay Everyday Rewards Card", exact: true }).click();
+      await page.mouse.move(0, 0);
+      await element(tasks, "period-close-tasks");
+      await tasks.getByRole("button", { name: "Pay Everyday Rewards Card", exact: true }).click();
+    });
+    await step("period-close-confirm", async () => {
+      await page.getByRole("button", { name: "Close month" }).click();
+      const accept = dialog().getByRole("checkbox", { name: "Accept what is still open" });
+      await accept.click({ timeout: 60000 });
+      await dialog().getByRole("textbox").fill("Bank interest arrives next week");
+      await page.waitForTimeout(500);
+      await element(dialog(), "period-close-confirm");
+      await page.getByRole("button", { name: "Confirm close" }).click();
+      await page.getByRole("region", { name: "Closed month" }).waitFor({ timeout: 60000 });
+      await page.waitForTimeout(3000);
+      await shoot(page, "period-close-closed", belowChrome(640));
     });
   }
 } finally {

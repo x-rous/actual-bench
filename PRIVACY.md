@@ -114,6 +114,7 @@ private:
 - Loans (terms, rates, payments and the links to your Actual accounts), assets (values, ownership,
   depreciation) and credit cards (limits, statement figures, payment plans and review decisions).
 - Cashflow plans, Financial Insights settings and scenarios.
+- What Period Close keeps for each budget: your settings and tasks with the rules they look for, the bank balances you type, and a record of each month you close (account names and balances, income and spending, the results of the checks with the names and amounts of what they found, the one entry found for a task with its date, amount, payee and accounts, short lines for entries with a month tag, and the reasons you give). It holds no other transactions. Records of months you reopened are kept too.
 - Saved views of the Transactions page, what you dismissed there, and the last 500 changes made from it for each budget: the entries before and after, so they can be undone.
 - Bank reconciliation sessions, including the statement rows you imported (see
   [section 7](#7-bank-statement-processing)), and saved PDF layouts.

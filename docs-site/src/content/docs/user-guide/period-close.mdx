@@ -1,0 +1,253 @@
+---
+title: Period Close
+description: Finish a month in one place - see what still needs attention, put it right, and keep a record of the month as it was.
+---
+
+Period Close is one page to finish a month. It checks your balances, transactions, schedules, budget,
+cards and loans for the month you choose, and takes you to the page where each open item can be put
+right. It also keeps your own list for the month, and can find the payments on it by itself. When you are happy with the month, you close it, and Bench keeps a record of it.
+
+Open it from **Financial Management → Period Close**. It is marked experimental while it is shaped by
+feedback.
+
+:::note
+This page never changes anything in Actual, and closing a month does not lock it. A closed month is a
+record of a review you finished. It is kept in Bench.
+:::
+
+![October 2026 for a demo household: two of seven checks passed, one account that agrees with the bank and one that is 25.00 off, with the tasks and months on the right.](../../../assets/screenshots/user-guide/period-close.png)
+
+## Choose the month
+
+The page opens at the last month that is over. Use the arrows beside the month, or the list of months on
+the right, which also shows which ones are **Not started**, **In progress** or **Closed**, and which were
+closed with exceptions. You can look at the month that is running, and close it once it has ended.
+
+### When you want to be done
+
+A month ends on its last day, but you may need another week for the last statement to arrive. In
+**Settings → General** you can choose a day: **on a day of the month after**, such as the 7th, or **on the first
+weekday after a date**, such as the first Sunday after the 7th. The page then shows **Target 07 Jan 2027**.
+
+It is a target and not a deadline. Nothing closes by itself, and you can close earlier or later. It does not
+move the end of the month: all figures are still those of the month itself.
+
+## The checks
+
+The top of the page says how many checks passed and what is left. Below it, each check is one line. Click
+a line to see what was found, and use its button to go to the page where it can be put right.
+
+| Result | Meaning |
+|---|---|
+| Passed | It was checked, and nothing is open. |
+| Needs review | Something was found, or a proof is missing. |
+| Couldn't check | It could not be read, or there is not enough history to say. It never counts as passed. |
+| Not set up | You have not chosen what it should look at. It is not counted. |
+
+Checks with nothing to look at, such as credit cards when you have none, are only named under the list. The
+checks run again each time you open the page and when you press **Check again**. Until they are done, the
+month cannot be closed.
+
+When you go to Transactions from here, a line at the top takes you **back to the close** of the month you
+came from, and the lines you had opened are still open.
+
+### Account balances
+
+The page shows what Actual says each account held on the last day of the month. Type what your bank
+says and press Enter. An account is **Verified** when both are equal to the last cent, **Not matched** when
+they differ, and **Not entered** until you type something. Escape puts back what was saved, and **Clear**
+removes it.
+
+- Checking and Savings accounts are included by themselves, by the type you gave them in Accounts. An
+  account that is empty and was not used in the month is left out. Choose others in **Settings**.
+- For an account whose type is a card or a loan, type the amount you **owe**. For an account without a type,
+  use the same sign as Actual.
+- A finished [Bank Reconciliation](/actual-bench/user-guide/bank-reconciliation/) can be the proof
+  instead, when its statement has a closing balance and covers the end of the month.
+- If the balance in Actual changes later, the balance you typed is compared again.
+
+### Unreconciled transactions
+
+In **Settings**, choose the accounts in which every entry should be reconciled. The page then counts the
+entries that are not reconciled up to the end of the month, older ones included. A balance that matches
+does not make its entries reconciled: these are two separate checks.
+
+### Transaction quality
+
+Entries without a category, possible duplicates and possible unlinked transfers of the month, as the
+[Transactions](/actual-bench/user-guide/transactions/) page finds them. What you dismissed there stays
+dismissed here. One entry can be in more than one of these counts. A pair over the end of a month belongs to
+the month of its later entry. **Review** opens only the pairs of this check, and **Show all possible
+issues** opens the rest.
+
+### Schedules
+
+Payments and income that were due in the month and have no entry linked to them. If an entry of the same payee
+is close to the date but not linked, the page points at it.
+
+Actual does not keep a list of what was due in the past. When it has already moved on from a date that
+has no entry, the payment may have been skipped on purpose, so the result is **Couldn't check** and not a
+missed payment.
+
+### Budget
+
+- **Envelope budget**: categories that ended the month below zero and do not carry it over.
+- **Tracking budget**: categories that went over their plan, and spending in categories without one.
+
+### Credit cards
+
+A card statement seldom ends with the month. If your card closes on the 7th, the statement of 7 November
+holds only the first week of November, and the rest is on the one of 7 December. So the page looks for the
+statements that together **account for the whole month**, and shows two things for each card:
+
+- **Statements that account for the month**: each statement with its days, and whether it matches Actual.
+- **Payments due**: the bills that were due by the end of the month, and whether they were paid by then. If
+  one was paid later, the page says so, and it still was not paid in time.
+
+| It says | Meaning |
+|---|---|
+| Matches bank | The statement is entered and agrees with Actual. |
+| Awaiting statement | Its days are not over yet. The expected date is shown. |
+| Statement needed | Its days are over, and you have not entered it. |
+| To review, or a difference | Open the statement to settle it. |
+
+![October 2026 for two cards: the days each statement covers, one that is still needed, and the bills that were due, all paid.](../../../assets/screenshots/user-guide/period-close-cards.png)
+
+If you began to follow a card in the middle of the month, the page says from which day, and does not claim
+the days before. A statement that closes on 7 December is no proof of the balance on 30 November: for
+that, type the balance of that day under **Account balances**.
+
+### Loans
+
+Only loans tracked in Actual are checked, as they stood at the end of the month and with the days you allow
+for a late repayment. A repayment made after that still leaves the month open.
+
+## My tasks
+
+The tasks are your own list for the month. Some only you can tick. For others, Bench can look for the
+payment in Actual, so you do not have to remember whether it was made.
+
+![My tasks for October 2026: a card payment and a mortgage payment found in Actual, and a task to tick by hand.](../../../assets/screenshots/user-guide/period-close-tasks.png)
+
+**Add task** asks how the task is done:
+
+| How it is done | Example |
+|---|---|
+| **I tick it** | Look at my investments, file the receipts |
+| **Match a transaction** | Money sent to my parents, rent, salary received, a transfer to savings |
+| **Credit card payment** | Pay my card by the 25th |
+
+A task can come back every month, every 3 months or every year, or be for one month only. It begins with the
+month you add it in, so earlier months do not fill up with tasks you never had. It can have a due day, in the
+month itself or in the month after: a November bill you pay on 3 December still belongs to November.
+
+![A new task that looks for a payment to a payee, with Test rule showing the entry it finds.](../../../assets/screenshots/user-guide/period-close-task-rule.png)
+
+### Let Bench find the payment
+
+For **Match a transaction**, say what to look for: a payee, a category, a tag or text in the notes, or an
+account together with an amount. You can also set the direction, the amount (exactly, at least or between), the account at
+the other end of a transfer, and whether the entry must be cleared. Bench looks in the calendar month, or in
+the days around the due day.
+
+**Test rule** shows what the rule finds before you save it.
+
+- **Example: money to my parents.** Payee is *Parents*, money out, at least 3,000.00, due on day 27, 7 days
+  before and after. For November it looks from 20 November to 4 December.
+- **Example: salary.** Payee is *My employer*, money in, due on the last day.
+- **Example: savings.** Transfer with *Savings*, money out, at least 1,000.00.
+
+### Credit card payments
+
+Choose the card, and if you like the accounts it is paid from. Bench takes a real payment to that card, by
+default only once it is cleared. A refund, cashback, a waived fee, an installment plan, money moved from
+another card, or a payment that went back does not count. An entry that is only *called* a payment is shown to
+you, and not taken by itself.
+
+It tells you that **a payment was made**. Whether the whole bill is paid is the job of the **Credit cards** check
+above.
+
+### What the tasks say
+
+| Status | Meaning |
+|---|---|
+| To do, Upcoming | Not done yet. **Upcoming** is not due yet. |
+| Matched | One entry fits. Open the task to see it. |
+| Needs review | More than one entry could be it, it is not cleared yet, or the entry you chose was changed. |
+| Not found, Overdue | Its days are over and nothing is there. |
+| Couldn't check | Actual could not be read, or a payee, account or category in the rule was deleted. |
+| Done by you, Skipped | You said so, with your reason. |
+
+Open a task to **Choose** between entries, **Complete manually** (for example, paid in cash) or **Skip this
+month**. You can take each of these back until the month is closed. One entry never stands for the same task in
+two months.
+
+**Manage tasks** opens the list in Settings, where you can change, reorder, switch off or delete tasks.
+
+## Close the month
+
+![Closing October 2026 with five checks open and all tasks done: income, spending and net, what is still open, and the reason for closing anyway.](../../../assets/screenshots/user-guide/period-close-confirm.png)
+
+**Close month** checks everything once more and shows what is still open. If the results changed since
+you looked, it says so and asks again. You can close with items open: tick **Accept what is still open**
+and give a short reason. The checks keep the result they had.
+
+A month cannot be closed when:
+
+- it has not ended yet,
+- you have changes that are not saved to Actual, or an entry you typed in Transactions and did not add,
+- a bank balance you typed is not saved yet,
+- its balances, or its income and spending, could not be read.
+
+The record keeps the balances with their proof, income, spending and the net result as
+[Financial Insights](/actual-bench/user-guide/financial-insights/) counts them, the result of each check,
+your tasks with the entry that was found for each, and what you accepted. It holds no transactions. A closed month shows these figures **as
+recorded at close**, not as they are now. Of a long list of findings, the first 25 are kept, with the full count.
+
+![October 2026 closed with exceptions: its figures, the reason, and each check as it was recorded.](../../../assets/screenshots/user-guide/period-close-closed.png)
+
+**Reopen month** asks for a reason, and lets you correct things and close again. The earlier record is kept.
+
+## Settings
+
+**Settings** has four tabs, kept for each budget:
+
+- **General**: when you want to be done with a month, and whether month tags are used.
+- **Accounts**: which balances to verify, and which accounts should be fully reconciled. You can search,
+  show only some accounts, and include closed ones.
+- **My tasks**: your tasks, how each is done and when it comes back.
+- **Backup**: whether a backup is ticked by itself, and which rule it uses.
+
+![The accounts in Settings: Household Checking and High-Yield Savings are verified and fully reconciled, the other accounts are not.](../../../assets/screenshots/user-guide/period-close-settings.png)
+
+## Month tags in notes
+
+This is optional, and off until you switch it on in **Settings → General**.
+
+You may pay a November bill on 2 December and still think of it as November. Write the month in the notes of the
+entry, such as `#2026-11 Electricity`. **Planning review**, under the checks, then lists what is meant for the month although it
+is dated in another, and what is dated in the month and meant for another.
+
+| Date in Actual | Notes | Listed with |
+|---|---|---|
+| 2 Dec | `#2026-11 Electricity` | November |
+| 28 Nov | `#2026-12 Holiday` | December |
+| 3 Dec | Internet | December, its own month |
+| 3 Dec | `#2026-11 #2026-12` | December, and shown as having more than one tag |
+
+A task can look for entries by this tag as well. The tag changes nothing else: dates, balances, the budget,
+income and spending stay as Actual has them, and Credit Cards keeps its own use of month tags.
+
+## Back up after closing
+
+Tick **Create a backup after closing** to run one of your
+[backup rules](/actual-bench/user-guide/backups/) once the month is closed. It is off unless you tick it,
+and **Settings** can tick it for you every time. Bench uses the rules you already have for this budget and
+creates none by itself.
+
+The closed month shows whether the backup is running, **Verified** or failed. **Verified, incomplete** means
+the copy is good, but did not reach every destination of the rule. A backup that fails does not
+reopen the month: you can try it again from there. A rule that copies only the budget does not hold the
+record of the close, which is Bench's own data.
+
+With a Direct connection, the backup may be made in your browser. Keep the page open until it is finished.
