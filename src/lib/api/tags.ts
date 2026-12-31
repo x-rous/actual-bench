@@ -22,8 +22,10 @@ export function normalizeTag(raw: ApiTag): Tag {
   };
 }
 
-function denormalizeTag(tag: Partial<Pick<Tag, "name" | "color" | "description">>): ApiTagInput {
-  const input: ApiTagInput = { tag: tag.name ?? "" };
+/** Only the fields given: a change of color or description alone must not send a name, or Actual would blank it. */
+function denormalizeTag(tag: Partial<Pick<Tag, "name" | "color" | "description">>): Partial<ApiTagInput> {
+  const input: Partial<ApiTagInput> = {};
+  if (tag.name !== undefined) input.tag = tag.name;
   if ("color" in tag) input.color = tag.color ?? null;
   if ("description" in tag) input.description = tag.description ?? null;
   return input;

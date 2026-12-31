@@ -1,4 +1,5 @@
 import type { DebtLedgerEntry, DebtPaymentRule, DebtWrite, LedgerChange, PaymentRuleInput } from "@/lib/app-db/debtTrackingRepository";
+import type { AccountClassRecordLike } from "@/lib/account-class";
 import { request } from "./debtsApi";
 
 /** The loan tracking routes (Bench metadata only; nothing here reaches Actual). */
@@ -9,6 +10,9 @@ export type TrackingBundle = {
   writes: DebtWrite[];
   openingStatement: { id: string; date: string; principalMinor: number } | null;
   anchors: { id: string; date: string; principalMinor: number; source: string }[];
+  accountClasses: AccountClassRecordLike[];
+  /** The loan accounts of the budget's other loans. */
+  otherLoanAccountIds: string[];
 };
 
 const base = (debtId: string) => `/api/assets-debt/debts/${encodeURIComponent(debtId)}/tracking`;

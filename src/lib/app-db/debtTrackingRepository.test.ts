@@ -44,9 +44,18 @@ describe("ledger entries", () => {
     expect(() => saveLedgerEntries(db, "d1", [{ actualTransactionId: "t1", actualAccountId: "loan", entryType: "draw", revision: 0 }])).toThrow(/changed since/);
     saveLedgerEntries(db, "d1", [{ actualTransactionId: "t1", actualAccountId: "loan", entryType: "principal-repayment", installmentDueDate: "2026-02-01", revision: 1 }]);
     expect(listLedgerEntries(db, "d1")[0]).toMatchObject({ entryType: "principal-repayment", installmentDueDate: "2026-02-01", revision: 2 });
-    expect(() => saveLedgerEntries(db, "d1", [{ actualTransactionId: "t1", actualAccountId: "loan", entryType: "fee", installmentDueDate: "2026-02-01", revision: 2 }])).toThrow(/Only a principal repayment/);
+    expect(() => saveLedgerEntries(db, "d1", [{ actualTransactionId: "t1", actualAccountId: "loan", entryType: "fee", installmentDueDate: "2026-02-01", revision: 2 }])).toThrow(/Only a repayment/);
     saveLedgerEntries(db, "d1", [{ actualTransactionId: "t1", actualAccountId: "loan", entryType: null, revision: 2 }]);
     expect(listLedgerEntries(db, "d1")).toEqual([]);
+  });
+
+  it("keeps an interest-only payment with the installment it pays, and refuses one without", () => {
+    const { db } = fixture();
+    expect(() => saveLedgerEntries(db, "d1", [{ actualTransactionId: "b1", actualAccountId: "checking", entryType: "interest-payment", revision: 0 }])).toThrow(/needs the installment/);
+    saveLedgerEntries(db, "d1", [{ actualTransactionId: "b1", actualAccountId: "checking", entryType: "interest-payment", installmentDueDate: "2026-02-01", revision: 0 }]);
+    expect(listLedgerEntries(db, "d1")).toMatchObject([{ actualTransactionId: "b1", entryType: "interest-payment", installmentDueDate: "2026-02-01" }]);
+    for (const kind of ["interest", "undo-interest"] as const) finishDebtWrite(db, "d1", startDebtWrite(db, "d1", { kind, targetIds: ["b1"], before: {}, after: {} }).id, { status: "applied" });
+    expect(listDebtWrites(db, "d1", 10).map((w) => w.kind).sort()).toEqual(["interest", "undo-interest"]);
   });
 
   it("refuses a row another loan already classified", () => {

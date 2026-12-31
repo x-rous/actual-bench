@@ -1,5 +1,7 @@
 import type { SyncSourceTransaction } from "@/lib/actual/transport";
+import type { DebtLedgerEntry, DebtWrite } from "@/lib/app-db/debtTrackingRepository";
 import type { DirectoryAccount } from "../actual/ledgerPort";
+import { untouchedCounterpartProblems } from "@/lib/actual/transactionStructure";
 import { paymentChildCategory, transferLegCategory } from "../actual/representation";
 import { buildPostingMarker } from "../markers";
 import { POSTING_OUTPUT_FORMAT, POSTING_OUTPUT_FORMAT_VERSION, type ChildSpec, type PostingOutputSnapshot, type RowSnapshot } from "../services/snapshot";
@@ -9,7 +11,12 @@ import { POSTING_OUTPUT_FORMAT, POSTING_OUTPUT_FORMAT_VERSION, type ChildSpec, t
  * verifies (`services/applyService.ts`). Pure: building a proposal reads nothing and writes nothing.
  */
 
-export type ProposalKind = "split" | "convert" | "create" | "adjust-split" | "undo-split";
+export type ProposalKind = "split" | "convert" | "create" | "adjust-split" | "undo-split" | "interest" | "undo-interest";
+
+/** The decision Bench held for a payment before it was recorded as interest, such as a match by hand. */
+export type PriorEntry = Pick<DebtLedgerEntry, "entryType" | "installmentDueDate"> | null;
+/** The decision that comes back when Bench's interest record goes: when an interest write turns out not to be in Actual, or an undo is. */
+export const priorEntryOf = (write: Pick<DebtWrite, "after">): PriorEntry => (write.after as { priorEntry?: PriorEntry } | null)?.priorEntry ?? null;
 
 export type Proposal = {
   kind: ProposalKind;
@@ -18,6 +25,11 @@ export type Proposal = {
   targetIds: string[];
   /** The installment the write records, when it records one. */
   dueDate: string | null;
+  /**
+   * The payment is all interest, so nothing in the loan account points at it. Bench's own record of it (`set`) is saved
+   * just before the write. Once the write is undone it is removed (`remove`), and what it replaced (`prior`) comes back.
+   */
+  interestEntry?: { transactionId: string; accountId: string; action: "set" | "remove"; prior?: PriorEntry };
 };
 
 export type ProposalContext = {
@@ -57,6 +69,14 @@ const status = (ctx: ProposalContext, ids: string[]) => Object.fromEntries(ids.f
   return account ? [[id, account.offBudget ? "off-budget" as const : "on-budget" as const]] : [];
 }));
 
+const SHARED_SPLIT = "This payment is part of a split that also pays other accounts. Bench doesn't change shared splits; change it in Actual.";
+
+/** Whether a split also transfers money to an account other than the loan's. Undoing it would undo those transfers too. */
+function paysOtherAccounts(ctx: ProposalContext, split: SyncSourceTransaction): boolean {
+  const own = ctx.transferPayeeByAccount?.[ctx.liabilityAccountId];
+  return !!own && split.splitLines.some((l) => l.transferId && l.payeeId && l.payeeId !== own);
+}
+
 export type SplitParts = { interestMinor: number; feesMinor: number; notes?: { principal?: string; interest?: string; fee?: string } };
 export type ProposalProblem = { ok: false; reason: string };
 
@@ -66,6 +86,7 @@ export type ProposalProblem = { ok: false; reason: string };
  * a whole transfer replaces the loan-side row Actual made for it (Actual deletes it and makes the principal's own).
  */
 export function splitProposal(ctx: ProposalContext, payment: SyncSourceTransaction, parts: SplitParts, input: { dueDate: string; loanSide: SyncSourceTransaction | null }): Proposal | ProposalProblem {
+  if (payment.isChild) return { ok: false, reason: SHARED_SPLIT };
   const paying = ctx.accounts.find((a) => a.id === payment.accountId);
   const loan = ctx.accounts.find((a) => a.id === ctx.liabilityAccountId);
   if (!paying || !loan) return { ok: false, reason: "The paying account or the loan account is missing from this budget." };
@@ -104,6 +125,82 @@ export function splitProposal(ctx: ProposalContext, payment: SyncSourceTransacti
       ...(replaces ? { replacesCounterpart: replaces } : {}),
     },
   };
+}
+
+/** Why the loan-side row of a transfer is not exactly as Actual made it (empty when it is): only then may a write replace it. */
+export function loanSideProblems(ctx: Pick<ProposalContext, "transferPayeeByAccount">, payment: SyncSourceTransaction, loanSide: SyncSourceTransaction | null): string[] {
+  if (!loanSide) return ["it is missing"];
+  const { amountMinor, ...side } = rowSnapshot(loanSide);
+  return untouchedCounterpartProblems({ id: payment.id, amount: payment.amount, date: payment.date, notes: payment.notes ?? null }, { ...side, amount: amountMinor }, ctx.transferPayeeByAccount[payment.accountId] ?? "");
+}
+
+/**
+ * Record a payment that is all interest (no principal): one ordinary expense with the interest category, and no row in
+ * the loan account. A whole transfer stops being one, so Actual deletes the untouched loan-side row it made. Only a
+ * payment that also holds a contract fee becomes a split, of interest and fee.
+ */
+export function interestProposal(ctx: ProposalContext, payment: SyncSourceTransaction, parts: { feesMinor: number; notes?: string }, input: { dueDate: string; loanSide: SyncSourceTransaction | null }): Proposal | ProposalProblem {
+  if (payment.isChild) return { ok: false, reason: SHARED_SPLIT };
+  if (payment.isParent) return { ok: false, reason: "This payment is already split in Actual." };
+  if (payment.reconciled) return { ok: false, reason: "The payment is reconciled in Actual. Unlock it there first." };
+  const paying = ctx.accounts.find((a) => a.id === payment.accountId);
+  if (!paying) return { ok: false, reason: "The paying account is missing from this budget." };
+  if (Math.abs(payment.amount) <= parts.feesMinor) return { ok: false, reason: "The payment doesn't leave any interest after the fees." };
+  const category = paymentChildCategory(paying, ctx.interestCategoryId, "interest");
+  if (!category.ok) return { ok: false, reason: "Choose an interest category in Link to Actual." };
+  if (payment.transferId) {
+    const problems = loanSideProblems(ctx, payment, input.loanSide);
+    if (problems.length) return { ok: false, reason: `The loan-side row of this transfer was changed in Actual (${problems.join("; ")}). Undo those edits in Actual first.` };
+  }
+  const before = rowSnapshot(payment);
+  const loanSide = payment.transferId && input.loanSide ? rowSnapshot(input.loanSide) : null;
+  const notes = parts.notes ?? lineNotes(payment.notes, ctx.interestNoteSuffix);
+  const base = { kind: "interest" as const, dueDate: input.dueDate, targetIds: [payment.id, ...(loanSide ? [loanSide.id] : [])], interestEntry: { transactionId: payment.id, accountId: payment.accountId, action: "set" as const } };
+  if (parts.feesMinor > 0) {
+    const feeCategory = paymentChildCategory(paying, ctx.feeCategoryId, "fee");
+    if (!feeCategory.ok) return { ok: false, reason: "Choose a fee category in Link to Actual." };
+    const sign = payment.amount < 0 ? -1 : 1;
+    const payeeId = Object.values(ctx.transferPayeeByAccount).includes(payment.payeeId ?? "") ? null : payment.payeeId;
+    const children: ChildSpec[] = [
+      { economicKind: "interest", amountMinor: payment.amount - sign * parts.feesMinor, categoryId: category.categoryId, payeeId, transferAccountId: null, notes },
+      { economicKind: "fee", amountMinor: sign * parts.feesMinor, categoryId: feeCategory.categoryId, payeeId, transferAccountId: null, notes: lineNotes(payment.notes, "") },
+    ];
+    return { ...base, output: {
+      format: POSTING_OUTPUT_FORMAT, version: POSTING_OUTPUT_FORMAT_VERSION, kind: "restructure", before, operations: children,
+      expectedPostState: { parentId: payment.id, parentAmountMinor: payment.amount, children }, accountBudgetStatus: status(ctx, [payment.accountId, ctx.liabilityAccountId]),
+      components: children.map((c) => ({ kind: c.economicKind, amountMinor: Math.abs(c.amountMinor) })), closing: null, ...(loanSide ? { replacesCounterpart: loanSide } : {}),
+    } };
+  }
+  if (loanSide) return { ...base, output: {
+    format: POSTING_OUTPUT_FORMAT, version: POSTING_OUTPUT_FORMAT_VERSION, kind: "revert-convert", converted: before, counterpart: loanSide,
+    restoreTo: { ...before, payeeId: null, payeeName: null, categoryId: category.categoryId, notes: notes || null, transferId: null }, closing: null,
+  } };
+  return { ...base, output: { format: POSTING_OUTPUT_FORMAT, version: POSTING_OUTPUT_FORMAT_VERSION, kind: "categorize", before, categoryId: category.categoryId, notes: notes || null, closing: null } };
+}
+
+/** Undo `interestProposal` from the journal's record of it: the payment is again what it was, a transfer to the loan included. */
+export function undoInterestProposal(ctx: ProposalContext, payment: SyncSourceTransaction, input: { dueDate: string | null; original: PostingOutputSnapshot | null; prior?: PriorEntry }): Proposal | ProposalProblem {
+  const { original } = input;
+  // Undone, the payment is no interest payment any more, whatever it was before.
+  const prior = input.prior?.entryType === "interest-payment" ? null : input.prior ?? null;
+  if (!original) return { ok: false, reason: "Bench no longer has the record of this payment from before the change. Change it in Actual." };
+  if (payment.reconciled) return { ok: false, reason: "The payment is reconciled in Actual. Unlock it there first." };
+  const base = { kind: "undo-interest" as const, dueDate: input.dueDate, targetIds: [payment.id], interestEntry: { transactionId: payment.id, accountId: payment.accountId, action: "remove" as const, prior } };
+  if (original.kind === "restructure") {
+    const undo = undoSplitProposal(ctx, payment, { dueDate: input.dueDate, original: { before: original.before, replacesCounterpart: original.replacesCounterpart ?? null } });
+    return "ok" in undo ? undo : { ...undo, ...base, targetIds: undo.targetIds };
+  }
+  if (payment.isParent || payment.transferId) return { ok: false, reason: "This payment was changed in Actual since." };
+  const before = rowSnapshot(payment);
+  if (original.kind === "categorize") return { ...base, output: { format: POSTING_OUTPUT_FORMAT, version: POSTING_OUTPUT_FORMAT_VERSION, kind: "categorize", before, categoryId: original.before.categoryId, notes: original.before.notes, closing: null } };
+  const transferPayee = ctx.transferPayeeByAccount[ctx.liabilityAccountId];
+  if (original.kind !== "revert-convert" || !transferPayee) return { ok: false, reason: "Bench cannot find the loan account's transfer payee. Refresh and try again." };
+  const was = original.converted;
+  return { ...base, output: {
+    format: POSTING_OUTPUT_FORMAT, version: POSTING_OUTPUT_FORMAT_VERSION, kind: "convert", before, transferPayeeId: transferPayee, transferAccountId: ctx.liabilityAccountId,
+    expectedCounterpart: { accountId: ctx.liabilityAccountId, amountMinor: -payment.amount, notes: was.notes }, accountBudgetStatus: status(ctx, [payment.accountId, ctx.liabilityAccountId]), closing: null,
+    restore: { categoryId: was.categoryId, notes: was.notes, counterpartCleared: original.counterpart.cleared },
+  } };
 }
 
 /** Make a payment the loan transfer by its payee (an interest-free loan paid as an expense): Actual makes the loan-side row. */
@@ -148,13 +245,14 @@ export function adjustmentProposal(ctx: ProposalContext, input: { date: string; 
 export function undoSplitProposal(ctx: ProposalContext, split: SyncSourceTransaction, input: { dueDate: string | null; original?: { before: RowSnapshot; replacesCounterpart: RowSnapshot | null } | null }): Proposal | ProposalProblem {
   if (!split.isParent || !split.splitLines.length) return { ok: false, reason: "This payment is not split in Actual." };
   if (split.reconciled) return { ok: false, reason: "The payment is reconciled in Actual. Unlock it there first." };
+  if (paysOtherAccounts(ctx, split)) return { ok: false, reason: SHARED_SPLIT };
   const parent = rowSnapshot(split);
   const children = split.splitLines.map((line) => rowSnapshot({
     ...split, id: line.id ?? "", amount: line.amount, payeeId: line.payeeId, payeeName: line.payeeName, categoryId: line.categoryId, notes: line.notes,
     transferId: line.transferId ?? null, isParent: false, isChild: true, parentId: split.id, splitLines: [], importedId: null, importedPayee: null,
   }));
   if (children.some((c) => !c.id)) return { ok: false, reason: "This connection doesn't show the split's lines with their ids." };
-  const counterpartAccountIds = split.splitLines.some((l) => l.transferId) ? [ctx.liabilityAccountId] : [];
+  const counterpartAccountIds = split.splitLines.some((l) => l.transferId) || input.original?.replacesCounterpart ? [ctx.liabilityAccountId] : [];
   let restoreTo: RowSnapshot;
   let recreated: RowSnapshot | null;
   if (input.original) {

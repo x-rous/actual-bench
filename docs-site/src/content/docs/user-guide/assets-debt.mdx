@@ -230,13 +230,38 @@ show **Owed in Actual**, what **Bench expects**, the **Next payment** and what i
 | Status | Means | What to do |
 |---|---|---|
 | Recorded | Actual already holds it as principal and interest | Nothing |
-| Unrecorded | Paid, but still one whole payment in Actual | **Apply** splits it |
-| Check | Two payments could be it, a short payment, or Actual's balance has drifted | Open it and choose |
+| Unrecorded | Paid, but still one whole payment in Actual | **Apply** splits it, or records it as interest |
+| Check | Two payments could be it, a short payment, a split shared with other loans, or Actual's balance has drifted | Open it and choose |
 | Missing | Overdue, and no payment found | Pay it, or point Bench at the payment |
 | Upcoming | Not due yet | Nothing |
 
 Select a row (or press `Enter`) to see the payment, the split Bench calculated, and the loan after
 **Apply**. Change the principal and the interest follows.
+
+### Interest-only payments
+
+A payment that pays no principal is recorded as one ordinary expense in the interest category, not as
+a split with an empty line; if it includes a fee, the interest and the fee each get a line. If it was
+a transfer, Actual removes its row in the loan account, so the payment no longer lowers what you owe.
+
+- During an **interest-only period**, a payment that matches the interest (within **Ignore
+  differences up to**) is offered this way. If it is higher than that, Bench asks how much of it is
+  principal.
+- For any other payment, open it and select **All interest**, or set the principal to 0.
+- Bench remembers which installment the payment pays. **Undo** puts it back as it was: the
+  same transfer, or the expense with its own category and notes.
+- If the payment is less than the interest owed by more than **Ignore differences up to**, the rest is
+  carried to the next installment. A smaller difference counts as the lender's own rounding.
+
+### One payment for several loans
+
+If one bank payment is split in Actual over several loan accounts, each loan counts only its own
+part. With **Lender charges interest** it is Recorded as it is. With **Split each repayment**, Bench
+can't tell which interest belongs to which loan, so it shows **Check**. Bench never changes a split
+that also pays another account; edit it in Actual.
+
+Give the loan accounts the **Loan** type in Accounts, or add them all as loans, so Bench can tell
+them from a split that also pays escrow or savings.
 
 ### Overdue installments
 
@@ -309,8 +334,9 @@ from the asset, in [Assets → Linked Loans](../asset-registry/#linked-loans).
 | Action | What changes in Actual |
 |---|---|
 | **Apply** a split | The payment becomes a split: a principal transfer plus an interest line |
+| **Apply** an interest-only payment | The payment becomes an expense in the interest category; a transfer's row in the loan account goes away. A fee gets its own line |
 | **Apply** an opening adjustment | One row in the loan account, noted "Opening adjustment" |
-| **Undo split** | The payment goes back to exactly what it was |
+| **Undo split** or **Undo** | The payment goes back to what it was |
 | **Edit split** | The split's amounts change |
 | **Save Notes** (Loan Ledger) | That transaction's notes |
 

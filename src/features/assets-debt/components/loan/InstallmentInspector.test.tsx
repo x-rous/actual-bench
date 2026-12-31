@@ -106,6 +106,19 @@ describe("the installment panel", () => {
     expect(onApply.mock.calls[0][0].output.operations.find((o: { economicKind: string }) => o.economicKind === "principal").notes).toBe("Feb repayment");
   });
 
+  it("All interest: the whole payment is recorded as interest, with its Notes kept", () => {
+    const r = received();
+    const pay = transfer("2024-02-15", 3_411_26);
+    pay.bank.notes = pay.loan.notes = "DD 123";
+    const { result, tracking } = plan([r.loan, pay.loan], [r.bank, pay.bank]);
+    const onApply = jest.fn();
+    show(tracking, result.installments[0], { onApply });
+    fireEvent.click(screen.getByRole("button", { name: "All interest" }));
+    expect(screen.getByText("Record this payment as")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Record as interest" }));
+    expect(onApply.mock.calls[0][0]).toMatchObject({ kind: "interest", dueDate: "2024-02-15", output: { kind: "revert-convert", restoreTo: { categoryId: "cat-interest", notes: "DD 123 #interest" } } });
+  });
+
   it("Recorded: the split in Actual beside Bench's figures; a difference is shown line by line", () => {
     const r = received();
     const { result: plain } = plan([r.loan, transfer("2024-02-15", 3_411_26).loan], [r.bank]);

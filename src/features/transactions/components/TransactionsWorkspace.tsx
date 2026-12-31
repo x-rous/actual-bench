@@ -26,7 +26,8 @@ import { useTransactionsLink } from "@/lib/transactions/link";
 import { payeeLabel, whyNot, type Patch } from "@/lib/transactions/planEdit";
 import { COLUMNS, FIRST_COLUMNS, missingIn, sameView, type ColumnKey, type ViewDefinition } from "@/lib/transactions/views";
 import { selectActiveInstance, useConnectionStore, type ConnectionInstance } from "@/store/connection";
-import { useBalance, useCheckedEntries, useLedger, useNames, useUncategorized } from "../hooks/useLedger";
+import { useBalance, useCheckedEntries, useLedger, useNames } from "../hooks/useLedger";
+import { useUncategorized } from "../hooks/useUncategorized";
 import { useDecisions, useViews } from "../lib/api";
 import { withDates } from "../lib/dates";
 import { exportRows, linesOf } from "../lib/exportRows";
@@ -81,7 +82,7 @@ type Starting = Look & { given: Given | null };
 function starting(connectionId: string, budget: string): Starting {
   const { columns, density } = readKept(), look = (filter: LedgerFilter): Look => ({ viewId: "all", active: null, def: plainView({ filter, ...(columns ? { columns } : {}), ...(density ? { density } : {}) }) });
   const { link, asked } = useTransactionsLink.getState();
-  if (asked?.budgetSyncId === budget) return { ...look(emptyFilter(asked.filter)), given: null };
+  if (asked?.budgetSyncId === budget) return { ...look(emptyFilter(asked.filter)), ...(asked.view ? { viewId: asked.view } : {}), given: null };
   if (link?.budgetSyncId === budget) {
     const { namedIds, ...rest } = link.constraints, where = namedIds ? (rest.where ? { $and: [rest.where, idsWhere(namedIds)] } : idsWhere(namedIds)) : rest.where;
     return { ...look(emptyFilter({ base: link.base, picks: link.picks, closed: true })), given: { title: link.title, constraints: { ...rest, ...(where ? { where } : {}) }, labels: link.labels, back: link.back } };
@@ -126,6 +127,8 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
     if (saved) { setDef(saved.definition); setAdvanced(!!saved.definition.filter.base.advanced); } else if (basic) { setDef((d) => ({ ...d, filter: basic.filter })); setAdvanced(false); }
     setViewId(id); setGiven(null); setSelection(new Map()); setTab("list");
   };
+  // The count in the top bar opens its view here too, while the page is open.
+  useEffect(() => useTransactionsLink.subscribe(({ asked }) => { if (asked?.view && asked.budgetSyncId === budgetId) { useTransactionsLink.getState().take(budgetId); openView(asked.view); } }));
   const showIds = (ids: string[], title: string, review = false) => { setDef((d) => ({ ...d, filter: emptyFilter({ closed: true }) })); setViewId(""); setAdvanced(false); setGiven({ title, constraints: { where: idsWhere(ids) }, review }); setSelection(new Map()); setTab("list"); };
   const missing = useMemo(() => (own && reference.ready ? missingIn(def, { accounts: new Set(budget.accounts.map((a) => a.id)), categories: new Set(budget.categories.map((c) => c.id)), payees: new Set(budget.payees.map((p) => p.id)) }) : []), [own, reference.ready, def, budget]);
 

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAppDb } from "@/lib/app-db/connection";
-import { getDebt } from "@/lib/app-db/debtRepository";
+import { listAccountClasses } from "@/lib/app-db/accountClassRepository";
+import { getDebt, listLiveLiabilityAccountIds } from "@/lib/app-db/debtRepository";
 import { listDebtWrites, listLedgerEntries, listPaymentRules } from "@/lib/app-db/debtTrackingRepository";
 import { getDebtObservation } from "@/lib/app-db/debtObservationRepository";
 import { listDebtAnchors } from "@/lib/app-db/debtAnchorRepository";
@@ -26,6 +27,8 @@ export async function GET(_request: Request, context: RouteContext) {
       entries: listLedgerEntries(db, id), rules: listPaymentRules(db, id), writes: listDebtWrites(db, id, 100),
       openingStatement: statement ? { id: statement.id, date: statement.observedOn, principalMinor: statement.principalMinor } : null,
       anchors: listDebtAnchors(db, id).map((a) => ({ id: a.id, date: a.anchorDate, principalMinor: a.principalMinor, source: a.source })),
+      // What other accounts are: a payment split over several loans is told apart from one that also pays escrow or savings.
+      accountClasses: listAccountClasses(db, debt.budgetSyncId), otherLoanAccountIds: listLiveLiabilityAccountIds(db, debt.budgetSyncId, id),
     });
   } catch (error) {
     return assetsDebtErrorResponse(error);

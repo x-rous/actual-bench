@@ -220,6 +220,7 @@ export type UnlinkTransferResult = { sourceDifferences: string[]; counterpartDif
 export type ConvertToTransferInput = {
   expected: TransactionPreflight; transferPayeeId: string; counterpartAccountId: string;
   /** Convert a reconciled payment too (its cleared status is unchanged). Loans never set it. */ allowReconciled?: boolean;
+  /** The category and notes the transfer had before, and whether its counterpart was cleared. */ restore?: { categoryId: string | null; notes: string | null; counterpartCleared: boolean };
 };
 export type ConvertToTransferResult = { transactionId: string; transferId: string | null; counterpart: RowState | null };
 
@@ -639,9 +640,10 @@ export async function convertToTransfer(primitives: StructurePrimitives, input: 
   if (row.is_parent === true || row.is_child === true) throw new TransactionStructureRefusedError("A split or split line is not converted into a transfer.");
   if (str(row.transfer_id) !== null) throw new TransactionStructureRefusedError("The transaction is already a transfer.");
   const watch = { accountIds: [...new Set([input.expected.accountId, input.counterpartAccountId])], sinceDate: input.expected.date };
-  await primitives.update(input.expected.id, { payee: input.transferPayeeId }, watch);
+  await primitives.update(input.expected.id, { payee: input.transferPayeeId, ...(input.restore ? { category: input.restore.categoryId, notes: input.restore.notes } : {}) }, watch);
   const now = await readState(primitives, input.expected.accountId, input.expected.id, input.expected.date);
   const transferId = now?.transferId ?? null;
+  if (transferId && input.restore?.counterpartCleared) await primitives.update(transferId, { cleared: true }, { accountIds: [input.counterpartAccountId], sinceDate: input.expected.date });
   const counterpart = transferId ? await readState(primitives, input.counterpartAccountId, transferId, input.expected.date) : null;
   return { transactionId: input.expected.id, transferId, counterpart };
 }

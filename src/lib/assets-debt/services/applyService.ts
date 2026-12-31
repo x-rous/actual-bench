@@ -1,7 +1,7 @@
 import type { ActualBenchTransport, SyncSourceTransaction } from "@/lib/actual/transport";
 import type { LinkTransferInput } from "@/lib/actual/transactionStructure";
 import { adjustInspection, adjustWrite } from "./adjustSplit";
-import { toRowState, toTransactionPreflight, type PostingOutputSnapshot } from "./snapshot";
+import { toRowState, toTransactionPreflight, type PostingOutputSnapshot, type RowSnapshot } from "./snapshot";
 import { verifyConvertOutcome, verifyCreatedRows, verifyLinkOutcome, verifyRestoreOutcome, verifyRevertOutcome, verifySplitOutcome, verifyUnlinkOutcome } from "./verify";
 
 /**
@@ -81,6 +81,7 @@ export async function executeOutput(output: PostingOutputSnapshot, ctx: Executor
     case "convert": return applyConvert(output, ctx, now);
     case "revert-convert": return applyRevert(output, ctx, now);
     case "adjust-split": return applyAdjustSplit(output, ctx, now);
+    case "categorize": return applyCategorize(output, ctx, now);
   }
 }
 
@@ -91,8 +92,43 @@ function writeError(stage: string, error: unknown): ExecutorOutcome {
     : { status: "indeterminate", error: { stage, message: message(error) } };
 }
 
+const refused = (message: string): ExecutorOutcome => ({ status: "failed", error: { stage: "preflight", message, written: false } });
+
+/** Whether the row in Actual still holds what the write was planned from. */
+function sameRow(row: SyncSourceTransaction | undefined, before: RowSnapshot): row is SyncSourceTransaction {
+  return !!row && row.amount === before.amountMinor && row.date === before.date && (row.payeeId ?? null) === before.payeeId && (row.categoryId ?? null) === before.categoryId
+    && (row.notes ?? "") === (before.notes ?? "") && (row.transferId ?? null) === before.transferId && row.isParent === before.isParent && row.isChild === before.isChild && row.reconciled === before.reconciled;
+}
+
+/** An ordinary expense takes a category and notes, and is read back. Nothing is written when it changed meanwhile. */
+async function applyCategorize(output: Extract<PostingOutputSnapshot, { kind: "categorize" }>, ctx: ExecutorContext, now: () => string): Promise<ExecutorOutcome> {
+  const { before } = output;
+  const find = async () => (await read(ctx.transport, before.accountId, before.date, before.date)).find((r) => r.id === before.id);
+  let row: SyncSourceTransaction | undefined;
+  try {
+    row = await find();
+  } catch (error) {
+    return { status: "failed", error: { stage: "preflight-read", message: message(error), written: false } };
+  }
+  if (!sameRow(row, before)) return refused("The payment changed in Actual since it was read. Refresh and try again.");
+  if (row.reconciled || row.isParent || row.isChild || row.transferId) return refused("Only an ordinary payment that is not reconciled takes a category here.");
+  try {
+    await ctx.transport.updateTransactionForSync({ transactionId: row.id, accountId: row.accountId, date: row.date, amount: row.amount, categoryId: output.categoryId, notes: output.notes, returnApplied: false });
+    row = await find();
+  } catch (error) {
+    return { status: "indeterminate", error: { stage: "categorize", message: message(error) } };
+  }
+  if (!sameRow(row, { ...before, categoryId: output.categoryId, notes: output.notes })) return { status: "failed", error: { stage: "verify", issues: [{ detail: "The payment does not hold the category and notes that were written." }], written: true } };
+  return { status: "applied", actualIds: [before.id], appliedAt: now() };
+}
+
+/** Undoing a split deletes the other side of each of its transfers, so a split that also pays another account is left alone. */
+const paysAnother = (rows: RowSnapshot[], ctx: ExecutorContext) => rows.some((r) => r.transferId && r.payeeId !== ctx.transferPayeeByAccount[ctx.liabilityAccountId]);
+const SHARED_SPLIT = "This split also pays other accounts. Bench doesn't change it.";
+
 /** T276: delete the split lines one at a time, restore the parent, verify it is exactly the original. */
 async function applyRestoreSplit(output: Extract<PostingOutputSnapshot, { kind: "restore-split" }>, ctx: ExecutorContext, now: () => string): Promise<ExecutorOutcome> {
+  if (paysAnother(output.children, ctx)) return refused(SHARED_SPLIT);
   if (!ctx.transport.restoreSplit) return { status: "failed", error: { stage: "capability", message: "This connection cannot undo a split.", written: false } };
   let result;
   try {
@@ -135,7 +171,7 @@ async function applyConvert(output: Extract<PostingOutputSnapshot, { kind: "conv
   if (!ctx.transport.convertToTransfer) return { status: "failed", error: { stage: "capability", message: "This connection cannot convert a payment into a transfer.", written: false } };
   let result;
   try {
-    result = await ctx.transport.convertToTransfer({ expected: toTransactionPreflight(output.before), transferPayeeId: output.transferPayeeId, counterpartAccountId: output.transferAccountId });
+    result = await ctx.transport.convertToTransfer({ expected: toTransactionPreflight(output.before), transferPayeeId: output.transferPayeeId, counterpartAccountId: output.transferAccountId, ...(output.restore ? { restore: output.restore } : {}) });
   } catch (error) {
     return writeError("convert", error);
   }

@@ -5,7 +5,6 @@ import { alignPayments, type AlignPin } from "@/lib/financial-models/matching";
 import { ruleMatches, type ConditionSet } from "@/lib/transactions/conditions";
 import type { DebtLedgerEntry } from "@/lib/app-db/debtTrackingRepository";
 import { isPostingMarker } from "../markers";
-import { untouchedCounterpartProblems } from "@/lib/actual/transactionStructure";
 import { calculatePeriod } from "../services/snapshot";
 import { rateTable } from "@/lib/financial-models/loan/engineCommon";
 import { periodInterestAt } from "@/lib/financial-models/loan/rates";
@@ -14,7 +13,7 @@ import { anchorBasis, progressiveBasis, progressiveGrowth, progressivePrincipalF
 import { chargeDates } from "@/lib/financial-models/loan/charge";
 import { dayStepOrder } from "@/lib/financial-models/loan/events";
 import { add, dec, fromMinor, round, sub, toMinor, DEC_ZERO, WORKING_SCALE, type Dec } from "@/lib/financial-models/money/kernel";
-import { adjustmentMarker, adjustmentProposal, convertProposal, splitProposal, type Proposal, type ProposalContext } from "./proposals";
+import { adjustmentMarker, adjustmentProposal, convertProposal, interestProposal, loanSideProblems, splitProposal, type Proposal, type ProposalContext } from "./proposals";
 
 /**
  * Tracking a loan in Actual (loan simplifications, design spec 06 §5). Pure: it reads the loan account, the payments
@@ -28,11 +27,14 @@ import { adjustmentMarker, adjustmentProposal, convertProposal, splitProposal, t
  * 3. Payments are transfers into the loan account (seen from the paying side), splits already in Actual, and rows a
  *    payment rule finds. They are lined up against the installments by date and amount (`alignPayments`).
  * 4. Interest is allocated from what really happened: each payment on its own date, extra principal on its date.
+ *    A payment that is all interest is an ordinary expense: Bench's own `interest-payment` entry says which installment
+ *    it pays, because nothing in the loan account points at it. One bank payment split over several loans counts for this
+ *    loan with this loan's own transfer lines only.
  * 5. An installment is Recorded when Actual already holds its principal in the loan account and its interest outside it;
  *    Unrecorded when one write records it; Check when a decision is needed; Missing when nothing was paid.
  */
 
-export type EntryType = Exclude<DebtLedgerEntry["entryType"], "not-repayment"> | "unclassified";
+export type EntryType = Exclude<DebtLedgerEntry["entryType"], "not-repayment" | "interest-payment"> | "unclassified";
 
 export type TrackingDebt = {
   id: string;
@@ -73,9 +75,12 @@ export type TrackingInput = {
   bankRows: readonly SyncSourceTransaction[];
   entries: readonly DebtLedgerEntry[];
   rules: readonly ConditionSet[];
+  /** What other accounts are, as far as Bench knows: a transfer to another loan is never this loan's fee. */
+  accountKinds?: Readonly<Record<string, "loan" | "other">>;
 };
 
-export type PaymentKind = "transfer" | "split" | "rule";
+/** `interest`: an expense saved as this loan's interest-only payment. */
+export type PaymentKind = "transfer" | "split" | "rule" | "interest";
 
 export type Payment = {
   id: string;
@@ -93,6 +98,12 @@ export type Payment = {
   sideUnknown?: boolean;
   /** Some of this payment's loan-side rows are classified differently (for example one is an Adjustment): it is a Check, never extra principal. */
   mixed?: boolean;
+  /**
+   * This loan's part of one bank payment that is split over several loans. `amountMinor` is this loan's own transfer
+   * lines, `row` its line, and `id` its row in the loan account, so no other loan shares it. Bench never writes to it.
+   * `expenseMinor` is what the split's expense lines hold: interest and fees of some of those loans, this one perhaps.
+   */
+  combined?: { expenseMinor: number };
 };
 
 export type InstallmentStatus = "recorded" | "unrecorded" | "check" | "missing" | "upcoming";
@@ -112,7 +123,7 @@ export type Installment = {
   balanceAfterMinor: number;
   /** One sentence: why it needs a decision, or something worth knowing. */
   note: string | null;
-  checkKind?: "drift" | "competing" | "reconciled" | "short" | "interest-only" | "loan-side-changed" | "side-unknown" | "cannot-split" | "mixed-split";
+  checkKind?: "drift" | "competing" | "reconciled" | "short" | "interest-only" | "loan-side-changed" | "side-unknown" | "cannot-split" | "mixed-split" | "shared-split";
   /** Other payments that could be this installment (competing). */
   alternatives?: Payment[];
   proposal: Proposal | null;
@@ -298,12 +309,24 @@ function readSplit(parent: SyncSourceTransaction, loanRowIds: ReadonlySet<string
   return { principalMinor: Math.abs(transfers[0].amount), interestMinor: interest, feesMinor: fees, principalLineId: transfers[0].id, interestLineId: interestLine?.id ?? null, feeLineIds: feeLines.flatMap((l) => (l.id && !l.transferId ? [l.id] : [])) };
 }
 
+/**
+ * Whether a split pays other loans too. A line to an account known as a loan says so; with nothing known about the other
+ * accounts, a split made of transfers only does (an ordinary loan payment has an interest or fee line instead).
+ */
+function paysOtherLoans(parent: SyncSourceTransaction, loanRowIds: ReadonlySet<string>, accountOfPayee: ReadonlyMap<string, string>, kinds: TrackingInput["accountKinds"]): boolean {
+  const others = parent.splitLines.filter((l) => l.transferId && !loanRowIds.has(l.transferId)).map((l) => kinds?.[accountOfPayee.get(l.payeeId ?? "") ?? ""]);
+  return others.includes("loan") || (others.includes(undefined) && parent.splitLines.every((l) => l.transferId));
+}
+
 /** Every payment that may be the loan's, from the tracking window on. */
 function findPayments(input: TrackingInput, from: string): Payment[] {
   const loanId = input.debt.liabilityAccountId;
   const loanIds = new Set(input.loanRows.map((r) => r.id));
   const bank = indexRows(input.bankRows);
   const excluded = new Set(input.entries.filter((e) => e.entryType === "not-repayment" || (e.entryType !== "principal-repayment" && e.entryType !== "extra-principal" && loanIds.has(e.actualTransactionId))).map((e) => e.actualTransactionId));
+  const ignored = new Set(input.entries.filter((e) => e.entryType === "not-repayment").map((e) => e.actualTransactionId));
+  const interestOnly = new Set(input.entries.filter((e) => e.entryType === "interest-payment").map((e) => e.actualTransactionId));
+  const accountOfPayee = new Map(Object.entries(input.transferPayeeByAccount).map(([account, payee]) => [payee, account]));
   const payments = new Map<string, Payment>();
   // A payment whose loan-side rows are not all counted as repayments (one saved as an Adjustment, say) cannot be taken as the
   // whole parent amount: the part left would be counted again. It is flagged and left for the person to classify.
@@ -324,6 +347,15 @@ function findPayments(input: TrackingInput, from: string): Payment[] {
       continue;
     }
     if (excluded.has(owner.id)) continue;
+    if (other?.parent && paysOtherLoans(other.parent, loanIds, accountOfPayee, input.accountKinds)) {
+      const legs = other.parent.splitLines.flatMap((l) => (l.transferId && loanIds.has(l.transferId) ? [l.transferId] : [])).sort();
+      if (legs.some((id) => ignored.has(id))) continue;
+      const id = legs.find((leg) => !excluded.has(leg)) ?? row.id;
+      const amountMinor = (payments.get(id)?.amountMinor ?? 0) + row.amount;
+      const line = { ...other.row, date: owner.date, amount: -amountMinor, cleared: owner.cleared, reconciled: owner.reconciled, notes: other.row.notes || owner.notes, isParent: false, isChild: true, parentId: owner.id, splitLines: [] };
+      payments.set(id, { id, kind: "transfer", date: owner.date, amountMinor, row: line, loanRows: [...(payments.get(id)?.loanRows ?? []), row], combined: { expenseMinor: Math.max(0, -other.parent.splitLines.reduce((sum, l) => sum + (l.transferId ? 0 : l.amount), 0)) }, ...(mixedOwners.has(owner.id) ? { mixed: true } : {}) });
+      continue;
+    }
     const existing = payments.get(owner.id);
     if (existing) { existing.loanRows.push(row); continue; }
     if (other?.parent) {
@@ -333,10 +365,15 @@ function findPayments(input: TrackingInput, from: string): Payment[] {
       payments.set(owner.id, { id: owner.id, kind: "transfer", date: owner.date, amountMinor: Math.abs(owner.amount), row: owner, loanRows: [row], ...(mixedOwners.has(owner.id) ? { mixed: true } : {}) });
     }
   }
+  // Saved as interest only: found by Bench's own record, since no row in the loan account leads to it.
+  for (const row of input.bankRows) {
+    if (!interestOnly.has(row.id) || row.accountId === loanId || row.amount >= 0 || row.transferId || row.isChild || row.date <= from || payments.has(row.id) || excluded.has(row.id)) continue;
+    payments.set(row.id, { id: row.id, kind: "interest", date: row.date, amountMinor: Math.abs(row.amount), row, loanRows: [] });
+  }
   if (input.rules.length) {
     for (const row of input.bankRows) {
       // A payment already split in Actual belongs to whatever its lines say (another loan, say), never to a rule.
-      if (row.accountId === loanId || row.amount >= 0 || row.transferId || row.isChild || row.isParent || row.date <= from || payments.has(row.id) || excluded.has(row.id) || isPostingMarker(row.importedId)) continue;
+      if (row.accountId === loanId || row.amount >= 0 || row.transferId || row.isChild || row.isParent || row.date <= from || row.date > input.today || payments.has(row.id) || excluded.has(row.id) || isPostingMarker(row.importedId)) continue;
       if (input.rules.some((rule) => ruleMatches(rule, ruleRow(row)))) payments.set(row.id, { id: row.id, kind: "rule", date: row.date, amountMinor: Math.abs(row.amount), row, loanRows: [] });
     }
   }
@@ -518,6 +555,12 @@ class Allocator {
     const result = this.allocator!.preview({ dueDate: due.date, paidDate, amountMinor, feesMinor });
     return result.ok ? result.row.interestMinor : null;
   }
+  /** All the interest a payment on `paidDate` owes, however much it pays; null when it cannot be worked out. */
+  interestOwed(due: Due, paidDate: string): number | null {
+    if (this.periodic) return this.periodic.interestFor(due);
+    const result = this.allocator!.preview({ dueDate: due.date, paidDate, amountMinor: Math.floor(Number.MAX_SAFE_INTEGER / 4) });
+    return result.ok ? result.row.interestMinor : null;
+  }
   repayment(due: Due, paidDate: string, amountMinor: number, appliedInterestMinor?: number, appliedFeesMinor?: number): Allocation | null {
     const fees = appliedFeesMinor ?? due.feesMinor;
     if (this.periodic) return this.periodic.repayment(due, amountMinor, appliedInterestMinor, fees);
@@ -630,6 +673,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
   /** The clearing that paid an installment due on `date` (the first on or after it), even if the loan reopened later. */
   const clearingFor = (date: string) => cleared.find((c) => c.clearedOn >= date)?.clearedOn ?? null;
   const byId = new Map(payments.map((p) => [p.id, p]));
+  const interestEntryOf = new Set(input.entries.filter((e) => e.entryType === "interest-payment").map((e) => e.actualTransactionId));
   const paymentOfRow = new Map<string, string>();
   for (const p of payments) { paymentOfRow.set(p.id, p.id); for (const r of p.loanRows) paymentOfRow.set(r.id, p.id); }
   // While the loan is cleared nothing is due, except the first installment after the clearing, which it may have paid early.
@@ -639,6 +683,8 @@ export function planTracking(input: TrackingInput): TrackingResult {
   const pinnedPaymentOf = (e: (typeof input.entries)[number]): string | null => {
     const paymentId = e.installmentDueDate ? paymentOfRow.get(e.actualTransactionId) : undefined;
     const payment = paymentId ? byId.get(paymentId) : undefined;
+    // An interest-only decision is saved on the payment itself, and says which installment it pays.
+    if (payment && interestEntryOf.has(payment.id)) return e.entryType === "interest-payment" && e.actualTransactionId === payment.id ? payment.id : null;
     return payment && (payment.loanRows[0] ?? payment.row).id === e.actualTransactionId ? payment.id : null;
   };
   // An installment a payment is explicitly matched to stays, so its match does too.
@@ -655,8 +701,15 @@ export function planTracking(input: TrackingInput): TrackingResult {
     const paymentId = pinnedPaymentOf(e);
     return paymentId && !markedExtra.has(paymentId) && aligned.some((d) => d.date === e.installmentDueDate) ? [{ key: e.installmentDueDate!, paymentId }] : [];
   });
+  // A shared split's expense lines may hold this loan's interest, so they can complete one installment, never pay a second.
+  // Where the lender charges interest into the account, the loan's own lines are the whole payment.
+  const matchedMinor = (p: Payment): number => {
+    if (!p.combined?.expenseMinor || debt.representation === "lender-charged" || !aligned.length) return p.amountMinor;
+    const nearest = aligned.reduce((best, d) => (Math.abs(daysBetween(d.date, p.date)) < Math.abs(daysBetween(best.date, p.date)) ? d : best));
+    return p.amountMinor + Math.min(p.combined.expenseMinor, Math.max(0, nearest.scheduledMinor - p.amountMinor));
+  };
   const align = (withPins: AlignPin[]) => alignPayments(
-    { dues: aligned.map((d) => ({ key: d.date, date: d.date, expectedMinor: d.scheduledMinor, upcoming: d.date > today })), payments: payments.filter((p) => !markedExtra.has(p.id)).map((p) => ({ id: p.id, date: p.date, amountMinor: p.amountMinor })), pins: withPins },
+    { dues: aligned.map((d) => ({ key: d.date, date: d.date, expectedMinor: d.scheduledMinor, upcoming: d.date > today })), payments: payments.filter((p) => !markedExtra.has(p.id)).map((p) => ({ id: p.id, date: p.date, amountMinor: matchedMinor(p) })), pins: withPins },
     { toleranceMinor: debt.toleranceMinor, formatMinor: money },
   );
   let alignment = align(pins);
@@ -687,7 +740,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
   const paidBy = new Map(alignment.dues.flatMap((d) => (d.payment ? [[d.payment.id, d.key] as const] : [])));
   // Only money that reached the loan account is extra principal; a payment a rule found but no installment took is
   // just something the rule matched (it never touched this loan).
-  const extraPayments = [...alignment.extras.map((e) => byId.get(e.id)!).filter((p) => p && p.kind !== "rule" && !p.mixed), ...payments.filter((p) => markedExtra.has(p.id) && !p.mixed)].sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id));
+  const extraPayments = [...alignment.extras.map((e) => byId.get(e.id)!).filter((p) => p && p.kind !== "rule" && p.kind !== "interest" && !p.mixed), ...payments.filter((p) => markedExtra.has(p.id) && !p.mixed)].sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id));
 
   // Ledger events in the tracked window that change the balance without being an installment.
   const userType = (r: SyncSourceTransaction) => entries.get(r.id)?.entryType;
@@ -870,6 +923,36 @@ export function planTracking(input: TrackingInput): TrackingResult {
     } else if (carriedInArrears) calc.dropCarriedInterest();
   }
 
+  /**
+   * Whether a payment is all interest, and what it then pays: the user said so (a saved decision), or it equals the
+   * interest owed (inside an interest-only phase, within the loan's tolerance: the lender's own figure rarely matches to
+   * the cent). Anything further from it is never assumed to be interest. A payment short by more than the tolerance leaves
+   * the rest owed (`appliedMinor` undefined, so the calculation carries it).
+   */
+  function readInterestOnly(due: Due, payment: Payment): { feesMinor: number; owedMinor: number; appliedMinor: number | undefined; recorded: boolean } | null {
+    if (payment.kind === "split") return null;
+    const chosen = interestEntryOf.has(payment.id);
+    if (!chosen && (chargesUnknown || due.balanceAfterMinor === 0)) return null;
+    const lines = payment.kind === "interest" && payment.row.isParent ? payment.row.splitLines : null;
+    // An off-budget payment has no categories, and the fee category may have changed since: then the contract's fee tells its line.
+    const categorized = lines?.filter((l) => debt.feeCategoryId && l.categoryId === debt.feeCategoryId) ?? [];
+    const feeLines = categorized.length ? categorized : lines?.filter((l) => due.feesMinor > 0 && Math.abs(l.amount) === due.feesMinor).slice(0, 1) ?? [];
+    const feesMinor = lines ? feeLines.reduce((sum, l) => sum + Math.abs(l.amount), 0)
+      : payment.kind === "interest" ? 0 : due.feesMinor;
+    const available = payment.amountMinor - feesMinor;
+    const owedMinor = calc.interestOwed(due, payment.date);
+    if (owedMinor === null || available <= 0) return null;
+    const gap = Math.abs(available - owedMinor);
+    if (!chosen && (owedMinor <= 0 || gap > (due.interestOnly ? debt.toleranceMinor : 0))) return null;
+    // Without the lender's charges Bench's figure proves nothing: the user's choice is what was charged.
+    const short = owedMinor - available > debt.toleranceMinor && !chargesUnknown;
+    const paying = input.accounts.find((a) => a.id === payment.row.accountId);
+    const hasCategory = !!paying && (paying.offBudget || payment.row.categoryId !== null);
+    // An expense already in place needs no write: saved as interest, or found by a rule with the interest category.
+    const recorded = payment.kind !== "transfer" && (lines !== null || (chosen ? hasCategory : feesMinor === 0 && !!paying && !paying.offBudget && !!debt.interestCategoryId && payment.row.categoryId === debt.interestCategoryId));
+    return { feesMinor, owedMinor, appliedMinor: short ? undefined : available, recorded };
+  }
+
   function planInstallment(due: Due, payment: Payment | null, competing: boolean): Installment {
     // Overdue installments are assumed paid first (on or before the next upcoming one), so its expected amount and split
     // are its own: a principal-based amount must not hold the overdue interest again.
@@ -922,15 +1005,24 @@ export function planTracking(input: TrackingInput): TrackingResult {
     // With the lender's own interest rows, the payment pays what was charged since the previous repayment.
     const lenderInterest = lenderCharged ? Math.min(lenderUnpaidMinor, Math.max(payment.amountMinor - due.feesMinor, 0)) : undefined;
     const lenderShortMinor = lenderCharged ? lenderUnpaidMinor - lenderInterest! : 0;
-    const allocated = calc.repayment(due, payment.date, payment.amountMinor, lenderInterest);
+    const interestOnly = lenderCharged || payment.combined || payment.sideUnknown || payment.mixed ? null : readInterestOnly(due, payment);
+    // The interest of a shared split may be in its expense lines: this loan's own line is then all principal.
+    // Interest the lender charged is in the loan account already, so there only the loan's own line counts.
+    const paidMinor = payment.amountMinor + (lenderCharged ? 0 : 1) * Math.min(payment.combined?.expenseMinor ?? 0, (calc.interestOwed(due, payment.date) ?? 0) + due.feesMinor);
+    const allocated = interestOnly
+      ? calc.repayment(due, payment.date, payment.amountMinor, interestOnly.appliedMinor, interestOnly.feesMinor)
+      : calc.repayment(due, payment.date, paidMinor, lenderInterest);
     if (allocated && lenderInterest !== undefined) { lenderUnpaidMinor -= lenderInterest; lenderRows = 0; }
     if (!allocated) return { ...base, status: "check", checkKind: "cannot-split", principalMinor: 0, interestMinor: 0, calculatedInterestMinor: 0, balanceAfterMinor: calc.balanceMinor, note: "Bench could not work out this payment's interest. Check the loan's terms." };
-    comparison.repayment(due, payment.date, payment.amountMinor, allocated.interestMinor);
+    if (interestOnly) comparison.repayment(due, payment.date, payment.amountMinor, interestOnly.appliedMinor, interestOnly.feesMinor);
+    else comparison.repayment(due, payment.date, paidMinor, allocated.interestMinor);
     // For drift, an installment still to record counts as its planned principal: its own write will set Actual right,
     // so only splits already in Actual can part Actual from the calculation.
     actualPrincipal -= allocated.principalMinor;
-    const figures = { principalMinor: allocated.principalMinor, interestMinor: allocated.interestMinor, calculatedInterestMinor: allocated.interestMinor, balanceAfterMinor: allocated.balanceAfterMinor };
+    const figures = { principalMinor: allocated.principalMinor, interestMinor: allocated.interestMinor, calculatedInterestMinor: interestOnly?.owedMinor ?? allocated.interestMinor, balanceAfterMinor: allocated.balanceAfterMinor };
     const check = (checkKind: NonNullable<Installment["checkKind"]>, note: string): Installment => ({ ...base, ...figures, status: "check", checkKind, note });
+    // The user divides these: the fee the calculation took off stays a line of its own.
+    const divide = (checkKind: "interest-only" | "short", note: string): Installment => ({ ...check(checkKind, note), feesMinor: due.feesMinor <= payment.amountMinor ? due.feesMinor : 0 });
     if (payment.mixed) return check("mixed-split", "The loan-side lines of this payment are classified differently (for example one is an Adjustment). Classify them the same way in the Loan Ledger, then refresh.");
     if (competing && !pins.some((p) => p.key === due.date)) {
       const alternatives = extraPayments.filter((e) => Math.abs(daysBetween(e.date, due.date)) <= 20 && Math.abs(e.amountMinor - due.scheduledMinor) <= Math.max(debt.toleranceMinor, due.scheduledMinor / 20));
@@ -944,24 +1036,42 @@ export function planTracking(input: TrackingInput): TrackingResult {
       const converted = convertProposal(ctx, payment.row, due.date);
       return "ok" in converted ? check("cannot-split", converted.reason) : { ...base, ...figures, status: "unrecorded", proposal: converted };
     }
-    if (chargesUnknown) return check("cannot-split", CHARGES_UNKNOWN_NOTE);
-    if (allocated.unpaidInterestMinor > 0) return check("short", `This payment doesn't cover the interest owed (${money(allocated.interestMinor + allocated.unpaidInterestMinor)}). In Actual, give it the interest category; the rest is carried to the next installment.`);
+    if (payment.combined) {
+      if (allocated.interestMinor === 0 && due.feesMinor === 0 && payment.combined.expenseMinor === 0) return { ...base, ...figures, status: "recorded" };
+      return check("shared-split", payment.combined.expenseMinor > 0
+        ? "This payment is part of a split shared with other loans, and Bench can't tell which loan its interest or fee lines belong to. Bench doesn't change shared splits."
+        : "This payment is part of a split shared with other loans, so Bench doesn't divide it into principal and interest. If the interest is recorded in the loan account, choose “Lender charges interest into the loan account” in Link to Actual.");
+    }
+    if (interestOnly) {
+      const { feesMinor, owedMinor } = interestOnly;
+      const difference = allocated.interestMinor - owedMinor;
+      const note = allocated.unpaidInterestMinor > 0 ? `Interest only. ${money(allocated.unpaidInterestMinor)} of the interest owed was not paid and is carried to the next installment.`
+        : difference !== 0 ? `Interest only. The payment is ${money(Math.abs(difference))} ${difference > 0 ? "more" : "less"} than Bench calculates; the lender's figure is used.` : "Interest only: the loan balance doesn't change.";
+      const parts = { ...figures, feesMinor, note };
+      if (interestOnly.recorded) return { ...base, ...parts, status: "recorded" };
+      if (payment.row.reconciled) return check("reconciled", "The payment is reconciled in Actual. Unlock it there to let Bench record it as interest.");
+      const loanSide = payment.loanRows[0] ?? null;
+      const problems = payment.kind === "transfer" ? loanSideProblems(ctx, payment.row, loanSide) : [];
+      if (problems.length) return check("loan-side-changed", `The loan-side row of this transfer was changed in Actual (${problems.join("; ")}). Recording it as interest would delete it; undo those edits in Actual first.`);
+      const proposal = interestProposal(ctx, payment.row, { feesMinor }, { dueDate: due.date, loanSide });
+      return "ok" in proposal ? check("cannot-split", proposal.reason) : { ...base, ...parts, status: "unrecorded", proposal };
+    }
+    if (chargesUnknown) return due.interestOnly
+      ? divide("interest-only", "This installment is interest only, and Bench can't see what your lender charged. Enter how much of the payment is principal; leave 0 when it is all interest.")
+      : check("cannot-split", CHARGES_UNKNOWN_NOTE);
+    if (allocated.unpaidInterestMinor > 0) return divide("short", `This payment doesn't cover the interest owed (${money(allocated.interestMinor + allocated.unpaidInterestMinor)}). Record it as interest; the rest is carried to the next installment.`);
     // Interest-free (or nothing accrued): a whole transfer is already right.
     if (allocated.interestMinor === 0 && due.feesMinor === 0) {
       if (payment.kind === "transfer") return { ...base, ...figures, status: "recorded" };
       const converted = convertProposal(ctx, payment.row, due.date);
       return "ok" in converted ? check("cannot-split", converted.reason) : { ...base, ...figures, status: "unrecorded", proposal: converted };
     }
-    if (allocated.principalMinor === 0) return check("interest-only", "This payment is interest only. In Actual, give it the interest category instead of a transfer to the loan.");
+    if (due.interestOnly && due.balanceAfterMinor !== 0) return divide("interest-only", `This installment is interest only, and the payment is ${money(allocated.principalMinor)} more than the interest Bench calculates. Enter how much of it is principal; 0 when it is all interest.`);
     if (payment.row.reconciled) return check("reconciled", "The payment is reconciled in Actual. Unlock it there to let Bench split it.");
     let loanSide: SyncSourceTransaction | null = null;
     if (payment.kind === "transfer") {
       loanSide = payment.loanRows[0] ?? null;
-      const problems = loanSide ? untouchedCounterpartProblems({ id: payment.row.id, amount: payment.row.amount, date: payment.row.date, notes: payment.row.notes ?? null }, {
-        id: loanSide.id, accountId: loanSide.accountId, date: loanSide.date, amount: loanSide.amount, payeeId: loanSide.payeeId, categoryId: loanSide.categoryId, notes: loanSide.notes ?? null,
-        reconciled: loanSide.reconciled, transferId: loanSide.transferId ?? null, isParent: loanSide.isParent, isChild: loanSide.isChild, parentId: loanSide.parentId, childCount: loanSide.splitLines.length,
-        cleared: loanSide.cleared, importedId: loanSide.importedId ?? null, importedPayee: loanSide.importedPayee ?? null,
-      }, input.transferPayeeByAccount[payment.row.accountId] ?? "") : ["it is missing"];
+      const problems = loanSideProblems(ctx, payment.row, loanSide);
       if (problems.length) return check("loan-side-changed", `The loan-side row of this transfer was changed in Actual (${problems.join("; ")}). Splitting would replace it; undo those edits in Actual first.`);
     }
     const proposal = splitProposal(ctx, payment.row, { interestMinor: allocated.interestMinor, feesMinor: due.feesMinor <= payment.amountMinor - allocated.interestMinor ? due.feesMinor : 0 }, { dueDate: due.date, loanSide });
@@ -1132,7 +1242,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
   const settledOn = new Map<number, string>();
   // A payment's interest holds earlier unpaid installments' when it is daily interest since the last repayment, the
   // lender's charges since then, or a split recorded in Actual. Bench's per-period allocation is its own period's only.
-  const holdsEarlierInterest = (payer: Installment) => calc.daily || lenderCharged || payer.payment?.kind === "split";
+  const holdsEarlierInterest = (payer: Installment) => calc.daily || lenderCharged || payer.payment?.kind === "split" || payer.payment?.kind === "interest";
   for (let i = 0; i < installments.length; i++) {
     const current = installments[i];
     // An unpaid installment's daily interest runs from the last repayment, so each one also holds the previous one's.
@@ -1179,7 +1289,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
       if (row.transferId) suggestion = paymentId && paidBy.has(paymentId) ? "principal-repayment" : row.date > windowFrom ? "extra-principal" : "principal-repayment";
       else suggestion = "unclassified";
     } else suggestion = "unclassified";
-    const type: EntryType = entry && entry.entryType !== "not-repayment" ? entry.entryType : suggestion;
+    const type: EntryType = entry && entry.entryType !== "not-repayment" && entry.entryType !== "interest-payment" ? entry.entryType : suggestion;
     const whole = installment && installment.status === "unrecorded" && installment.payment?.kind === "transfer" ? installment.interestMinor : null;
     return { row, type, suggested: !entry && !benchMade && suggestion !== "unclassified", installment: installment?.no ?? null, includesInterestMinor: whole, benchMade, runningMinor: running, entryRevision: entry?.revision ?? 0 };
   });

@@ -1,7 +1,9 @@
 import type { ActualBenchTransport, SyncSourceTransaction } from "@/lib/actual/transport";
 import type { RuleCondition } from "@/lib/transactions/conditions";
-import { actualUnitsToMinor, DEFAULT_MAX_TRANSACTIONS } from "@/lib/assets-debt/actual/ledgerPort";
+import { classMapsFromRecords, resolveAccountClass } from "@/lib/account-class";
+import { actualUnitsToMinor, DEFAULT_MAX_TRANSACTIONS, type DirectoryAccount } from "@/lib/assets-debt/actual/ledgerPort";
 import { startTiming } from "./debugTiming";
+import type { TrackingBundle } from "./trackingApi";
 
 /**
  * What a loan's tracking reads from Actual, in as few calls as possible (design spec 06 §5.1):
@@ -48,6 +50,23 @@ export function ruleAccounts(rules: readonly { conditions: readonly RuleConditio
   return [...new Set(accounts)].filter((id) => id !== loanAccountId);
 }
 
+/**
+ * What a loan's saved decisions add to the reads and the plan, the same for everyone who plans a loan:
+ * - the accounts of its interest-only payments, which no row in the loan account leads to;
+ * - what the other accounts are, as far as their type or another Bench loan says so.
+ */
+export function savedInputs(bundle: Pick<TrackingBundle, "entries" | "accountClasses" | "otherLoanAccountIds">, accounts: readonly Pick<DirectoryAccount, "id" | "groupId">[]): { interestAccountIds: string[]; accountKinds: Record<string, "loan" | "other"> } {
+  const interestAccountIds = [...new Set(bundle.entries.filter((e) => e.entryType === "interest-payment" || /* Excluded since, and still read so it can be restored. */ (e.entryType === "not-repayment" && !!e.installmentDueDate)).map((e) => e.actualAccountId))].sort();
+  const maps = classMapsFromRecords(bundle.accountClasses), loans = new Set(bundle.otherLoanAccountIds);
+  const accountKinds: Record<string, "loan" | "other"> = {};
+  for (const account of accounts) {
+    const type = resolveAccountClass(account.id, account.groupId, maps).accountClass;
+    if (loans.has(account.id) || type === "loan") accountKinds[account.id] = "loan";
+    else if (type) accountKinds[account.id] = "other";
+  }
+  return { interestAccountIds, accountKinds };
+}
+
 export class TrackingReadError extends Error {}
 
 export async function readTracking(transport: ActualBenchTransport, input: {
@@ -56,6 +75,8 @@ export async function readTracking(transport: ActualBenchTransport, input: {
   from: string;
   today: string;
   ruleAccountIds: readonly string[];
+  /** Accounts of payments saved as interest only (`savedInputs`), read past today too: one may be dated ahead. */
+  interestAccountIds?: readonly string[];
   sync?: boolean;
 }): Promise<TrackingReads> {
   const timing = startTiming("loan tracking read");
@@ -77,6 +98,7 @@ export async function readTracking(transport: ActualBenchTransport, input: {
     if (accountId) ranges.set(`${accountId}:${r.date}`, { accountId, from: r.date, to: r.date });
   }
   for (const accountId of input.ruleAccountIds) ranges.set(`${accountId}:rule`, { accountId, from: input.from, to: input.today });
+  for (const accountId of input.interestAccountIds ?? []) ranges.set(`${accountId}:rule`, { accountId, from: input.from, to: "9999-12-31" });
   let bankRows: SyncSourceTransaction[] = [];
   if (ranges.size) {
     const list = [...ranges.values()];

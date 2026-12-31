@@ -61,6 +61,7 @@ import { clearBudgetQueries } from "@/lib/queryClient";
 import { hasUnsavedDrafts } from "@/lib/unsavedDrafts";
 import { getFeatureForPath } from "@/lib/features/catalogue";
 import { getFeatureEntryState } from "@/lib/features/pendingChanges";
+import { UncategorizedButton } from "@/features/transactions/components/UncategorizedButton";
 import { AssistantButton } from "@/features/ai-assistant/components/AssistantDock";
 import { HelpMenu } from "./HelpMenu";
 import { ThemeToggle } from "./ThemeToggle";
@@ -509,6 +510,7 @@ export function TopBar() {
 
         {/* Right: search, refresh, help, theme and account */}
         <div className="flex items-center gap-1">
+          {activeInstance && <UncategorizedButton key={activeInstance.id} connection={activeInstance} enabled={!isOffline} />}
           {activeInstance && (
             <Button
               variant="ghost"

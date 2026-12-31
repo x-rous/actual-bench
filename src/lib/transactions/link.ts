@@ -8,7 +8,7 @@ export type TransactionsLink = {
   /** The words for the rules the other page set. */ labels?: Record<string, string>; back: string;
 };
 /** Filters another page opens the list with, as if they had been chosen there. */
-type Asked = { budgetSyncId: string; filter: Partial<LedgerFilter> };
+type Asked = { budgetSyncId: string; filter: Partial<LedgerFilter>; /** The built-in view these filters are, if they are one. */ view?: string };
 type Store = { asked: Asked | null; ask: (asked: Asked) => void; link: TransactionsLink | null; hand: (link: TransactionsLink) => void; /** Takes it, once, when it is about this budget. */ take: (budgetSyncId: string) => TransactionsLink | null };
 export const useTransactionsLink = create<Store>((set, get) => ({
   asked: null,
