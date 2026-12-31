@@ -34,7 +34,7 @@ export function TransactionListDialog({ title, description, expectedMinor = null
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description ?? "The entries behind this figure, read-only. Nothing here changes Actual."}</DialogDescription>
         </DialogHeader>
-        <TransactionPickerPanel {...panel} readOnly loadAll={expectedMinor !== null} multiple={false} onSelectionChange={() => {}} onListChange={setList} />
+        <TransactionPickerPanel linkTitle={title} {...panel} readOnly loadAll={expectedMinor !== null} multiple={false} onSelectionChange={() => {}} onListChange={setList} />
         <DialogFooter className="items-center gap-3 sm:justify-between">
           <p role="status" className="min-w-0 text-xs">{verdict}</p>
           <Button variant="outline" onClick={onClose}>Close</Button>

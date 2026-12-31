@@ -13,7 +13,7 @@ export type Values = Record<string, unknown>;
 
 /** Hundredths; negative is money out. */
 export type EntryValues = { date: string; amount: number; payeeId: string | null; categoryId: string | null; notes: string | null; cleared: boolean };
-export type SplitLine = { amount: number; categoryId: string | null; notes: string | null; /** The same as the whole entry's when left out. */ payeeId?: string | null };
+export type SplitLine = { amount: number; categoryId: string | null; notes: string | null; /** The same as the whole entry's when left out. */ payeeId?: string | null; /** The other side of this transfer is marked as cleared once Actual has made it. */ cleared?: true };
 /** A split as it is: the entry and its lines. */
 export type SplitState = { parent: TransactionPreflight; children: TransactionPreflight[] };
 /** Months in which a flag is no longer what it was the month before, with what it is from then on. */
@@ -50,8 +50,8 @@ export type Step =
   /** `lines` are those of a split. `again`: it can be made again on undo. */
   | { do: "deleteEntry"; id: string; accountId: string; before: EntryValues; lines?: SplitLine[]; again: boolean; /** It came from a bank or a file. */ imported?: true }
   | { do: "split"; id: string; accountId: string; before: RowState; lines: SplitLine[] }
-  /** Only ever the way back from a split. */
-  | { do: "unsplit"; id: string; accountId: string; before: SplitState; restoreTo: RowState }
+  /** The way back from a split. `counterparts`: accounts that hold the other side of a line that is a transfer. `again`: a person took it apart, so the way back is the split it was. `cleared`: lines whose other side was cleared, which that split gets again. */
+  | { do: "unsplit"; id: string; accountId: string; before: SplitState; restoreTo: RowState; counterparts?: string[]; again?: true; cleared?: string[] }
   /** `to`: the other account, `payeeId` its transfer payee. `ref` stands for the entry Actual makes there. */
   | { do: "toTransfer"; ref: string; id: string; accountId: string; to: string; payeeId: string; before: RowState }
   /** Only ever the way back from that. `other` is the entry in the other account. */
@@ -92,7 +92,7 @@ export type ChangePlan = {
   was?: { at: number; item: ChangeItem }[];
 };
 
-export type ItemOutcome = { ok: true } | { ok: false; reason: string };
+export type ItemOutcome = { ok: true } | { ok: false; reason: string; /** Looked at again after a write that failed: the budget is as it was, so the same can be done again. */ unchanged?: true };
 export type ChangeOutcome = {
   items: ItemOutcome[];
   /** The way back, in the order to do it. Empty when nothing can be undone. */
@@ -133,7 +133,7 @@ export type ChangeRecord = {
 export const REMADE: ReadonlySet<EntityKind> = new Set<EntityKind>(["tag", "rule", "schedule", "dashboard", "dashboardCard"]);
 /** Whether every step of it can be taken back. What cannot is only ever applied by a person, in Bench. */
 export const isReversible = (plan: Pick<ChangePlan, "items">): boolean => plan.items.every((i) => i.steps.every((s) =>
-  s.do === "delete" ? REMADE.has(s.kind) : s.do === "merge" || s.do === "mergeEntries" || s.do === "bankSync" || s.do === "unsplit" ? false : s.do === "close" ? !s.moveTo : s.do === "deleteEntry" ? s.again : s.do !== "bench" || s.kind !== "automationRun"));
+  s.do === "delete" ? REMADE.has(s.kind) : s.do === "merge" || s.do === "mergeEntries" || s.do === "bankSync" ? false : s.do === "unsplit" ? !!s.again : s.do === "close" ? !s.moveTo : s.do === "deleteEntry" ? s.again : s.do !== "bench" || s.kind !== "automationRun"));
 
 const PERSONAL: readonly BenchKind[] = ["fact", "skill", "automation", "automationTiming", "bankSyncRule"];
 /** Lines of a change that an app is shown. */

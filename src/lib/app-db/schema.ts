@@ -1552,6 +1552,39 @@ export const AI_SKILL_STATEMENTS = [
 ] as const;
 
 /** What the assistant used, by month and model, and the lookups pinned to Overview. */
+/** The Transactions page: saved views, what was decided about findings, and what was changed from it. */
+export const TRANSACTION_WORKSPACE_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS transaction_views (
+    id text PRIMARY KEY,
+    budget_sync_id text NOT NULL,
+    name text NOT NULL,
+    pinned integer NOT NULL DEFAULT 0,
+    definition text NOT NULL,
+    created_at text NOT NULL,
+    updated_at text NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS transaction_views_budget ON transaction_views (budget_sync_id)",
+  `CREATE TABLE IF NOT EXISTS transaction_decisions (
+    budget_sync_id text NOT NULL,
+    finding_key text NOT NULL,
+    state text NOT NULL,
+    fingerprint text NOT NULL,
+    until text,
+    decided_at text NOT NULL,
+    PRIMARY KEY (budget_sync_id, finding_key)
+  )`,
+  `CREATE TABLE IF NOT EXISTS transaction_history (
+    id text PRIMARY KEY,
+    budget_sync_id text NOT NULL,
+    created_at text NOT NULL,
+    title text NOT NULL,
+    entry_ids text NOT NULL,
+    body text NOT NULL,
+    undone_at text
+  )`,
+  "CREATE INDEX IF NOT EXISTS transaction_history_budget ON transaction_history (budget_sync_id, created_at)",
+] as const;
+
 export const AI_USAGE_AND_PIN_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS ai_usage (
     month text NOT NULL,

@@ -1,7 +1,7 @@
 import type { ComponentType } from "react";
 import {
   ArrowLeftRight, Banknote, Calendar, CalendarRange, ChartNoAxesCombined, ClipboardCheck, CreditCard, Database,
-  DatabaseBackup, HandCoins, Landmark, LayoutList, ScrollText, ShieldCheck,
+  DatabaseBackup, HandCoins, Landmark, LayoutList, ReceiptText, ScrollText, ShieldCheck,
   Sparkles, Stethoscope, Tag, Terminal, Timer, Users, Wallet,
 } from "lucide-react";
 
@@ -131,6 +131,20 @@ export const FEATURES: readonly FeatureDefinition[] = [
     usesStagedActions: true,
     pendingChangesPanel: "entities",
     requiresSavedData: false,
+  },
+  {
+    id: "transactions",
+    label: "Transactions",
+    href: "/transactions",
+    groupId: "financial-management",
+    icon: ReceiptText,
+    description: "Find, edit and split entries in one list, change many at once with a preview, and go through duplicates, unlinked transfers and other things worth a look.",
+    accessSummary: "Create, edit, split, merge and delete transactions. Each change is written at once and can mostly be undone.",
+    maturity: "experimental",
+    docsUrl: `${DOCS_BASE_URL}user-guide/transactions/`,
+    usesStagedActions: true,
+    pendingChangesPanel: "entities",
+    requiresSavedData: true,
   },
   {
     id: "financial-insights",

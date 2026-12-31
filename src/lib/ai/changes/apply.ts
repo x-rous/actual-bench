@@ -1,5 +1,5 @@
 import type { Account, AccountCloseTransfer, Category, CategoryGroup, Payee, Rule, Tag } from "@/types/entities";
-import { syncTransportAfterChanges, type ActualBenchTransport } from "@/lib/actual/transport";
+import { syncTransportAfterChanges, type ActualBenchTransport, type SyncSourceSplitLine } from "@/lib/actual/transport";
 import type { WriteContext, WriteOutcome } from "@/features/assets-debt/lib/trackingWrites";
 import { toRowState } from "@/lib/assets-debt/services/snapshot";
 import { undoSplitProposal, type Proposal, type ProposalContext } from "@/lib/assets-debt/tracking/proposals";
@@ -8,7 +8,7 @@ import { generateId } from "@/lib/uuid";
 import type { AssetEntryValue, Bench, Directory } from "./bench";
 import { bankMarker, createState, entryOf, holdsValues, linesToKeep, rowStateOf, same, splitStateOf, type BudgetState } from "./state";
 import { REMADE } from "./types";
-import type { BenchStep, ChangeItem, ChangeOutcome, ChangeProgress, EntryValues, ItemOutcome, RuleValues, ScheduleValues, Step, Values } from "./types";
+import type { BenchStep, ChangeItem, ChangeOutcome, ChangeProgress, EntryValues, ItemOutcome, RuleValues, ScheduleValues, SplitLine, Step, Values } from "./types";
 
 /**
  * Carries a change out: each step is compared with the budget as it is now, written, and read back before the next. A value that is not
@@ -225,12 +225,29 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Exclude<
     case "deleteEntry": await t.deleteTransactionForSync({ transactionId: step.id }); return null;
     case "split": {
       if (!t.restructureTransactionAsSplit) throw new Refused("This connection cannot split a transaction.");
-      await t.restructureTransactionAsSplit({ accountId: step.accountId, transactionId: step.id, expected: step.before, children: step.lines.map((l) => ({ ...l, payeeId: step.before.payeeId })) });
+      await t.restructureTransactionAsSplit({ accountId: step.accountId, transactionId: step.id, expected: step.before, children: step.lines.map((l) => ({ ...l, payeeId: l.payeeId === undefined ? step.before.payeeId : l.payeeId })) });
+      const cleared = step.lines.filter((l) => l.cleared);
+      if (cleared.length) {
+        // Actual makes the other sides anew, and not cleared.
+        state.forget(step);
+        // Every line finds its own first, so that two of one amount are not taken for each other.
+        const free = [...((await state.entry(step.id))?.row.splitLines ?? [])], own = new Map<SplitLine, SyncSourceSplitLine>();
+        for (const exact of [true, false]) for (const line of step.lines) {
+          if (own.has(line)) continue;
+          const at = free.findIndex((l) => l.amount === line.amount && (l.payeeId ?? null) === (line.payeeId === undefined ? step.before.payeeId : line.payeeId) && (!exact || ((l.notes || null) === (line.notes || null) && (l.categoryId ?? null) === line.categoryId)));
+          if (at >= 0) own.set(line, free.splice(at, 1)[0]);
+        }
+        for (const line of cleared) {
+          const made = own.get(line), side = made?.transferId ? await state.entry(made.transferId) : null;
+          if (!side) { notes.push("The other side of a transfer in this split could not be marked as cleared again."); continue; }
+          await t.updateTransactionForSync({ transactionId: side.row.id, accountId: side.row.accountId, date: side.row.date, amount: side.row.amount, returnApplied: false, cleared: true });
+        }
+      }
       return null;
     }
     case "unsplit": {
       if (!t.restoreSplit) throw new Refused("This connection cannot put a split together again.");
-      const { differences, leftovers } = await t.restoreSplit({ ...step.before, restoreTo: step.restoreTo, counterpartAccountIds: [] });
+      const { differences, leftovers } = await t.restoreSplit({ ...step.before, restoreTo: step.restoreTo, counterpartAccountIds: step.counterparts ?? [] });
       if (differences.length || leftovers.length) throw new Error("The transaction is not split any more, but it is not quite as it was. Check it in Actual.");
       return null;
     }
@@ -283,6 +300,12 @@ const MAY_HAVE: Partial<Record<Extract<Step, { do: "create" }>["kind"], string[]
 /** All of an entity that somebody can edit, with what it does not have as null. */
 const editable = (kind: Extract<Step, { do: "create" }>["kind"], now: Values): Values => Object.fromEntries([...new Set([...Object.keys(now), ...(MAY_HAVE[kind] ?? [])])].filter((k) => !BY_ITSELF.has(k) && !(kind === "dashboardCard" && PLACED.has(k))).map((k) => [k, now[k] ?? null]));
 
+/** The accounts on the other side of the lines that are transfers. */
+export async function otherAccounts(state: BudgetState, lines: readonly { transferId: string | null; payeeId: string | null }[]): Promise<string[]> {
+  const found = await Promise.all(lines.filter((l) => l.transferId && l.payeeId).map(async (l) => ((await state.entity("payee", l.payeeId!)) as Payee | null)?.transferAccountId));
+  return [...new Set(found.filter((id) => typeof id === "string"))];
+}
+
 /** Whether a step's result is there, and how to take it back. `undo` null: it cannot be. */
 async function landed(state: BudgetState, step: Exclude<Step, BenchStep>, id: string | null): Promise<{ ok: boolean; reason?: string; undo: Step | null }> {
   const yes = (ok: boolean, undo: Step | null, reason?: string) => ({ ok, undo, reason });
@@ -322,10 +345,13 @@ async function landed(state: BudgetState, step: Exclude<Step, BenchStep>, id: st
     }
     case "deleteEntry": return yes(!(await state.entry(step.id)), recreated(step));
     case "split": {
-      const now = await state.entry(step.id), lines = now ? splitStateOf(now.row).children : [];
-      return yes(lines.length === step.lines.length && step.lines.every((l) => lines.some((n) => n.amount === l.amount && same(n.categoryId, l.categoryId))), lines.length ? { do: "unsplit", id: step.id, accountId: step.accountId, before: splitStateOf(now!.row), restoreTo: step.before } : null);
+      const now = await state.entry(step.id), lines = now ? splitStateOf(now.row).children : [], counterparts = await otherAccounts(state, lines);
+      return yes(lines.length === step.lines.length && step.lines.every((l) => lines.some((n) => n.amount === l.amount && same(n.categoryId, l.categoryId))), lines.length ? { do: "unsplit", id: step.id, accountId: step.accountId, before: splitStateOf(now!.row), restoreTo: step.before, ...(counterparts.length ? { counterparts } : {}) } : null);
     }
-    case "unsplit": return yes((await state.entry(step.id))?.row.isParent === false, null);
+    case "unsplit": {
+      const now = await state.entry(step.id), lines = step.before.children.map(({ id: line, amount, categoryId, notes, payeeId }) => ({ amount, categoryId, notes, payeeId, ...(step.cleared?.includes(line) ? { cleared: true as const } : {}) }));
+      return yes(now?.row.isParent === false, step.again && now ? { do: "split", id: step.id, accountId: step.accountId, before: rowStateOf(now.row), lines } : null);
+    }
     case "toTransfer": {
       const now = await state.entry(step.id), other = now?.row.transferId ? await state.entry(now.row.transferId) : null;
       return yes(!!other && other.row.accountId === step.to, other && { do: "fromTransfer", id: step.id, accountId: step.accountId, before: rowStateOf(now!.row), other: rowStateOf(other.row), restoreTo: step.before });
@@ -352,13 +378,13 @@ const reasonOf = (error: unknown): string => (error instanceof Error && error.me
 
 /**
  * The way back from a step that did not work out, when it left something behind all the same: more than one thing is written for some,
- * and a write can arrive although its answer did not.
+ * and a write can arrive although its answer did not. `unchanged` only when the budget was read again and is as it was before the step.
  */
-async function leftBehind(state: BudgetState, step: Exclude<Step, BenchStep>, id: string | null): Promise<Step | null> {
+async function leftBehind(state: BudgetState, step: Exclude<Step, BenchStep>, id: string | null): Promise<{ undo: Step | null; unchanged?: true }> {
   // What becomes of a loan's write is kept by the loan itself, and settled on its page.
-  if (step.do === "loanRepayment" || ((step.do === "create" || step.do === "addEntry") && !id)) return null;
-  try { await patiently(() => check(state, null, step)); return null; } catch (error) { if (!(error instanceof Refused)) return unread(step, false); }
-  return patiently(() => landed(state, step, id)).then((r) => r.undo, () => unread(step, false));
+  if (step.do === "loanRepayment" || ((step.do === "create" || step.do === "addEntry") && !id)) return { undo: null };
+  try { await patiently(() => check(state, null, step)); return { undo: null, unchanged: true }; } catch (error) { if (!(error instanceof Refused)) return { undo: unread(step, false) }; }
+  return patiently(() => landed(state, step, id)).then((r) => ({ undo: r.undo }), () => ({ undo: unread(step, false) }));
 }
 
 /** Reads again after a moment when the budget cannot be read. A refusal is an answer. */
@@ -481,12 +507,13 @@ export async function applyItems(transport: ActualBenchTransport, items: readonl
         if (ready.do === "merge") follow(ready);
         keep(result.undo);
       } catch (error) {
+        let unchanged = false;
         if (started?.do === "loanRepayment" && !(error instanceof Refused)) halted.add(started.debtId);
         // A merge can have gone through although its answer did not arrive.
         if (started?.do === "mergeEntries") { state.forget(started); if (await patiently(() => landed(state, started!, id)).then((r) => r.ok, () => false)) undo.splice(0, undo.length - undoBefore); }
         else if (started?.do === "merge") { state.forget(started); if (await patiently(() => landed(state, started!, id)).then((r) => r.ok, () => false)) follow(started); }
-        else if (started) keep(await leftBehind(state, started, id));
-        outcome = { ok: false, reason: reasonOf(error) };
+        else if (started) { const left = await leftBehind(state, started, id); keep(left.undo); unchanged = !!left.unchanged && step === item.steps[0]; }
+        outcome = { ok: false, reason: reasonOf(error), ...(unchanged ? { unchanged } : {}) };
         break;
       }
     }

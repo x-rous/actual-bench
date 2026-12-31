@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TransactionListDialog } from "./TransactionListDialog";
 import { fetchFacet, fetchNoteTags, fetchPickerPage, type PickedTransaction } from "./transactionPickerQuery";
 
+jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 jest.mock("@/store/connection", () => ({ selectActiveInstance: (s: unknown) => s, useConnectionStore: (select: (s: unknown) => unknown) => select({ id: "conn" }) }));
 jest.mock("@/lib/actual", () => ({ getTransport: () => ({ getAccounts: async () => [], getCategoryGroups: async () => ({ groups: [], categories: [] }), getPayees: async () => [], getTags: async () => [] }) }));
 jest.mock("./transactionPickerQuery", () => ({ ...jest.requireActual("./transactionPickerQuery"), fetchPickerPage: jest.fn(), fetchNoteTags: jest.fn(), fetchFacet: jest.fn() }));

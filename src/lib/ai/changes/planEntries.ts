@@ -76,7 +76,7 @@ const MOST = 2_000;
 const APART = 5;
 
 /** Makes payments transfers to or from another own account. The other side is made by Actual, or is one that is there already. */
-export async function planToTransfer({ source, state }: ChangeReader, dir: Directory, found: EntryNow[], name: string, warnings: string[]): Promise<ChangeItem[]> {
+export async function planToTransfer({ source, state }: ChangeReader, dir: Directory, found: EntryNow[], name: string, warnings: string[], /** The other side a person chose, for a single entry. */ chosen?: string): Promise<ChangeItem[]> {
   const other = dir.openAccount(name), payee = dir.transferPayee(other), items: ChangeItem[] = [], reasons = new Map<string, number>(), used = new Set<string>();
   const out = (why: string) => void reasons.set(why, (reasons.get(why) ?? 0) + 1);
   const fits = found.filter(({ row, parent }) => {
@@ -94,11 +94,11 @@ export async function planToTransfer({ source, state }: ChangeReader, dir: Direc
   if (there.length) await state.preload(there.map((t) => t.id));
   let joined = 0;
   for (const entry of fits) {
-    const { row } = entry, sides = there.filter((t) => !used.has(t.id) && t.amount === 0 - row.amount && t.date >= shiftDate(row.date, -APART) && t.date <= shiftDate(row.date, APART));
+    const { row } = entry, sides = there.filter((t) => !used.has(t.id) && (!chosen || t.id === chosen) && t.amount === 0 - row.amount && t.date >= shiftDate(row.date, -APART) && t.date <= shiftDate(row.date, APART));
     // Which of them is the other side is for a person to say; a guess would join two payments that have nothing to do with each other.
     if (sides.length > 1) { out(`${other.name} has several entries that could be the other side. Merge or delete the wrong ones first`); continue; }
     const side = sides.length ? await state.entry(sides[0].id) : null;
-    if (sides.length && (!side || side.row.transferId)) { out(`the other side in ${other.name} has just changed`); continue; }
+    if ((sides.length || chosen) && (!side || side.row.transferId)) { out(`the other side in ${other.name} has just changed`); continue; }
     const ref = dir.newRef(), before = rowStateOf(row), step: Step = { do: "toTransfer", ref, id: row.id, accountId: row.accountId, to: other.id, payeeId: payee.id, before };
     const crosses = dir.accounts.find((a) => a.id === row.accountId)?.offBudget !== other.offBudget, kept = crosses ? dir.categoryName(row.categoryId) : "no category";
     if (side) { used.add(sides[0].id); joined += 1; }

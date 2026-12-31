@@ -35,7 +35,7 @@ and diagnostics for your Actual Budget.
 
 Actual Bench is a web app that connects to your [Actual Budget](https://github.com/actualbudget/actual)
 server. It gives you a workbench to see more at once, explore your finances, make changes in bulk and
-investigate the details. Actual Budget remains your home for day-to-day transaction entry.
+investigate the details. Actual Budget remains your home: Bench works on the same budget, beside it.
 
 **[Try the live demo →](https://actual-bench-demo.vercel.app)**
 No setup, no account: explore sample household Envelope and Tracking budgets. This is a shared
@@ -85,6 +85,7 @@ Use it to create a reusable template, set up a new budget, or keep a snapshot be
 
 **Financial management tools**
 
+- **[Transactions](https://x-rous.github.io/actual-bench/user-guide/transactions/)** *(Experimental)* - the entries of all your accounts in one list. Search and save views, edit in place, split, and change up to 500 entries at once with a preview of each line. It points out possible duplicates, unlinked transfers and unusual amounts, and most changes can be undone.
 - **[Budget Cockpit](https://x-rous.github.io/actual-bench/user-guide/budget-management/)** - see twelve months of budget, actuals or balances in one grid, and edit across months with spreadsheet-style selection, copy/paste and fill. Explore details and variances, and open the underlying transactions without leaving the workspace.
 - **[Bank Reconciliation](https://x-rous.github.io/actual-bench/user-guide/bank-reconciliation/)** - compare a bank statement with an Actual account to find missing, duplicate or incorrect transactions. Import CSV, TSV, OFX, QFX, QIF or text-based PDF statements, review suggested matches and decide how to resolve differences. Your session is saved so you can return later, and you review the planned changes before applying them.
 - **[Credit Cards](https://x-rous.github.io/actual-bench/user-guide/credit-cards/)** *(Experimental)* - see what you owe, what is due and how much credit is available across your cards. Check bank statements against your Actual transactions, follow payments and interest, and track instalment plans alongside your card history. Bench saves your card settings and review decisions without changing Actual transactions.

@@ -254,6 +254,8 @@ export function SearchableCombobox({
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    // A key that ends a composed word belongs to the word.
+    if (event.nativeEvent.isComposing) return;
     // A search that matches nothing leaves nothing to walk: moving would set an
     // index no option has, and point `aria-activedescendant` at an id that is
     // not on the page.
@@ -334,7 +336,9 @@ export function SearchableCombobox({
                     setSearch(e.target.value);
                     // The list underneath just changed, so the old highlight no
                     // longer refers to the same row.
-                    setActiveIndex(0);
+                    // What was searched for is offered, not the row that clears the
+                    // field, or Enter would clear it by surprise.
+                    setActiveIndex(allowNone && e.target.value.trim() ? 1 : 0);
                   }}
                   onKeyDown={handleKeyDown}
                   placeholder="Search…"
@@ -529,6 +533,8 @@ export function MultiSearchableCombobox({
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    // A key that ends a composed word belongs to the word.
+    if (event.nativeEvent.isComposing) return;
     // A search that matches nothing leaves nothing to walk: moving would set an
     // index no option has, and point `aria-activedescendant` at an id that is
     // not on the page.
