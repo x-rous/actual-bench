@@ -42,6 +42,10 @@ describe("findings", () => {
   it("opens a finding again when an amount it rests on changes, not for a note", () => {
     const monthly = ["2026-08-30", "2026-09-30", "2026-10-30"].map((d) => entry(d, -3999)), rise = entry("2026-11-29", -4999), of = (earlier: number) => find([...monthly.map((e) => ({ ...e, amountMinor: earlier })), rise])[0].fingerprint;
     expect(of(-3999)).not.toBe(of(-3000));
+    const often = ["2026-10-01", "2026-10-04", "2026-10-09", "2026-10-15", "2026-10-20"].map((d) => entry(d, -2000)), big = entry("2026-11-20", -9000), kept = (earlier: LedgerEntry[]) => find([...earlier, big])[0].fingerprint;
+    expect(kept([{ ...often[0], amountMinor: -2100 }, ...often.slice(1)])).not.toBe(kept(often));
+    // One that is about to leave the year that is looked at has no part in it.
+    expect(kept([entry("2025-12-20", -2000), ...often])).toBe(kept(often));
     const whole = entry("2026-12-01", -10000, { isParent: true }), line = { ...entry("2026-12-01", -7000), parentId: whole.id }, sum = (l: object) => find([{ ...whole, lines: [{ ...line, ...l }] }])[0].fingerprint;
     expect(sum({ amountMinor: -6000 })).not.toBe(sum({})); expect(sum({ notes: "x", categoryId: null })).toBe(sum({}));
   });

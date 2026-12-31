@@ -52,12 +52,16 @@ it("finds what touched an entry, undoes a change once, and keeps the latest", ()
   addTransactionHistory(db, "b1", { title: "Other", lines: [line], undo: [], entryIds: ["t2", "t11"] });
   expect(listTransactionHistory(db, "b1", "t1").map((h) => h.title)).toEqual(["Change category"]);
   expect(first.undo[0].steps).toEqual([{ do: "editEntry", id: "t1" }]);
-  const step = (at: number, done: boolean) => markTransactionUndoStep(db, "b1", first.id, { at, done }).undoneAt;
-  expect(step(0, true)).not.toBeNull();
-  expect(() => step(0, true)).toThrow(/already/);
-  expect(step(0, false)).toBeNull();
-  expect(() => step(1, true)).toThrow(/not valid/);
-  expect(() => markTransactionUndoStep(db, "b2", first.id, { at: 0, done: true })).toThrow(/not in the list/);
+  const step = (what: string, token = "a", at = 0) => markTransactionUndoStep(db, "b1", first.id, { at, what, token }).undoneAt;
+  expect(() => step("done")).toThrow(/another window/);
+  // The same window can say it twice; begun is not undone, and nobody else goes on with it.
+  expect([step("claim"), step("claim")]).toEqual([null, null]);
+  for (const what of ["claim", "release", "done"]) expect(() => step(what, "b")).toThrow(/another window/);
+  expect([step("release"), step("claim", "b")]).toEqual([null, null]);
+  expect(step("done", "b")).not.toBeNull(); expect(step("done", "b")).not.toBeNull();
+  expect(() => step("claim")).toThrow(/already/);
+  expect(() => step("claim", "a", 1)).toThrow(/not valid/);
+  expect(() => markTransactionUndoStep(db, "b2", first.id, { at: 0, what: "claim", token: "a" })).toThrow(/not in the list/);
   expect(listTransactionHistory(db, "b2", null)).toEqual([]);
   db.transaction(() => { for (let i = 0; i < MAX_HISTORY; i++) addTransactionHistory(db, "b1", { title: `n${i}`, lines: [], undo: [], entryIds: [] }); })();
   expect(listTransactionHistory(db, "b1", null, 1_000)).toHaveLength(MAX_HISTORY);

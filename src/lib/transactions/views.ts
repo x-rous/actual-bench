@@ -54,14 +54,17 @@ export const decisionRequest = z.object({ key: z.string().min(1).max(2_000), sta
 
 /** One line of what was done from the page. */
 export type HistoryLine = { what: string; now: string | null; next: string | null; ok: boolean; reason?: string };
-export type UndoItem = ChangeItem & { done?: true };
-export type HistoryRecord = { id: string; at: string; title: string; lines: HistoryLine[]; /** The way back, empty when there is none. `done`: taken back already, or begun, so it is never done twice. */ undo: UndoItem[]; undoneAt: string | null };
+/** `claim`: begun by the window with this token. Until it is `done` nobody knows whether Actual has it, so no other one begins it. */
+export type UndoItem = ChangeItem & { done?: true; claim?: string };
+export type HistoryRecord = { id: string; at: string; title: string; lines: HistoryLine[]; /** The way back, empty when there is none. `done`: taken back already. */ undo: UndoItem[]; undoneAt: string | null };
 export const historyRequest = z.object({
   title: z.string().min(1).max(300), lines: z.array(z.object({ what: z.string().max(1_000), now: z.string().max(4_000).nullable(), next: z.string().max(4_000).nullable(), ok: z.boolean(), reason: z.string().max(1_000).optional() })).max(1_000),
   undo: z.array(z.object({ what: z.string(), now: z.string().nullable(), next: z.string().nullable(), steps: z.array(z.looseObject({ do: z.string() })).max(20) })).max(1_000),
   entryIds: z.array(id).max(5_000),
 });
 export type HistoryRequest = Omit<z.infer<typeof historyRequest>, "undo"> & { undo: ChangeItem[] };
-export const undoStepRequest = z.object({ at: z.number().int().min(0), done: z.boolean() });
+/** `claim` before a step is written, then `done`, or `release` when nothing was written. Each can be sent again when its answer got lost. */
+export const undoStepRequest = z.object({ at: z.number().int().min(0), what: z.enum(["claim", "release", "done"]), token: z.string().min(1).max(100) });
+export type UndoStepRequest = z.infer<typeof undoStepRequest>;
 /** Changes kept for a budget; the oldest go first. */
 export const MAX_HISTORY = 500;

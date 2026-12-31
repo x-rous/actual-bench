@@ -84,7 +84,7 @@ export async function splitsWithText(connection: ConnectionInstance, search: str
     found.push(...page.filter((r) => !wild || [r.notes, r["payee.name"]].some((t) => t?.toLocaleLowerCase().includes(wanted))).map((r) => r.id));
     if (page.length < LARGE_PAGE) return found;
     // All of them are named in the query that follows, which can only be so long. Leaving some out would show a wrong total.
-    if (offset + LARGE_PAGE >= MOST_SPLITS) throw new Error("Too many splits have this text. Type more of it.");
+    if (found.length > MOST_SPLITS) throw new Error("Too many splits have this text. Type more of it.");
   }
 }
 

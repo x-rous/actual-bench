@@ -58,6 +58,8 @@ it("looks for the words of a search in the split itself too", async () => {
 });
 
 it("takes a search with % or _ as it was typed, and keeps lines whose split has it", async () => {
+  const others = { data: Array.from({ length: 2_000 }, (_, i) => ({ id: `o${i}`, notes: "other" })) };
+  for (let i = 0; i < 6; i++) run.mockResolvedValueOnce(others);
   run.mockResolvedValue({ data: [{ id: "p", notes: "50%_off" }, { id: "q", notes: "50 pens" }, { id: "r", notes: null, "payee.name": "50%_OFF shop" }] });
   expect(await splitsWithText(connection, "50%_off")).toEqual(["p", "r"]);
   run.mockResolvedValue({ data: [split, raw("x", -5, { notes: "50 xx off" })] });

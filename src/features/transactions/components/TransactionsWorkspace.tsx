@@ -111,6 +111,8 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   /** What is asked for and selected now, for answers that come later. */
   const now = useRef({ filter: def.filter, given, selection });
   useEffect(() => { now.current = { filter: def.filter, given, selection }; }, [def.filter, given, selection]);
+  const shown = useRef(ledger);
+  useEffect(() => { shown.current = ledger; });
 
   // ── Saving single cells ──
   const chains = useRef(new Map<string, { turn: object; ends: Promise<LedgerRow> }>()), latest = useRef(byId);
@@ -140,10 +142,13 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   };
   /** A selected entry that was just changed stays selected only while the filter still shows it. */
   const recheck = async (row: LedgerRow) => {
-    if (!now.current.selection.has(row.id)) return;
-    const { filter: asked } = ledger, { constraints } = ledger, own = idsWhere([row.parentId ?? row.id]);
+    const { selection: picked, filter: at } = now.current, held = picked.get(row.id), { filter: asked, constraints, isReady } = shown.current;
+    if (!held || !isReady) return;
+    const own = idsWhere([row.parentId ?? row.id]);
     const found = await fetchLedger(connection, asked.base, { ...constraints, where: constraints.where ? { $and: [constraints.where, own] } : own }, def.sort, 1, today).then(({ entries: [e] }) => (e ? [e, ...e.lines.filter((l) => l.matched)].find((r) => r.id === row.id) ?? null : null), () => null);
-    setSelection((s) => { if (!s.has(row.id)) return s; const next = new Map(s); if (found) next.set(row.id, found); else next.delete(row.id); return next; });
+    // Another filter or a new choice meanwhile: this says nothing about those.
+    if (now.current.filter !== at) return;
+    setSelection((s) => { if (s.get(row.id) !== held) return s; const next = new Map(s); if (found) next.set(row.id, found); else next.delete(row.id); return next; });
   };
   const failed = [...drafts].filter(([, d]) => d.state === "failed"), waiting = [...drafts].some(([, d]) => d.state === "saving");
   const drop = (id: string) => setDrafts((d) => { const all = new Map(d); all.delete(id); return all; });

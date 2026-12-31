@@ -80,16 +80,18 @@ export function readTransactionHistory(db: SqliteDatabase, budgetSyncId: string,
   return record;
 }
 /**
- * Claims one step of the way back just before it is written, or lets go of it when nothing was written. A step is claimed once, so
- * two tabs, or two clicks, never add a deleted entry twice. The change counts as undone when every step is.
+ * Claims one step of the way back just before it is written, lets go of it when nothing was written, or says that it is done. Only the
+ * window that claimed a step can go on with it, so two of them never add a deleted entry twice. The change counts as undone when every step is done.
  */
 export function markTransactionUndoStep(db: SqliteDatabase, budgetSyncId: string, id: string, request: unknown): HistoryRecord {
-  const { at, done } = read(undoStepRequest, request, "The step");
+  const { at, what, token } = read(undoStepRequest, request, "The step");
   return db.transaction(() => {
     const record = readTransactionHistory(db, budgetSyncId, id), step = record.undo[at];
     if (!step) throw new AppDbValidationError("The step is not valid");
-    if (done && step.done) throw new AppDbConflictError("this was taken back already.");
-    if (done) step.done = true; else delete step.done;
+    if (step.done) { if (what === "claim") throw new AppDbConflictError("this was taken back already."); return record; }
+    if (step.claim ? step.claim !== token : what === "done") throw new AppDbConflictError("this was begun in another window.");
+    if (what === "claim") step.claim = token; else delete step.claim;
+    if (what === "done") step.done = true;
     const undoneAt = record.undo.every((u) => u.done) ? new Date().toISOString() : null;
     db.prepare("UPDATE transaction_history SET body = ?, undone_at = ? WHERE budget_sync_id = ? AND id = ?").run(JSON.stringify({ lines: record.lines, undo: record.undo }), undoneAt, budgetSyncId.trim(), id);
     return { ...record, undoneAt };

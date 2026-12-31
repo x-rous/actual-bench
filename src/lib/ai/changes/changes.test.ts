@@ -469,16 +469,16 @@ describe("entries that are there already", () => {
   });
 
   it("marks the other side of a transfer line as cleared again when the split is made again", async () => {
-    const b = budget(), row = b.db.entries[0], line = (id: string, amount: number, payeeId: string, transferId: string | null) => ({ id, amount, categoryId: null, notes: null, payeeId, transferId });
-    Object.assign(row, { isParent: true, categoryId: null, splitLines: [line("l1", -1500, "shop", null), line("l2", -1000, "t-bank", "far")] });
+    const b = budget(), row = b.db.entries[0], line = (id: string, amount: number, payeeId: string, transferId: string | null, notes: string | null = null) => ({ id, amount, categoryId: null, notes, payeeId, transferId });
+    Object.assign(row, { isParent: true, categoryId: null, splitLines: [line("l1", -1500, "t-bank", "near", "one"), line("l2", -1500, "t-bank", "far", "two")] });
     const transport = { ...b.transport,
       restoreSplit: async () => { Object.assign(row, { isParent: false, splitLines: [] }); return { differences: [], leftovers: [] }; },
-      restructureTransactionAsSplit: async () => { Object.assign(row, { isParent: true, splitLines: [line("m1", -1500, "shop", null), line("m2", -1000, "t-bank", "far2")] }); b.db.entries.push({ id: "far2", accountId: "bank", date: "2026-06-03", amount: 1000, payeeId: "t-card", categoryId: null, notes: null, cleared: false, transferId: "m2" }); },
+      restructureTransactionAsSplit: async () => { Object.assign(row, { isParent: true, splitLines: [line("m1", -1500, "t-bank", "near2", "one"), line("m2", -1500, "t-bank", "far2", "two")] }); for (const [id, transferId] of [["near2", "m1"], ["far2", "m2"]]) b.db.entries.push({ id, accountId: "bank", date: "2026-06-03", amount: 1500, payeeId: "t-card", categoryId: null, notes: null, cleared: false, transferId }); },
     } as unknown as ActualBenchTransport;
     const { row: now } = (await createState(transport).entry("e1"))!;
     const done = await applyItems(transport, [{ what: "Shop", now: "split", next: "one", steps: [{ do: "unsplit", id: "e1", accountId: "card", before: splitStateOf(now), restoreTo: { ...rowStateOf(now), isParent: false, childCount: 0 }, counterparts: ["bank"], again: true, cleared: ["l2"] }] }]);
     expect((await applyItems(transport, done.undo)).items).toEqual([{ ok: true }]);
-    expect(b.db.entries.find((e) => e.id === "far2")!.cleared).toBe(true);
+    expect(["near2", "far2"].map((id) => b.db.entries.find((e) => e.id === id)!.cleared)).toEqual([false, true]);
   });
 
   it("says that nothing was changed only when it could be read again, and never for a new entry", async () => {

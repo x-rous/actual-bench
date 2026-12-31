@@ -9,7 +9,8 @@ import { useStagedStore } from "@/store/staged";
 import type { BaseEntity } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
 import { emptyFilter } from "../lib/startingViews";
-import { CHECKED_DAYS, findingsKey, ledgerKey } from "../lib/write";
+import { CHECKED_DAYS } from "@/lib/transactions/findings";
+import { findingsKey, ledgerKey } from "../lib/write";
 
 const SETTLE_MS = 250;
 /** A value once it has stopped changing, so typing does not ask Actual for every letter. */

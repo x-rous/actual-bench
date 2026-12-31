@@ -1,5 +1,5 @@
 import type { Account, AccountCloseTransfer, Category, CategoryGroup, Payee, Rule, Tag } from "@/types/entities";
-import { syncTransportAfterChanges, type ActualBenchTransport } from "@/lib/actual/transport";
+import { syncTransportAfterChanges, type ActualBenchTransport, type SyncSourceSplitLine } from "@/lib/actual/transport";
 import type { WriteContext, WriteOutcome } from "@/features/assets-debt/lib/trackingWrites";
 import { toRowState } from "@/lib/assets-debt/services/snapshot";
 import { undoSplitProposal, type Proposal, type ProposalContext } from "@/lib/assets-debt/tracking/proposals";
@@ -8,7 +8,7 @@ import { generateId } from "@/lib/uuid";
 import type { AssetEntryValue, Bench, Directory } from "./bench";
 import { bankMarker, createState, entryOf, holdsValues, linesToKeep, rowStateOf, same, splitStateOf, type BudgetState } from "./state";
 import { REMADE } from "./types";
-import type { BenchStep, ChangeItem, ChangeOutcome, ChangeProgress, EntryValues, ItemOutcome, RuleValues, ScheduleValues, Step, Values } from "./types";
+import type { BenchStep, ChangeItem, ChangeOutcome, ChangeProgress, EntryValues, ItemOutcome, RuleValues, ScheduleValues, SplitLine, Step, Values } from "./types";
 
 /**
  * Carries a change out: each step is compared with the budget as it is now, written, and read back before the next. A value that is not
@@ -230,9 +230,15 @@ async function write(t: ActualBenchTransport, state: BudgetState, step: Exclude<
       if (cleared.length) {
         // Actual makes the other sides anew, and not cleared.
         state.forget(step);
-        const free = [...((await state.entry(step.id))?.row.splitLines ?? [])];
+        // Every line finds its own first, so that two of one amount are not taken for each other.
+        const free = [...((await state.entry(step.id))?.row.splitLines ?? [])], own = new Map<SplitLine, SyncSourceSplitLine>();
+        for (const exact of [true, false]) for (const line of step.lines) {
+          if (own.has(line)) continue;
+          const at = free.findIndex((l) => l.amount === line.amount && (l.payeeId ?? null) === (line.payeeId === undefined ? step.before.payeeId : line.payeeId) && (!exact || ((l.notes || null) === (line.notes || null) && (l.categoryId ?? null) === line.categoryId)));
+          if (at >= 0) own.set(line, free.splice(at, 1)[0]);
+        }
         for (const line of cleared) {
-          const at = free.findIndex((l) => l.transferId && l.amount === line.amount && (l.payeeId ?? null) === (line.payeeId ?? null)), [made] = at < 0 ? [] : free.splice(at, 1), side = made?.transferId ? await state.entry(made.transferId) : null;
+          const made = own.get(line), side = made?.transferId ? await state.entry(made.transferId) : null;
           if (!side) { notes.push("The other side of a transfer in this split could not be marked as cleared again."); continue; }
           await t.updateTransactionForSync({ transactionId: side.row.id, accountId: side.row.accountId, date: side.row.date, amount: side.row.amount, returnApplied: false, cleared: true });
         }

@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Decision } from "@/lib/transactions/findings";
-import type { HistoryRecord, HistoryRequest, SavedView, ViewRequest } from "@/lib/transactions/views";
+import type { HistoryRecord, HistoryRequest, SavedView, UndoStepRequest, ViewRequest } from "@/lib/transactions/views";
 
 async function call<T>(path: string, budget: string, more: Record<string, string> = {}, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(`/api/transactions/${path}?${new URLSearchParams({ budgetSyncId: budget, ...more })}`, { method, ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
@@ -11,8 +11,8 @@ async function call<T>(path: string, budget: string, more: Record<string, string
 export const historyApi = {
   add: (budget: string, record: HistoryRequest) => call<{ record: HistoryRecord }>("history", budget, {}, "POST", record).then((r) => r.record),
   one: (budget: string, id: string) => call<{ record: HistoryRecord }>("history", budget, { id }).then((r) => r.record),
-  /** Claims a step of the way back before it is written, or lets go of it. */
-  step: (budget: string, id: string, at: number, done: boolean) => call<unknown>("history", budget, { id }, "PATCH", { at, done }),
+  /** Claims a step of the way back before it is written, lets go of it, or says that it is done. */
+  step: (budget: string, id: string, step: UndoStepRequest) => call<unknown>("history", budget, { id }, "PATCH", step),
   clear: (budget: string) => call<unknown>("history", budget, {}, "DELETE"),
 };
 
