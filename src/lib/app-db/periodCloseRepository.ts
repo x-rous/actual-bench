@@ -4,7 +4,7 @@ import { billDays, type BillDays } from "@/lib/period-close/days";
 import { AppDbConflictError, AppDbValidationError } from "./errors";
 import type { SqliteDatabase } from "./types";
 
-/** What Period Close keeps about a budget: its settings, what was done in each month, and the closes. Actual is never touched. */
+/** What Monthly Close keeps about a budget: its settings, what was done in each month, and the closes. Actual is never touched. */
 
 const requireBudget = (id: string) => { const budget = id.trim(); if (!budget) throw new AppDbValidationError("budgetSyncId is required"); return budget; };
 const requireMonth = (month: string) => { if (!monthSchema.safeParse(month).success) throw new AppDbValidationError("month must be YYYY-MM"); return month; };
@@ -21,7 +21,7 @@ function settingsOf(db: SqliteDatabase, budget: string): { settings: CloseSettin
   const row = db.prepare("SELECT body, revision FROM period_close_settings WHERE budget_sync_id = ?").get<{ body: string; revision: number }>(budget);
   if (!row) return { settings: DEFAULT_SETTINGS, revision: 0 };
   const settings = settingsSchema.safeParse(upgradeSettings(parsed(row.body)));
-  if (!settings.success) throw new Error("The settings of Period Close cannot be read by this version of Bench.");
+  if (!settings.success) throw new Error("The settings of Monthly Close cannot be read by this version of Bench.");
   return { settings: settings.data, revision: row.revision };
 }
 /** Entries that stand for a task in another month: chosen by the user there, or kept with its close. */
@@ -40,14 +40,16 @@ const openClose = (db: SqliteDatabase, budget: string, month: string) => db.prep
 
 export function readPeriodClose(db: SqliteDatabase, budgetSyncId: string, forMonth: string): PeriodCloseState {
   const budget = requireBudget(budgetSyncId), month = requireMonth(forMonth), close = openClose(db, budget, month);
-  const months: Record<string, MonthState> = {};
+  const months: Record<string, MonthState> = {}, closedAt: Record<string, string> = {};
   const touched = db.prepare("SELECT month FROM period_close_tasks_done WHERE budget_sync_id = ? UNION SELECT month FROM period_close_proofs WHERE budget_sync_id = ? UNION SELECT month FROM period_close_task_choices WHERE budget_sync_id = ? UNION SELECT month FROM period_close_reviews WHERE budget_sync_id = ? UNION SELECT month FROM period_closes WHERE budget_sync_id = ?").all<{ month: string }>(budget, budget, budget, budget, budget);
   for (const row of touched) months[row.month] = "in-progress";
-  for (const row of db.prepare("SELECT month, json_type(snapshot, '$.accepted') AS accepted FROM period_closes WHERE budget_sync_id = ? AND reopened_at IS NULL").all<{ month: string; accepted: string | null }>(budget)) months[row.month] = row.accepted === "object" ? "closed-with-exceptions" : "closed";
+  for (const row of db.prepare("SELECT month, closed_at, json_type(snapshot, '$.accepted') AS accepted FROM period_closes WHERE budget_sync_id = ? AND reopened_at IS NULL").all<{ month: string; closed_at: string; accepted: string | null }>(budget)) {
+    months[row.month] = row.accepted === "object" ? "closed-with-exceptions" : "closed"; closedAt[row.month] = row.closed_at;
+  }
   const reopened = db.prepare("SELECT reopened_at AS at, reopen_reason AS reason FROM period_closes WHERE budget_sync_id = ? AND month = ? AND reopened_at IS NOT NULL ORDER BY reopened_at DESC LIMIT 1").get<{ at: string; reason: string }>(budget, month);
   const kept = settingsOf(db, budget), recorded = recordedBills(db, budget);
   return {
-    month, ...kept, months, bills: billDays(month, kept.settings.closing, recorded), recorded,
+    month, ...kept, months, closedAt, bills: billDays(month, kept.settings.closing, recorded), recorded,
     reviews: Object.fromEntries(db.prepare("SELECT check_id AS id, sign, reviewed_at AS at FROM period_close_reviews WHERE budget_sync_id = ? AND month = ?").all<CheckReview & { id: ReviewableId }>(budget, month).map(({ id, ...review }) => [id, review])),
     close: close ? toRecord(close) : null, reopened: reopened ? { at: reopened.at, reason: reopened.reason } : null,
     done: db.prepare("SELECT task_id AS id FROM period_close_tasks_done WHERE budget_sync_id = ? AND month = ?").all<{ id: string }>(budget, month).map((r) => r.id),

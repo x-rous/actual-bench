@@ -1655,7 +1655,7 @@ export const MCP_SIGN_IN_STATEMENTS = [
 ] as const;
 
 /**
- * Period Close: the user's own settings and tasks, what they did in each month, and a record of each close. A month has at most one close
+ * Monthly Close: the user's own settings and tasks, what they did in each month, and a record of each close. A month has at most one close
  * that is not reopened; the ones before it are kept. No transaction is stored, and nothing in Actual changes.
  */
 export const PERIOD_CLOSE_STATEMENTS = [
@@ -1695,7 +1695,7 @@ export const PERIOD_CLOSE_STATEMENTS = [
   "CREATE UNIQUE INDEX IF NOT EXISTS period_closes_one ON period_closes (budget_sync_id, month) WHERE reopened_at IS NULL",
 ] as const;
 
-/** What the user said about one task of Period Close in one month: which entry stands for it, that it is done anyway, or that it is skipped. */
+/** What the user said about one task of Monthly Close in one month: which entry stands for it, that it is done anyway, or that it is skipped. */
 export const PERIOD_CLOSE_CHOICE_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS period_close_task_choices (
     budget_sync_id text NOT NULL,

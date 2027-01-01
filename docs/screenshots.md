@@ -9,7 +9,7 @@ Two scripts take them, and both write into `docs-site/src/assets/screenshots/`:
 | Script | Photographs | Groups |
 |---|---|---|
 | `docs-site/scripts/capture-pages.mjs` | Getting started, Budget Setup, the Budget Cockpit grid, Analyze & Cleanup, Bank Reconciliation, Sync & Automations, App Health | `start`, `setup`, `cockpit`, `tools`, `recon`, `ops` |
-| `docs-site/scripts/capture-guides.mjs` | Financial Insights, the Cockpit drill-throughs, Loans, Credit Cards, Assets, Cashflow Planning, Payee Cleanup, Period Close | `insights`, `budget`, `loans`, `cards`, `assets`, `cashflow`, `payee-cleanup`, `close` |
+| `docs-site/scripts/capture-guides.mjs` | Financial Insights, the Cockpit drill-throughs, Loans, Credit Cards, Assets, Cashflow Planning, Payee Cleanup, Monthly Close | `insights`, `budget`, `loans`, `cards`, `assets`, `cashflow`, `payee-cleanup`, `close` |
 
 Name groups on the command line to take only those; name none to take them all.
 The front page's images come from `capture-landing.mjs`. All three share

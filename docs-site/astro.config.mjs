@@ -113,7 +113,7 @@ export default defineConfig({
 						{ label: 'Bank Reconciliation', link: '/user-guide/bank-reconciliation/' },
 						{ label: 'How Matching Works', link: '/user-guide/reconciliation-matching/' },
 						{ label: 'Transactions', link: '/user-guide/transactions/' },
-						{ label: 'Period Close', link: '/user-guide/period-close/' },
+						{ label: 'Monthly Close', link: '/user-guide/monthly-close/' },
 					],
 				},
 				{

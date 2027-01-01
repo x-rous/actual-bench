@@ -9,7 +9,6 @@ import { SearchableCombobox } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { formatAmount, parseMajorToMinor } from "@/features/assets-debt/lib/money";
 import { addMonths, formatDay } from "@/lib/financial-insights/period";
 import { taskSchema, type AmountRule, type CloseTask, type TaskCompletion, type TaskSchedule } from "@/lib/period-close/model";
@@ -18,6 +17,8 @@ import { reasonOf } from "../lib/checks";
 import { monthName } from "../lib/months";
 import { appliesTo, occurrenceOf } from "../lib/occurrences";
 import { candidateLine, taskLabel, type TaskResult } from "../lib/tasks";
+import { Details } from "./Details";
+import { Band } from "./parts";
 import { TONE } from "./shared";
 
 export type TaskEditorProps = {
@@ -55,11 +56,11 @@ function draftOf(f: Fields, task: CloseTask) {
   };
 }
 
-const Field = ({ label, children }: { label: string; children: ReactNode }) => <div className="grid gap-1.5 sm:grid-cols-[7.5rem_minmax(0,1fr)] sm:items-start"><span aria-hidden className="pt-1 text-[13px] text-muted-foreground">{label}</span><div className="min-w-0 space-y-1.5">{children}</div></div>;
+const Field = ({ label, id, children }: { label: string; /** Of the field it names. */ id?: string; children: ReactNode }) => <div className="grid gap-1.5 sm:grid-cols-[10rem_minmax(0,1fr)] sm:items-start">{id ? <Label htmlFor={id} className="pt-1.5 text-[13px] font-normal">{label}</Label> : <span aria-hidden className="pt-1 text-[13px]">{label}</span>}<div className="min-w-0 space-y-1.5">{children}</div></div>;
 
-/** One task: how it is done, and when it comes back. The same editor on the page and in the settings; nothing is kept before it is saved. */
-const Part = ({ title, children }: { title: string; children: ReactNode }) => { const id = useId(); return <section aria-labelledby={id} className="space-y-2.5 border-t border-border pt-4 first:border-0 first:pt-0"><h3 id={id} className="text-[13px] font-semibold">{title}</h3>{children}</section>; };
+const Part = ({ title, children }: { title: string; children: ReactNode }) => { const id = useId(); return <section aria-labelledby={id}><Band id={id} title={title} /><div className="space-y-3 border-b border-border px-4 py-3.5">{children}</div></section>; };
 
+/** One task: how it is done, and when it comes back. The same editor from the month and from the settings; nothing is kept before it is saved. */
 export function TaskEditor({ task, isNew, month, tags, onTest, saveLabel, saveNote, onSave, onCancel, onDirty }: TaskEditorProps) {
   const [f, setF] = useState(() => fieldsOf(task)), [busy, setBusy] = useState<"test" | "save" | null>(null), [problem, setProblem] = useState<string | null>(null), [tested, setTested] = useState<{ of: Fields; result: TaskResult } | null>(null), [tried, setTried] = useState(false), nameId = useId(), noteId = useId();
   const reference = useTransactionReference(), /** Of the rule as it is now: a test of what it was before a change says nothing any more. */ found = tested?.of === f ? tested.result : null;
@@ -72,12 +73,14 @@ export function TaskEditor({ task, isNew, month, tags, onTest, saveLabel, saveNo
   const save = async () => { if (!parsed.success) { setTried(true); return; } setBusy("save"); setProblem(null); try { await onSave(parsed.data); } catch (error) { setProblem(`Not saved: ${reasonOf(error)}`); setBusy(null); } };
   const looks = f.kind !== "manual", window = occurrence?.window;
   return (
-    <form className="flex min-h-0 flex-1 flex-col" onSubmit={(e) => { e.preventDefault(); if (!busy) void save(); }}>
+    <Details title={isNew ? "Add task" : "Edit task"} summary="Your own list for the month. It only reads Actual.">
+    <form onSubmit={(e) => { e.preventDefault(); if (!busy) void save(); }}>
       {/* What is changed while it is being saved would be lost when the editor closes. */}
-      <div inert={busy === "save"} className="min-h-0 flex-1 space-y-5 overflow-auto p-4 text-[13px]">
-        <Part title="Task"><div className="space-y-1"><Label htmlFor={nameId}>Name</Label><Input id={nameId} autoFocus value={f.name} maxLength={120} placeholder="Such as: Send money to my parents" onChange={(e) => set({ name: e.target.value })} className="text-[13px]" /></div>
-        <ChoiceCards legend="How it is done" name="completion" columns={2} value={f.kind} onChange={(kind) => set({ kind })} options={[{ value: "manual", title: "I tick it", detail: "Something only you can tell, such as reviewing investments" }, { value: "transaction", title: "Match a transaction", detail: "Done once a fitting entry is in Actual, such as a transfer to a credit card" }]} />
-        <div className="space-y-1"><Label htmlFor={noteId}>Note (optional)</Label><Input id={noteId} value={f.note} maxLength={300} onChange={(e) => set({ note: e.target.value })} className="text-[13px]" /></div></Part>
+      <div inert={busy === "save"} className="text-[13px]">
+        <Part title="Task">
+          <Field label="Name" id={nameId}><Input id={nameId} autoFocus value={f.name} maxLength={120} placeholder="Such as: Send money to my parents" onChange={(e) => set({ name: e.target.value })} className="max-w-2xl text-[13px]" /></Field>
+          <Field label="How it is done"><div className="max-w-2xl"><ChoiceCards legend="How it is done" hideLegend name="completion" columns={2} value={f.kind} onChange={(kind) => set({ kind })} options={[{ value: "manual", title: "I tick it", detail: "Something only you can tell, such as reviewing investments" }, { value: "transaction", title: "Match a transaction", detail: "Done once a fitting entry is in Actual, such as a transfer to a credit card" }]} /></div></Field>
+          <Field label="Note (optional)" id={noteId}><Input id={noteId} value={f.note} maxLength={300} onChange={(e) => set({ note: e.target.value })} className="max-w-2xl text-[13px]" /></Field></Part>
 
         <Part title="Schedule">
           <Field label="Repeats"><div className={row}>
@@ -110,13 +113,14 @@ export function TaskEditor({ task, isNew, month, tags, onTest, saveLabel, saveNo
             <div aria-live="polite">{found && <TestResult found={found} />}</div>
         </Part>}
 
-        {!isNew && <p className={hint}>A change counts for every month that is not closed. Closed months keep what was recorded.</p>}
       </div>
-      <SheetFooter className="flex-col gap-2 border-t border-border">
-        {(problem || (tried && wrong)) && <p role="alert" className="text-[13px] text-destructive">{problem ?? wrong}</p>}
-        <div className="flex flex-wrap items-center justify-end gap-2"><p className={cn(hint, "mr-auto")}>{saveNote}</p><Button type="button" variant="outline" disabled={busy === "save"} onClick={onCancel}>Cancel</Button><Button type="submit" disabled={!!busy}>{saveLabel}</Button></div>
-      </SheetFooter>
+      <div className="sticky bottom-0 z-10 -mt-px flex flex-wrap items-center justify-end gap-2 border-y border-border bg-background px-4 py-2.5">
+        <div className="mr-auto min-w-0">{(problem || (tried && wrong)) && <p role="alert" className="text-[13px] text-destructive">{problem ?? wrong}</p>}
+          <p className={hint}>{[saveNote, isNew ? "" : "A change counts for every month that is not closed. Closed months keep what was recorded."].filter(Boolean).join(" ")}</p></div>
+        <Button type="button" variant="outline" size="sm" disabled={busy === "save"} onClick={onCancel}>Cancel</Button><Button type="submit" size="sm" disabled={!!busy}>{saveLabel}</Button>
+      </div>
     </form>
+    </Details>
   );
 }
 
@@ -125,19 +129,4 @@ function TestResult({ found }: { found: TaskResult }) {
   return <div className="space-y-1"><p className={cn("font-medium", found.state === "matched" ? TONE.good : found.state === "unavailable" ? TONE.bad : TONE.look)}>{found.state === "matched" ? "Match found" : found.state === "review" ? taskLabel(found) : found.state === "unavailable" ? "Couldn't check" : "No match"}{found.detail && <span className="font-normal text-foreground">: {found.detail}</span>}</p>
     <ul className="space-y-0.5">{list.slice(0, 10).map((c) => <li key={c.id} className="break-words tabular-nums">{candidateLine(c)}{c.cleared ? " · cleared" : " · not cleared"}{c.doubt && <span className="text-muted-foreground"> · {c.doubt}</span>}</li>)}</ul>
     {list.length > 10 && <p className={hint}>And {list.length - 10} more.</p>}</div>;
-}
-
-/** The editor in a panel of its own, from the page. */
-export function TaskSheet({ onClose, ...props }: Omit<TaskEditorProps, "onCancel" | "onDirty" | "saveLabel"> & { onClose: () => void }) {
-  const [dirty, setDirty] = useState(false), [leaving, setLeaving] = useState(false), [saving, setSaving] = useState(false), leave = () => { if (saving) return; if (dirty) setLeaving(true); else onClose(); };
-  return (
-    <Sheet open onOpenChange={(open) => { if (!open) leave(); }}>
-      <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
-        <SheetHeader className="border-b border-border"><SheetTitle>{props.isNew ? "Add task" : "Edit task"}</SheetTitle><SheetDescription>Your own list for the month. It only reads Actual.</SheetDescription></SheetHeader>
-        {leaving && <div role="alert" className="flex flex-wrap items-center gap-2 border-b border-border bg-amber-500/10 px-4 py-2 text-[13px]"><span className="mr-auto">Leave without saving this task?</span><Button size="sm" variant="outline" onClick={() => setLeaving(false)}>Keep editing</Button><Button size="sm" variant="destructive" disabled={saving} onClick={onClose}>Discard</Button></div>}
-        {/* What is being saved has to settle first: it would close whatever is open by then. */}
-        <TaskEditor {...props} onSave={async (task) => { setSaving(true); try { await props.onSave(task); } finally { setSaving(false); } }} saveLabel="Save task" onCancel={leave} onDirty={(on) => { setDirty(on); setLeaving(false); }} />
-      </SheetContent>
-    </Sheet>
-  );
 }

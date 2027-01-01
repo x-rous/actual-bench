@@ -2,7 +2,7 @@ import { emptyFilterState } from "@/components/transactions/transactionPickerQue
 import type { LoadedCategory } from "@/features/budget-management/types";
 import { DEFAULT_SETTINGS } from "@/lib/period-close/model";
 import type { Schedule } from "@/types/entities";
-import { balanceRows, checkBalances, checkBudget, checkLoans, checkQuality, checkSchedules, checkUnreconciled, couldNotCheck, entriesIn, fingerprintOf, recordedBy, reviewSign, withReview } from "./checks";
+import { balanceRows, checkBalances, checkBudget, checkLoans, checkQuality, checkSchedules, checkUnreconciled, couldNotCheck, entriesIn, factOf, fingerprintOf, recordedBy, reviewSign, withReview } from "./checks";
 import { spanOf, type AccountsRead, type BudgetRead, type CloseAccount, type ScheduleEntry } from "./reads";
 import { statementBalance } from "./statementProof";
 
@@ -14,6 +14,12 @@ const typed = (accountId: string, amountMinor: number) => ({ accountId, amountMi
 it("looks at a month up to its last day, and up to today while it is running", () => {
   expect(spanOf("2028-02", "2028-06-01")).toMatchObject({ start: "2028-02-01", end: "2028-02-29", cutoff: "2028-02-29" });
   expect(spanOf("2027-01", "2027-01-05").cutoff).toBe("2027-01-05");
+});
+
+it("says in a few words how a check stands, and never counts what could not be read", () => {
+  const of = (amounts: ReturnType<typeof typed>[]) => factOf("balances", checkBalances(balanceRows(read(), DEFAULT_SETTINGS, amounts)));
+  expect(of([])).toBe("1 left"); expect(of([typed("a", 100)])).toBe("Passed");
+  expect(factOf("schedules", couldNotCheck(new Error("No answer")))).toBe("Couldn't check");
 });
 
 describe("account balances", () => {
@@ -119,15 +125,15 @@ it("reads overspending by the kind of budget", () => {
 });
 
 it("reports missed and short installments, and a loan that could not be read as not checked", () => {
-  const i = (no: number, dueDate: string, status: "recorded" | "missing" | "check", checkKind?: "short" | "drift") => ({ no, dueDate, status, scheduledMinor: 10, note: null, checkKind, payment: status === "missing" ? null : ({ id: `p${no}`, date: dueDate, amountMinor: status === "check" ? 4 : 10 } as never) });
-  expect(checkLoans([], span).status).toBe("not-applicable");
-  expect(checkLoans([{ id: "l", name: "Car", installments: [i(0, "2026-11-01", "recorded"), i(1, "2026-12-01", "recorded")] }], span)).toMatchObject({ status: "passed", evidence: { loans: [{ no: 1, state: "paid", earlier: false, expectedMinor: 10, leftMinor: 0, payment: { id: "p1", date: "2026-12-01", amountMinor: 10 } }] } });
-  expect(checkLoans([{ id: "l", name: "Car", installments: [i(0, "2026-11-01", "recorded")] }], span)).toMatchObject({ status: "not-applicable", summary: "No repayment was due in the month" });
-  expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-10-01", "missing"), i(2, "2026-11-01", "check", "drift"), i(3, "2026-11-15", "check", "short")] }], span).findings.map((f) => f.key.split(":")[2])).toEqual(["1", "3"]);
-  expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-10-01", "missing"), i(3, "2026-11-15", "check", "short")] }], span).evidence!.loans).toMatchObject([{ state: "missing", earlier: true, leftMinor: 10, payment: null }, { state: "short", earlier: true, leftMinor: null, payment: { amountMinor: 4 } }]);
-  expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-10-01", "missing")] }], span)).toMatchObject({ status: "overdue", summary: "1 installment missed" });
-  expect(checkLoans([{ id: "l", name: "Car", installments: [{ ...i(1, "2026-12-30", "missing"), status: "upcoming" }] }], span)).toMatchObject({ status: "awaiting", summary: "1 installment to be paid" });
-  expect(checkLoans([{ id: "l", name: "Car", problem: "No terms" }], span).status).toBe("unavailable");
+  const days = { from: "2026-12-01", through: "2026-12-31" }, i = (no: number, dueDate: string, status: "recorded" | "missing" | "check", checkKind?: "short" | "drift") => ({ no, dueDate, status, scheduledMinor: 10, note: null, checkKind, payment: status === "missing" ? null : ({ id: `p${no}`, date: dueDate, amountMinor: status === "check" ? 4 : 10 } as never) });
+  expect(checkLoans([], days).status).toBe("not-applicable");
+  expect(checkLoans([{ id: "l", name: "Car", installments: [i(0, "2026-11-01", "recorded"), i(1, "2026-12-01", "recorded")] }], days)).toMatchObject({ status: "passed", evidence: { loans: [{ no: 1, state: "paid", earlier: false, expectedMinor: 10, leftMinor: 0, payment: { id: "p1", date: "2026-12-01", amountMinor: 10 } }] } });
+  expect(checkLoans([{ id: "l", name: "Car", installments: [i(0, "2026-11-01", "recorded")] }], days)).toMatchObject({ status: "not-applicable", summary: "No repayment was due in these days" });
+  expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-10-01", "missing"), i(2, "2026-11-01", "check", "drift"), i(3, "2026-11-15", "check", "short")] }], days).findings.map((f) => f.key.split(":")[2])).toEqual(["1", "3"]);
+  expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-10-01", "missing"), i(3, "2026-11-15", "check", "short")] }], days).evidence!.loans).toMatchObject([{ state: "missing", earlier: true, leftMinor: 10, payment: null }, { state: "short", earlier: true, leftMinor: null, payment: { amountMinor: 4 } }]);
+  expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-10-01", "missing")] }], days)).toMatchObject({ status: "overdue", summary: "1 installment missed" });
+  expect(checkLoans([{ id: "l", name: "Car", installments: [{ ...i(1, "2026-12-30", "missing"), status: "upcoming" }] }], days)).toMatchObject({ status: "awaiting", summary: "1 installment to be paid" });
+  expect(checkLoans([{ id: "l", name: "Car", problem: "No terms" }], days).status).toBe("unavailable");
 });
 
 it("is reviewed only while it says what it said then, and never where that is no matter of opinion", () => {
@@ -147,6 +153,6 @@ it("never passes what could not be read, and notices when a finding changed", ()
 
 it("keeps the payment of another installment as what paid one that has none of its own", () => {
   const one = { no: 5, dueDate: "2026-12-10", status: "recorded", scheduledMinor: 1_000, note: "Paid with installment 6.", payment: null, settledBy: { id: "p6", date: "2026-12-27", amountMinor: 2_000 } };
-  const { evidence } = checkLoans([{ id: "l", name: "Car", installments: [one] }] as never, span);
+  const { evidence } = checkLoans([{ id: "l", name: "Car", installments: [one] }] as never, { from: "2026-12-08", through: "2027-01-07" });
   expect(evidence!.loans).toMatchObject([{ state: "paid", leftMinor: 0, payment: { id: "p6", date: "2026-12-27", amountMinor: 2_000 } }]);
 });

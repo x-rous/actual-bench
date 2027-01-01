@@ -19,7 +19,7 @@ import { coverageOf, type CoverageState } from "./coverage";
 import type { AccountsRead, BudgetRead, CardsRead, CloseAccount, LoanRead, Pair, QualityRead, ScheduleEntry, SchedulesRead, Span, UnreconciledRead } from "./reads";
 import { uncategorizedFilter } from "./reads";
 
-/** Where something is put right. Period Close itself changes nothing in Actual. */
+/** Where something is put right. Monthly Close itself changes nothing in Actual. */
 export type Fix = { label: string } & ({ to: "filter"; filter: Partial<LedgerFilter> } | { to: "entries"; title: string; ids: string[] } | { to: "review"; keys: string[] } | { to: "page"; href: string } | { to: "settings" });
 export type Finding = { key: string; text: string; detail?: string; amountMinor?: number; /** Nothing wrong was found: it could not be looked at. */ unknown?: true; /** Still to come, or past its day; without it, something to look at. */ state?: "awaiting" | "overdue"; fix?: Fix };
 export type CheckResult = { status: CheckStatus; summary: string; findings: Finding[]; fixes: Fix[]; /** What it went by, also where all is well. */ evidence?: Evidence; /** It does not apply because nothing was set up for it. */ notSetUp?: true };
@@ -62,7 +62,7 @@ export function checkBalances(rows: readonly BalanceRow[]): CheckResult {
   const findings = rows.filter((r) => r.differenceMinor !== 0).map((r): Finding => (r.differenceMinor === null
     ? { key: `open:${r.account.id}`, text: r.account.name, detail: "No bank balance yet" }
     : { key: `differs:${r.account.id}:${r.differenceMinor}`, text: r.account.name, detail: "The bank's balance less Actual's is", amountMinor: r.differenceMinor }));
-  return { status: statusOf(findings), summary: `${verified} of ${count(rows.length, "account")} verified`, findings, fixes: [] };
+  return { status: statusOf(findings), summary: `${verified} of ${count(rows.length, "account")} verified`, findings, fixes: [{ label: "Open Accounts", to: "page", href: "/accounts" }] };
 }
 
 // ─── Transactions ────────────────────────────────────────────────────────────
@@ -231,7 +231,8 @@ export function checkCards({ workspace, entries, unsupported }: CardsRead, span:
   return { status: statusOf(findings), summary: summary || "Statements account for the month and match, and no bill is overdue", findings, fixes: [{ label: "Open Credit Cards", to: "page", href: "/credit-cards" }], evidence: { cards: cards.sort((a, b) => PRESSING.indexOf(toneOf(a)) - PRESSING.indexOf(toneOf(b))) } };
 }
 
-export function checkLoans(loans: readonly LoanRead[], span: Span): CheckResult {
+/** The repayments due in the same days as the card bills, and older ones that are still open. */
+export function checkLoans(loans: readonly LoanRead[], days: BillDays): CheckResult {
   if (!loans.length) return notSetUp("No loan is tracked in Actual", { label: "Open Loans", to: "page", href: "/loans" });
   const findings: Finding[] = [], rows: NonNullable<Evidence["loans"]> = [];
   for (const loan of loans) {
@@ -239,23 +240,35 @@ export function checkLoans(loans: readonly LoanRead[], span: Span): CheckResult 
     const of = { loan: loan.id, name: loan.name.slice(0, 300) };
     if ("problem" in loan) { findings.push({ key: `unknown:${loan.id}`, text: loan.name, detail: loan.problem, unknown: true, fix }); rows.push({ key: loan.id, ...of, no: null, due: null, expectedMinor: null, payment: null, leftMinor: null, state: "unknown", earlier: false, note: loan.problem.slice(0, 1_000) }); continue; }
     for (const i of loan.installments) {
-      const payment = i.payment ?? i.settledBy ?? null;
-      const open = i.status === "missing" || i.status === "upcoming", short = i.status === "check" && i.checkKind === "short", earlier = i.dueDate < span.start;
+      const payment = i.payment ?? i.settledBy ?? null, note = i.note?.replace(/\d{4}-\d{2}-\d{2}/g, formatDay) ?? null;
+      const open = i.status === "missing" || i.status === "upcoming", short = i.status === "check" && i.checkKind === "short", earlier = i.dueDate < days.from;
       // Of the months before only what is still open, not years of repayments that were made.
-      if (!earlier || open || short) rows.push({ key: `${loan.id}:${i.no}`, ...of, no: i.no, due: i.dueDate, expectedMinor: i.scheduledMinor, payment: payment && { id: payment.id, date: payment.date, amountMinor: payment.amountMinor }, leftMinor: open ? i.scheduledMinor : i.status === "check" ? null : 0, state: open ? (i.status as "missing" | "upcoming") : short ? "short" : i.status === "check" ? "check" : "paid", earlier, note: i.note?.slice(0, 1_000) ?? null });
+      if (!earlier || open || short) rows.push({ key: `${loan.id}:${i.no}`, ...of, no: i.no, due: i.dueDate, expectedMinor: i.scheduledMinor, payment: payment && { id: payment.id, date: payment.date, amountMinor: payment.amountMinor }, leftMinor: open ? i.scheduledMinor : i.status === "check" ? null : 0, state: open ? (i.status as "missing" | "upcoming") : short ? "short" : i.status === "check" ? "check" : "paid", earlier, note: note?.slice(0, 1_000) ?? null });
       const what = `Installment ${i.no}, due on ${formatDay(i.dueDate)}`;
       if (i.status === "missing" || i.status === "upcoming") findings.push({ key: `missing:${loan.id}:${i.no}`, text: loan.name, detail: `${what}: ${i.status === "missing" ? "missed" : "not paid yet"}`, amountMinor: i.scheduledMinor, state: i.status === "missing" ? "overdue" : "awaiting", fix });
       // A payment that is there and needs a decision belongs to its own month; one that is short stays open until it is made up.
-      else if (i.status === "check" && (i.checkKind === "short" || i.dueDate >= span.start)) findings.push({ key: `check:${loan.id}:${i.no}:${i.note}`, text: loan.name, detail: `${what}: ${i.note ?? "needs a decision"}`, fix });
+      else if (i.status === "check" && (i.checkKind === "short" || i.dueDate >= days.from)) findings.push({ key: `check:${loan.id}:${i.no}:${i.note}`, text: loan.name, detail: `${what}: ${note ?? "needs a decision"}`, fix });
     }
   }
   const missed = findings.filter((f) => f.state === "overdue").length, toPay = findings.filter((f) => f.state === "awaiting").length, other = findings.filter((f) => !f.state && !f.unknown).length, said = [missed ? `${count(missed, "installment")} missed` : "", toPay ? `${count(toPay, "installment")} to be paid` : "", other ? `${count(other, "installment")} to look at` : ""].filter(Boolean).join(" · "), fixes: Fix[] = [{ label: "Open Loans", to: "page", href: "/loans" }];
-  if (!rows.length) return none("No repayment was due in the month", fixes);
+  if (!rows.length) return none("No repayment was due in these days", fixes);
   return { status: statusOf(findings), summary: said || (findings.length ? `${count(findings.length, "loan")} could not be checked` : `${count(rows.length, "repayment")} due, all recorded`), findings, fixes, evidence: { loans: rows.sort((a, b) => (a.due ?? "").localeCompare(b.due ?? "") || a.name.localeCompare(b.name)) } };
 }
 
 /** What could not be read at all, which the lines a check went by say nothing about. */
 export const unreadIn = (findings: readonly Finding[]) => findings.filter((f) => f.key === "unsupported" || f.key.startsWith("unread:"));
+/** How a check stands in two or three words, for the list. */
+export function factOf(id: CheckId, { status, findings, evidence, notSetUp }: CheckResult): string {
+  if (notSetUp) return "Not set up";
+  const n = findings.filter((f) => (status === "overdue" || status === "awaiting" ? f.state === status : !f.unknown && !f.state)).length;
+  if (status === "overdue" || status === "awaiting") return `${n} ${status}`;
+  if (status !== "review") return STATUS_LABEL[status];
+  if (id === "balances") return `${n} left`;
+  if (id === "unreconciled") return `${(evidence?.unreconciled ?? []).reduce((t, a) => t + a.month.count + a.earlier.count, 0)} open`;
+  if (id === "budget") return `${n} ${evidence?.budget?.mode === "envelope" ? "not covered" : "over"}`;
+  return `${id === "quality" && evidence?.quality ? evidence.quality.uncategorized + evidence.quality.duplicates + evidence.quality.transfers : n} to review`;
+}
+
 /** What a check says, in short: kept with "Mark as reviewed", so that anything new in it is asked about again. */
 export const reviewSign = (result: CheckResult) => { const said = JSON.stringify([result.summary, result.findings.map((f) => JSON.stringify([f.key, f.text, f.detail, f.amountMinor])).sort()]); return `${fnv1aHex(said)}${fnv1aHex(`${said.length}:${said}`)}-${said.length}`; };
 /** Whether there is something here the user can be content with. A read that failed shows nothing to look at. */

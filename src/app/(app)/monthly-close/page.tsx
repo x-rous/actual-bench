@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { PeriodCloseView } from "@/features/period-close/components/PeriodCloseView";
 
 export const metadata: Metadata = {
-  title: "Period Close - Actual Bench",
+  title: "Monthly Close - Actual Bench",
 };
 
 export default function PeriodClosePage() {

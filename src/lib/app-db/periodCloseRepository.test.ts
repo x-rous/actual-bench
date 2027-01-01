@@ -42,7 +42,8 @@ it("closes a month once, and keeps the earlier record when it is reopened", () =
   expect(close().close?.id).toBe("c1");
   expect(() => close("c2")).toThrow(/another tab/);
   expect(() => run({ action: "reopen", id: "c1", reason: " " })).toThrow();
-  expect(run({ action: "reopen", id: "c1", reason: "A late receipt" })).toMatchObject({ close: null, reopened: { reason: "A late receipt" }, months: { [month]: "in-progress" } });
+  const reopened = run({ action: "reopen", id: "c1", reason: "A late receipt" }); expect(reopened.closedAt).toEqual({});
+  expect(reopened).toMatchObject({ close: null, reopened: { reason: "A late receipt" }, months: { [month]: "in-progress" } });
   expect(() => close("c1")).toThrow(/already/);
   expect(close("c2").close?.id).toBe("c2");
   expect(db.prepare("SELECT count(*) AS n FROM period_closes").get<{ n: number }>()?.n).toBe(2);
@@ -67,7 +68,7 @@ it("starts one backup for a close, keeps the month closed when it fails, and let
   expect(() => run({ action: "backup-start", id: "c2", attempt: "two" })).toThrow(/running already/);
   expect(() => run({ action: "backup-end", id: "c2", attempt: "two", verified: true, message: null })).toThrow(/Another backup/);
   const failed = run({ action: "backup-end", id: "c2", attempt: "one", verified: false, message: "Disk full" });
-  expect(failed).toMatchObject({ months: { [month]: "closed" }, close: { id: "c2", backup: { state: "failed", message: "Disk full" } } });
+  expect(failed).toMatchObject({ months: { [month]: "closed" }, closedAt: { [month]: expect.any(String) }, close: { id: "c2", backup: { state: "failed", message: "Disk full" } } });
   run({ action: "backup-start", id: "c2", attempt: "three" });
   // Nobody reports about it any more.
   expect(run({ action: "backup-start", id: "c2", attempt: "four" }, "b1", new Date(now.getTime() + 20 * 60_000)).close?.backup?.attempt).toBe("four");
