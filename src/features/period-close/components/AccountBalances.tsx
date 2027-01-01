@@ -1,5 +1,5 @@
 "use client";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -65,11 +65,14 @@ function Line({ row: { account, balanceMinor, clearedMinor, proof, owed }, span,
   const text = draft ?? kept, read = readBalance(text, owed), open = draft !== null && draft !== kept;
   const value = read.ok ? read.value ?? (proof?.source === "reconciliation" && !open ? proof.amountMinor : null) : null, difference = value === null ? null : value - balanceMinor;
   const type = (next: string | null) => { typed.current = next; setDraft(next); setFailed(null); onDraft(account.id, next !== null && next !== kept); };
+  // A save that ends after the user went to another month says nothing about that one.
+  const shown = useRef(false);
+  useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
   const save = async (amountMinor: number | null) => {
     const sent = typed.current;
     setSaving(true); setFailed(null);
     // What was typed meanwhile stays, and is not saved yet.
-    try { await onSave(account.id, amountMinor, balanceMinor); if (typed.current === sent) type(null); else onDraft(account.id, typed.current !== null && typed.current !== (amountMinor === null ? "" : minorToMajorText(owed ? 0 - amountMinor : amountMinor, 2))); } catch (error) { setFailed({ message: error instanceof Error ? error.message : "It could not be saved.", clear: amountMinor === null }); } finally { setSaving(false); }
+    try { await onSave(account.id, amountMinor, balanceMinor); if (!shown.current) return; if (typed.current === sent) type(null); else onDraft(account.id, typed.current !== null && typed.current !== (amountMinor === null ? "" : minorToMajorText(owed ? 0 - amountMinor : amountMinor, 2))); } catch (error) { setFailed({ message: error instanceof Error ? error.message : "It could not be saved.", clear: amountMinor === null }); } finally { setSaving(false); }
   };
   // Leaving the field keeps what is in it; one that cannot be read is only marked.
   const keep = () => { if (open && read.ok && !saving) void save(read.value); };
