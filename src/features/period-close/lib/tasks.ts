@@ -115,6 +115,6 @@ export function needsOf(tasks: readonly CloseTask[], span: Span): { from: string
 
 export const KIND_LABEL: Record<TaskCompletion["kind"], string> = { manual: "Ticked by you", transaction: "Match a transaction" };
 type Scheduled = Pick<CloseTask, "schedule">;
-export const frequencyWords = ({ schedule: { frequency, first } }: Scheduled) => (frequency === "once" ? `Only ${monthName(first!)}` : { monthly: "Every month", quarterly: "Every 3 months", yearly: "Every year" }[frequency]);
+export const frequencyWords = ({ schedule: { frequency, first } }: Scheduled) => (frequency === "once" ? `Only ${monthName(first!)}` : { monthly: "Every month", quarterly: "Every 3 months", yearly: first ? `Every ${monthName(first).split(" ")[0]}` : "Every year" }[frequency]);
 export const dueWords = ({ schedule: { due } }: Scheduled) => (due ? `${due.day === "last" ? "The last day" : `Day ${due.day}`}${due.offset ? " of the month after" : ""}` : "Any time");
 export const scheduleWords = (task: Scheduled) => { const due = dueWords(task); return task.schedule.due ? `${frequencyWords(task)}, due on ${due.charAt(0).toLowerCase()}${due.slice(1)}` : frequencyWords(task); };

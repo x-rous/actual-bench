@@ -534,6 +534,11 @@ describe("settings", () => {
     await userEvent.type(sheet.getByRole("textbox", { name: "Search accounts" }), "Br"); await userEvent.click(sheet.getByRole("button", { name: "Verify balance: select all listed" })); await userEvent.click(sheet.getByRole("button", { name: "Require reconciliation for all bank accounts" }));
     expect(await save(sheet)).toMatchObject({ include: ["c"], exclude: [], reconcile: ["a", "b"] });
   });
+  it("add the year-end tasks for the month the year ends in, once", async () => {
+    const sheet = await open("Custom tasks"); await userEvent.click(sheet.getByRole("button", { name: "Add year-end tasks" })); expect(sheet.getByRole("combobox", { name: "My year ends in" })).toHaveTextContent("December 2026");
+    await userEvent.click(sheet.getByRole("button", { name: "Add 4 tasks" })); expect(sheet.getAllByText("Every December")).toHaveLength(4); expect(sheet.getByRole("button", { name: "Add year-end tasks" })).toBeDisabled(); expect(sent).toEqual([]);
+    expect((await save(sheet)).tasks).toMatchObject([{ id: "t" }, ...Array.from({ length: 4 }, () => ({ enabled: true, schedule: { frequency: "yearly", first: "2026-12" }, completion: { kind: "manual" } }))]);
+  });
   it("ask before a task is deleted", async () => {
     const sheet = await open("Custom tasks"); await userEvent.click(sheet.getByRole("button", { name: "Delete Check receipts" })); await userEvent.click(sheet.getByRole("button", { name: "Keep it" })); expect(sheet.getByRole("button", { name: "Edit Check receipts" })).toBeInTheDocument();
     await userEvent.click(sheet.getByRole("button", { name: "Delete Check receipts" })); await userEvent.click(sheet.getByRole("button", { name: "Delete task" })); expect((await save(sheet)).tasks).toEqual([]);
