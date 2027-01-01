@@ -21,7 +21,7 @@ import { dayInFull, monthName } from "../lib/months";
 import type { PlanningLook } from "../lib/snapshot";
 import { KIND_LABEL, scheduleWords, type TaskResult } from "../lib/tasks";
 import type { CloseAccount } from "../lib/reads";
-import { planningWords } from "./PlanningReview";
+import { planningWords } from "../lib/planningWords";
 import { TaskEditor } from "./TaskEditor";
 
 export type SettingsPart = "general" | "accounts" | "tasks" | "backup";

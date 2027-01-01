@@ -115,7 +115,8 @@ export type CheckReview = { sign: string; at: string };
 export const KEPT_FINDINGS = 25;
 const accountSnapshot = z.strictObject({
   id, name: z.string().max(300), balanceMinor: minor,
-  proof: z.strictObject({ source: z.enum(["manual", "reconciliation"]), amountMinor: minor, statement: z.string().max(300).nullable() }).nullable(),
+  proof: z.strictObject({ source: z.enum(["manual", "reconciliation"]), amountMinor: minor, statement: z.string().max(300).nullable(), /** Worked out from the rows of a statement that closes on another day. */ derived: z.boolean().optional() }).nullable(),
+  /** The part of the balance that was cleared when it was read. */ clearedMinor: minor.optional(),
 });
 
 /** How a task stood. `due` and `missing` are open, `upcoming` is not due yet, and `skipped` was left out on purpose. */
@@ -126,6 +127,44 @@ const taskSnapshot = z.strictObject({
   id, name: z.string().max(120), done: z.boolean(), state: z.enum(TASK_STATES).optional(), /** `card` is in older records only. */ kind: z.enum(["manual", "transaction", "card"]).optional(), due: date.nullable().optional(), detail: z.string().max(600).optional(),
   /** The entry that stood for it, as it was then. */ evidence: z.strictObject({ id, date, amountMinor: minor, text: z.string().max(400) }).nullable().optional(), reason: z.string().max(500).nullable().optional(),
 });
+const text = (most: number) => z.string().max(most), whole = z.number().int().nonnegative();
+const entryRef = z.strictObject({ id, date, amountMinor: minor });
+const sums = z.strictObject({ count: whole, inMinor: minor, outMinor: minor });
+export const TONES = ["good", "look", "late", "bad", "quiet"] as const;
+export type Tone = (typeof TONES)[number];
+/** How many lines of one check are kept. */
+export const KEPT_ROWS = 1_000;
+/** And how many statements and bills of one card. */
+export const KEPT_OF_CARD = 100;
+const rows = <T extends z.ZodType>(row: T) => z.array(row).max(KEPT_ROWS);
+/**
+ * What the checks went by, also where all is well. The page shows it, and the record of a close keeps it, so a closed month is never worked
+ * out again from entries that can have changed since. An entry is kept by its id, date and amount only.
+ */
+export const evidenceSchema = z.strictObject({
+  /** By account: entries of the month, and older ones that are still open. */
+  unreconciled: rows(z.strictObject({ id, name: text(300), month: sums, earlier: sums })),
+  quality: z.strictObject({ uncategorized: whole, duplicates: whole, transfers: whole }),
+  /** Every date a schedule was due on. `uncertain`: Actual moved on without an entry. `similar` is an entry that may be it, and is not linked. */
+  schedules: rows(z.strictObject({ key: text(300), name: text(300), due: date.nullable(), expectedMinor: minor.nullable(), /** With a range, the other end of it. */ upToMinor: minor.nullable(), entry: entryRef.nullable(), similar: z.strictObject({ id, date }).nullable(), state: z.enum(["recorded", "missing", "uncertain", "unknown"]), note: text(600).nullable() })),
+  /** The budget's own figures, as Budget Cockpit has them. */
+  budget: z.strictObject({
+    mode: z.enum(["envelope", "tracking"]),
+    /** Tracking: what was planned and what came of it. Differences are good when above zero. */ plan: z.array(z.strictObject({ name: z.enum(["income", "spending", "net"]), plannedMinor: minor, actualMinor: minor, differenceMinor: minor })).max(3),
+    /** Envelope. */ amounts: z.array(z.strictObject({ name: z.enum(["income", "assigned", "spent", "available", "to-budget"]), minor })).max(5),
+    rows: rows(z.strictObject({ id, name: text(300), group: text(300), hidden: z.boolean(), plannedMinor: minor, spentMinor: minor, balanceMinor: minor, state: z.enum(["under", "on", "over", "unplanned", "covered", "carried", "uncovered"]) })),
+  }),
+  cards: rows(z.strictObject({
+    id, name: text(300), note: text(600).nullable(),
+    statements: z.array(z.strictObject({ key: text(300), text: text(300), detail: text(600), tone: z.enum(TONES), /** The saved statement, where there is one. */ statement: id.nullable() })).max(KEPT_OF_CARD),
+    /** With the figures and the words of the Credit Cards page; null where that page has none. */
+    bills: z.array(z.strictObject({ key: text(300), dueDate: date, dueMinor: minor.nullable(), paidMinor: minor.nullable(), leftMinor: minor.nullable(), label: text(300), detail: text(600), tone: z.enum(TONES), /** Due in an earlier month, and still not paid. */ carried: z.boolean(), statement: id.nullable() })).max(KEPT_OF_CARD),
+  })),
+  loans: rows(z.strictObject({ key: text(300), loan: id, name: text(300), no: z.number().int().nullable(), due: date.nullable(), expectedMinor: minor.nullable(), payment: entryRef.nullable(), leftMinor: minor.nullable(), state: z.enum(["paid", "short", "check", "missing", "upcoming", "unknown"]), /** From a month before, and still open. */ earlier: z.boolean(), note: text(1_000).nullable() })),
+  planning: rows(z.strictObject({ id, kind: z.enum(["in", "out", "conflict"]), date, month: month.nullable(), text: text(600), amountMinor: minor })),
+  /** Of these there were more lines than are kept, so what is counted from them is not the whole. */ cut: z.array(z.enum([...CHECK_IDS, "planning"])).max(CHECK_IDS.length + 1),
+}).partial();
+export type Evidence = z.infer<typeof evidenceSchema>;
 const planningSnapshot = z.strictObject({ in: z.number().int().nonnegative(), out: z.number().int().nonnegative(), conflicts: z.number().int().nonnegative(), details: z.array(z.string().max(600)).max(KEPT_FINDINGS), /** Why it could not be read. */ problem: z.string().max(1_000).nullable() });
 export const isTaskOpen = (t: { done: boolean; state?: TaskState }) => !t.done && t.state !== "skipped";
 
@@ -134,11 +173,12 @@ export const snapshotSchema = z.strictObject({
   accounts: z.array(accountSnapshot).max(1_000), /** Open accounts of a kind that is checked, left out by the user. */ excluded: z.array(z.string().max(300)).max(1_000),
   /** As Financial Insights defines them. `netNote` says what may be counted twice, or why there is no net result. */
   receivedMinor: minor, spentMinor: minor, netMinor: minor.nullable(), netNote: z.string().max(1_000).nullable(), plannedMinor: minor.nullable(),
-  checks: z.array(z.strictObject({ id: z.enum(CHECK_IDS), status: z.enum(CHECK_STATUSES), summary: z.string().max(1_000), checkedAt: z.string().max(40), findings: z.number().int().nonnegative(), details: z.array(z.string().max(600)).max(KEPT_FINDINGS) })).max(CHECK_IDS.length),
+  checks: z.array(z.strictObject({ id: z.enum(CHECK_IDS), status: z.enum(CHECK_STATUSES), summary: z.string().max(1_000), checkedAt: z.string().max(40), findings: z.number().int().nonnegative(), details: z.array(z.string().max(600)).max(KEPT_FINDINGS), /** What could not be read at all. */ unread: z.array(z.string().max(600)).max(KEPT_FINDINGS).optional() })).max(CHECK_IDS.length),
   tasks: z.array(taskSnapshot).max(MAX_TASKS),
   /** The day the user meant to be done by, and when everything was last read. */ target: date.nullable().optional(), evidenceAt: z.string().max(40).optional(),
   /** Entries meant for another month by their tag; missing where the tags are not used. */ planning: planningSnapshot.nullable().optional(),
   /** The due days of the card bills that were looked at. The months around it begin and end where these do. */ bills: z.strictObject({ from: date, through: date }).optional(),
+  /** What the checks went by. Missing in older records, which only have `details`. */ evidence: evidenceSchema.optional(),
   /** What was still open and was accepted. Its checks keep the status they had. */
   accepted: z.strictObject({ reason, checks: z.array(z.enum(CHECK_IDS)), tasks: z.array(id) }).nullable(),
 }).superRefine((s, ctx) => {

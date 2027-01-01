@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { DEFAULT_SETTINGS, newTask, taskSchema, type CloseCommand, type PeriodCloseState } from "@/lib/period-close/model";
+import { DEFAULT_SETTINGS, newTask, snapshotSchema, taskSchema, type CloseCommand, type PeriodCloseState } from "@/lib/period-close/model";
 import { useConnectionStore } from "@/store/connection";
 import { useTransactionsLink } from "@/lib/transactions/link";
 import { RunReadError } from "@/features/automations/lib/runPolling";
@@ -22,7 +22,7 @@ let state: PeriodCloseState, sent: CloseCommand[];
 beforeEach(() => {
   jest.clearAllMocks(); sent = []; mockMonth = "2026-01";
   state = { month: "2026-01", settings: { ...DEFAULT_SETTINGS, tasks: [newTask("t", "Check receipts", null)] }, revision: 1, done: ["t"], proofs: [{ accountId: "a", amountMinor: 5_000, actualMinor: 5_000, checkedAt: "" }], choices: {}, claims: [], reviews: {}, bills: { from: "2026-01-08", through: "2026-02-07" }, close: null, reopened: null, months: {} };
-  reads.readAccountBalances.mockResolvedValue({ accounts: [{ id: "a", name: "Everyday", closed: false, accountClass: "bank" }], balances: new Map([["a", 5_000]]), active: new Set(["a"]), statements: new Map() });
+  reads.readAccountBalances.mockResolvedValue({ accounts: [{ id: "a", name: "Everyday", closed: false, accountClass: "bank" }], balances: new Map([["a", 5_000]]), cleared: new Map([["a", 4_000]]), active: new Set(["a"]), statements: new Map() });
   reads.readUnreconciled.mockResolvedValue(new Map()); reads.readQuality.mockResolvedValue({ uncategorized: 0, duplicates: [], transfers: [], inReview: true }); reads.readSchedules.mockResolvedValue({ schedules: [], linked: [], loose: [], payees: new Map() });
   reads.readBudget.mockResolvedValue({ mode: "envelope", state: { categoriesById: {}, groupsById: {}, groupOrder: [], summary: { month: "2026-01", incomeAvailable: 0, lastMonthOverspent: 0, forNextMonth: 0, totalBudgeted: 0, toBudget: 0, fromLastMonth: 0, totalIncome: 0, totalSpent: 0, totalBalance: 0 } } });
   reads.readCreditCards.mockResolvedValue({ workspace: { cards: [] }, entries: [], unsupported: 0 }); reads.readLoans.mockResolvedValue([]); reads.readFigures.mockResolvedValue({ receivedMinor: 900, spentMinor: 400, netMinor: 500, netNote: null });
@@ -58,7 +58,7 @@ it("lists every check with how it stands, opens at the one that needs the user, 
   expect(await screen.findByText("2 of 3 checks passed")).toBeInTheDocument(); expect(screen.getByText("1 couldn't be checked")).toBeInTheDocument();
   expect(line("Transaction quality")).toHaveTextContent("Couldn't check"); expect(line("Transaction quality")).toHaveAttribute("aria-current", "true"); expect(details().getByText("Server is away")).toBeInTheDocument();
   expect(line("Credit cards")).toHaveTextContent("Not set up"); expect(line("Loans")).toHaveTextContent("Not set up"); expect(line("Schedules")).toHaveTextContent("Not applicable");
-  expect(list().getAllByRole("heading").map((h) => h.textContent)).toEqual(["Is my data accurate?", "Are my obligations met?", "My tasks", "Before I close"]);
+  expect(list().getAllByRole("heading").map((h) => h.textContent)).toEqual(["Is my data accurate?", "Are my obligations met?", "My tasks", "Monthly review"]);
   reads.readQuality.mockResolvedValue({ uncategorized: 0, duplicates: [], transfers: [], inReview: true });
   await userEvent.click(screen.getByRole("button", { name: "Try again: Transaction quality" }));
   expect(await screen.findByText("Ready to close")).toBeInTheDocument(); expect(reads.readSchedules).toHaveBeenCalledTimes(1);
@@ -120,7 +120,7 @@ it("runs the chosen backup once after the close, and keeps the month closed when
 it("shows the chosen check beside the list, and takes the user to what was found with the way back", async () => {
   reads.readQuality.mockResolvedValue({ uncategorized: 0, duplicates: [{ key: "duplicate:x+y", ids: ["x", "y"] }], transfers: [], inReview: true });
   show(); await screen.findByText("2 of 3 checks passed");
-  await userEvent.click(line("Budget")); expect(details().getByRole("heading", { name: "Budget" })).toBeInTheDocument(); expect(details().queryByText("1 possible duplicate")).not.toBeInTheDocument();
+  await userEvent.click(line("Budget review")); expect(details().getByRole("heading", { name: "Budget review" })).toBeInTheDocument(); expect(details().queryByText("1 possible duplicate")).not.toBeInTheDocument();
   await userEvent.click(line("Transaction quality"));
   await userEvent.click(details().getByRole("button", { name: /^Review: Transaction quality/ }));
   expect(push).toHaveBeenCalledWith("/transactions?view=review");
@@ -195,13 +195,13 @@ it("says when a stored backup did not reach every place", async () => {
 });
 
 it("has nothing to close before the first entry", async () => {
-  reads.readAccountBalances.mockResolvedValue({ accounts: [], balances: new Map(), active: new Set(), statements: new Map() });
+  reads.readAccountBalances.mockResolvedValue({ accounts: [], balances: new Map(), cleared: new Map(), active: new Set(), statements: new Map() });
   show();
   expect(await screen.findByText("Nothing to check in January 2026")).toBeInTheDocument(); expect(screen.getByRole("button", { name: "Close month" })).toBeDisabled();
 });
 
 it("finds an account in the settings, keeps the two choices apart, and asks before it drops them", async () => {
-  reads.readAccountBalances.mockResolvedValue({ accounts: [{ id: "a", name: "Everyday", closed: false, accountClass: "bank" }, { id: "g", name: "Gold card", closed: false, accountClass: null }, { id: "o", name: "Old savings", closed: true, accountClass: "savings" }], balances: new Map([["a", 5_000]]), active: new Set(["a"]), statements: new Map() });
+  reads.readAccountBalances.mockResolvedValue({ accounts: [{ id: "a", name: "Everyday", closed: false, accountClass: "bank" }, { id: "g", name: "Gold card", closed: false, accountClass: null }, { id: "o", name: "Old savings", closed: true, accountClass: "savings" }], balances: new Map([["a", 5_000]]), cleared: new Map(), active: new Set(["a"]), statements: new Map() });
   show(); await screen.findByText(/checks passed/);
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
   const sheet = await screen.findByRole("dialog"); await userEvent.click(within(sheet).getByRole("tab", { name: "Accounts" })); const save = within(sheet).getByRole("button", { name: "Save settings" });
@@ -347,7 +347,7 @@ it("does not call a backup failed when only its state could not be read", async 
   expect(await screen.findByText("Verified")).toBeInTheDocument(); expect(sent.filter((c) => c.action === "backup-end")).toMatchObject([{ verified: true }]); expect(runPolicyNow).toHaveBeenCalledTimes(1);
 });
 it("asks again when another tab left an account out, although all checks still pass", async () => {
-  const two = { accounts: [{ id: "a", name: "Everyday", closed: false, accountClass: "bank" }, { id: "b", name: "Spare", closed: false, accountClass: "bank" }], balances: new Map([["a", 5_000], ["b", 5_000]]), active: new Set(["a", "b"]), statements: new Map() };
+  const two = { accounts: [{ id: "a", name: "Everyday", closed: false, accountClass: "bank" }, { id: "b", name: "Spare", closed: false, accountClass: "bank" }], balances: new Map([["a", 5_000], ["b", 5_000]]), cleared: new Map(), active: new Set(["a", "b"]), statements: new Map() };
   reads.readAccountBalances.mockResolvedValue(two); state = { ...state, proofs: ["a", "b"].map((accountId) => ({ accountId, amountMinor: 5_000, actualMinor: 5_000, checkedAt: "" })) };
   show(); await screen.findByText("2 of 2 accounts verified");
   state = { ...state, settings: { ...state.settings, exclude: ["b"] } };
@@ -374,12 +374,46 @@ it("does not end a backup twice when the answer to its end was lost", async () =
   expect(sent.filter((c) => c.action === "backup-end")).toHaveLength(1); expect(answer.mock.calls.some(([url]) => String(url).includes("/runs/"))).toBe(false);
 });
 it("keeps a balance that is typed and not saved while another check is looked at", async () => {
-  show(); const field = await balanceField(); await userEvent.type(field, "12"); await userEvent.click(line("Budget")); await userEvent.click(line("Account balances"));
+  show(); const field = await balanceField(); await userEvent.type(field, "12"); await userEvent.click(line("Budget review")); await userEvent.click(line("Account balances"));
   expect(screen.getByRole("textbox", { name: "Bank closing balance, Everyday" })).toHaveValue("12");
 });
 it("ticks a task in the list, without leaving what is shown", async () => {
   show(); await openTask("Budget"); await userEvent.click(list().getByRole("checkbox", { name: "Done: Check receipts" }));
-  await waitFor(() => expect(sent).toMatchObject([{ action: "task", taskId: "t", done: false }])); expect(line("Budget")).toHaveAttribute("aria-current", "true");
+  await waitFor(() => expect(sent).toMatchObject([{ action: "task", taskId: "t", done: false }])); expect(line("Budget review")).toHaveAttribute("aria-current", "true");
+});
+
+it("says where a difference comes from, and leads to each way to put it right", async () => {
+  state = { ...state, proofs: [{ accountId: "a", amountMinor: 4_000, actualMinor: 5_000, checkedAt: "" }] };
+  show(); await screen.findByText(/checks passed/); await userEvent.click(line("Account balances"));
+  const box = within(screen.getByRole("region", { name: "Resolve the difference: Everyday" }));
+  expect(box.getByText(/The bank agrees with what is cleared/)).toBeInTheDocument(); expect(box.getByText(/entries through 31 Jan 2026, by their status now/)).toBeInTheDocument();
+  await userEvent.click(box.getByRole("button", { name: "Reconcile statement: Everyday" })); expect(push).toHaveBeenLastCalledWith("/reconciliation?account=a&tag=January%202026");
+  await userEvent.click(box.getByRole("button", { name: "Not cleared: Everyday" })); expect(useTransactionsLink.getState().asked).toMatchObject({ filter: { bank: "uncleared", base: { date: { to: "2026-01-31" }, accounts: { ids: ["a"] } } } });
+  await userEvent.click(box.getByRole("button", { name: "Earlier transactions: Everyday" })); expect(useTransactionsLink.getState().asked).toMatchObject({ filter: { base: { date: { to: "2025-12-31" } } } });
+  box.getByRole("button", { name: "Correct the bank balance: Everyday" }).click(); expect(screen.getByRole("textbox", { name: "Bank closing balance, Everyday" })).toHaveFocus();
+});
+
+const TRACKING = { mode: "tracking", state: { groupsById: {}, groupOrder: [], summary: { month: "2026-01", incomeAvailable: 0, lastMonthOverspent: 0, forNextMonth: 0, totalBudgeted: -20_000, toBudget: 0, fromLastMonth: 0, totalIncome: 50_000, totalSpent: -25_000, totalBalance: 0 },
+  categoriesById: Object.fromEntries([["food", "Food", 20_000, -23_000], ["fun", "Fun", 0, -1_500], ["rent", "Rent", 5_000, -500]].map(([id, name, budgeted, actuals]) => [id, { id, name, groupId: "g", groupName: "Living", isIncome: false, hidden: false, budgeted, actuals, balance: 0, carryover: false }])) } };
+it("reviews the budget as a whole, by what made the difference, and by category", async () => {
+  reads.readBudget.mockResolvedValue(TRACKING); show(); await screen.findByText(/need[s]? review/); await userEvent.click(line("Budget review"));
+  // The result of the month is the budget's own, and not the sum of the overruns.
+  expect(details().getByRole("row", { name: "Spending 200.00 250.00 -50.00" })).toBeInTheDocument(); expect(details().getByText(/2 categories, 45.00 together: 30.00 over a plan, 15.00 without one/)).toBeInTheDocument();
+  const table = () => within(details().getByRole("region", { name: "Categories" }));
+  expect(table().getByRole("row", { name: /^Food 200.00 230.00 -30.00 Over plan/ })).toBeInTheDocument(); expect(table().queryByText("Rent")).not.toBeInTheDocument();
+  await userEvent.click(table().getByRole("button", { name: /^All 3/ })); expect(table().getByRole("row", { name: /^Rent 50.00 5.00 \+45.00 Under plan/ })).toBeInTheDocument();
+  await userEvent.click(table().getByRole("button", { name: /^View transactions: Food/ })); expect(useTransactionsLink.getState().asked).toMatchObject({ filter: { base: { date: { from: "2026-01-01", to: "2026-01-31" }, categories: { ids: ["food"] } } } });
+});
+
+it("shows what a passed check went by, and the same from the record once the month is closed", async () => {
+  reads.readLoans.mockResolvedValue([{ id: "car", name: "Car loan", installments: [{ no: 7, dueDate: "2026-01-20", status: "recorded", scheduledMinor: 1_950, note: null, payment: { id: "pay", date: "2026-01-19", amountMinor: 1_950 } }] }]); state = { ...state, settings: { ...state.settings, reconcile: ["a"] } };
+  show(); await screen.findByText(/checks passed/); await userEvent.click(line("Loans"));
+  const row = /^Car loan · no. 7 20 Jan 2026 19.50 19.50 19 Jan 2026 0.00 Paid/; expect(details().getByRole("row", { name: row })).toBeInTheDocument(); expect(details().getByRole("button", { name: /^View payment: Car loan/ })).toBeInTheDocument();
+  await userEvent.click(line("Unreconciled entries")); expect(details().getByRole("row", { name: /^Everyday 0 - - - Reconciled/ })).toBeInTheDocument();
+  const dialog = await openDialog(), confirm = within(dialog).getByRole("button", { name: "Confirm close" }); await waitFor(() => expect(confirm).toBeEnabled()); await userEvent.click(confirm); await screen.findByText(/as recorded at close/);
+  const kept = (sent.at(-1) as Extract<CloseCommand, { action: "close" }>).snapshot; expect(snapshotSchema.safeParse(kept).error).toBeUndefined(); expect(kept).toMatchObject({ accounts: [{ clearedMinor: 4_000 }], evidence: { loans: [{ payment: { id: "pay" } }], quality: { uncategorized: 0 } } });
+  // Nothing is read for it again, and it leads nowhere.
+  const before = reads.readLoans.mock.calls.length; await userEvent.click(line("Loans")); expect(details().getByRole("row", { name: row })).toBeInTheDocument(); expect(details().queryByRole("button", { name: /^View payment/ })).not.toBeInTheDocument(); expect(reads.readLoans).toHaveBeenCalledTimes(before);
 });
 it("keeps counting a balance as not saved when the one before it was saved meanwhile", async () => {
   show(); const field = await balanceField(), answer = global.fetch as jest.Mock, before = answer.getMockImplementation()!;
@@ -430,4 +464,18 @@ it("tests a rule in another month by what the task took there", async () => {
   state = { ...state, settings: { ...state.settings, tasks: [later] } }; reads.readTaskEntries.mockResolvedValue(found(entry("x", "2026-02-24"))); show(); await screen.findByText(/checks passed/);
   await userEvent.click(screen.getByRole("button", { name: "Manage" })); await userEvent.click(await screen.findByRole("button", { name: /^Edit/ })); await userEvent.click(screen.getByRole("button", { name: "Test rule" }));
   await waitFor(() => expect(here.mock.calls.some(([url]) => String(url).includes("month=2026-02"))).toBe(true)); await waitFor(() => expect(screen.getByRole("button", { name: "Test rule" })).toBeEnabled()); expect(screen.queryByText(/Match found/)).not.toBeInTheDocument();
+});
+it("keeps saying what could not be read of the cards once the month is closed", async () => {
+  state = { ...state, months: { "2026-01": "closed-with-exceptions" }, close: { id: "x", month: "2026-01", closedAt: "2026-02-01T00:00:00Z", backup: null, snapshot: { version: 1, month: "2026-01", periodEnd: "2026-01-31", budgetMode: "envelope", accounts: [], excluded: [], receivedMinor: 1, spentMinor: 1, netMinor: 0, netNote: null, plannedMinor: null, checks: [{ id: "cards", status: "unavailable", summary: "1 item could not be checked", checkedAt: "2026-02-01T00:00:00Z", findings: 1, details: ["Credit Cards: 1 saved record cannot be read by this version"] }], tasks: [], accepted: { reason: "Later", checks: ["cards"], tasks: [] }, evidence: { cards: [] } } } };
+  show(); await screen.findByRole("heading", { name: "January 2026 closed" }); await userEvent.click(line("Credit cards")); expect(details().getByText(/1 saved record cannot be read/)).toBeInTheDocument();
+});
+it("keeps what could not be read beside the cards that could", async () => {
+  state = { ...state, months: { "2026-01": "closed-with-exceptions" }, close: { id: "x", month: "2026-01", closedAt: "2026-02-01T00:00:00Z", backup: null, snapshot: { version: 1, month: "2026-01", periodEnd: "2026-01-31", budgetMode: "envelope", accounts: [], excluded: [], receivedMinor: 1, spentMinor: 1, netMinor: 0, netNote: null, plannedMinor: null, checks: [{ id: "cards", status: "unavailable", summary: "1 item could not be checked", checkedAt: "2026-02-01T00:00:00Z", findings: 1, details: ["Credit Cards: 1 saved record cannot be read by this version"], unread: ["Credit Cards: 1 saved record cannot be read by this version"] }], tasks: [], accepted: { reason: "Later", checks: ["cards"], tasks: [] }, bills: { from: "2026-01-08", through: "2026-02-07" }, evidence: { cut: ["cards"], cards: [{ id: "v", name: "Visa", note: null, statements: [], bills: [{ key: "b", dueDate: "2026-01-20", dueMinor: 500, paidMinor: 500, leftMinor: 0, label: "Paid in full", detail: "", tone: "good", carried: false, statement: null }] }] } } } };
+  show(); await screen.findByRole("button", { name: /^Closing record/ }); await userEvent.click(line("Credit cards")); expect(details().getByText(/1 saved record cannot be read/)).toBeInTheDocument();
+  expect(details().getByText("Paid in full")).toBeInTheDocument(); expect(details().getByText(/more lines than a record keeps/)).toBeInTheDocument();
+});
+it("still says which bills an older record looked at", async () => {
+  state = { ...state, months: { "2026-01": "closed-with-exceptions" }, close: { id: "x", month: "2026-01", closedAt: "2026-02-01T00:00:00Z", backup: null, snapshot: { version: 1, month: "2026-01", periodEnd: "2026-01-31", budgetMode: "envelope", accounts: [], excluded: [], receivedMinor: 1, spentMinor: 1, netMinor: 0, netNote: null, plannedMinor: null, checks: [{ id: "cards", status: "unavailable", summary: "1 item could not be checked", checkedAt: "2026-02-01T00:00:00Z", findings: 1, details: ["Credit Cards: 1 saved record cannot be read by this version"], unread: ["Credit Cards: 1 saved record cannot be read by this version"] }], tasks: [], accepted: { reason: "Later", checks: ["cards"], tasks: [] }, bills: { from: "2026-01-08", through: "2026-02-07" } } } };
+  show(); await screen.findByRole("button", { name: /^Closing record/ }); await userEvent.click(line("Credit cards")); expect(details().getByText(/1 saved record cannot be read/)).toBeInTheDocument();
+  expect(details().getByText("Bills due from 08 Jan 2026 to 07 Feb 2026")).toBeInTheDocument();
 });

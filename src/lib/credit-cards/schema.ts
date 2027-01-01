@@ -32,9 +32,11 @@ export const CARD_NETWORKS = [
 /** Where the closing day and due rule came from (D18). Only `default` is replaced by a statement. */
 export const BILLING_DAYS_SOURCES = ["default", "user", "statement"] as const;
 
+/** The most days a bill can fall due after its statement closed. */
+export const MAX_DUE_DAYS = 90;
 const dueRuleSchema = z.strictObject({
   kind: z.enum(["days-after-close", "day-of-month"]),
-  value: z.number().int().min(0).max(90),
+  value: z.number().int().min(0).max(MAX_DUE_DAYS),
 }).refine((rule) => rule.kind === "days-after-close" || (rule.value >= 1 && rule.value <= 31), {
   message: "Choose a due day from 1 to 31",
   path: ["value"],

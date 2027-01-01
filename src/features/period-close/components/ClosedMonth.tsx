@@ -12,10 +12,12 @@ import type { BackupLost } from "../hooks/useCloseBackup";
 import { CHECK_LABEL, STATUS_LABEL } from "../lib/checks";
 import { moment, monthName } from "../lib/months";
 import { TASK_LABEL } from "../lib/tasks";
+import { sourceOf } from "./AccountBalances";
 import { BackupStatus } from "./BackupStatus";
 import { QUESTIONS, type Group, type Item, type ItemId } from "./Checklist";
 import { Details } from "./Details";
-import { planningWords } from "./PlanningReview";
+import { EvidenceOf, hasEvidence, number, PlanningRows, Table } from "./Evidence";
+import { planningWords } from "../lib/planningWords";
 import { money, StatusBadge, statusLook, TONE } from "./shared";
 import { taskLook } from "./TaskDetails";
 
@@ -30,24 +32,26 @@ export function closedGroups({ snapshot: s }: CloseRecord): Group[] {
     { id: "record", title: "Closed month", items: [{ id: "close" as const, title: "Closing record", look: { icon: Archive, tone: TONE.quiet }, word: "" }] },
     ...QUESTIONS.map((q) => ({ id: q.id, title: q.title, items: q.checks.flatMap(line) })),
     { id: "tasks", title: "My tasks", items: s.tasks.map((t): Item => ({ id: `task:${t.id}`, title: t.name, look: taskLook(stateOf(t)), word: wordOf(t) })) },
-    { id: "before", title: "Before I close", items: [...line("budget"), ...(s.planning ? [{ id: "planning" as const, title: "Planning review", look: { icon: CalendarRange, tone: TONE.quiet }, word: "" }] : [])] },
+    { id: "before", title: "Monthly review", items: [...line("budget"), ...(s.planning ? [{ id: "planning" as const, title: "Planning review", look: { icon: CalendarRange, tone: TONE.quiet }, word: "" }] : [])] },
   ].filter((g) => g.items.length);
 }
 
+/** Where the record does not hold every line. */
+const Cut = () => <p className="text-[13px] text-muted-foreground">There were more lines than a record keeps, so the numbers above are not the whole. The result of the check is.</p>;
 /** What was recorded about one line. None of it is read again, and the page says so. */
 export function ClosedDetails({ close, item, lost, onBackup }: { close: CloseRecord; item: ItemId; lost: BackupLost | null; onBackup: () => void }) {
   const s = close.snapshot, check = s.checks.find((c) => c.id === item), task = s.tasks.find((t) => `task:${t.id}` === item);
   if (check) return (
     <Details title={CHECK_LABEL[check.id]} summary={check.summary} badge={<StatusBadge status={check.status} label={s.accepted?.checks.includes(check.id) ? `Accepted · ${STATUS_LABEL[check.status]}` : undefined} />}>
-      {check.id === "cards" && s.bills && <p className="text-[13px] text-muted-foreground">Bills due from {formatDay(s.bills.from)} to {formatDay(s.bills.through)}</p>}
-      {check.id === "balances" && s.accounts.length > 0 ? <RecordedBalances snapshot={s} /> : <Lines lines={check.details} all={check.findings} />}
+      {check.id === "balances" && s.accounts.length > 0 ? <RecordedBalances snapshot={s} /> : hasEvidence(check.id, s.evidence) ? <><EvidenceOf id={check.id} evidence={s.evidence} month={s.month} days={s.bills} live={null} />{!!check.unread?.length && <Lines lines={check.unread} all={check.unread.length} />}{s.evidence?.cut?.includes(check.id) && <Cut />}</>
+        : <>{check.id === "cards" && s.bills && <p className="text-[13px] text-muted-foreground">Bills due from {formatDay(s.bills.from)} to {formatDay(s.bills.through)}</p>}<Lines lines={check.details} all={check.findings} /></>}
       <Recorded />
     </Details>);
   if (task) {
-    const { icon: Icon, tone } = taskLook(stateOf(task)), more = [task.evidence ? `${task.evidence.text}, ${money(Math.abs(task.evidence.amountMinor))} on ${formatDay(task.evidence.date)}` : task.detail, task.reason].filter(Boolean).join(" · ");
+    const { icon: Icon, tone } = taskLook(stateOf(task)), more = [task.evidence ? `${task.evidence.text}, ${money(task.evidence.amountMinor)} on ${formatDay(task.evidence.date)}` : task.detail, task.reason].filter(Boolean).join(" · ");
     return <Details title={task.name} summary={more} badge={<span className={cn("inline-flex items-center gap-1.5 text-[13px] font-medium", tone)}><Icon className="size-4" aria-hidden />{isTaskOpen(task) ? `Accepted · ${wordOf(task)}` : wordOf(task)}</span>}><Recorded /></Details>;
   }
-  if (item === "planning" && s.planning) return <Details title="Planning review" summary={s.planning.problem ? `Couldn't check: ${s.planning.problem}` : planningWords(s.planning)}><Lines lines={s.planning.details} all={s.planning.in + s.planning.out + s.planning.conflicts} /><Recorded /></Details>;
+  if (item === "planning" && s.planning) return <Details title="Planning review" summary={s.planning.problem ? `Couldn't check: ${s.planning.problem}` : planningWords(s.planning)}>{s.evidence?.planning ? <PlanningRows rows={s.evidence.planning} month={s.month} live={null} /> : <Lines lines={s.planning.details} all={s.planning.in + s.planning.out + s.planning.conflicts} />}{s.evidence?.cut?.includes("planning") && <Cut />}<Recorded /></Details>;
   const figures: [string, number | null][] = [["Income", s.receivedMinor], ["Spending", s.spentMinor], ["Net", s.netMinor], ...(s.plannedMinor === null ? [] : [[s.budgetMode === "envelope" ? "Assigned" : "Planned spending", s.plannedMinor] as [string, number]])];
   const accepted = s.accepted && [...s.checks.filter((c) => s.accepted!.checks.includes(c.id)).map((c) => `${CHECK_LABEL[c.id]} (${STATUS_LABEL[c.status].toLowerCase()})`), ...s.tasks.filter((t) => s.accepted!.tasks.includes(t.id)).map((t) => `${t.name} (${wordOf(t).toLowerCase()})`)], Icon = accepted ? CircleAlert : CheckCircle2;
   return (
@@ -66,9 +70,10 @@ const Lines = ({ lines, all }: { lines: readonly string[]; /** How many there we
 
 function RecordedBalances({ snapshot: s }: { snapshot: CloseSnapshot }) {
   return (
-    <div className="overflow-x-auto border-b border-border">
-      <table className="w-full text-[13px]"><caption className="sr-only">Balances on {formatDay(s.periodEnd)}</caption><thead className="text-xs text-muted-foreground"><tr className="[&>th]:py-1 [&>th]:pr-4 [&>th]:font-medium"><th scope="col" className="text-left">Account</th><th scope="col" className="text-right">Actual, {formatDay(s.periodEnd)}</th><th scope="col" className="text-right">Bank</th><th scope="col" className="text-right">Difference</th><th scope="col" className="text-left">Proof</th></tr></thead>
-        <tbody>{s.accounts.map((a) => <tr key={a.id} className="border-t border-border/50 [&>td]:py-1 [&>td]:pr-4"><td>{a.name}</td><td className="text-right tabular-nums">{money(a.balanceMinor)}</td><td className="text-right tabular-nums">{a.proof ? money(a.proof.amountMinor) : "-"}</td><td className="text-right tabular-nums">{a.proof ? money(a.proof.amountMinor - a.balanceMinor) : "-"}</td><td className="text-muted-foreground">{!a.proof ? "None" : a.proof.source === "manual" ? "Entered by you" : `From the reconciliation${a.proof.statement ? ` of ${a.proof.statement}` : ""}`}</td></tr>)}</tbody></table>
+    <div>
+      <Table caption={`Balances on ${formatDay(s.periodEnd)}`} heads={[{ label: "Account" }, { label: `Actual, ${formatDay(s.periodEnd)}`, right: true }, { label: "Cleared", right: true }, { label: "Bank", right: true }, { label: "Difference", right: true }, { label: "Where the bank's balance is from", wide: true }]}>
+        {s.accounts.map((a) => <tr key={a.id}><td className="min-w-40">{a.name}</td><td className={number}>{money(a.balanceMinor)}</td><td className={number}>{a.clearedMinor === undefined ? "-" : money(a.clearedMinor)}</td><td className={number}>{a.proof ? money(a.proof.amountMinor) : "-"}</td><td className={number}>{a.proof ? money(a.proof.amountMinor - a.balanceMinor) : "-"}</td><td className="text-muted-foreground">{a.proof ? sourceOf(a.proof) : "No bank balance"}</td></tr>)}
+      </Table>
       {s.excluded.length > 0 && <p className="border-t border-border/50 py-1.5 text-xs text-muted-foreground">Left out by you: {s.excluded.join(", ")}</p>}
     </div>
   );

@@ -100,7 +100,7 @@ describe("overdue instalments on a tracked loan", () => {
     const m = { ...base, terms: { ...base.terms, openingDate: "2026-06-27" }, rates: [{ accrualEffectiveFrom: "2026-06-27", annualRateDecimal: "0.0449" }] } as LoanModelSnapshot;
     const { result } = plan("2027-01-02", { m, extra: [transfer("2026-12-27", 16_757_82)] });
     const [november, december] = [result.installments[4], result.installments[5]];
-    expect(november.note).toBe("Paid with installment 6.");
+    expect(november.note).toBe("Paid with installment 6."); expect(november.settledBy).toMatchObject({ date: "2026-12-27", amountMinor: 16_757_82 });
     const counted = result.installments.filter((i) => i.status !== "upcoming").reduce((sum, i) => sum + i.interestMinor, 0);
     expect(december.interestMinor).toBeLessThan(november.interestMinor * 1.1);
     expect(result.figures.interestPaidMinor).toBe(counted);
@@ -312,7 +312,7 @@ describe("a tracked loan paid off in Actual", () => {
   it("an installment missed before the payoff is paid by it, and is not overdue", () => {
     const payout = transfer("2026-11-10", left + 8_378_91);
     const { result } = plan("2026-12-05", { paid: PAID.slice(0, 3), extra: [payout], extraPrincipal: [payout.loan.id] });
-    expect(result.installments[3]).toMatchObject({ no: 4, status: "recorded", note: "Paid when the loan was paid off on 2026-11-10." });
+    expect(result.installments[3]).toMatchObject({ no: 4, status: "recorded", payment: null, settledBy: { date: "2026-11-10", amountMinor: left + 8_378_91 }, note: "Paid when the loan was paid off on 2026-11-10." });
     expect(result.figures).toMatchObject({ overdue: null, nextPayment: null, counts: { missing: 0 } });
   });
 
@@ -329,6 +329,28 @@ describe("a tracked loan paid off in Actual", () => {
     expect(result.installments[3]).toMatchObject({ no: 4, status: "recorded", note: "Paid when the loan was paid off on 2026-11-10." });
     expect(result.installments[4]).toMatchObject({ no: 5, dueDate: "2026-11-27", status: "missing" });
     expect(result.figures.overdue).toMatchObject({ count: 1, firstNo: 5 });
+  });
+
+  it("names the payoff for an installment it paid, not another payment of the same day", () => {
+    const late = transfer("2026-11-10", 8_378_91), payout = transfer("2026-11-10", left + 8_378_91);
+    for (const extra of [[late, payout], [payout, late]]) {
+      const { result } = plan("2026-12-05", { paid: PAID.slice(0, 2), extra, extraPrincipal: [payout.loan.id], pinned: [{ id: late.loan.id, due: "2026-09-27" }] });
+      expect(result.installments[2]).toMatchObject({ no: 3, payment: { date: "2026-11-10", amountMinor: 8_378_91 } });
+      expect(result.installments[3]).toMatchObject({ no: 4, status: "recorded", payment: null, settledBy: { date: "2026-11-10", amountMinor: left + 8_378_91 } });
+    }
+  });
+
+  it("names a payoff that is smaller than another payment of the same day", () => {
+    // All but 5,000.00 of the loan is paid before, and the September installment late, on the day of the payoff.
+    const before = transfer("2026-09-15", 1_500_000_00 - 3 * 8_378_91 - 5_000_00), late = transfer("2026-11-10", 8_378_91), payout = transfer("2026-11-10", 5_000_00);
+    const { result } = plan("2026-12-05", { paid: PAID.slice(0, 2), extra: [before, late, payout], extraPrincipal: [before.loan.id, payout.loan.id], pinned: [{ id: late.loan.id, due: "2026-09-27" }] });
+    expect(result.figures.paidOffOn).toBe("2026-11-10"); expect(result.installments.find((i) => i.dueDate === "2026-10-27")).toMatchObject({ status: "recorded", payment: null, settledBy: { date: "2026-11-10", amountMinor: 5_000_00 } });
+  });
+
+  it("names no payoff when two payments of the day can be it", () => {
+    const half = Math.floor((left + 8_378_91) / 2), one = transfer("2026-11-10", half), two = transfer("2026-11-10", left + 8_378_91 - half);
+    const { result } = plan("2026-12-05", { paid: PAID.slice(0, 3), extra: [one, two], extraPrincipal: [one.loan.id, two.loan.id] });
+    expect(result.installments[3]).toMatchObject({ no: 4, status: "recorded", payment: null, note: "Paid when the loan was paid off on 2026-11-10." }); expect(result.installments[3].settledBy).toBeUndefined();
   });
 
   it("keeps a payment matched by hand to an installment after the payoff", () => {

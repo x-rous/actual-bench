@@ -37,7 +37,7 @@ export function useChecks(connection: ConnectionInstance, span: Span, kept: Kept
   const evaluate = (r: Reads, { settings, proofs, reviews, bills }: Kept): Record<CheckId, CheckResult | null> => {
     const balances = taken(r.accounts), list = balances?.accounts;
     const found: Record<CheckId, CheckResult | null> = {
-      balances: judge(r.accounts, (data) => checkBalances(balanceRows(data, settings, proofs), span)),
+      balances: judge(r.accounts, (data) => checkBalances(balanceRows(data, settings, proofs))),
       unreconciled: r.accounts.error ? couldNotCheck(r.accounts.error) : list ? judge(r.unreconciled, (data) => checkUnreconciled(data, list, settings, span)) : null,
       quality: judge(r.quality, (data) => checkQuality(data, span)), schedules: judge(r.schedules, (data) => checkSchedules(data, span)), budget: judge(r.budget, (data) => checkBudget(data, span)),
       cards: judge(r.cards, (data) => checkCards(data, span, bills)), loans: judge(r.loans, (data) => checkLoans(data, span)),

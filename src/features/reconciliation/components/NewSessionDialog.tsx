@@ -37,6 +37,9 @@ export type NewSessionDialogProps = {
   /** Tags already used, offered as suggestions so they stay consistent. */
   knownTags: string[];
   isCreating: boolean;
+  /** What the page that led here asked for. */
+  initialAccountId?: string;
+  initialTag?: string;
   /**
    * Whether an account is a credit card in Credit Cards: registered (its statement figures can be entered),
    * a credit-card account not added there yet, or not a card at all (null).
@@ -52,13 +55,17 @@ export function NewSessionDialog({
   accountGroups,
   knownTags,
   isCreating,
+  initialAccountId = "",
+  initialTag = "",
   cardStatus,
   onStart,
 }: NewSessionDialogProps) {
-  const [accountId, setAccountId] = useState("");
-  const [tag, setTag] = useState("");
+  const [accountId, setAccountId] = useState(initialAccountId);
+  const [tag, setTag] = useState(initialTag);
   const [cardFigures, setCardFigures] = useState(false);
-  const card = accountId && cardStatus ? cardStatus(accountId) : null;
+  // The page that led here can ask for an account that cannot be reconciled, such as a closed one.
+  const known = accounts.some((account) => account.id === accountId), unavailable = !!accountId && !known && accounts.length > 0;
+  const card = known && cardStatus ? cardStatus(accountId) : null;
 
   // Cleared on the way out rather than on the way in: reopening should not
   // silently reuse the previous choice, and resetting from an effect would
@@ -97,7 +104,7 @@ export function NewSessionDialog({
           className="contents"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!accountId || isCreating) return;
+            if (!known || isCreating) return;
             onStart(accountId, tag.trim() || null, card === "registered" && cardFigures);
           }}
         >
@@ -113,6 +120,7 @@ export function NewSessionDialog({
             ariaLabel="Account"
             autoFocus
           />
+          {unavailable && <p role="alert" className="text-[11px] text-destructive">The account you came from is closed or not in this budget, so it cannot be reconciled. Choose another one.</p>}
         </div>
 
         {/*
@@ -163,7 +171,7 @@ export function NewSessionDialog({
           <Button type="button" variant="ghost" onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!accountId || isCreating}>
+          <Button type="submit" disabled={!known || isCreating}>
             {isCreating ? "Starting…" : "Start"}
           </Button>
         </DialogFooter>
