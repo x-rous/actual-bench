@@ -99,7 +99,8 @@ Actual Bench keeps data in three places.
 - **Direct mode working copy:** in Direct mode, Actual's own browser software keeps a working copy
   of the open budget in this website's browser storage, just as Actual's web app does in your
   browser. It is removed when you clear this site's data in your browser.
-- **Small preferences:** things such as the sidebar state, table filters, a dismissed update notice,
+- **Small preferences:** things such as the sidebar state, table filters, a dismissed update notice, how many
+  things were left when you last looked at Monthly Close,
   and the address and label of servers you recently connected to. These never include a password,
   API key or encryption key.
 
@@ -114,7 +115,7 @@ private:
 - Loans (terms, rates, payments and the links to your Actual accounts), assets (values, ownership,
   depreciation) and credit cards (limits, statement figures, payment plans and review decisions).
 - Cashflow plans, Financial Insights settings and scenarios.
-- What Monthly Close keeps for each budget: your settings and tasks with the rules they look for, the bank balances you type, and a record of each month you close (account names and balances, income and spending, the results of the checks with the names and amounts of what they found, which checks you marked as reviewed, what each check went by: schedules, card statements and bills, loan repayments with the payment found for them, the plan and the spending of each category, and how many entries were not reconciled; the one entry found for a task with its date, amount, payee and accounts, the entries with a month tag, and the reasons you give). It holds no other transactions. Records of months you reopened are kept too.
+- What Monthly Close keeps for each budget: your settings and tasks with the rules they look for, the bank balances you type, and a record of each month you close (account names and balances, income and spending, the results of the checks with the names and amounts of what they found, which checks you marked as reviewed, what each check went by: schedules, card statements and bills, loan repayments with the payment found for them, the plan and the spending of each category, how many entries were not reconciled, and the date, amount, account and category of each entry of the month, to notice what changes later; the one entry found for a task with its date, amount, payee and accounts, the entries with a month tag, and the reasons you give). It keeps no payees and no notes of the other entries. Records of months you reopened are kept too.
 - Saved views of the Transactions page, what you dismissed there, and the last 500 changes made from it for each budget: the entries before and after, so they can be undone.
 - Bank reconciliation sessions, including the statement rows you imported (see
   [section 7](#7-bank-statement-processing)), and saved PDF layouts.

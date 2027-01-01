@@ -27,9 +27,13 @@ record of a review you finished. It is kept in Bench.
 ## Choose the month
 
 The page opens at the last month that is over. The strip at the top shows all months of a year with how far
-each is: **Not started**, **In progress**, **Closed** or **Exceptions** (closed with something still open). Click a
+each is: **Not started**, **In progress**, **Closed**, **Exceptions** (closed with something still open) or
+**Changed** ([something in it changed](#when-a-closed-month-changes) since you closed it). Click a
 month to go to its review, or to its record once it is closed. The arrows turn the year. You can look at the
 month that is running, and close it once it has ended.
+
+Once a month is over, the **Overview** page of Bench reminds you that it is ready to check, with how many things were
+left when you last looked. **Not now** puts that away until the next month. It also tells you when a closed month changed.
 
 Under each month is the day you plan to close it, if you [chose one](#when-you-want-to-be-done), or the day you closed it.
 
@@ -53,7 +57,8 @@ checklist is on the left and the details of the chosen line are on the right. On
 under the list.
 
 The page opens at the **Overview**: the day you plan to close the month, its income, spending and result, what is left with a
-button that leads to it, and what is done. Click a line of the list to see its details. Beside each line you see how it stands, such as
+button that leads to it, and what is done. It also compares the month with the one before it, shows the categories whose
+spending changed the most, and lists what to have in mind for the next month, such as the categories that went over. Click a line of the list to see its details. Beside each line you see how it stands, such as
 **2 to review** or **Passed**.
 
 | Group | What is in it |
@@ -266,7 +271,8 @@ can switch it on again. Editing it changes every month that is not closed, and d
 
 ![Closing October 2026 with checks still open and all tasks done: income, spending and net, what is still open, and the reason for closing anyway.](../../../assets/screenshots/user-guide/monthly-close-confirm.png)
 
-**Close month** checks everything once more and shows what is outstanding, what is only awaited, what you reviewed and
+**Close month** checks everything once more. If nothing is left open, that one click closes the month, and **Undo** in
+the message opens it again. Otherwise it shows what is outstanding, what is only awaited, what you reviewed and
 what passed. **Review** beside an open line takes you back to it. If the results changed since
 you looked, it says so and asks again. You can close with items open: tick **Accept what is still open**
 and give a short reason. The checks keep the result they had. What you marked as reviewed needs no reason.
@@ -281,12 +287,28 @@ A month cannot be closed when:
 The record keeps the balances with their proof, income, spending and the net result as
 [Financial Insights](/actual-bench/user-guide/financial-insights/) counts them, the result of each check,
 your tasks with the entry that was found for each, the days the card bills were looked at for, and what you accepted. It also keeps what each check went by, such as the
-bills, the repayments with their payments, and the figures of each category. It holds no other transactions. A closed month shows these figures **as
+bills, the repayments with their payments, and the figures of each category, and the comparison with the month before.
+For each entry of the month it keeps the date, amount, account and category, to notice later what changed. A closed month shows these figures **as
 recorded at close**, not as they are now. Months you closed with an older version show what was kept then.
 
 ![October 2026 closed with exceptions: the recorded checklist on the left, and the figures, the reason and the backup on the right.](../../../assets/screenshots/user-guide/monthly-close-closed.png)
 
-**Reopen month** asks for a reason, and lets you correct things and close again. The earlier record is kept.
+**Reopen month** lets you correct things and close again. You can give a reason. The earlier record is kept.
+
+### When a closed month changes
+
+Closing does not lock Actual, so a bank sync or a correction can still change a month you finished. Bench compares your closed months
+with Actual each time you open Monthly Close or the Overview page. If something is different, the month is marked **Changed**, and its
+closing record lists every entry that was **added**, **changed**, **deleted** or **moved** to another month, with what it was before. It also
+says when the entries from before the month add up to something else than when you closed it. A change to a payee or a note is not counted.
+
+- **View transactions** opens those entries, to see or correct them.
+- **Accept changes** says that they are right. The record of the close stays as it was, with a line of what you accepted and
+  when, and from then on the month is compared with what Actual has now.
+- **Reopen month** runs all the checks again.
+
+A month with more than 5,000 entries, or one you closed with an older version, is not marked by itself. Open its closing
+record to see whether the balances at its end are still the same.
 
 ## Settings
 
@@ -323,7 +345,7 @@ income and spending stay as Actual has them, and Credit Cards keeps its own use 
 
 Tick **Create a backup after closing** to run one of your
 [backup rules](/actual-bench/user-guide/backups/) once the month is closed. It is off unless you tick it,
-and **Settings** can tick it for you every time. Bench uses the rules you already have for this budget and
+and **Settings** can tick it for you every time. A month with nothing left open closes without the question, so it goes by Settings. Bench uses the rules you already have for this budget and
 creates none by itself.
 
 The closed month shows whether the backup is running, **Verified** or failed. **Verified, incomplete** means

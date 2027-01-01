@@ -170,26 +170,26 @@ async function fetchBudgetModeWithRetry(
 
 async function fetchBudgetingSinceWithRetry(
   connection: ConnectionInstance
-): Promise<string | null> {
+): Promise<Pick<BudgetOverviewSnapshot, "budgetingSince" | "firstMonth">> {
   for (let attempt = 1; attempt <= OVERVIEW_QUERY_MAX_ATTEMPTS; attempt += 1) {
     try {
       const result = await runQuery<{ data: OldestTransactionRow[] }>(connection, OLDEST_TRANSACTION_QUERY);
       const oldest = result.data[0];
 
       if (!oldest) {
-        return "No transactions";
+        return { budgetingSince: "No transactions", firstMonth: null };
       }
 
-      return formatBudgetingSince(oldest.date);
+      return { budgetingSince: formatBudgetingSince(oldest.date), firstMonth: oldest.date.slice(0, 7) };
     } catch (error) {
       logOverviewQueryFailure("budgetingSince", attempt, error);
       if (attempt === OVERVIEW_QUERY_MAX_ATTEMPTS || error instanceof BudgetNotOpenError) {
-        return null;
+        return { budgetingSince: null, firstMonth: null };
       }
     }
   }
 
-  return null;
+  return { budgetingSince: null, firstMonth: null };
 }
 
 export async function fetchEntityCount(
@@ -206,7 +206,7 @@ export async function fetchEntityCount(
 export async function fetchAllOverviewStats(
   connection: ConnectionInstance
 ): Promise<BudgetOverviewSnapshot> {
-  const [entries, detailEntries, budgetMode, budgetingSince] = await Promise.all([
+  const [entries, detailEntries, budgetMode, since] = await Promise.all([
     Promise.all(
       COUNT_QUERY_KEYS.map(async (statKey) => {
         const value = await fetchOverviewCountWithRetry(connection, statKey);
@@ -224,6 +224,6 @@ export async function fetchAllOverviewStats(
     stats: Object.fromEntries(entries) as Record<OverviewStatKey, number | null>,
     details: Object.fromEntries(detailEntries) as BudgetOverviewDetails,
     budgetMode,
-    budgetingSince,
+    ...since,
   };
 }

@@ -72,10 +72,17 @@ export function CloseDialog({ connection, span, settings, today, seen, drafts, l
       onClose();
     } catch (error) { setProblem(reasonOf(error)); setWorking(null); }
   };
+  // With nothing left open there is nothing to ask, so Close month is the one click. Only the first look counts: what the user changes here later is confirmed here.
+  const settled = useRef(false);
+  useEffect(() => {
+    if (settled.current || !found || working || (backup && rules.isPending)) return;
+    settled.current = true;
+    if (ready && !changed && !needsReason && wantsBackup === backup) queueMicrotask(() => void confirm());
+  });
   const figures = found?.figures, line = "grid grid-cols-[8.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 px-3 py-1";
   // What nobody can do anything about yet is no failure, so it is listed apart.
   const isAhead = (t: TaskResult) => t.state === "upcoming", outstanding = { checks: open.filter((c) => c.status !== "awaiting"), tasks: left.filter((t) => !isAhead(t)) }, awaited = { checks: open.filter((c) => c.status === "awaiting"), tasks: left.filter(isAhead) };
-  const settled = (status: "passed" | "reviewed") => checks.filter((c) => c.status === status).map((c) => CHECK_LABEL[c.id]).join(", "), passed = settled("passed"), reviewed = settled("reviewed");
+  const named = (status: "passed" | "reviewed") => checks.filter((c) => c.status === status).map((c) => CHECK_LABEL[c.id]).join(", "), passed = named("passed"), reviewed = named("reviewed");
   return (
     <Dialog open onOpenChange={(o) => { if (!o && working !== "saving") onClose(); }}>
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-2xl">
@@ -101,7 +108,7 @@ export function CloseDialog({ connection, span, settings, today, seen, drafts, l
             {accepted && <div className="space-y-1"><Label htmlFor={reasonId}>Reason for closing with exceptions</Label><Input id={reasonId} autoFocus value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} aria-describedby={`${reasonId}-hint`} className="text-[13px]" /><p id={`${reasonId}-hint`} className="text-xs text-muted-foreground">{explained ? "They stay recorded as exceptions, with this reason." : "A few words are needed."}</p></div>}
           </div>}
           <div className="space-y-1.5 border-t border-border pt-3">
-            <label className="flex items-center gap-2"><Checkbox checked={wantsBackup} disabled={noRule || rules.isPending} onCheckedChange={setBackup} />Create a backup after closing</label>
+            <label className="flex items-center gap-2"><Checkbox checked={wantsBackup} disabled={noRule || rules.isPending} onCheckedChange={(on) => { settled.current = true; setBackup(on); }} />Create a backup after closing</label>
             {rules.isError ? <p className="text-xs text-muted-foreground">The backup rules could not be read. You can close without one.</p> : noRule ? <p className="text-xs text-muted-foreground">No backup rule covers this budget. You can close without one, or <Link href="/backups" className="underline underline-offset-2">set one up in Backups</Link>.</p> : wantsBackup && <>
               {(rules.data?.length ?? 0) > 1 && <Select size="sm" className="w-72" aria-label="Backup rule" placeholder="Choose a rule" value={rule?.id ?? ""} options={(rules.data ?? []).map((r) => ({ value: r.id, label: r.name }))} onValueChange={setChosen} />}
               {rule ? <p className="text-xs text-muted-foreground">Rule: {rule.name} · {rule.contents === "both" ? "budget and Bench data, with this record" : "budget only, without this record"} · <button type="button" className="underline underline-offset-2" onClick={onSettings}>Change in settings</button></p> : <p className="text-xs text-muted-foreground">Choose the rule to use.</p>}

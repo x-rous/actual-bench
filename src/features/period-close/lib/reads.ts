@@ -15,6 +15,7 @@ import { fetchBudgetPreferences } from "@/lib/api/preferences";
 import { runQuery } from "@/lib/api/query";
 import type { Installment } from "@/lib/assets-debt/tracking/plan";
 import type { BillDays } from "@/lib/period-close/days";
+import { KEPT_ENTRIES, markOf, type Baseline, type KeptEntry } from "@/lib/period-close/model";
 import { buildLedger, summarize } from "@/lib/financial-insights/measures";
 import { lastDayOf, resolvePeriod } from "@/lib/financial-insights/period";
 import { CHECKED_DAYS, findFindings, LIMITS, openFindings, type Decision } from "@/lib/transactions/findings";
@@ -22,6 +23,7 @@ import { fetchEntries, fetchLedger, fetchLedgerTotals, ledgerConstraints, type L
 import { fnv1aHex } from "@/lib/sync/hash";
 import type { ConnectionInstance } from "@/store/connection";
 import { statementBalance, type StatementProof } from "./statementProof";
+import { changesOf, olderChanges, type Change } from "./watch";
 
 /**
  * What the checks read, each by itself, so one that cannot be read leaves the others alone. Only reads: nothing here writes to Actual.
@@ -158,6 +160,40 @@ export async function readLoans(connection: ConnectionInstance, { cutoff, today 
     } catch (error) { loans.push({ id, name, problem: (error as { message?: string } | null)?.message || "The loan could not be read" }); }
   }
   return loans;
+}
+
+/** A mark of what the closed months hold now, as Bench makes it of what is kept of them. By entry, as a total does not show that a date changed. One read for all. */
+export async function readMonthMarks(connection: ConnectionInstance, months: readonly string[]): Promise<Record<string, string>> {
+  const held = new Map(months.map((m): [string, KeptEntry[]] => [m, []])), sorted = [...months].sort();
+  if (!sorted.length) return {};
+  const rows = await rowsOf<EntryRow>(connection, { table: "transactions", options: { splits: "inline" }, filter: { $and: [{ date: { $gte: `${sorted[0]}-01` } }, { date: { $lte: lastDayOf(sorted.at(-1)!) } }] }, select: ["id", "date", "amount", "account", "category"] });
+  for (const r of rows) held.get(r.date.slice(0, 7))?.push(keptOf(r));
+  // With more entries than a close keeps, the page of the month compares balances only, so nothing is said here either.
+  return Object.fromEntries([...held].filter(([, entries]) => entries.length <= KEPT_ENTRIES).map(([month, entries]) => [month, markOf(entries)]));
+}
+type EntryRow = { id: string; date: string; amount: number; account: string; category: string | null; payee?: string | null };
+const keptOf = (r: EntryRow): KeptEntry => [r.id, r.date, r.amount, r.account, r.category ?? null];
+const readRows = (connection: ConnectionInstance, filter: object, most?: number) => rowsOf<EntryRow>(connection, { table: "transactions", options: { splits: "inline" }, filter, select: ["id", "date", "amount", "account", "category", { payee: "payee.name" }], ...(most ? { limit: most } : {}) });
+const inMonth = (month: string) => ({ $and: [{ date: { $gte: `${month}-01` } }, { date: { $lte: lastDayOf(month) } }] });
+/** The entries a close keeps to be compared with later. Null where there are more than it keeps. */
+export async function readKeptEntries(connection: ConnectionInstance, month: string): Promise<KeptEntry[] | null> {
+  const rows = await readRows(connection, inMonth(month), KEPT_ENTRIES + 1);
+  return rows.length > KEPT_ENTRIES ? null : rows.map(keptOf);
+}
+export type ChangesRead = { changes: Change[]; older: { account: string; minor: number }[]; /** To be compared with from now on, if this is accepted. */ now: Baseline; /** Whether the entries could be compared, and not only the balances. */ byEntry: boolean; names: ReadonlyMap<string, string>; payees: ReadonlyMap<string, string> };
+/** A closed month beside what Actual has now. */
+export async function readChanges(connection: ConnectionInstance, month: string, before: Baseline): Promise<ChangesRead> {
+  // The balances are read between two reads of the entries that are alike, so what is accepted holds both as they were at one moment.
+  const held = () => readRows(connection, inMonth(month), KEPT_ENTRIES + 1), balances = async () => new Map((await rowsOf<Side>(connection, { table: "transactions", options: { splits: "none" }, filter: { date: { $lte: lastDayOf(month) } }, groupBy: ["account"], select: ["account", { total: { $sum: "$amount" } }] })).map((r) => [r.account, r.total ?? 0]));
+  let rows = await held(), sums = await balances(), same = false;
+  for (let n = 0; n < 3 && !same; n += 1) { const again = await held(); same = markOf(again.map(keptOf)) === markOf(rows.map(keptOf)); rows = again; if (!same) sums = await balances(); }
+  if (!same) throw new Error("The month is being changed in Actual right now. Try again in a moment.");
+  const now = rows.length > KEPT_ENTRIES ? null : rows.map(keptOf), byEntry = !!before.entries && !!now;
+  const gone = byEntry ? before.entries!.filter((e) => !rows.some((r) => r.id === e[0])).map((e) => e[0]) : [], elsewhere: EntryRow[] = [];
+  for (let at = 0; at < gone.length; at += 200) elsewhere.push(...await readRows(connection, { id: { $oneof: gone.slice(at, at + 200) } }));
+  const changes = byEntry ? changesOf(before.entries!, now!, new Map(elsewhere.map((r) => [r.id, keptOf(r)]))) : [];
+  const transport = getTransport(connection), names = new Map([...await transport.getAccounts(), ...(await transport.getCategoryGroups()).categories].map((x) => [x.id, x.name]));
+  return { changes, older: olderChanges(before.balances, sums, changes), now: { entries: now, balances: before.balances.map(([id]) => [id, sums.get(id) ?? 0]) }, byEntry, names, payees: new Map([...rows, ...elsewhere].flatMap((r) => (r.payee ? [[r.id, r.payee] as const] : []))) };
 }
 
 export type Figures = { receivedMinor: number; spentMinor: number; netMinor: number | null; netNote: string | null };

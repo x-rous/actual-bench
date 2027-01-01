@@ -1,15 +1,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { addMonths } from "@/lib/financial-insights/period";
 import { budgetMonthDataQueryOptions } from "@/features/budget-management/lib/monthDataQuery";
 import { findingsKey } from "@/features/transactions/lib/write";
 import type { BillDays } from "@/lib/period-close/days";
-import type { CheckId, CloseSettings, CloseTask } from "@/lib/period-close/model";
+import { markOf, type CheckId, type CloseSettings, type CloseTask } from "@/lib/period-close/model";
 import type { ConnectionInstance } from "@/store/connection";
 import { balanceRows, checkBalances, checkBudget, checkCards, checkLoans, checkQuality, checkSchedules, checkUnreconciled, couldNotCheck, reasonOf, withReview, type CheckResult } from "../lib/checks";
 import { occurrenceOf } from "../lib/occurrences";
 import { callPeriodClose, stateKey } from "./usePeriodClose";
 import { planningOf } from "../lib/planning";
-import { readAccountBalances, readBudget, readCreditCards, readFigures, readLoans, readQuality, readSchedules, readTagged, readTaskEntries, readUnreconciled, spanOf, type Span } from "../lib/reads";
+import { readAccountBalances, readBudget, readCreditCards, readFigures, readKeptEntries, readLoans, readQuality, readSchedules, readTagged, readTaskEntries, readUnreconciled, spanOf, type Span } from "../lib/reads";
 import type { Kept, Look, PlanningLook } from "../lib/snapshot";
+import { summaryOf } from "../lib/summary";
 import { evaluateTask, evaluateTasks, needsOf, type TaskResult, type TaskSources } from "../lib/tasks";
 
 /** What a read came to. A failed refresh is a failure, whatever an earlier read left. */
@@ -51,6 +53,13 @@ export function useChecks(connection: ConnectionInstance, span: Span, kept: Kept
     budget: view("budget", budget), cards: view("cards", cards), loans: view("loans", loans),
   };
 
+  // The month before, for the summary. It comes last, as nothing waits for it, and is no check: where it cannot be read, nothing is compared.
+  const last = spanOf(addMonths(span.month, -1), span.today), before = useQuery({ ...options("before", async () => {
+    const figures = await readFigures(connection, span), was = await readFigures(connection, last), budget = await readBudget(connection, client, last).then((data) => checkBudget(data, last).evidence?.budget?.rows ?? null, () => null);
+    return { figures, was: was.receivedMinor || was.spentMinor ? was : null, rows: budget };
+  }), enabled: enabled && Object.values(all).every((q) => !q.isFetching) });
+  const summaryFrom = (data: typeof before.data, budget: CheckResult | null | undefined, due: typeof schedules.data) => (data ? summaryOf({ month: span.month, today: span.today, before: data.was, rows: budget?.evidence?.budget?.rows ?? null, rowsBefore: data.rows, schedules: due?.schedules }) : null);
+
   const planningFrom = (r: TaskSources["tagged"], { planningTags }: CloseSettings, at: Span): PlanningLook | null => (!planningTags ? null : r.error ? { data: null, problem: reasonOf(r.error).slice(0, 1_000) } : { data: r.data ? planningOf(r.data.entries, at) : null, problem: null });
   const tasks = evaluateTasks(settings.tasks, kept, { entries, tagged }, span, settings.planningTags);
   /** Reads something for the tasks once more; a failure is a result like any other. */
@@ -63,15 +72,18 @@ export function useChecks(connection: ConnectionInstance, span: Span, kept: Kept
     return { accounts: a, unreconciled: u, quality: q, schedules: s, budget: b, cards: c, loans: l };
   };
   /** One look at everything a close records. */
-  const look = async (): Promise<Look> => {
-    const kept = await latest(), wanted = needsOf(kept.settings.tasks, span), nothing = { data: undefined, error: null };
-    const [reads, entries, tagged, figures] = await Promise.all([readAgain(kept.bills), wanted ? fresh(entriesOf(span, wanted)) : nothing, kept.settings.planningTags ? fresh(taggedOf(span)) : nothing, readFigures(connection, span).then((data) => ({ data, error: null }), (error: unknown) => ({ data: null, error }))]);
+  const look = async (again = true): Promise<Look> => {
+    // The entries are read before and after the rest, and kept only if they stayed the same: the balances beside them are then of the same moment.
+    const holding = () => readKeptEntries(connection, span.month).catch(() => null), held = await holding(), kept = await latest(), wanted = needsOf(kept.settings.tasks, span), nothing = { data: undefined, error: null };
+    const [reads, entries, tagged, figures, was] = await Promise.all([readAgain(kept.bills), wanted ? fresh(entriesOf(span, wanted)) : nothing, kept.settings.planningTags ? fresh(taggedOf(span)) : nothing, readFigures(connection, span).then((data) => ({ data, error: null }), (error: unknown) => ({ data: null, error })), /* Read again like the rest: what is kept must not be older than the close. */ before.refetch().then((q) => (q.error ? undefined : q.data))]);
+    const after = held && await holding(), steady = !!held && !!after && markOf(held) === markOf(after);
+    if (held && after && !steady && again) return look(false);
     const read = taken(reads.accounts), results = evaluate(reads, kept), missing = couldNotCheck(null);
     return {
       results: Object.fromEntries(Object.entries(results).map(([id, r]) => [id, r ?? missing])) as Look["results"], at: new Date().toISOString(), kept, balances: read ? { read, rows: balanceRows(read, kept.settings, kept.proofs) } : null,
       figures: figures.data, figuresError: figures.error ? couldNotCheck(figures.error).summary : null, budget: taken(reads.budget) ?? null,
       tasks: evaluateTasks(kept.settings.tasks, kept, { entries, tagged }, span, kept.settings.planningTags).map((t) => (t.state ? t : { ...t, state: "unavailable" as const, detail: missing.summary })),
-      planning: planningFrom(tagged, kept.settings, span),
+      planning: planningFrom(tagged, kept.settings, span), /* Not needed to close. */ entries: steady ? held : null, summary: summaryFrom(was, results.budget, taken(reads.schedules)),
     };
   };
   /** What a rule finds in a month, with the same reading and judging as the page. Nothing is kept. */
@@ -90,6 +102,6 @@ export function useChecks(connection: ConnectionInstance, span: Span, kept: Kept
     const from = { balances: [accounts], unreconciled: [accounts, unreconciled], quality: [quality], schedules: [schedules], budget: [budget], cards: [cards], loans: [loans] }[id];
     for (const q of from) void q.refetch();
   };
-  return { /** No entry is as old as the month, so there is nothing to look at. */ empty: !!taken(accounts) && !taken(accounts)!.balances.size, checks, retry, accounts: taken(accounts), rows: accounts.data && !accounts.error ? balanceRows(accounts.data, settings, proofs) : [], checking: [...Object.values(all), entries, tagged].some((q) => q.isFetching), refresh: () => { void readAgain(kept.bills); if (needs) void entries.refetch(); if (settings.planningTags) void tagged.refetch(); }, look,
+  return { /** The month beside the one before it. Null until that was read, or where it cannot be. */ compared: before.data && !before.error ? { now: before.data.figures, summary: summaryFrom(before.data, now.budget, taken(schedules))! } : null, /** No entry is as old as the month, so there is nothing to look at. */ empty: !!taken(accounts) && !taken(accounts)!.balances.size, checks, retry, accounts: taken(accounts), rows: accounts.data && !accounts.error ? balanceRows(accounts.data, settings, proofs) : [], checking: [...Object.values(all), entries, tagged].some((q) => q.isFetching), refresh: () => { void readAgain(kept.bills); if (needs) void entries.refetch(); if (settings.planningTags) void tagged.refetch(); }, look,
     tasks, retryTasks, tasksChecking: entries.isFetching || tagged.isFetching, planning: planningFrom(tagged, settings, span), planningChecking: tagged.isFetching, test, previewTags };
 }

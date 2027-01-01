@@ -20,6 +20,8 @@ export type BudgetOverviewSnapshot = {
   details: BudgetOverviewDetails;
   budgetMode: BudgetMode | null;
   budgetingSince: string | null;
+  /** The month of the first transaction, `YYYY-MM`. Null where there is none, or it could not be read. */
+  firstMonth?: string | null;
 };
 
 export type OverviewRefreshResult = {

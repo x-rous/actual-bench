@@ -1,7 +1,7 @@
 import { formatAmount } from "@/features/assets-debt/lib/money";
 import { formatDay } from "@/lib/financial-insights/period";
 import { targetOf } from "@/lib/period-close/days";
-import { CHECK_IDS, isCheckOpen, isTaskOpen, KEPT_FINDINGS, KEPT_OF_CARD, KEPT_ROWS, type Evidence, type CheckId, type CloseSnapshot, type PeriodCloseState } from "@/lib/period-close/model";
+import { CHECK_IDS, isCheckOpen, isTaskOpen, KEPT_FINDINGS, KEPT_OF_CARD, KEPT_ROWS, type Evidence, type CheckId, type CloseSnapshot, type KeptEntry, type MonthSummary, type PeriodCloseState } from "@/lib/period-close/model";
 import { fingerprintOf, isBankAccount, plannedIn, unreadIn, type BalanceRow, type CheckResult, type Finding } from "./checks";
 import { monthName } from "./months";
 import { wordsOf, type Planning, type Unit } from "./planning";
@@ -12,7 +12,7 @@ import type { AccountsRead, BudgetRead, Figures, Span } from "./reads";
 export type Results = Record<CheckId, CheckResult>;
 export type PlanningLook = { data: Planning | null; /** Why it could not be read. */ problem: string | null };
 /** Everything one look at the month came to. `balances` is null when they could not be read: there is no honest record without them. */
-export type Look = { results: Results; at: string; balances: { read: AccountsRead; rows: BalanceRow[] } | null; figures: Figures | null; figuresError: string | null; budget: BudgetRead | null; tasks: TaskResult[]; /** Null where month tags are not used. */ planning: PlanningLook | null; /** What Bench kept at that moment: a balance typed or a task ticked just before is in it. */ kept: Kept };
+export type Look = { results: Results; at: string; balances: { read: AccountsRead; rows: BalanceRow[] } | null; figures: Figures | null; figuresError: string | null; budget: BudgetRead | null; tasks: TaskResult[]; /** Null where month tags are not used. */ planning: PlanningLook | null; /** The entries of the month, to be compared with later. Null where they could not be kept; the month can be closed without. */ entries: KeptEntry[] | null; summary: MonthSummary | null; /** What Bench kept at that moment: a balance typed or a task ticked just before is in it. */ kept: Kept };
 export type Kept = Pick<PeriodCloseState, "settings" | "done" | "proofs" | "choices" | "claims" | "reviews" | "bills">;
 
 export const isTaskLeft = (t: TaskResult) => isTaskOpen({ done: isComplete(t.state), state: t.state ?? undefined });
@@ -50,6 +50,6 @@ export function buildSnapshot({ span, look, reason }: { span: Span; look: Look; 
     checks: checks.map((c) => ({ id: c.id, status: c.status, summary: c.summary.slice(0, 1_000), checkedAt: look.at, findings: c.findings.length, details: c.findings.slice(0, KEPT_FINDINGS).map((f) => lineOf(f).slice(0, 600)), unread: unreadIn(c.findings).slice(0, KEPT_FINDINGS).map((f) => lineOf(f).slice(0, 600)) })),
     target: targetOf(settings.closing, span.month), evidenceAt: look.at, bills: look.kept.bills,
     planning: look.planning && { in: units?.in.length ?? 0, out: units?.out.length ?? 0, conflicts: units?.conflicts.length ?? 0, details: units ? [...units.in, ...units.out, ...units.conflicts].slice(0, KEPT_FINDINGS).map((u) => `${moved(u)}, ${about(u)}`.slice(0, 600)) : [], problem: look.planning.problem },
-    evidence: evidenceOf(look), tasks: kept, accepted: open.checks.length || open.tasks.length ? { reason, ...open } : null,
+    evidence: evidenceOf(look), ...(look.entries ? { entries: look.entries } : {}), ...(look.summary ? { summary: look.summary } : {}), tasks: kept, accepted: open.checks.length || open.tasks.length ? { reason, ...open } : null,
   };
 }

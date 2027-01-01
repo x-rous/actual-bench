@@ -26,6 +26,8 @@ jest.mock("../hooks/useBudgetOverview", () => ({
 
 jest.mock("@/features/ai-assistant/api", () => ({ useAiProviders: () => ({ data: undefined }), useAiPins: () => ({ data: undefined }) }));
 
+jest.mock("@/features/period-close/components/MonthlyCloseReminder", () => ({ MonthlyCloseReminder: () => null }));
+
 import { BudgetOverviewView } from "./BudgetOverviewView";
 import { useBudgetOverview } from "../hooks/useBudgetOverview";
 
