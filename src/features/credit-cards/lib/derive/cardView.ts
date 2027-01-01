@@ -6,6 +6,7 @@ import { latestStatement } from "../insights";
 import type { Card, Statement, Workspace } from "../models";
 import { hasActivity, previewStatements, sumMinor, statementDrafts, statementReview } from "../statements";
 import { paymentAssignments, paymentRows, statementPayments, type StatementPayment } from "./payments";
+import { planBalanceAt } from "./planAccounts";
 import { bankMatch, hasLaterStatement, needsAttention, paymentStatus, type BankMatch, type PaymentStatus, type Tone } from "./status";
 
 /**
@@ -120,10 +121,12 @@ function startingPoint(card: Card, statement: Statement, workspace: Workspace, s
   return review.complete && !review.memberships.some((entry) => entry.decision === "included");
 }
 
-/** The cycle after the last close. It starts where the last saved statement ended, when that closed a few days off the billing days. */
+/**
+ * The cycle after the last close; the one that closes today is among the estimates. It starts where the last saved statement ended, when that closed a few days off the billing days.
+ */
 function upcomingCycle(card: Card, saved: readonly Statement[], today: string) {
   const last = latestStatement([...saved], card.id)?.closingDate;
-  let closingDate = closingAfter(card, addDays(today, -1));
+  let closingDate = closingAfter(card, today);
   // This cycle's statement is there already.
   if (last && daysBetween(last, closingDate) < SAME_CYCLE_DAYS) closingDate = closingAfter(card, closingDate);
   const dates = cycleDates(card, closingDate);
@@ -141,8 +144,13 @@ function calculate({ card, workspace, snapshot, rawSignedBalanceMinor, today }: 
   const statements = [...saved, ...previews];
   const payments = snapshot ? statementPayments(card, statementWorkspace, snapshot, today) : [];
   // Only the oldest estimate asks to be entered; later ones wait their turn.
-  const cycleOf = (statement: Statement): CycleState => !statement.estimate ? "recorded"
-    : !snapshot || hasActivity(snapshot, statement.periodStart, statement.closingDate) ? "missing" : statement.balanceMinor === 0 ? "no-activity" : "carried";
+  const cycleOf = (statement: Statement): CycleState => {
+    if (!statement.estimate) return "recorded";
+    if (!snapshot || hasActivity(snapshot, statement.periodStart, statement.closingDate)) return "missing";
+    // What is still owed in plan accounts is on the statement too, if the bank counts it in.
+    const nothingOwed = statement.balanceMinor === 0 && (!card.statementsIncludePlanBalances || planBalanceAt(card, workspace, snapshot, statement.closingDate) === 0);
+    return nothingOwed ? "no-activity" : "carried";
+  };
   // One that may never have been issued is not asked for.
   const awaitingStatement = previews.filter((entry) => cycleOf(entry) !== "no-activity").sort((a, b) => a.closingDate.localeCompare(b.closingDate))[0];
   const rows = statements.map((statement): StatementRow => {

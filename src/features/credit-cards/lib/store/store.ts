@@ -16,6 +16,7 @@ import {
   EMPTY_WORKSPACE,
   planEntrySchema,
   planSchema,
+  sharesCycle,
   statementFactsSchema,
   statementSchema,
   TRANSACTION_TYPES,
@@ -118,7 +119,7 @@ function requireRevision(record: { revision: number } | undefined, expected: num
 
 /** The cycles without a statement, once there is a statement with these days. */
 const noneBut = (card: Card, { periodStart, closingDate }: Pick<Statement, "periodStart" | "closingDate">) =>
-  card.noStatementDates.filter((date) => !(date >= periodStart && date <= closingDate) && Math.abs(daysBetween(date, closingDate)) >= SAME_CYCLE_DAYS);
+  card.noStatementDates.filter((date) => !sharesCycle(date, { periodStart, closingDate }));
 
 const bump = <T extends { revision: number }>(record: T): T => ({ ...record, revision: record.revision + 1 });
 
@@ -472,7 +473,7 @@ export function createCreditCardStore(persistence: CreditCardPersistence = memor
         const others = card.noStatementDates.filter((date) => !near(date));
         if (none) {
           if (closingDates.some((closing) => closing >= bankToday(card.bankTimeZone))) throw new Error("This billing cycle has not closed yet");
-          if (statements.some((entry) => entry.cardId === cardId && (near(entry.closingDate) || closingDates.some((closing) => closing >= entry.periodStart && closing <= entry.closingDate)))) {
+          if (statements.some((entry) => entry.cardId === cardId && closingDates.some((closing) => sharesCycle(closing, entry)))) {
             throw new Error("A statement is saved for this billing cycle. Delete it first.");
           }
         } else if (others.length === card.noStatementDates.length) return Promise.resolve();

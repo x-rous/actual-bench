@@ -5,6 +5,7 @@ import {
   limitChangeSchema,
   planEntrySchema,
   planSchema,
+  sharesCycle,
   statementSchema,
   typeCorrectionSchema,
   type Card,
@@ -392,6 +393,10 @@ export function checkWorkspace(workspace: Workspace) {
     }
   }
   for (const card of workspace.cards) {
+    // Each screen checks this before it saves, so here somebody else saved the other one meanwhile.
+    if (card.noStatementDates.some((date) => statementsByCard.get(card.id)?.some((entry) => sharesCycle(date, entry)))) {
+      throw new CreditCardConflictError("This billing cycle has a statement and is marked as having none. The latest values are shown.");
+    }
     if (card.billingDaysSource === "default" && statementsByCard.has(card.id)) {
       fail("The first bank statement replaces default billing days");
     }

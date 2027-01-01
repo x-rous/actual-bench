@@ -13,7 +13,7 @@ import type { Statement, Workspace } from "../../lib/models";
 import { statementBreakdown, type StatementBreakdown } from "../../lib/derive/breakdown";
 import type { StatementRow } from "../../lib/derive/cardView";
 import { observedChargeTotals } from "../../lib/history";
-import { sumMinor } from "../../lib/statements";
+import { statementReview, sumMinor, type StatementReview } from "../../lib/statements";
 import { formatCardDate } from "../../lib/displayDates";
 import { CardMenuContent } from "../CardMenuContent";
 import type { CardEntry } from "../cardEntry";
@@ -45,11 +45,14 @@ type Props = {
   focusId?: string | null;
 };
 
-type Line = StatementRow & { breakdown: StatementBreakdown | null };
+type Line = StatementRow & { breakdown: StatementBreakdown | null; /** Every entry is decided and none is on it. */ empty: boolean };
 
 /** A saved statement with nothing owed and nothing on it, other than the one tracking starts from: it may only stand for a cycle that had none. */
-const emptyBill = (row: Line) => !row.startingPoint && row.statement.balanceMinor === 0 && row.statement.minimumDueMinor === 0
-  && Boolean(row.breakdown?.known) && !row.breakdown!.chargesMinor && !row.breakdown!.paymentsAndCreditsMinor && !row.breakdown!.interestAndFeesMinor;
+const emptyBill = (row: Line) => !row.startingPoint && row.statement.balanceMinor === 0 && row.statement.minimumDueMinor === 0 && row.empty;
+
+const nothingOn = (review: StatementReview) => review.complete && !review.memberships.some((entry) => entry.decision === "included");
+/** A cycle the user said has no statement is no estimate of one. */
+const isEstimate = (row: StatementRow) => Boolean(row.statement.estimate) && row.cycle !== "not-issued";
 
 /** When the amount due was paid against the due date (§9.4), with the date abbreviated. */
 function AgainstDueDate({ row, today }: { row: StatementRow; today: string }) {
@@ -94,6 +97,7 @@ export function StatementsScreen(props: Props) {
     .sort((a, b) => b.statement.closingDate.localeCompare(a.statement.closingDate))
     .map((row) => ({
       ...row,
+      empty: Boolean(snapshot) && !row.statement.estimate && nothingOn(statementReview(row.statement, view.statementWorkspace, snapshot!)),
       breakdown: snapshot && !row.statement.estimate ? statementBreakdown(card, row.statement, view.statementWorkspace, snapshot) : null,
     })), [view, card, snapshot]);
   const inactive = lines.filter((row) => row.cycle === "no-activity").map((row) => row.statement);
@@ -101,12 +105,12 @@ export function StatementsScreen(props: Props) {
     all: lines.length,
     attention: lines.filter((row) => row.attention).length,
     unpaid: lines.filter((row) => !row.statement.estimate && (row.payment?.leftToPayMinor ?? 0) > 0).length,
-    estimates: lines.filter((row) => row.statement.estimate).length,
+    estimates: lines.filter(isEstimate).length,
   };
   const needle = search.trim().toLowerCase();
   const visible = lines.filter((row) => (filter === "attention" ? row.attention
     : filter === "unpaid" ? !row.statement.estimate && (row.payment?.leftToPayMinor ?? 0) > 0
-      : filter === "estimates" ? Boolean(row.statement.estimate) : true)
+      : filter === "estimates" ? isEstimate(row) : true)
     && (!needle || [formatCardDate(row.statement.closingDate), formatCardDate(row.statement.dueDate), money(row.statement.balanceMinor),
       row.status.label, row.match.label].join(" ").toLowerCase().includes(needle)));
   const interest = snapshot ? observedChargeTotals(card, workspace, snapshot, today, "interest") : null;

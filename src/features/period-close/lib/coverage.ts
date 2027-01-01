@@ -37,7 +37,8 @@ export function coverageOf({ card, view, today }: Pick<CardEntry, "card" | "view
         return;
       }
       const close = last ? nextClose(card, last) : closingAfter(card, addDays(at, -1)), to = passed && close > until ? until : close < at ? until : close, waiting = !passed && to >= today;
-      if (!waiting && hasNoStatement(card, close)) lines.push({ state: "none", from: last && !passed ? addDays(last, 1) : at, to, statementId: null, text: "No statement issued" });
+      // A mark in these days counts also before the day the cycle was expected to close.
+      if (hasNoStatement(card, close) && (!waiting || card.noStatementDates.some((date) => date >= at && date <= to))) lines.push({ state: "none", from: last && !passed ? addDays(last, 1) : at, to, statementId: null, text: "No statement issued" });
       else lines.push({ state: waiting ? "awaiting" : "needed", from: last && !passed ? addDays(last, 1) : at, to, statementId: null, text: waiting ? "Awaiting statement" : "Statement needed" });
       last = to; at = addDays(to, 1);
     }

@@ -1,7 +1,8 @@
 import type { ActivitySnapshot } from "@/features/credit-cards/lib/activity";
-import { billingOn, hasNoStatement } from "@/features/credit-cards/lib/cycles";
+import { billingOn, hasNoStatement, SAME_CYCLE_DAYS } from "@/features/credit-cards/lib/cycles";
 import { discoverPlans } from "@/features/credit-cards/lib/derive/planDiscovery";
 import { NEW_CARD_DEFAULTS, type BillingChange, type Card, type RepaymentPlan, type Statement, type Workspace } from "@/features/credit-cards/lib/models";
+import { statementReview } from "@/features/credit-cards/lib/statements";
 import { createCreditCardStore } from "@/features/credit-cards/lib/store/store";
 import { memoryPersistence } from "@/features/credit-cards/lib/store/persistence";
 import { money } from "@/features/financial-insights/format";
@@ -10,7 +11,7 @@ import { ToolError } from "@/lib/ai/tools/source";
 import { pick } from "@/lib/ai/tools/shared";
 import { diffWorkspaces } from "@/lib/credit-cards/changes";
 import { generateId } from "@/lib/uuid";
-import { addDays, addMonths } from "@/lib/financial-models/calendar/dates";
+import { addDays, addMonths, daysBetween } from "@/lib/financial-models/calendar/dates";
 import type { Account } from "@/types/entities";
 import { benchOf, item, plural, signed, titleOf, type ChangeReader } from "./directory";
 import { same } from "./state";
@@ -56,7 +57,7 @@ const figures = (s: Pick<Statement, "balanceMinor" | "minimumDueMinor" | "amount
 const planWords = (p: RepaymentPlan, accounts: readonly Account[]) => [
   p.status, p.recordedAs === "plan-account" ? `in ${accounts.find((a) => a.id === p.planAccountId)?.name ?? "a plan account"}${p.planAccountTag ? ` ${p.planAccountTag}` : ""}` : p.recordedAs === "card-balance" ? "in the card balance" : "billed on the card",
   p.originalAmountMinor === null ? "original amount not known" : `original ${money(p.originalAmountMinor)}`, p.startDate && `from ${p.startDate}`, p.opening && `${money(p.opening.principalMinor)} left on ${p.opening.date}`, p.scheduleKind ?? "no schedule",
-  p.instalmentCount && `${p.instalmentCount} instalments`, p.instalmentMinor && `${money(p.instalmentMinor)} each`, p.firstDueDate && `first due ${p.firstDueDate}`, p.aprBps && `${p.aprBps / 100}% a year`, p.upfrontFeeMinor && `fee ${money(p.upfrontFeeMinor)}`, p.monthlyFeeMinor && `monthly fee ${money(p.monthlyFeeMinor)}`, p.expiryDate && `until ${p.expiryDate}`, p.endedOn && `ended ${p.endedOn}`,
+  p.instalmentCount && `${p.instalmentCount} instalments`, p.instalmentMinor && `${money(p.instalmentMinor)} each`, p.minimumPercentBps !== null && `minimum ${p.minimumPercentBps / 100}%${p.minimumFloorMinor === null ? "" : ` at least ${money(p.minimumFloorMinor)}`}`, p.firstDueDate && `first due ${p.firstDueDate}`, p.aprBps && `${p.aprBps / 100}% a year`, p.upfrontFeeMinor && `fee ${money(p.upfrontFeeMinor)}`, p.monthlyFeeMinor && `monthly fee ${money(p.monthlyFeeMinor)}`, p.expiryDate && `until ${p.expiryDate}`, p.endedOn && `ended ${p.endedOn}`,
 ].filter(Boolean).join(", ");
 
 /** The plan a line adds or changes. One found in a plan account starts from what its transfers say, as on the page. */
@@ -80,7 +81,13 @@ function planOf(line: Line, card: Card, workspace: Workspace, snapshot: Activity
     ...set("firstDueDate", line.first_due), ...set("instalmentCount", line.instalments), ...set("instalmentMinor", line.instalment === undefined ? undefined : signed(line.instalment)), ...set("aprBps", line.plan_rate === undefined ? undefined : Math.round(line.plan_rate * 100)),
     ...set("upfrontFeeMinor", line.upfront_fee === undefined ? undefined : signed(line.upfront_fee)), ...set("monthlyFeeMinor", line.monthly_fee === undefined ? undefined : signed(line.monthly_fee)), ...set("expiryDate", line.plan_until), ...set("status", line.state), ...set("endedOn", line.state === "active" ? null : line.ended_on),
   };
-  return { plan, existing, found };
+  // As in the plan editor: only this schedule has a minimum, which starts as the card's own.
+  if (plan.scheduleKind !== "minimum-deadline" && (line.minimum_percent ?? line.minimum_at_least) !== undefined) throw new ToolError("A minimum payment belongs to a plan with the schedule minimum-deadline.");
+  const minimum = plan.scheduleKind !== "minimum-deadline" ? { minimumPercentBps: null, minimumFloorMinor: null } : {
+    minimumPercentBps: line.minimum_percent === undefined ? start.minimumPercentBps ?? card.minimumPercentBps : Math.round(line.minimum_percent * 100),
+    minimumFloorMinor: line.minimum_at_least === undefined ? start.minimumFloorMinor ?? card.minimumFloorMinor : signed(line.minimum_at_least),
+  };
+  return { plan: { ...plan, ...minimum }, existing, found };
 }
 
 function settings(line: Line) {
@@ -142,6 +149,8 @@ export async function planCards(reader: ChangeReader, input: ChangeInput<"cards"
         const marked = hasNoStatement(card, line.closing_date), none = !line.expect_again;
         if (marked === none) continue;
         const saved = now().statements.find((s) => s.cardId === card.id && s.closingDate === line.closing_date);
+        const activity = none && saved ? await reader.source.cardActivity?.(account.id) : undefined;
+        if (saved && activity && statementReview(saved, now(), activity).memberships.some((m) => m.decision === "included")) throw new ToolError(`The statement closed ${line.closing_date} has transactions on it, so the bank did issue one.`);
         await copy.getState().setNoStatement(budget, card.id, card.revision, [line.closing_date], none, none && saved ? { id: saved.id, revision: saved.revision } : undefined);
         const [not, expected] = ["no statement issued", "statement expected"];
         shown = [`Cycle of ${account.name} closing ${line.closing_date}`, saved ? figures(saved, false) : none ? expected : not, none ? not : expected];
@@ -160,7 +169,9 @@ export async function planCards(reader: ChangeReader, input: ChangeInput<"cards"
         const { closing_date, due_date, balance, minimum } = line;
         if (!closing_date || !due_date || balance === undefined || minimum === undefined) throw new ToolError("A statement needs closing_date, due_date, balance and minimum.");
         const last = now().statements.filter((s) => s.cardId === card.id && s.closingDate < closing_date).sort((a, b) => b.closingDate.localeCompare(a.closingDate))[0];
-        await copy.getState().recordStatement(budget, card.id, { periodStart: line.period_start ?? (last ? addDays(last.closingDate, 1) : addDays(addMonths(closing_date, -1), 1)), closingDate: closing_date, dueDate: due_date, balanceMinor: signed(balance), minimumDueMinor: signed(minimum), amountDueMinor: line.amount_due === undefined ? null : signed(line.amount_due), previousBalanceMinor: line.previous_balance === undefined ? null : signed(line.previous_balance) });
+        // A cycle marked as having no statement stays out of this one, or its mark would go.
+        const lastClose = [last?.closingDate, ...card.noStatementDates.filter((date) => daysBetween(date, closing_date) >= SAME_CYCLE_DAYS && date > (last?.closingDate ?? ""))].filter((date) => date !== undefined).sort().at(-1);
+        await copy.getState().recordStatement(budget, card.id, { periodStart: line.period_start ?? (lastClose ? addDays(lastClose, 1) : addDays(addMonths(closing_date, -1), 1)), closingDate: closing_date, dueDate: due_date, balanceMinor: signed(balance), minimumDueMinor: signed(minimum), amountDueMinor: line.amount_due === undefined ? null : signed(line.amount_due), previousBalanceMinor: line.previous_balance === undefined ? null : signed(line.previous_balance) });
         const made = now().statements.find((s) => s.cardId === card.id && s.closingDate === closing_date)!;
         shown = [`Statement of ${account.name}, closed ${closing_date}`, null, figures(made, false)];
       }

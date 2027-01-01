@@ -18,7 +18,7 @@ export function statementsCsv(rows: readonly StatementRow[]): string[][] {
   const lines = [...rows]
     .sort((a, b) => b.statement.closingDate.localeCompare(a.statement.closingDate))
     .map(({ cycle, statement, payment, status, match }) => [
-      statement.periodStart, statement.closingDate, statement.dueDate,
+      statement.periodStart, statement.closingDate, cycle === "not-issued" ? "" : statement.dueDate,
       cycle === "not-issued" ? "" : amount(statement.balanceMinor), cycle === "not-issued" || cycle === "upcoming" ? "" : amount(statement.minimumDueMinor), amount(payment?.amountDueMinor),
       payment?.known ? amount(payment.paidMinor) : "", payment?.known ? amount(payment.pendingMinor) : "", amount(payment?.leftToPayMinor), amount(payment?.minimumLeftMinor),
       status.label, statement.estimate ? "" : match.label, statement.estimate && cycle !== "not-issued" ? "Yes" : "No",

@@ -153,6 +153,7 @@ function cardList(c: CardFact, list: "statements" | "plans" | "history", unread:
 export const getCreditCards: Runner<"get_credit_cards"> = async (source, input): Promise<ToolResult> => {
   const { cards: all, unreadable } = await source.cards();
   if (input.list && !input.card) throw new ToolError("Give the card whose list is wanted.");
+  if (input.list && input.period?.trim()) throw new ToolError("list gives all there is, without a period. period is for interest and fees: ask for one of the two.");
   const unread = unreadable ? [`${unreadable} saved credit card ${unreadable === 1 ? "record" : "records"} could not be read, so a card, statement or plan may be missing here.`] : [];
   if (input.period?.trim()) return cardCostsOver(source, all, input.period, input.card, unread);
   if (input.card && all.length) {

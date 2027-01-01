@@ -22,6 +22,11 @@ it("tells apart a missing statement, a carried balance, no activity and one the 
   expect(states(view(owing, [], 50000))).toMatchObject({ "2026-03-10": "carried" });
   expect(states(view(quiet, [row({ id: "a", date: "2026-03-01", amount: -700 })], 700))).toMatchObject({ "2026-03-10": "missing" });
 
+  // On the closing day its cycle is an estimate, and the open one is the next.
+  const closing = deriveCardView({ card: quiet.card(), workspace: quiet.workspace(), snapshot: snapshot([]), rawSignedBalanceMinor: 0, today: "2026-05-10" });
+  expect([...closing.rows, ...closing.otherCycles].map((r) => r.statement.closingDate).filter((day) => day >= "2026-05")).toEqual(expect.arrayContaining(["2026-05-10", "2026-06-10"]));
+  expect(closing.otherCycles.filter((r) => r.cycle === "upcoming").map((r) => r.statement.closingDate)).toEqual(["2026-06-10"]);
+
   await quiet.store.getState().setNoStatement("budget", quiet.cardId, quiet.card().revision, ["2026-03-10", "2026-04-10"], true);
   expect(quiet.workspace().statements).toHaveLength(1);
   expect(states(view(quiet, [], 0))).toMatchObject({ "2026-03-10": "not-issued", "2026-04-10": "not-issued", "2026-05-10": "no-activity" });

@@ -352,6 +352,18 @@ it("corrects a saved statement in part, marks a cycle without one, dates a chang
   expect(await everything()).toEqual(before);
 });
 
+it("starts a statement after a cycle marked as having none, and takes back a change kept before cards had these lists", async () => {
+  await applied("settings", TYPES); await applied("cards", { items: [CARD, { do: "statement", card: "visa", closing_date: "2026-03-15", due_date: "2026-04-05", balance: "812.40", minimum: "40" }] });
+  const { undo } = await applied("cards", { items: [{ do: "change", card: "visa", apr_percent: 30 }] });
+  const text = JSON.stringify(undo), old = text.replace(/\\?"billingChanges\\?":\[\],\\?"noStatementDates\\?":\[\],/g, "");
+  expect(old).not.toBe(text); expect(old).not.toContain("noStatementDates");
+  expect((await apply(JSON.parse(old) as typeof undo)).items).toEqual([{ ok: true }]);
+  await applied("cards", { items: [{ do: "no-statement", card: "visa", closing_date: "2026-04-15" }, { do: "statement", card: "visa", closing_date: "2026-05-15", due_date: "2026-06-05", balance: "100", minimum: "10" }] });
+  const { cards: [card], statements } = await bench.cards();
+  expect(card.noStatementDates).toEqual(["2026-04-15"]);
+  expect(statements.find((s) => s.closingDate === "2026-05-15")).toMatchObject({ periodStart: "2026-04-16" });
+});
+
 it("adds plans, by hand and from what was found in a plan account, and changes the one that is there", async () => {
   await applied("settings", TYPES); await applied("cards", { items: [CARD] });
   const legs = [transfer("book", "2026-02-09", 600000, "house", { notes: "#EMI_LAPTOP Laptop" }), transfer("back", "2026-03-09", -100000, "house", { notes: "#EMI_LAPTOP" }), transfer("phone", "2026-04-09", 90000, "house", { notes: "#EMI_PHONE Phone" })];
@@ -361,10 +373,12 @@ it("adds plans, by hand and from what was found in a plan account, and changes t
   await apply(await ask({ plan: "Laptop", kept_in: "plan-account", plan_account: "house", plan_tag: "#EMI_LAPTOP", original: "6000", start: "2026-02-09" }));
   await apply(await ask({ plan: "#EMI_LAPTOP", schedule: "fixed", first_due: "2026-03-05", instalments: 6, instalment: "1000" }));
   expect((await bench.cards()).plans).toMatchObject([{ name: "Laptop", planAccountTag: "#EMI_LAPTOP", originalAmountMinor: 600000, scheduleKind: "fixed", instalmentCount: 6 }]);
+  await apply(await ask({ plan: "Deadline", kept_in: "card-balance", original: "900", start: "2026-05-01", schedule: "minimum-deadline", first_due: "2026-06-05", instalments: 6, plan_until: "2026-12-01", minimum_percent: 4, minimum_at_least: "25" }));
+  expect((await bench.cards()).plans.find((p) => p.name === "Deadline")).toMatchObject({ scheduleKind: "minimum-deadline", minimumPercentBps: 400, minimumFloorMinor: 2500 });
   await apply(await ask({ plan: "Laptop", state: "completed", ended_on: "2026-06-01" }));
   await apply(await ask({ plan: "#emi_phone" }));
   const plans = (await bench.cards()).plans;
   expect(plans.find((p) => p.name === "Laptop")).toMatchObject({ status: "completed", endedOn: "2026-06-01" });
   expect(plans.find((p) => p.name === "Phone")).toMatchObject({ planAccountTag: "#EMI_PHONE", originalAmountMinor: 90000, startDate: "2026-04-09", status: "active" });
-  expect(plans).toHaveLength(2);
+  expect(plans).toHaveLength(3);
 });

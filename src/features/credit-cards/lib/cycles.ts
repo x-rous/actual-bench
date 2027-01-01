@@ -1,14 +1,13 @@
 import { addDays, addMonths, dateInMonth, daysBetween, isLastDayOfMonth, parseIsoDate } from "@/lib/financial-models/calendar/dates";
 import { revolvingPayment } from "@/lib/financial-models/loan/revolving";
-import type { BillingChange, Card, DueRule, Statement, StatementFacts } from "./models";
+import { SAME_CYCLE_DAYS, type BillingChange, type Card, type DueRule, type Statement, type StatementFacts } from "./models";
+
+export { SAME_CYCLE_DAYS };
 
 /** Billing days as they are at one time. */
 type Rule = Pick<Card, "closingDay" | "dueRule" | "closingDaysBeforeDue">;
 /** Billing days with the dates from which they changed, if they did. */
 export type BillingDays = Rule & Partial<Pick<Card, "billingChanges">>;
-
-/** A close this near another one is the same cycle, closed a few days off its rule. */
-export const SAME_CYCLE_DAYS = 15;
 
 /** A fixed due day with the close a set number of days before it, so the closing day moves; else null. */
 export function floatingClose(card: Rule) {

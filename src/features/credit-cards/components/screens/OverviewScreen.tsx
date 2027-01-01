@@ -209,7 +209,7 @@ export function OverviewScreen({ entry, workspace, onStatement, onEnter, onRevie
           const status = planStatus(plan, card, workspace, snapshot, today);
           const total = progress.tracked.length;
           const where = plan.recordedAs === "plan-account" ? "in plan account" : "on the card";
-          return <li key={plan.id} className="grid grid-cols-[220px_160px_minmax(0,1fr)_auto] items-center gap-3 py-2 text-sm">
+          return <li key={plan.id} className="grid grid-cols-[minmax(0,220px)_minmax(0,160px)_minmax(0,1fr)_auto] items-center gap-3 py-2 text-sm">
             <span className="truncate font-medium">{plan.name}</span>
             {total ? <div role="progressbar" aria-label={`${plan.name} billed`} aria-valuemin={0} aria-valuemax={total} aria-valuenow={progress.billedCount}
               className="h-1.5 rounded-xs bg-muted">

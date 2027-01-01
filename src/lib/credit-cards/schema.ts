@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isIsoDate } from "@/lib/financial-models/calendar/dates";
+import { daysBetween, isIsoDate } from "@/lib/financial-models/calendar/dates";
 
 /**
  * The durable credit-card model (review §12.1), shared by the app-DB repository and the client.
@@ -123,6 +123,12 @@ function checkCard(value: Pick<z.infer<typeof cardObject>, "closingDay" | "dueRu
   if (dates.length && value.closingDay === null && value.closingDaysBeforeDue === null) issue("Set the closing day before its first change");
   if (dates.some((day, index) => index > 0 && day <= dates[index - 1])) issue("Each change of the billing days needs its own date, oldest first");
 }
+
+/** A close this near another one is the same cycle, closed a few days off its rule. */
+export const SAME_CYCLE_DAYS = 15;
+/** Whether a date marked as closing without a statement is in the cycle of this statement. */
+export const sharesCycle = (date: string, { periodStart, closingDate }: { periodStart: string; closingDate: string }) =>
+  (date >= periodStart && date <= closingDate) || Math.abs(daysBetween(date, closingDate)) < SAME_CYCLE_DAYS;
 
 export const cardSchema = cardObject.superRefine(checkCard);
 export type Card = z.infer<typeof cardSchema>;

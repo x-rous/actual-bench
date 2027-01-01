@@ -79,10 +79,12 @@ export function BillingChangesDialog({ starting, today, onChange, onClose }: Pro
     dueValue: latest.dueRule?.value.toString() ?? "", closingDaysBeforeDue: latest.closingDaysBeforeDue?.toString() ?? "",
   }));
   const [error, setError] = useState("");
+  // The field keeps its last good date while it shows one it could not read.
+  const [dateRead, setDateRead] = useState(true);
   const prefix = useId();
 
   function withDraft(): BillingChange[] {
-    if (!date) throw new Error("Enter the date the new billing days start");
+    if (!date || !dateRead) throw new Error("Enter the date the new billing days start");
     const { dueRule, ...rule } = billingFrom(draft);
     if (rule.closingDay === null && rule.closingDaysBeforeDue === null) throw new Error("Enter the new closing day");
     if (!dueRule || (dueRule.kind === "day-of-month" ? dueRule.value < 1 || dueRule.value > 31 : dueRule.value < 0 || dueRule.value > 90)) throw new Error("Enter when payment is due");
@@ -103,7 +105,7 @@ export function BillingChangesDialog({ starting, today, onChange, onClose }: Pro
       <div className="grid grid-cols-2 gap-3">
         <div className="col-span-2 w-1/2 space-y-1 pr-1.5">
           <Label htmlFor={`${prefix}-date`} className="text-xs text-muted-foreground">New days start on</Label>
-          <DateInput id={`${prefix}-date`} value={date} onValueChange={setDate} dateFormat={CARD_DATE_FORMAT} />
+          <DateInput id={`${prefix}-date`} value={date} onValueChange={setDate} onValidityChange={setDateRead} dateFormat={CARD_DATE_FORMAT} />
         </div>
         <BillingRuleFields value={draft} onChange={(key, value) => setDraft((current) => ({ ...current, [key]: value }))} />
       </div>

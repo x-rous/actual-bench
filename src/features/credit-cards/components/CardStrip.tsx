@@ -10,7 +10,7 @@ import { TONES } from "./primitives/StatusBadge";
 function standOf(entry: CardEntry, workspace: Workspace) {
   const { view, today } = entry, bank = view.bank, status = view.rows.find((row) => row.statement.id === bank?.id)?.status, left = view.nextPayment?.leftToPayMinor ?? null;
   const open = cardAttention(entry, workspace).length, tone = status?.overdue ? "danger" as const : open ? "attention" as const : status?.tone ?? "muted" as const;
-  const words = !bank || !status ? "No statement" : left ? `${money(left)} ${status.overdue ? "overdue since" : "due"} ${shortDate(bank.dueDate, today)}` : status.label;
+  const words = !bank || !status ? "No statement" : left && !status.paid ? `${money(left)} ${status.overdue ? "overdue since" : "due"} ${shortDate(bank.dueDate, today)}` : status.label;
   return { tone, words, note: open ? `${open} to check` : null };
 }
 
