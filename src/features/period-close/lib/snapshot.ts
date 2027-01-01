@@ -16,7 +16,7 @@ export type Kept = Pick<PeriodCloseState, "settings" | "done" | "proofs" | "choi
 
 export const isTaskLeft = (t: TaskResult) => isTaskOpen({ done: isComplete(t.state), state: t.state ?? undefined });
 /** What the user has in front of them, to notice when it is not that any more. */
-export const signOf = (results: Partial<Results>, tasks: readonly TaskResult[], planning: PlanningLook | null) => JSON.stringify([fingerprintOf(results), tasks.map((t) => [t.task.id, t.task.name, t.state, t.evidence?.id, t.evidence?.sign, t.reason, t.detail]), planning && [planning.problem, planning.data && [planning.data.in, planning.data.out, planning.data.conflicts].map((l) => l.map((u) => [u.id, u.amountMinor, u.date, u.meant.month, wordsOf(u)]))]]);
+export const signOf = (results: Partial<Results>, tasks: readonly TaskResult[], planning: PlanningLook | null, rows: readonly BalanceRow[]) => JSON.stringify([fingerprintOf(results), rows.map((r) => [r.account.id, r.balanceMinor, r.proof?.source, r.proof?.amountMinor, r.proof?.statement]), tasks.map((t) => [t.task.id, t.task.name, t.state, t.evidence?.id, t.evidence?.sign, t.reason, t.detail]), planning && [planning.problem, planning.data && [planning.data.in, planning.data.out, planning.data.conflicts].map((l) => l.map((u) => [u.id, u.amountMinor, u.date, u.meant.month, wordsOf(u)]))]]);
 
 export const lineOf = (f: Finding) => [f.text, [f.detail, f.amountMinor === undefined ? "" : formatAmount(f.amountMinor, 2)].filter(Boolean).join(" ")].filter(Boolean).join(": ");
 export const isOpen = (r: CheckResult) => r.status === "review" || r.status === "unavailable";

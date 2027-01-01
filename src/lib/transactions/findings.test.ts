@@ -1,5 +1,5 @@
 import type { Account, Schedule } from "@/types/entities";
-import { findFindings, openFindings, type Finding } from "./findings";
+import { findFindings, findingsFor, openFindings, type Finding } from "./findings";
 import type { LedgerEntry } from "./ledger";
 
 const accounts = new Map([["bank", "Bank"], ["savings", "Savings"]].map(([id, name]) => [id, { id, name, offBudget: false, closed: false } as unknown as Account]));
@@ -73,4 +73,9 @@ describe("findings", () => {
     const later = { ...dismissed, state: "deferred" as const, until: "2026-12-15" };
     expect([openFindings([f], [later], "2026-12-14").length, openFindings([f], [later], "2026-12-15").length]).toEqual([0, 1]);
   });
+});
+
+it("keeps what takes the place of a finding that was asked for", () => {
+  const asked = findingsFor(["duplicate:a+b"]), of = (detector: Finding["detector"], ...entryIds: string[]) => asked({ detector, entryIds, key: `${detector}:${entryIds.join("+")}` });
+  expect([of("duplicate", "a", "b"), of("duplicate", "b", "c"), of("duplicate", "c", "d"), of("transfer", "b", "c")]).toEqual([true, true, false, false]);
 });

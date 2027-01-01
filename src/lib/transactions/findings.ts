@@ -153,3 +153,9 @@ export function openFindings(findings: readonly Finding[], decisions: readonly D
   const changed = (f: { key: string; fingerprint: string }) => { const d = by.get(f.key); return !!d && d.fingerprint !== f.fingerprint; };
   return findings.filter((f) => { const sides = f.twin ? [f, f.twin] : [f]; return sides.some(changed) || !sides.some(holds); });
 }
+
+/** Whether a finding is one of those asked for by key, or has taken the place of one: without A, the pair A and B can become B and C. */
+export function findingsFor(keys: readonly string[]): (f: Pick<Finding, "key" | "detector" | "entryIds">) => boolean {
+  const asked = new Set(keys), entries = new Set(keys.flatMap((key) => { const at = key.indexOf(":"); return key.slice(at + 1).split("+").map((id) => `${key.slice(0, at)}:${id}`); }));
+  return (f) => asked.has(f.key) || f.entryIds.some((id) => entries.has(`${f.detector}:${id}`));
+}

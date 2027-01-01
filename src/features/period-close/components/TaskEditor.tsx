@@ -73,7 +73,8 @@ export function TaskEditor({ task, isNew, month, tags, cards, onTest, saveLabel,
   const looks = f.kind !== "manual", window = occurrence?.window;
   return (
     <form className="flex min-h-0 flex-1 flex-col" onSubmit={(e) => { e.preventDefault(); if (!busy) void save(); }}>
-      <div className="min-h-0 flex-1 space-y-5 overflow-auto p-4 text-[13px]">
+      {/* What is changed while it is being saved would be lost when the editor closes. */}
+      <div inert={busy === "save"} className="min-h-0 flex-1 space-y-5 overflow-auto p-4 text-[13px]">
         <div className="space-y-1"><Label htmlFor={nameId}>Task</Label><Input id={nameId} autoFocus value={f.name} maxLength={120} placeholder="Such as: Send money to my parents" onChange={(e) => set({ name: e.target.value })} className="text-[13px]" /></div>
         <ChoiceCards legend="How it is done" name="completion" columns={3} value={f.kind} onChange={choose} options={[{ value: "manual", title: "I tick it", detail: "Something only you can tell, such as reviewing investments" }, { value: "transaction", title: "Match a transaction", detail: "Done once a fitting entry is in Actual" }, { value: "card", title: "Credit card payment", detail: "Done once a real payment to the card is in Actual" }]} />
 

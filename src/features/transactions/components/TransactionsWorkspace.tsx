@@ -20,7 +20,7 @@ import { localToday } from "@/features/assets-debt/lib/calendarDate";
 import { useBudgetDateFormat } from "@/hooks/useBudgetDateFormat";
 import { downloadCsv } from "@/lib/csv";
 import { cn } from "@/lib/utils";
-import { findFindings, openFindings } from "@/lib/transactions/findings";
+import { findFindings, findingsFor, openFindings } from "@/lib/transactions/findings";
 import { fetchLedger, ledgerConstraints, type LedgerFilter, type LedgerRow } from "@/lib/transactions/ledger";
 import { useTransactionsLink, type LinkOrigin } from "@/lib/transactions/link";
 import { payeeLabel, whyNot, type Patch } from "@/lib/transactions/planEdit";
@@ -372,7 +372,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
     </div>
   </div>;
 
-  const left = checked.data && choices.decisions ? openOnes.length : 0; const here = left && scope ? openOnes.filter((f) => scope.includes(f.key)).length : left;
+  const left = checked.data && choices.decisions ? openOnes.length : 0; const asked = scope && findingsFor(scope), here = left && asked ? openOnes.filter(asked).length : left;
   return <PageLayout scrollManaged title="Transactions" header={tab === "review" ? <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2"><PageButton size="sm" variant="outline" onClick={() => setTab("list")}><ArrowLeft aria-hidden />Transactions</PageButton><h1 className="text-sm font-semibold">Possible issues</h1>{here > 0 && <span role="status" className="ml-auto text-xs text-muted-foreground tabular-nums">{here.toLocaleString("en-US")} left</span>}</div> : undefined} actions={<>
     <PageButton size="sm" variant="outline" title="Possible duplicates, unlinked transfers, unusual amounts and other things to check" onClick={() => setTab("review")}><ListChecks aria-hidden />Possible issues{left > 0 && <span className="text-muted-foreground tabular-nums">{left.toLocaleString("en-US")}</span>}</PageButton>
     <SyncBanksButton />
@@ -384,7 +384,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
       {scope && tab === "review" && <Button size="xs" variant="ghost" className="ml-auto" onClick={() => setScope(null)}>Show all possible issues</Button>}
     </nav>}
     {/* Only hidden meanwhile, so that it is where it was left. */}{list}
-    {tab === "review" && <ReviewPanel scoped={!!scope} findings={scope ? findings.filter((f) => scope.includes(f.key)) : findings} open={scope ? openOnes.filter((f) => scope.includes(f.key)) : openOnes} decisions={choices.decisions ?? []} entries={checkedById} budget={budget} today={today} more={!!checked.data?.more} most={MOST} pending={checked.isPending || (!choices.decisions && !choices.failed)} error={checked.error?.message ?? (choices.failed ? "What you decided before could not be read." : null)} onRetry={() => { if (checked.isError) void checked.refetch(); if (choices.failed) choices.retry(); }} deciding={choices.decide.isPending || choices.reopen.isPending} decideError={(choices.decide.error ?? choices.reopen.error)?.message ?? null}
+    {tab === "review" && <ReviewPanel key={scope ? "asked" : "all"} scoped={!!scope} findings={asked ? findings.filter(asked) : findings} open={asked ? openOnes.filter(asked) : openOnes} decisions={choices.decisions ?? []} entries={checkedById} budget={budget} today={today} more={!!checked.data?.more} most={MOST} pending={checked.isPending || (!choices.decisions && !choices.failed)} error={checked.error?.message ?? (choices.failed ? "What you decided before could not be read." : null)} onRetry={() => { if (checked.isError) void checked.refetch(); if (choices.failed) choices.retry(); }} deciding={choices.decide.isPending || choices.reopen.isPending} decideError={(choices.decide.error ?? choices.reopen.error)?.message ?? null}
         onDecide={(d) => choices.decide.mutate(d)} onReopen={(keys) => void (async () => { for (const key of keys) await choices.reopen.mutateAsync(key); })().catch(() => undefined)} actions={{ show: (ids, title) => showIds(ids, title, true), merge: (ids) => plan(mergeJob(context, ids), "Merge"), link: ([out, side], to) => plan(transferJob(context, [out], to, side), "Link"), clear: (ids) => { const one = ids.length === 1 && checkedById.get(ids[0]); if (one) void clearOne(one); else plan(editJob(context, ids.slice(0, MOST), { cleared: true }), "Clear"); }, split: (entry) => setOpen({ kind: "split", entry }) }} />}
     {tab !== "list" && notice && <div role="status" className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-4 py-1.5 text-xs"><NoticeLine notice={notice} onUndo={(r) => void undo(r)} onClose={() => setNotice(null)} /></div>}
     {!roomy && <Sheet open={sheet && !!at} onOpenChange={setSheet}><SheetContent showCloseButton={false} className="w-full gap-0 p-0 sm:max-w-md"><SheetTitle className="sr-only">Details of the entry</SheetTitle>{inspector}</SheetContent></Sheet>}

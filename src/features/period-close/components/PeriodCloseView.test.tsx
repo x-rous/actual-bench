@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { DEFAULT_SETTINGS, newTask, taskSchema, type CloseCommand, type PeriodCloseState } from "@/lib/period-close/model";
 import { useConnectionStore } from "@/store/connection";
 import { useTransactionsLink } from "@/lib/transactions/link";
+import { RunReadError } from "@/features/automations/lib/runPolling";
 import { readBalance } from "./AccountBalances";
 import { PeriodCloseView } from "./PeriodCloseView";
 
@@ -36,6 +37,7 @@ beforeEach(() => {
       if (command.action === "settings") state = { ...state, settings: command.settings as never, revision: state.revision + 1 };
       if (command.action === "choice") state = { ...state, choices: command.choice ? { ...state.choices, [command.taskId]: command.choice as never } : {} };
       if (command.action === "backup-start") state = { ...state, close: { ...state.close!, backup: { ...state.close!.backup!, state: "running", attempt: command.attempt, startedAt: new Date().toISOString() } } };
+      if (command.action === "backup-run") state = { ...state, close: { ...state.close!, backup: { ...state.close!.backup!, runId: command.runId } } };
       if (command.action === "backup-end") state = { ...state, close: { ...state.close!, backup: { ...state.close!.backup!, state: command.verified ? "verified" : "failed", finishedAt: new Date().toISOString(), message: command.message } } };
     }
     return { ok: true, json: async () => state };
@@ -290,4 +292,30 @@ it("says when a backup cannot be followed any more, and starts no other one by i
   answer.mockImplementation(async (url: string, init?: RequestInit) => (String(url).includes("/runs/") ? { ok: false, status: 404, json: async () => ({ error: "Run not found" }) } : before(url, init)));
   show();
   expect(await screen.findByText("Not known")).toBeInTheDocument(); expect(screen.getByRole("button", { name: "Start another" })).toBeInTheDocument(); expect(runPolicyNow).not.toHaveBeenCalled();
+});
+
+it("saves the newer balance when an earlier one could not be saved", async () => {
+  show(); const field = await balanceField(), answer = global.fetch as jest.Mock, before = answer.getMockImplementation()!, amounts: number[] = [];
+  let fail: () => void = () => {};
+  answer.mockImplementation(async (url: string, init?: RequestInit) => { if (init?.body && String(init.body).includes('"proof"')) { amounts.push(JSON.parse(String(init.body)).proof.amountMinor); if (amounts.length === 1) { await new Promise<void>((r) => { fail = r; }); return { ok: false, json: async () => ({ error: "Disk is full" }) }; } } return before(url, init); });
+  await userEvent.type(field, "60"); await act(async () => { fireEvent.blur(field); });
+  await userEvent.type(field, "70"); await act(async () => { fireEvent.blur(field); fail(); });
+  await screen.findByText(/Disk is full/); await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(amounts).toEqual([6_000, 7_000]));
+});
+it("does not call a backup failed when only its state could not be read", async () => {
+  runPolicyNow.mockImplementation(async (_rule, _all, onStarted: (id: string) => void) => { onStarted("r1"); await new Promise((r) => setTimeout(r, 20)); throw new RunReadError("Busy", 503); });
+  const answer = global.fetch as jest.Mock, before = answer.getMockImplementation()!;
+  answer.mockImplementation(async (url: string, init?: RequestInit) => (String(url).includes("/runs/") ? { ok: true, json: async () => ({ run: { id: "r1", status: "succeeded", result: { data: { stored: true, verified: true } } } }) } : before(url, init)));
+  show();
+  const dialog = await openDialog(), box = within(dialog).getByRole("checkbox", { name: /Create a backup/ }), confirm = within(dialog).getByRole("button", { name: "Confirm close" });
+  await waitFor(() => expect(box).toBeEnabled()); await userEvent.click(box); await waitFor(() => expect(confirm).toBeEnabled()); await userEvent.click(confirm);
+  expect(await screen.findByText("Verified")).toBeInTheDocument(); expect(sent.filter((c) => c.action === "backup-end")).toMatchObject([{ verified: true }]); expect(runPolicyNow).toHaveBeenCalledTimes(1);
+});
+it("asks again when another tab left an account out, although all checks still pass", async () => {
+  const two = { accounts: [{ id: "a", name: "Everyday", closed: false, accountClass: "bank" }, { id: "b", name: "Spare", closed: false, accountClass: "bank" }], balances: new Map([["a", 5_000], ["b", 5_000]]), active: new Set(["a", "b"]), statements: new Map() };
+  reads.readAccountBalances.mockResolvedValue(two); state = { ...state, proofs: ["a", "b"].map((accountId) => ({ accountId, amountMinor: 5_000, actualMinor: 5_000, checkedAt: "" })) };
+  show(); await screen.findByText("2 of 2 accounts verified");
+  state = { ...state, settings: { ...state.settings, exclude: ["b"] } };
+  expect(await within(await openDialog()).findByText(/results changed since you looked/)).toBeInTheDocument();
 });

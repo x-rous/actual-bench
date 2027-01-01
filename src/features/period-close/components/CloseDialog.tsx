@@ -46,7 +46,7 @@ export function CloseDialog({ connection, span, settings, today, seen, drafts, l
   const check = async (): Promise<Look | null> => {
     setWorking("reading"); setProblem(null);
     try {
-      const next = await look(), now = { sign: signOf(next.results, next.tasks, next.planning), figures: JSON.stringify(next.figures) }, before = shown.current, same = now.sign === before.sign && (before.figures === null || before.figures === now.figures);
+      const next = await look(), now = { sign: signOf(next.results, next.tasks, next.planning, next.balances?.rows ?? []), figures: JSON.stringify(next.figures) }, before = shown.current, same = now.sign === before.sign && (before.figures === null || before.figures === now.figures);
       setFound(next); setChanged(!same); shown.current = now;
       if (!same) setAccepted(false);
       return same ? next : null;
