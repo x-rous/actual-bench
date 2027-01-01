@@ -45,12 +45,12 @@ async function readAccounts(connection: ConnectionInstance): Promise<CloseAccoun
 }
 
 type Side = { account: string; total: number | null; n: number };
-export type AccountsRead = { accounts: CloseAccount[]; balances: ReadonlyMap<string, number>; /** Accounts with an entry in the month. */ active: ReadonlySet<string>; statements: ReadonlyMap<string, StatementProof> };
+export type AccountsRead = { accounts: CloseAccount[]; balances: ReadonlyMap<string, number>; /** The part of them that is cleared now; Actual does not keep since when. */ cleared: ReadonlyMap<string, number>; /** Accounts with an entry in the month. */ active: ReadonlySet<string>; statements: ReadonlyMap<string, StatementProof> };
 /** Balances at the end of the month. A split counts by its whole amount, never by its lines as well. */
 export async function readAccountBalances(connection: ConnectionInstance, span: Span): Promise<AccountsRead> {
   const accounts = await readAccounts(connection);
-  const sums = (from: string | null) => rowsOf<Side>(connection, { table: "transactions", options: { splits: "none" }, filter: { $and: [...(from ? [{ date: { $gte: from } }] : []), { date: { $lte: span.cutoff } }] }, groupBy: ["account"], select: ["account", { total: { $sum: "$amount" } }, { n: { $count: "$id" } }] });
-  const balances = new Map((await sums(null)).map((r) => [r.account, r.total ?? 0])), active = new Set((await sums(span.start)).map((r) => r.account));
+  const sums = (from: string | null, cleared = false) => rowsOf<Side>(connection, { table: "transactions", options: { splits: "none" }, filter: { $and: [...(from ? [{ date: { $gte: from } }] : []), { date: { $lte: span.cutoff } }, ...(cleared ? [{ cleared: true }] : [])] }, groupBy: ["account"], select: ["account", { total: { $sum: "$amount" } }, { n: { $count: "$id" } }] });
+  const balances = new Map((await sums(null)).map((r) => [r.account, r.total ?? 0])), active = new Set((await sums(span.start)).map((r) => r.account)), cleared = new Map((await sums(null, true)).map((r) => [r.account, r.total ?? 0]));
   const statements = new Map<string, StatementProof>();
   const { sessions } = await listSessions(connection.budgetSyncId);
   for (const session of [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
@@ -58,15 +58,17 @@ export async function readAccountBalances(connection: ConnectionInstance, span: 
     const proof = await statementBalance(session, span.cutoff, async () => (await getSession(session.id)).statementRows);
     if (proof) statements.set(session.accountId, proof);
   }
-  return { accounts, balances, active, statements };
+  return { accounts, balances, cleared, active, statements };
 }
 
-export type UnreconciledRead = ReadonlyMap<string, { count: number; inMinor: number; outMinor: number }>;
+type Sums = { count: number; inMinor: number; outMinor: number };
+/** Entries of the month, and those of the months before it. */
+export type UnreconciledRead = ReadonlyMap<string, { month: Sums; earlier: Sums }>;
 export async function readUnreconciled(connection: ConnectionInstance, span: Span): Promise<UnreconciledRead> {
-  const side = (amount: object) => rowsOf<Side>(connection, { table: "transactions", options: { splits: "none" }, filter: { $and: [{ reconciled: false }, { date: { $lte: span.cutoff } }, { amount }] }, groupBy: ["account"], select: ["account", { total: { $sum: "$amount" } }, { n: { $count: "$id" } }] });
-  const found = new Map<string, { count: number; inMinor: number; outMinor: number }>(), of = (id: string) => found.get(id) ?? { count: 0, inMinor: 0, outMinor: 0 };
-  for (const r of await side({ $gte: 0 })) found.set(r.account, { ...of(r.account), count: of(r.account).count + r.n, inMinor: r.total ?? 0 });
-  for (const r of await side({ $lt: 0 })) found.set(r.account, { ...of(r.account), count: of(r.account).count + r.n, outMinor: r.total ?? 0 });
+  const side = (part: "month" | "earlier", amount: object) => rowsOf<Side>(connection, { table: "transactions", options: { splits: "none" }, filter: { $and: [{ reconciled: false }, ...(part === "month" ? [{ date: { $gte: span.start } }, { date: { $lte: span.cutoff } }] : [{ date: { $lt: span.start } }]), { amount }] }, groupBy: ["account"], select: ["account", { total: { $sum: "$amount" } }, { n: { $count: "$id" } }] });
+  const found = new Map<string, { month: Sums; earlier: Sums }>(), none = (): Sums => ({ count: 0, inMinor: 0, outMinor: 0 });
+  const add = (part: "month" | "earlier", rows: Side[], to: "inMinor" | "outMinor") => { for (const r of rows) { const of = found.get(r.account) ?? { month: none(), earlier: none() }; of[part].count += r.n; of[part][to] = r.total ?? 0; found.set(r.account, of); } };
+  for (const part of ["month", "earlier"] as const) { add(part, await side(part, { $gte: 0 }), "inMinor"); add(part, await side(part, { $lt: 0 }), "outMinor"); }
   return found;
 }
 
@@ -123,7 +125,7 @@ export type BudgetRead = Awaited<ReturnType<typeof readBudget>>;
 export const readCreditCards = (connection: ConnectionInstance) => readCards(connection);
 export type CardsRead = Awaited<ReturnType<typeof readCards>>;
 
-export type LoanRead = { id: string; name: string } & ({ installments: Pick<Installment, "no" | "dueDate" | "status" | "scheduledMinor" | "note" | "checkKind">[] } | { problem: string });
+export type LoanRead = { id: string; name: string } & ({ installments: Pick<Installment, "no" | "dueDate" | "status" | "scheduledMinor" | "note" | "checkKind" | "payment">[] } | { problem: string });
 /** The loans tracked in Actual by the end of the month, planned as they stood then. Repayments still in their grace days may be a little later. */
 export async function readLoans(connection: ConnectionInstance, span: Span): Promise<LoanRead[]> {
   const tracked = (await listDebts(connection.budgetSyncId, true)).filter((d) => d.status !== "draft" && d.trackingStartDueDate && d.trackingStartDueDate <= span.cutoff && !(d.paidOffOn && d.paidOffOn < span.start));

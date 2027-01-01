@@ -37,6 +37,9 @@ export type NewSessionDialogProps = {
   /** Tags already used, offered as suggestions so they stay consistent. */
   knownTags: string[];
   isCreating: boolean;
+  /** What the page that led here asked for. */
+  initialAccountId?: string;
+  initialTag?: string;
   /**
    * Whether an account is a credit card in Credit Cards: registered (its statement figures can be entered),
    * a credit-card account not added there yet, or not a card at all (null).
@@ -52,11 +55,13 @@ export function NewSessionDialog({
   accountGroups,
   knownTags,
   isCreating,
+  initialAccountId = "",
+  initialTag = "",
   cardStatus,
   onStart,
 }: NewSessionDialogProps) {
-  const [accountId, setAccountId] = useState("");
-  const [tag, setTag] = useState("");
+  const [accountId, setAccountId] = useState(initialAccountId);
+  const [tag, setTag] = useState(initialTag);
   const [cardFigures, setCardFigures] = useState(false);
   const card = accountId && cardStatus ? cardStatus(accountId) : null;
 

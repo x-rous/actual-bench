@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Plus } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -297,7 +298,14 @@ function ReconciliationSessionView() {
   /** The read-back check that runs after a write, and whether it is running. */
   const [verification, setVerification] = useState<VerificationReport | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
-  const [newSessionOpen, setNewSessionOpen] = useState(false);
+  // Another page can lead here for one account (`?account=…&tag=…`): the dialog opens with it, and nothing starts by itself.
+  const params = useSearchParams(), askedAccount = params?.get("account") ?? "", askedTag = params?.get("tag")?.slice(0, 40) ?? "";
+  const [newSessionOpen, setNewSession] = useState(!!askedAccount);
+  const setNewSessionOpen = (open: boolean) => {
+    setNewSession(open);
+    // Once it was answered, a reload does not ask again.
+    if (!open && askedAccount) window.history.replaceState(null, "", window.location.pathname);
+  };
   const [guide, setGuide] = useState<ReconciliationGuideSection | null>(null);
   /**
    * The statement the import screen has parsed, lifted so the toolbar's phase
@@ -2378,6 +2386,8 @@ function ReconciliationSessionView() {
           open={newSessionOpen}
           onOpenChange={setNewSessionOpen}
           accounts={visibleAccounts}
+          initialAccountId={askedAccount}
+          initialTag={askedTag}
           accountGroups={accountGroups}
           knownTags={[
             ...new Set(

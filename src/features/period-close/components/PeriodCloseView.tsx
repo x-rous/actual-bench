@@ -15,19 +15,20 @@ import { useChecks, type CheckView } from "../hooks/useChecks";
 import { useCloseBackup } from "../hooks/useCloseBackup";
 import { usePeriodClose } from "../hooks/usePeriodClose";
 import { canReview, CHECK_LABEL, count, reviewSign, STATUS_LABEL, type CheckResult } from "../lib/checks";
+import { planningRows } from "../lib/planning";
 import { moment, monthFrom, monthName } from "../lib/months";
 import { targetWords } from "../lib/occurrences";
 import { spanOf } from "../lib/reads";
 import { isTaskLeft, signOf, type Kept, type Results } from "../lib/snapshot";
 import { isComplete, taskLabel } from "../lib/tasks";
 import { AccountBalances } from "./AccountBalances";
-import { CardDetails } from "./CardDetails";
 import { Checklist, QUESTIONS, type Group, type Item, type ItemId } from "./Checklist";
 import { CloseDialog } from "./CloseDialog";
 import { ClosedDetails, closedGroups, ReopenDialog } from "./ClosedMonth";
 import { Details, Findings } from "./Details";
+import { EvidenceOf, hasEvidence, PlanningRows } from "./Evidence";
 import { MonthStrip } from "./MonthStrip";
-import { PlanningReview, planningUnits, planningWords } from "./PlanningReview";
+import { planningUnits, planningWords } from "../lib/planningWords";
 import { SettingsSheet, type SettingsPart } from "./SettingsSheet";
 import { FixButton, monthLook, StatusBadge, statusLook, TONE, useFix } from "./shared";
 import { SummaryLine } from "./SummaryLine";
@@ -48,8 +49,9 @@ const labelOf = (result: CheckResult | null) => (!result ? "Checking…" : resul
 const ABOUT: Partial<Record<CheckId, string>> = {
   unreconciled: "Entries that are not reconciled in Actual, in the accounts you chose, whatever their age.", quality: "Entries of the month without a category, and what looks like a duplicate or a transfer that is not linked.",
   schedules: "What your schedules had due in the month, and whether an entry is there for it.", cards: "Whether your statements account for the month, and whether the bills that belong to it are paid. A matching statement does not mean its bill is paid.",
-  loans: "The repayments that were due up to the end of the month.", budget: "Categories that spent more than they had.",
+  loans: "The repayments that were due in the month, and older ones that are still open, as the loan stood when their days were over.", budget: "The figures are Budget Cockpit's own. Income and spending in the closing record are counted as in Financial Insights, and can differ.",
 };
+const ABOUT_PLANNING = <p className="text-xs text-muted-foreground">Only a way of looking at the month: dates, balances, the budget and the figures stay as Actual has them.</p>;
 
 function Workspace({ connection }: { connection: ConnectionInstance }) {
   const router = useRouter(), params = useSearchParams(), today = localToday(), running = today.slice(0, 7), month = monthFrom(params?.get("month"), today), span = spanOf(month, today);
@@ -74,7 +76,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
     { id: "tasks", title: "My tasks", note: tasks.length ? `${tasks.filter((t) => isComplete(t.state)).length} of ${tasks.length} done` : undefined, empty: "Add what you do for every month: send money home, pay a card, check what others owe you. Bench can look for the payment by itself.",
       items: tasks.map((t): Item => ({ id: `task:${t.task.id}`, title: t.task.name, look: taskLook(t.state), word: taskLabel(t), tick: t.task.completion.kind === "manual" && t.state !== "skipped" ? { done: t.state === "done", onDone: (done) => tick(t.task.id, done) } : undefined })),
       actions: <><Button size="xs" variant="ghost" className="font-normal" onClick={() => setEditing({ task: newTask(generateId(), "", month), isNew: true })}><Plus />Add task</Button><Button size="xs" variant="ghost" className="-mr-2 font-normal" onClick={() => setDialog("tasks")}>Manage</Button></> },
-    { id: "before", title: "Before I close", items: [checkItem("budget"), ...(checks.planning ? [{ id: "planning" as const, title: "Planning review", look: { icon: CalendarRange, tone: checks.planning.problem ? TONE.bad : TONE.quiet }, word: checks.planning.problem ? "Couldn't check" : checks.planning.data ? (moved ? count(moved, "entry", "entries") : "Nothing") : "Checking…" }] : [])] },
+    { id: "before", title: "Monthly review", items: [checkItem("budget"), ...(checks.planning ? [{ id: "planning" as const, title: "Planning review", look: { icon: CalendarRange, tone: checks.planning.problem ? TONE.bad : TONE.quiet }, word: checks.planning.problem ? "Couldn't check" : checks.planning.data ? (moved ? count(moved, "entry", "entries") : "Nothing") : "Checking…" }] : [])] },
   ];
   // The first that needs the user: what is wrong before what is only still to come.
   const order = groups.flatMap((g) => g.items.map((i) => i.id)), rank = (id: ItemId) => {
@@ -112,9 +114,9 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
           {failed && <Button size="sm" variant="outline" className="font-normal" disabled={view.checking} aria-label={`Try again: ${CHECK_LABEL[id]}`} onClick={() => checks.retry(id)}>Try again</Button>}
           {result?.fixes.map((f) => <FixButton key={f.label} big fix={f} about={CHECK_LABEL[id]} onFix={fix} />)}
           {review && (status === "reviewed" ? <Button size="sm" variant="outline" className="font-normal" disabled={change.isPending} onClick={() => say(null)}>Not reviewed yet</Button> : <Button size="sm" variant="outline" className="font-normal" disabled={change.isPending || view.checking} onClick={() => say(review.sign)}>Mark as reviewed</Button>)}</>}>
-        {id === "balances" ? checks.rows.length > 0 && <AccountBalances rows={checks.rows} findings={result?.findings ?? []} day={span.cutoff} onFix={fix} onDraft={(account, typing) => setDrafts((d) => (d.includes(account) === typing ? d : typing ? [...d, account] : d.filter((x) => x !== account)))}
+        {id === "balances" ? checks.rows.length > 0 && <AccountBalances rows={checks.rows} span={span} onFix={fix} onDraft={(account, typing) => setDrafts((d) => (d.includes(account) === typing ? d : typing ? [...d, account] : d.filter((x) => x !== account)))}
           onSave={(accountId, amountMinor, actualMinor) => change.mutateAsync({ action: "proof", month, accountId, proof: amountMinor === null ? null : { amountMinor, actualMinor } })} />
-          : id === "cards" && result?.cards?.some((c) => c.statements.length || c.bills.length) ? <><CardDetails cards={result.cards} month={monthName(month)} days={kept!.bills} onFix={fix} />{unread.length > 0 && <Findings id={id} findings={unread} onFix={fix} />}</>
+          : result && hasEvidence(id, result.evidence) ? <><EvidenceOf id={id} evidence={result.evidence} findings={result.findings} month={month} days={kept!.bills} live={{ span, onFix: fix }} />{unread.length > 0 && <Findings id={id} findings={unread} onFix={fix} />}</>
           : result?.findings.length ? <Findings id={id} findings={result.findings} onFix={fix} /> : null}
         {ABOUT[id] && <p className="text-xs text-muted-foreground">{ABOUT[id]}</p>}
       </Details>
@@ -145,7 +147,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
                   {check && check !== "balances" && <div key={`${month}:${check}`}>{checkDetails(check, checks.checks[check])}</div>}
                   {task && <TaskDetails key={`${month}:${task.task.id}`} t={task} checking={checks.tasksChecking} onDone={tick} onChoice={(taskId, choice) => change.mutateAsync({ action: "choice", month, taskId, choice })} onEdit={edit} onRetry={checks.retryTasks} onFix={fix} />}
                   {selected === "planning" && checks.planning && <Details title="Planning review" checking={checks.planningChecking && !!checks.planning.data} summary={checks.planning.problem ? <span className={TONE.bad}>Couldn&apos;t check: {checks.planning.problem}</span> : checks.planning.data ? planningWords({ in: checks.planning.data.in.length, out: checks.planning.data.out.length, conflicts: checks.planning.data.conflicts.length }) : "Reading the month tags…"}
-                    actions={units.length > 0 && <FixButton big fix={{ label: "View transactions", to: "entries", title: `Planning review of ${monthName(month)}`, ids: [...new Set(units.map((u) => u.parentId ?? u.rowId))] }} about="Planning review" onFix={fix} />}>{units.length > 0 && <PlanningReview look={checks.planning} />}</Details>}
+                    actions={units.length > 0 && <FixButton big fix={{ label: "View transactions", to: "entries", title: `Planning review of ${monthName(month)}`, ids: [...new Set(units.map((u) => u.parentId ?? u.rowId))] }} about="Planning review" onFix={fix} />}>{units.length > 0 && <PlanningRows rows={planningRows(checks.planning.data!)} month={month} live={{ span, onFix: fix }} />}{ABOUT_PLANNING}</Details>}
                 </>}
               </div>
             </div>

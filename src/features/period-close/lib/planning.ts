@@ -1,4 +1,5 @@
 import { statementTags } from "@/features/credit-cards/lib/statements";
+import type { Evidence } from "@/lib/period-close/model";
 import type { LedgerEntry } from "@/lib/transactions/ledger";
 import type { Span } from "./reads";
 
@@ -36,4 +37,6 @@ export function planningOf(entries: readonly LedgerEntry[], { month, cutoff, tod
   const units = oneSide(unitsOf(entries).filter((u) => u.date <= today)).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)), here = (u: Unit) => u.date.slice(0, 7) === month && u.date <= cutoff;
   return { in: units.filter((u) => !here(u) && u.meant.tagged && u.meant.month === month), out: units.filter((u) => here(u) && u.meant.tagged && u.meant.month !== month), conflicts: units.filter((u) => u.meant.conflict) };
 }
+/** The same as rows: what the page shows, and the record keeps. */
+export const planningRows = (p: Planning): NonNullable<Evidence["planning"]> => (["in", "out", "conflict"] as const).flatMap((kind) => (kind === "conflict" ? p.conflicts : p[kind]).map((u) => ({ id: u.parentId ?? u.rowId, kind, date: u.date, month: u.meant.conflict ? null : u.meant.month, text: wordsOf(u).slice(0, 600), amountMinor: u.amountMinor })));
 export const wordsOf = (u: Pick<Unit, "payeeName" | "categoryName" | "accountName">) => [u.payeeName, u.categoryName].filter(Boolean).join(" · ") || u.accountName;

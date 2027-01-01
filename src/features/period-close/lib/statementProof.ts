@@ -1,7 +1,7 @@
 import type { ReconciliationSessionRecord, ReconciliationStatementRowRecord } from "@/lib/app-db/reconciliationRepository";
 import { storedClosingBalance } from "@/lib/reconciliation/session/closingBalance";
 
-export type StatementProof = { amountMinor: number; statement: string };
+export type StatementProof = { amountMinor: number; statement: string; /** The statement closes on another day, and its own rows gave the difference. */ derived?: true };
 type Row = Pick<ReconciliationStatementRowRecord, "postedDate" | "amount">;
 const nextDay = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
@@ -20,5 +20,5 @@ export async function statementBalance(session: Pick<ReconciliationSessionRecord
   // One row without a date or an amount could belong to either side.
   if (!all.length || all.some((r) => !r.postedDate || !Number.isSafeInteger(r.amount))) return null;
   const sum = (from: string, to: string) => all.reduce((s, r) => (r.postedDate! > from && r.postedDate! <= to ? s + (r.amount as number) : s), 0);
-  return { amountMinor: later ? closing.amount - sum(day, closing.asOf) : closing.amount + sum(closing.asOf, day), statement };
+  return { amountMinor: later ? closing.amount - sum(day, closing.asOf) : closing.amount + sum(closing.asOf, day), statement, derived: true };
 }

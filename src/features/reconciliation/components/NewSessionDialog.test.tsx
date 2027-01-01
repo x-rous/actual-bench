@@ -57,3 +57,12 @@ it("clears the choice when another account is picked", () => {
   fireEvent.click(screen.getByRole("button", { name: "Start" }));
   expect(onStart).toHaveBeenCalledWith("visa", null, false);
 });
+
+it("begins with the account another page asked for, and starts nothing by itself", () => {
+  const onStart = jest.fn();
+  render(<NewSessionDialog open onOpenChange={() => {}} accounts={ACCOUNTS} accountGroups={[]} knownTags={[]} isCreating={false} initialAccountId="checking" initialTag="November 2026" onStart={onStart} />);
+  expect(screen.getByRole("combobox", { name: "Account" })).toHaveValue("checking");
+  expect(onStart).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Start" }));
+  expect(onStart).toHaveBeenCalledWith("checking", "November 2026", false);
+});

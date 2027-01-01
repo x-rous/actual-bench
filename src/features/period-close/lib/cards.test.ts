@@ -17,13 +17,13 @@ const bills = (r: ReturnType<typeof check>) => r.findings.filter((f) => f.key.st
 
 const opening = facts("2026-02-10", 0, { periodStart: "2026-01-11", previousBalanceMinor: 0 }), march = (dueDate: string) => facts("2026-03-10", 50_000, { minimumDueMinor: 2_500, dueDate }), april = facts("2026-04-10", 50_000, { dueDate: "2026-05-05" });
 const pay = (day: string, amount = 50_000) => transfer(`pay-${day}`, day, amount, BANK_ACCOUNT).card;
-const billsOf = (r: ReturnType<typeof check>) => r.cards![0].bills;
+const billsOf = (r: ReturnType<typeof check>) => r.evidence!.cards![0].bills;
 
 describe("the bills of a month", () => {
   it("are those due until the target, so one due just after the month is in it", () => {
     // Due on 3 April: it belongs to March, which goes until 7 April, and not to April once it is paid.
     expect(billsOf(check("2026-03", [purchase, pay("2026-04-02")]))).toMatchObject([{ dueDate: "2026-04-03", dueMinor: 50_000, paidMinor: 50_000, leftMinor: 0, label: "Paid in full", tone: "good", carried: false }]);
-    expect(billsOf(check("2026-04", [purchase, pay("2026-04-02")]))).toEqual([]);
+    expect(billsOf(check("2026-04", [purchase, pay("2026-04-02")])).filter((b) => b.dueMinor !== null)).toEqual([]);
     expect(billsOf(check("2026-02", [purchase]))).toEqual([]);
   });
   it("are awaited before their day, and overdue after it", () => {
@@ -41,8 +41,17 @@ describe("the bills of a month", () => {
   });
   it("carry over while they are open, and not once they are paid, also when that was late", () => {
     expect(check("2026-04", [purchase], undefined, {}, "2026-05-01")).toMatchObject({ status: "overdue" });
-    expect(billsOf(check("2026-04", [purchase], undefined, {}, "2026-05-01"))).toMatchObject([{ dueDate: "2026-04-03", carried: true }]);
-    expect(billsOf(check("2026-04", [purchase, pay("2026-04-08")], undefined, {}, "2026-05-01"))).toEqual([]);
+    expect(billsOf(check("2026-04", [purchase], undefined, {}, "2026-05-01"))).toMatchObject([{ dueDate: "2026-04-03", carried: true }, { dueMinor: null }]);
+    expect(billsOf(check("2026-04", [purchase, pay("2026-04-08")], undefined, {}, "2026-05-01")).filter((b) => b.dueMinor !== null)).toEqual([]);
+  });
+  it("say that the payment is not known where a statement is missing, and not that nothing is due", () => {
+    // The cycle to 10 April is due on 3 May, and was never entered.
+    expect(billsOf(check("2026-04", [purchase, pay("2026-04-02")]))).toMatchObject([{ dueDate: "2026-05-03", label: "Payment status unknown", tone: "look", dueMinor: null, leftMinor: null }]);
+    // It closed before May began, so only its bill says that it is missing.
+    const later = check("2026-05", [purchase, pay("2026-04-02")], undefined, {}, TODAY, true, { from: "2026-05-01", through: "2026-05-31" });
+    expect(later.findings.map((f) => f.key.split(":")[0])).toContain("bill-unentered"); expect(later.summary).toContain("1 bill with unknown payment status");
+    // One whose cycle has not ended is not missing.
+    expect(billsOf(check("2026-03", [purchase, pay("2026-04-02")], undefined, {}, "2026-04-05")).every((b) => b.dueMinor !== null)).toBe(true);
   });
   it("show a debt once: with the later bill of the month that has taken it over", () => {
     expect(billsOf(check("2026-04", [purchase], [opening, march("2026-04-03"), april], {}, "2026-05-01")).map((b) => b.dueDate)).toEqual(["2026-05-05"]);
@@ -58,7 +67,7 @@ describe("the bills of a month", () => {
 
 describe("the statements that account for a month", () => {
   const first = facts("2026-02-10", 0, { periodStart: "2026-01-11", previousBalanceMinor: 0 }), second = facts("2026-03-10", 50_000), third = facts("2026-04-10", 50_000);
-  const states = (r: ReturnType<typeof check>) => r.cards![0].statements.map((s) => [s.text, s.tone]);
+  const states = (r: ReturnType<typeof check>) => r.evidence!.cards![0].statements.map((s) => [s.text, s.tone]);
   it("are not complete with the one that closes in the month", () => {
     const open = check("2026-03", [purchase, pay("2026-04-02")], [first, second]);
     expect(open).toMatchObject({ status: "review", summary: "1 statement needed" });
@@ -66,7 +75,7 @@ describe("the statements that account for a month", () => {
     expect(check("2026-03", [purchase, pay("2026-04-02")], [first, second, facts("2026-04-10", 0)])).toMatchObject({ status: "passed", findings: [] });
   });
   it("are awaited while a cycle runs, and needed once it is over", () => {
-    const at = (today: string) => check("2026-03", [purchase], [first, second], {}, today).cards![0].statements.at(-1)!;
+    const at = (today: string) => check("2026-03", [purchase], [first, second], {}, today).evidence!.cards![0].statements.at(-1)!;
     expect(at("2026-04-05")).toMatchObject({ tone: "quiet", detail: expect.stringMatching(/^Awaiting statement, expected on 10 Apr/) });
     expect(at("2026-04-10").tone).toBe("quiet");
     expect(at("2026-04-11")).toMatchObject({ tone: "look", detail: "Statement needed" });
@@ -74,12 +83,12 @@ describe("the statements that account for a month", () => {
   });
   it("can be one statement when a cycle ends with the month", () => {
     const whole = [facts("2026-02-28", 0, { periodStart: "2026-02-01", previousBalanceMinor: 0 }), facts("2026-03-31", 50_000, { periodStart: "2026-03-01", dueDate: "2026-04-24" })];
-    expect(check("2026-03", [purchase], whole, { closingDay: 31 })).toMatchObject({ status: "passed", cards: [{ statements: [{}] }] });
+    expect(check("2026-03", [purchase], whole, { closingDay: 31 })).toMatchObject({ status: "passed", evidence: { cards: [{ statements: [{}] }] } });
   });
   it("ask for the cycles of the month only, when nothing was entered for years", () => {
     const old = [facts("2022-07-07", 0, { periodStart: "2022-06-08", previousBalanceMinor: 0 })], read = check("2026-03", [], old, { closingDay: 7 });
     expect(states(read)).toEqual([[expect.stringMatching(/^0?8 Feb 2026 to 0?7 Mar 2026$/), "look"], [expect.stringMatching(/^0?8 Mar 2026 to 0?7 Apr 2026$/), "look"]]);
-    expect(read.cards![0].note).toMatch(/last statement before this month closed on 0?7 Jul 2022/);
+    expect(read.evidence!.cards![0].note).toMatch(/last statement before this month closed on 0?7 Jul 2022/);
     // Also when a later one is there, and the months between are not.
     expect(states(check("2026-03", [], [...old, facts("2026-04-07", 0, { periodStart: "2026-03-08" })], { closingDay: 7 })).map((s) => s[0])).toEqual([expect.stringMatching(/1 Mar 2026 to 0?7 Mar 2026$/), expect.stringMatching(/8 Mar 2026 to 0?7 Apr 2026$/)]);
   });
@@ -91,7 +100,7 @@ describe("the statements that account for a month", () => {
   });
   it("begin where the card is followed, and do not claim the days before", () => {
     const later = check("2026-02", [], [facts("2026-03-10", 50_000, { periodStart: "2026-02-15", previousBalanceMinor: 0 })]);
-    expect(later.cards![0].note).toMatch(/^Followed from 15 Feb/);
+    expect(later.evidence!.cards![0].note).toMatch(/^Followed from 15 Feb/);
     expect(check("2026-01", [], [facts("2026-03-10", 50_000, { periodStart: "2026-02-15" })]).status).toBe("not-applicable");
   });
   it("report one that differs from the bank", () => {
@@ -100,7 +109,7 @@ describe("the statements that account for a month", () => {
   it("never pass without the transactions of the card", () => {
     const read = check("2026-03", [purchase], [first, second, third], {}, today, false);
     expect(read.status).toBe("unavailable");
-    expect(read.cards![0].statements.every((s) => s.tone === "bad")).toBe(true);
+    expect(read.evidence!.cards![0].statements.every((s) => s.tone === "bad")).toBe(true);
   });
 });
 it("has nothing to say about a budget without cards", () => {

@@ -2,13 +2,13 @@ import { emptyFilterState } from "@/components/transactions/transactionPickerQue
 import type { LoadedCategory } from "@/features/budget-management/types";
 import { DEFAULT_SETTINGS } from "@/lib/period-close/model";
 import type { Schedule } from "@/types/entities";
-import { balanceRows, checkBalances, checkBudget, checkLoans, checkQuality, checkSchedules, checkUnreconciled, couldNotCheck, fingerprintOf, reviewSign, unrecorded, withReview } from "./checks";
+import { balanceRows, checkBalances, checkBudget, checkLoans, checkQuality, checkSchedules, checkUnreconciled, couldNotCheck, entriesIn, fingerprintOf, recordedBy, reviewSign, withReview } from "./checks";
 import { spanOf, type AccountsRead, type BudgetRead, type CloseAccount, type ScheduleEntry } from "./reads";
 import { statementBalance } from "./statementProof";
 
 const span = spanOf("2026-12", "2027-01-05");
 const account = (id: string, more: Partial<CloseAccount> = {}): CloseAccount => ({ id, name: id, closed: false, accountClass: "bank", ...more });
-const read = (more: Partial<AccountsRead> = {}): AccountsRead => ({ accounts: [account("a")], balances: new Map([["a", 100]]), active: new Set(["a"]), statements: new Map(), ...more });
+const read = (more: Partial<AccountsRead> = {}): AccountsRead => ({ accounts: [account("a")], balances: new Map([["a", 100]]), cleared: new Map([["a", 60]]), active: new Set(["a"]), statements: new Map(), ...more });
 const typed = (accountId: string, amountMinor: number) => ({ accountId, amountMinor, actualMinor: 0, checkedAt: "" });
 
 it("looks at a month up to its last day, and up to today while it is running", () => {
@@ -22,10 +22,10 @@ describe("account balances", () => {
     const r = read({ accounts, balances: new Map([["a", 1], ["old", 5], ["cash", 3], ["My bank account", 9], ["s", 2]]), active: new Set() });
     expect(balanceRows(r, DEFAULT_SETTINGS, []).map((x) => x.account.id)).toEqual(["a", "s"]);
     expect(balanceRows(r, { ...DEFAULT_SETTINGS, include: ["cash"], exclude: ["s"] }, []).map((x) => x.account.id)).toEqual(["a", "cash"]);
-    expect(checkBalances([], span).status).toBe("not-applicable");
+    expect(checkBalances([]).status).toBe("not-applicable");
   });
   it("passes only when every balance is equal to the last hundredth, and compares with what Actual has now", () => {
-    const status = (r: AccountsRead, amount?: number) => checkBalances(balanceRows(r, DEFAULT_SETTINGS, amount === undefined ? [] : [typed("a", amount)]), span).status;
+    const status = (r: AccountsRead, amount?: number) => checkBalances(balanceRows(r, DEFAULT_SETTINGS, amount === undefined ? [] : [typed("a", amount)])).status;
     expect(status(read())).toBe("review");
     expect(status(read(), 100)).toBe("passed");
     expect(status(read(), 101)).toBe("review");
@@ -44,13 +44,15 @@ describe("account balances", () => {
 });
 
 it("counts unreconciled entries of the chosen accounts only, and says so when there are none chosen", () => {
-  const found = new Map([["a", { count: 2, inMinor: 500, outMinor: -700 }], ["b", { count: 9, inMinor: 0, outMinor: -1 }]]), accounts = [account("a"), account("b")];
+  const none = { count: 0, inMinor: 0, outMinor: 0 }, found = new Map([["a", { month: { count: 2, inMinor: 500, outMinor: -700 }, earlier: { count: 1, inMinor: 0, outMinor: -5 } }], ["b", { month: none, earlier: { count: 9, inMinor: 0, outMinor: -1 } }]]), accounts = [account("a"), account("b")];
   expect(checkUnreconciled(found, accounts, { reconcile: [] }, span).status).toBe("not-applicable");
   const result = checkUnreconciled(found, accounts, { reconcile: ["a"] }, span);
-  expect(result).toMatchObject({ status: "review", summary: expect.stringContaining("2 entries") });
-  // Everything up to the end of the month, however old.
-  expect(result.findings[0].fix).toMatchObject({ filter: { bank: "unreconciled", base: emptyFilterState({ date: { preset: "custom", to: "2026-12-31" }, accounts: { ids: ["a"], not: false } }) } });
-  expect(checkUnreconciled(new Map(), accounts, { reconcile: ["a"] }, span).status).toBe("passed");
+  expect(result).toMatchObject({ status: "review", summary: "2 entries in the month · 1 entry from before it", evidence: { unreconciled: [{ id: "a", month: { count: 2 }, earlier: { count: 1 } }] } });
+  // Each part leads to its own days.
+  expect(entriesIn(["a"], "month", span).base.date).toMatchObject({ from: "2026-12-01", to: "2026-12-31" }); expect(entriesIn(["a"], "all", span).base).toEqual(emptyFilterState({ date: { preset: "custom", to: "2026-12-31" }, accounts: { ids: ["a"], not: false } }));
+  expect(entriesIn(["a"], "earlier", span, "unreconciled")).toMatchObject({ bank: "unreconciled", base: { date: { to: "2026-11-30" } } });
+  // An account where nothing is open is shown as well.
+  expect(checkUnreconciled(new Map(), accounts, { reconcile: ["a"] }, span)).toMatchObject({ status: "passed", evidence: { unreconciled: [{ id: "a", month: none, earlier: none }] } });
 });
 
 it("lists the kinds of transaction findings apart", () => {
@@ -59,7 +61,7 @@ it("lists the kinds of transaction findings apart", () => {
   const pair = { uncategorized: 0, duplicates: [], transfers: [{ key: "transfer:x+y", ids: ["x", "y"] }] };
   expect(checkQuality({ ...pair, inReview: true }, span).findings[0].fix).toEqual({ label: "Review", to: "review", keys: ["transfer:x+y"] });
   expect(checkQuality({ ...pair, inReview: false }, span).findings[0].fix).toMatchObject({ to: "entries", ids: ["x", "y"] });
-  expect(checkQuality({ uncategorized: 0, duplicates: [], transfers: [], inReview: true }, span).status).toBe("passed");
+  expect(checkQuality({ uncategorized: 0, duplicates: [], transfers: [], inReview: true }, span)).toMatchObject({ status: "passed", evidence: { quality: { uncategorized: 0, duplicates: 0, transfers: 0 } } });
 });
 
 describe("schedules", () => {
@@ -91,26 +93,38 @@ describe("schedules", () => {
     const [found] = check(monthly({ nextDate: "2026-12-05" }), [], [entry("2026-12-06", { id: "loose", schedule: null })]).findings;
     expect(found).toMatchObject({ detail: expect.stringContaining("may be it"), fix: { to: "entries", ids: ["loose"] } });
   });
+  it("keeps the entry that stands for each date, and never takes a similar one for it", () => {
+    expect(check(monthly(), [entry("2026-11-05"), entry("2026-12-04", { id: "e", amount: -950 })]).evidence!.schedules).toEqual([{ key: "s:2026-12-05", name: "Rent", due: "2026-12-05", expectedMinor: -900, upToMinor: null, entry: { id: "e", date: "2026-12-04", amountMinor: -950 }, similar: null, state: "recorded", note: null }]);
+    expect(check(monthly({ nextDate: "2026-12-05", amount: { num1: -900, num2: -800 } }), [], [entry("2026-12-06", { id: "loose", schedule: null })]).evidence!.schedules).toMatchObject([{ state: "missing", entry: null, similar: { id: "loose" }, expectedMinor: -900, upToMinor: -800 }]);
+    expect(check(monthly()).evidence!.schedules).toMatchObject([{ state: "uncertain", note: expect.stringMatching(/^Skipped, or changed since/) }]);
+  });
   it("takes one entry for one occurrence", () => {
-    expect(unrecorded(["2026-12-01", "2026-12-08", "2026-12-15"], ["2026-12-01", "2026-12-14"])).toEqual(["2026-12-08"]);
-    expect(unrecorded(["2026-12-01", "2026-12-02"], ["2026-12-02"])).toEqual(["2026-12-01"]);
+    const by = (dates: string[], entries: string[]) => recordedBy(dates, entries.map((date) => ({ date }))).map((e) => e?.date ?? null);
+    expect(by(["2026-12-01", "2026-12-08", "2026-12-15"], ["2026-12-01", "2026-12-14"])).toEqual(["2026-12-01", null, "2026-12-14"]);
+    expect(by(["2026-12-01", "2026-12-02"], ["2026-12-02"])).toEqual([null, "2026-12-02"]);
   });
 });
 
 it("reads overspending by the kind of budget", () => {
   const category = (id: string, more: Partial<LoadedCategory>): LoadedCategory => ({ id, name: id, groupId: "g", groupName: "g", isIncome: false, hidden: false, budgeted: 0, actuals: 0, balance: 0, carryover: false, ...more });
-  const state = (list: LoadedCategory[]) => ({ categoriesById: Object.fromEntries(list.map((c) => [c.id, c])) }) as unknown as BudgetRead["state"];
+  const summary = { totalIncome: 500, totalBudgeted: -200, totalSpent: -250, totalBalance: -40, toBudget: 7, fromLastMonth: 0, incomeAvailable: 500, lastMonthOverspent: 0, forNextMonth: 0 };
+  const state = (list: LoadedCategory[]) => ({ summary, groupsById: { g: { id: "g", name: "g", isIncome: true, hidden: false, categoryIds: list.filter((c) => c.isIncome).map((c) => c.id) } }, groupOrder: ["g"], categoriesById: Object.fromEntries(list.map((c) => [c.id, c])) }) as unknown as BudgetRead["state"];
   const envelope = state([category("covered", { budgeted: 100, actuals: -150, balance: 20 }), category("carried", { actuals: -10, balance: -10, carryover: true }), category("short", { actuals: -30, balance: -30 })]);
   expect(checkBudget({ mode: "envelope", state: envelope }, span).findings).toMatchObject([{ text: "short", amountMinor: 30 }]);
   const tracking = state([category("under", { budgeted: 100, actuals: -90 }), category("over", { budgeted: 100, actuals: -140 }), category("unplanned", { actuals: -20 }), category("salary", { isIncome: true, actuals: 5 })]);
   expect(checkBudget({ mode: "tracking", state: tracking }, span)).toMatchObject({ status: "review", findings: [{ text: "over", amountMinor: 40 }, { text: "unplanned", amountMinor: 20 }] });
+  // The totals are the budget's own, and not added up from the categories that are over.
+  expect(checkBudget({ mode: "envelope", state: envelope }, span).evidence!.budget).toMatchObject({ plan: [], amounts: [{ name: "income", minor: 500 }, { name: "assigned", minor: 200 }, { name: "spent", minor: 250 }, { name: "available", minor: -40 }, { name: "to-budget", minor: 7 }], rows: [{ state: "covered" }, { state: "carried" }, { state: "uncovered" }] });
+  expect(checkBudget({ mode: "tracking", state: tracking }, span).evidence!.budget).toMatchObject({ amounts: [], plan: [{ name: "income", actualMinor: 500 }, { name: "spending", plannedMinor: 200, actualMinor: 250, differenceMinor: -50 }, { name: "net", actualMinor: 250 }], rows: [{ id: "under", state: "under" }, { id: "over" }, { id: "unplanned" }] });
 });
 
 it("reports missed and short installments, and a loan that could not be read as not checked", () => {
-  const i = (no: number, dueDate: string, status: "recorded" | "missing" | "check", checkKind?: "short" | "drift") => ({ no, dueDate, status, scheduledMinor: 10, note: null, checkKind });
+  const i = (no: number, dueDate: string, status: "recorded" | "missing" | "check", checkKind?: "short" | "drift") => ({ no, dueDate, status, scheduledMinor: 10, note: null, checkKind, payment: status === "missing" ? null : ({ id: `p${no}`, date: dueDate, amountMinor: status === "check" ? 4 : 10 } as never) });
   expect(checkLoans([], span).status).toBe("not-applicable");
-  expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-12-01", "recorded")] }], span).status).toBe("passed");
+  expect(checkLoans([{ id: "l", name: "Car", installments: [i(0, "2026-11-01", "recorded"), i(1, "2026-12-01", "recorded")] }], span)).toMatchObject({ status: "passed", evidence: { loans: [{ no: 1, state: "paid", earlier: false, expectedMinor: 10, leftMinor: 0, payment: { id: "p1", date: "2026-12-01", amountMinor: 10 } }] } });
+  expect(checkLoans([{ id: "l", name: "Car", installments: [i(0, "2026-11-01", "recorded")] }], span)).toMatchObject({ status: "not-applicable", summary: "No repayment was due in the month" });
   expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-10-01", "missing"), i(2, "2026-11-01", "check", "drift"), i(3, "2026-11-15", "check", "short")] }], span).findings.map((f) => f.key.split(":")[2])).toEqual(["1", "3"]);
+  expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-10-01", "missing"), i(3, "2026-11-15", "check", "short")] }], span).evidence!.loans).toMatchObject([{ state: "missing", earlier: true, leftMinor: 10, payment: null }, { state: "short", earlier: true, leftMinor: null, payment: { amountMinor: 4 } }]);
   expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-10-01", "missing")] }], span)).toMatchObject({ status: "overdue", summary: "1 installment missed" });
   expect(checkLoans([{ id: "l", name: "Car", installments: [{ ...i(1, "2026-12-30", "missing"), status: "upcoming" }] }], span)).toMatchObject({ status: "awaiting", summary: "1 installment to be paid" });
   expect(checkLoans([{ id: "l", name: "Car", problem: "No terms" }], span).status).toBe("unavailable");
@@ -121,7 +135,7 @@ it("is reviewed only while it says what it said then, and never where that is no
   expect(withReview("quality", found(3), reviews)).toEqual({ ...found(3), status: "reviewed" });
   expect(withReview("quality", found(4), reviews).status).toBe("review"); expect(withReview("quality", found(0), reviews).status).toBe("passed");
   const failed = couldNotCheck(new Error("offline")); expect(withReview("quality", failed, { quality: { sign: reviewSign(failed), at: "" } }).status).toBe("unavailable");
-  const off = checkBalances(balanceRows(read(), DEFAULT_SETTINGS, []), span); expect(withReview("balances", off, { balances: { sign: reviewSign(off), at: "" } } as never).status).toBe("review");
+  const off = checkBalances(balanceRows(read(), DEFAULT_SETTINGS, [])); expect(withReview("balances", off, { balances: { sign: reviewSign(off), at: "" } } as never).status).toBe("review");
 });
 
 it("never passes what could not be read, and notices when a finding changed", () => {
