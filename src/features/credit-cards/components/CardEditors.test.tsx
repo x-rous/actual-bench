@@ -370,6 +370,26 @@ it("records limit changes in Settings: the field turns read-only with the limit 
   expect(saved.cards[0].creditLimitMinor).toBe(1500000);
 });
 
+it("changes the billing days from a date, and shows the long cycle that makes, without touching the days before it", async () => {
+  resetCreditCardStore();
+  const card = addCard(creditCardStore, { budgetSyncId: "budget", accountId: "card", bankTimeZone: "UTC", closingDay: 10, dueRule: { kind: "day-of-month", value: 3 } });
+  const onSaved = jest.fn();
+  render(<CardEditor budgetSyncId="budget" card={card} accounts={[]} canRegister onClose={jest.fn()} onSaved={onSaved} />);
+  fireEvent.click(screen.getByRole("button", { name: "Change billing days from a date" }));
+  const dialog = screen.getByRole("dialog", { name: "Change billing days from a date" });
+  fireEvent.change(within(dialog).getByLabelText("New days start on"), { target: { value: "01 Jun 2025" } });
+  fireEvent.blur(within(dialog).getByLabelText("New days start on"));
+  fireEvent.change(within(dialog).getByLabelText("Statement closing day"), { target: { value: "25" } });
+  fireEvent.change(within(dialog).getByLabelText("Payment due day"), { target: { value: "18" } });
+  expect(within(dialog).getByRole("status")).toHaveTextContent("The statement before closes 10 May 2025, the first on the new days closes 25 Jun 2025 (46 days) and is due 18 Jul 2025.");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Add change" }));
+  expect(within(dialog).getByRole("list", { name: "Billing day history" })).toHaveTextContent("01 Jun 2025closes on the 25th · due on the 18th");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save card" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  expect(creditCardStore.getState().workspaces.budget.cards[0]).toMatchObject({ closingDay: 10, billingChanges: [{ effectiveDate: "2025-06-01", closingDay: 25, dueRule: { value: 18 } }] });
+});
+
 it("makes the Credit limit field editable again once every change is removed", () => {
   resetCreditCardStore();
   const card = addCard(creditCardStore, { budgetSyncId: "budget", accountId: "card", bankTimeZone: "UTC", creditLimitMinor: 1500000 });

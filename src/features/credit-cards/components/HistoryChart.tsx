@@ -33,14 +33,14 @@ export function HistoryChart(props: Props) {
     return gap ? [{ date: addMonths(previous.date, 1), value: null }, point] : [point];
   });
   if (points.filter((point) => point.value !== null).length < (allowSingle ? 1 : 2)) {
-    return <div className="flex min-w-0 flex-col rounded-lg border border-border bg-background p-4">
+    return <div className="flex min-w-0 flex-col border border-border bg-background p-4">
       <h3 className="text-sm font-semibold">{title}</h3>
       <p className="mt-3 text-xs text-muted-foreground">
         {allowSingle ? "No known values in the tracked history yet." : "At least two statement periods with known values are needed for a trend."}
       </p>
     </div>;
   }
-  return <figure className="flex min-w-0 flex-col rounded-lg border border-border bg-background p-4">
+  return <figure className="flex min-w-0 flex-col border border-border bg-background p-4">
     <figcaption className="mb-3 text-sm font-semibold">{title}</figcaption>
     {kind === "bar"
       ? <MonthlyBars fallback={loading} title={title} points={chartPoints} monthly={monthly} tone={tone} percent={percent} />

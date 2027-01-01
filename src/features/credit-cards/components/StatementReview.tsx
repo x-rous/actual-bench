@@ -478,7 +478,8 @@ function Reconciliation({ statement, review, breakdown, match, undecided, onShow
   return <div role="group" aria-label="Reconciliation"
     className="-mx-4 flex flex-wrap items-end gap-x-3 gap-y-2 border-y bg-muted/30 px-4 py-1.5">
     <Figure label="Previous" value={review.startingBalanceMinor === null ? "Not entered" : money(review.startingBalanceMinor)}
-      line={review.startingBalanceMinor === null ? "Enter the previous balance in the bank figures" : undefined} muted={review.startingBalanceMinor === null} />
+      line={review.startingBalanceMinor === null ? "Enter the previous balance in the bank figures"
+        : review.carriedFrom ? `Carried forward from ${formatCardDate(review.carriedFrom)}` : undefined} muted={review.startingBalanceMinor === null} />
     {terms.map((term) => {
       const signed = term.minor === null ? null : term.minor * term.sign;
       return <span key={term.label} className="flex items-end gap-3">

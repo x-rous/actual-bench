@@ -23,6 +23,8 @@ export type PlanCandidate = {
   /** Principal moved back to the card since the booking. */
   movedBackMinor: number;
   remainingMinor: number;
+  /** Moved back to the card beyond what was booked: a booking is missing, or a transfer carries the wrong tag. */
+  excessMinor: number;
   finished: boolean;
   lastDate: string;
   transfers: number;
@@ -127,6 +129,7 @@ function build(card: Card, workspace: Workspace, snapshot: ActivitySnapshot): Pl
         originalMinor,
         movedBackMinor,
         remainingMinor: Math.max(0, originalMinor - movedBackMinor),
+        excessMinor: Math.max(0, movedBackMinor - originalMinor),
         finished: bookings.length > 0 && movedBackMinor >= originalMinor,
         lastDate: sorted.at(-1)!.date,
         transfers: sorted.length,

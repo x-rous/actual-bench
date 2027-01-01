@@ -1,0 +1,33 @@
+import { closingAfter, cycleDates, hasNoStatement } from "./cycles";
+import { deriveCardView } from "./derive/cardView";
+import { facts, row, setup, snapshot } from "./fixtures/testKit";
+
+const change = { effectiveDate: "2026-06-01", closingDay: 25, dueRule: { kind: "day-of-month" as const, value: 18 }, closingDaysBeforeDue: null };
+
+it("keeps the old billing days before a change and makes one longer cycle at it", () => {
+  const { card } = setup({ closingDay: 10, billingChanges: [change] });
+  const closes: string[] = [];
+  for (let day = "2026-03-31"; closes.length < 4; day = closes.at(-1)!) closes.push(closingAfter(card(), day)!);
+  expect(closes).toEqual(["2026-04-10", "2026-05-10", "2026-06-25", "2026-07-25"]);
+  expect(cycleDates(card(), "2026-05-10")).toMatchObject({ dueDate: "2026-06-03" });
+  expect(cycleDates(card(), "2026-06-25")).toEqual({ periodStart: "2026-05-11", closingDate: "2026-06-25", dueDate: "2026-07-18" });
+});
+
+it("tells apart a missing statement, a carried balance, no activity and one the bank did not issue", async () => {
+  const view = (test: ReturnType<typeof setup>, rows: Parameters<typeof snapshot>[0], owed: number) => deriveCardView({ card: test.card(), workspace: test.workspace(), snapshot: snapshot(rows), rawSignedBalanceMinor: -owed, today: "2026-05-20" });
+  const states = (v: ReturnType<typeof view>) => Object.fromEntries([...v.rows, ...v.otherCycles].map((r) => [r.statement.closingDate, r.cycle]));
+  const quiet = setup({}, [facts("2026-02-10", 0, { previousBalanceMinor: 0 })]);
+  expect(states(view(quiet, [], 0))).toMatchObject({ "2026-02-10": "recorded", "2026-03-10": "no-activity", "2026-04-10": "no-activity", "2026-06-10": "upcoming" });
+  const owing = setup({}, [facts("2026-02-10", 50000, { previousBalanceMinor: 50000 })]);
+  expect(states(view(owing, [], 50000))).toMatchObject({ "2026-03-10": "carried" });
+  expect(states(view(quiet, [row({ id: "a", date: "2026-03-01", amount: -700 })], 700))).toMatchObject({ "2026-03-10": "missing" });
+
+  await quiet.store.getState().setNoStatement("budget", quiet.cardId, quiet.card().revision, ["2026-03-10", "2026-04-10"], true);
+  expect(quiet.workspace().statements).toHaveLength(1);
+  expect(states(view(quiet, [], 0))).toMatchObject({ "2026-03-10": "not-issued", "2026-04-10": "not-issued", "2026-05-10": "no-activity" });
+  // A statement entered for the cycle after all takes the mark back.
+  await quiet.store.getState().recordStatement("budget", quiet.cardId, facts("2026-04-10", 0));
+  expect([hasNoStatement(quiet.card(), "2026-03-10"), hasNoStatement(quiet.card(), "2026-04-10")]).toEqual([true, false]);
+  await quiet.store.getState().undo("budget");
+  expect(hasNoStatement(quiet.card(), "2026-04-10")).toBe(true);
+});

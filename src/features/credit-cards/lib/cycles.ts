@@ -1,11 +1,17 @@
 import { addDays, addMonths, dateInMonth, daysBetween, isLastDayOfMonth, parseIsoDate } from "@/lib/financial-models/calendar/dates";
 import { revolvingPayment } from "@/lib/financial-models/loan/revolving";
-import type { Card, DueRule, Statement, StatementFacts } from "./models";
+import type { BillingChange, Card, DueRule, Statement, StatementFacts } from "./models";
 
-export type BillingDays = Pick<Card, "closingDay" | "dueRule" | "closingDaysBeforeDue">;
+/** Billing days as they are at one time. */
+type Rule = Pick<Card, "closingDay" | "dueRule" | "closingDaysBeforeDue">;
+/** Billing days with the dates from which they changed, if they did. */
+export type BillingDays = Rule & Partial<Pick<Card, "billingChanges">>;
+
+/** A close this near another one is the same cycle, closed a few days off its rule. */
+export const SAME_CYCLE_DAYS = 15;
 
 /** A fixed due day with the close a set number of days before it, so the closing day moves; else null. */
-export function floatingClose(card: BillingDays) {
+export function floatingClose(card: Rule) {
   return card.closingDaysBeforeDue !== null && card.dueRule?.kind === "day-of-month"
     ? { dueDay: card.dueRule.value, days: card.closingDaysBeforeDue }
     : null;
@@ -26,7 +32,7 @@ function dayInMonth(index: number, day: number) {
 }
 
 /** The predicted close of one cycle: the month of its due day when the close floats, else of its closing day. */
-function closingIn(card: BillingDays, index: number) {
+function closingIn(card: Rule, index: number) {
   const floating = floatingClose(card);
   return floating ? addDays(dayInMonth(index, floating.dueDay), -floating.days) : dayInMonth(index, card.closingDay!);
 }
@@ -41,29 +47,89 @@ function dueMonth(floating: { dueDay: number; days: number }, closingDate: strin
     .sort((a, b) => distance(a) - distance(b))[0] ?? month + 1;
 }
 
+function shiftWithin(rule: Rule, closingDate: string, months: number) {
+  const floating = floatingClose(rule);
+  return floating
+    ? closingIn(rule, dueMonth(floating, closingDate) + months)
+    : addMonths(closingDate, months, rule.closingDay ?? parseIsoDate(closingDate).day);
+}
+
+function closingWithin(rule: Rule, date: string) {
+  let index = monthIndex(date) - 1;
+  while (closingIn(rule, index) <= date) index += 1;
+  return closingIn(rule, index);
+}
+
+/** The billing days in force for a statement that closes on `date`. */
+export function billingOn(card: BillingDays, date: string): Rule {
+  return card.billingChanges?.findLast((change) => change.effectiveDate <= date) ?? card;
+}
+
+/** One stretch of billing days: its first and last predicted close. The first stretch has no first close, the last one no last. */
+type Stretch = { rule: Rule; first: string | null; last: string | null };
+const stretchCache = new WeakMap<object, Stretch[]>();
+
+/**
+ * The stretches that have a close at all. The first close on new billing days is at least
+ * `SAME_CYCLE_DAYS` after the last one on the old: a bank makes one longer cycle, not one of a few days.
+ */
+function stretchesOf(card: BillingDays): Stretch[] {
+  let found = stretchCache.get(card);
+  if (found) return found;
+  found = [{ rule: card, first: null, last: null }];
+  for (const change of card.billingChanges ?? []) {
+    // A change that comes before the previous one had a close takes its place.
+    while (found.at(-1)!.first !== null && found.at(-1)!.first! >= change.effectiveDate) found.pop();
+    const before = found.at(-1)!;
+    const next = closingWithin(before.rule, addDays(change.effectiveDate, -1));
+    before.last = shiftWithin(before.rule, next, -1);
+    const from = [addDays(change.effectiveDate, -1), addDays(before.last, SAME_CYCLE_DAYS - 1)].sort()[1];
+    found.push({ rule: change, first: closingWithin(change, from), last: null });
+  }
+  stretchCache.set(card, found);
+  return found;
+}
+
 /** The predicted close `months` cycles after (or before) a closing date. */
 export function shiftClosing(card: BillingDays, closingDate: string, months: number) {
-  const floating = floatingClose(card);
-  return floating
-    ? closingIn(card, dueMonth(floating, closingDate) + months)
-    : addMonths(closingDate, months, card.closingDay ?? parseIsoDate(closingDate).day);
+  if (!card.billingChanges?.length) return shiftWithin(card, closingDate, months);
+  const stretches = stretchesOf(card);
+  let at = Math.max(0, stretches.findLastIndex((entry) => entry.rule === card || (entry.rule as BillingChange).effectiveDate <= closingDate));
+  let close = closingDate;
+  for (let left = Math.abs(months); left > 0; left -= 1) {
+    const { rule, first, last } = stretches[at];
+    const next = shiftWithin(rule, close, Math.sign(months));
+    if (months > 0 && last !== null && next > last) close = stretches[++at].first!;
+    else if (months < 0 && first !== null && next < first) close = stretches[--at].last!;
+    else close = next;
+  }
+  return close;
 }
 
 /** The first predicted close after a date; the card needs a closing rule. */
 export function closingAfter(card: BillingDays, date: string) {
-  let index = monthIndex(date) - 1;
-  while (closingIn(card, index) <= date) index += 1;
-  return closingIn(card, index);
+  if (!card.billingChanges?.length) return closingWithin(card, date);
+  for (const { rule, first, last } of stretchesOf(card)) {
+    if (last !== null && last <= date) continue;
+    return first !== null && first > date ? first : closingWithin(rule, date);
+  }
+  throw new Error("The last billing days of a card have no end");
 }
 
 /** Calendar rules are predictions, with short months clamped by the shared calendar. */
 export function cycleDates(card: BillingDays, closingDate: string) {
   const periodStart = addDays(shiftClosing(card, closingDate, -1), 1);
-  const floating = floatingClose(card);
+  const rule = billingOn(card, closingDate);
+  const floating = floatingClose(rule);
   const dueDate = floating
     ? dayInMonth(dueMonth(floating, closingDate), floating.dueDay)
-    : dueDateFor(card.dueRule, closingDate);
+    : dueDateFor(rule.dueRule, closingDate);
   return { periodStart, closingDate, dueDate };
+}
+
+/** Whether the bank issued no statement for the cycle that closes on or near `closingDate`, as the user said. */
+export function hasNoStatement(card: Pick<Card, "noStatementDates">, closingDate: string) {
+  return card.noStatementDates.some((date) => Math.abs(daysBetween(date, closingDate)) < SAME_CYCLE_DAYS);
 }
 
 /** The due date a rule gives for one closing date; the closing date itself without a rule. */
@@ -101,8 +167,8 @@ export function bankToday(timeZone: string, now = new Date()) {
 
 export function recentClosings(card: Card, today: string, count: number) {
   if (!hasClosingRule(card)) return [];
-  const latest = shiftClosing(card, closingAfter(card, today), -1);
-  return Array.from({ length: Math.max(1, count) }, (_, index) => shiftClosing(card, latest, -index));
+  let close = closingAfter(card, today);
+  return Array.from({ length: Math.max(1, count) }, () => (close = shiftClosing(card, close, -1)));
 }
 
 /** Generic percentage + floor estimate, using the existing revolving model's exact math. */

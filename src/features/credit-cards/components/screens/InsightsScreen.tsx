@@ -11,6 +11,7 @@ import { carriedDebtPoints } from "../../lib/insights";
 import { formatCardDate } from "../../lib/displayDates";
 import { formatPercentBps } from "../../lib/percent";
 import { sumMinor } from "../../lib/statements";
+import { Band } from "../primitives/Band";
 import { HistoryChart } from "../HistoryChart";
 import type { CardEntry } from "../cardEntry";
 import { MISSING, money, plural } from "../primitives/format";
@@ -23,9 +24,9 @@ type Props = {
 };
 
 function Stat({ label, value, detail }: { label: string; value: ReactNode; detail?: ReactNode }) {
-  return <div className="min-w-0 rounded-lg border bg-background px-4 py-3">
+  return <div className="min-w-0 border-l border-border px-4 py-2.5 first:border-l-0">
     <dt className="text-xs text-muted-foreground">{label}</dt>
-    <dd className="mt-1 text-xl font-semibold tabular-nums">{value}</dd>
+    <dd className="text-lg leading-7 font-semibold tabular-nums">{value}</dd>
     {detail && <dd className="mt-0.5 text-xs text-muted-foreground">{detail}</dd>}
   </div>;
 }
@@ -47,8 +48,8 @@ function MinimumIllustration({ card, today, debtMinor, activePlans }: { card: Ca
     ? sumMinor([illustration.closing.accruedInterestMinor, ...illustration.events.map((event) => event.interestMinor)])
     : null;
   const apr = card.purchaseAprBps !== null ? ` at ${formatPercentBps(card.purchaseAprBps)}% APR` : "";
-  return <section aria-label="If you only pay the minimum" className="rounded-lg border bg-background">
-    <div className="border-b px-4 py-2.5">
+  return <section aria-label="If you only pay the minimum" className="bg-background">
+    <div className="border-b bg-muted/60 px-4 py-1.5">
       <h2 className="text-sm font-semibold">If you only pay the minimum</h2>
       <p className="text-xs text-muted-foreground">
         An estimate from Total owed {money(debtMinor)}{apr}; not a bank payoff quote.
@@ -108,11 +109,11 @@ export function InsightsScreen({ entry, workspace: saved, onStatement, onSetting
   const unknown = !interest.classificationKnown || !fees.classificationKnown;
 
   return <div className="min-h-0 flex-1 overflow-auto">
-    <div className="space-y-4 p-4">
-      <p className="text-xs text-muted-foreground">
+    <div className="divide-y divide-border border-b border-border">
+      <p className="px-4 py-2 text-xs text-muted-foreground">
         {formatCardDate(interest.from)} – {formatCardDate(interest.to)} · tracked history. Unknown periods stay gaps, never zero.
       </p>
-      <dl className="grid grid-cols-4 gap-3" aria-label="Interest, fees and payments">
+      <dl className="grid grid-cols-4" aria-label="Interest, fees and payments">
         <Stat label="Interest" value={interest.classificationKnown || interest.totalMinor > 0 ? money(interest.totalMinor) : MISSING}
           detail={costDetail(interest)} />
         <Stat label="Fees" value={fees.classificationKnown || fees.totalMinor > 0 ? money(fees.totalMinor) : MISSING}
@@ -120,13 +121,13 @@ export function InsightsScreen({ entry, workspace: saved, onStatement, onSetting
         <Stat label="Paid since tracking" value={money(paidMinor)} detail={`since ${formatCardDate(trackedFrom)}`} />
         <Stat label="Unpaid at last due date" value={money(lastCarry?.value)} detail={lastCarry ? formatCardDate(lastCarry.date) : "No due date passed yet"} />
       </dl>
-      {unknown && <div className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
+      {unknown && <div className="flex items-center justify-between gap-3 px-4 py-2 text-sm">
         <p>Some interest or fees aren&apos;t identified yet, so their totals may be incomplete.</p>
         <Button size="xs" variant="outline" onClick={onSettings}>Map categories</Button>
       </div>}
-      <section aria-label="Payment track record" className="rounded-lg border bg-background px-4 py-3">
-        <h2 className="text-sm font-semibold">Payment track record</h2>
-        <p className="mt-1 text-sm">
+      <section aria-label="Payment track record" className="pb-3">
+        <Band title="Payment track record" />
+        <p className="px-4 pt-3 text-sm">
           {bills.length
             ? `${inFull} of ${plural(bills.length, "bill")} paid in full by the due date · ${late} paid late`
               + ` · ${unpaid} with a balance unpaid at the due date`
@@ -136,11 +137,11 @@ export function InsightsScreen({ entry, workspace: saved, onStatement, onSetting
           key={row.statement.id}
           variant="link"
           size="xs"
-          className="mr-3 h-auto p-0"
+          className="mt-1 ml-4 h-auto p-0"
           onClick={() => onStatement(row.statement.id)}
         >{formatCardDate(row.statement.closingDate)} · {row.status.label}</Button>)}
       </section>
-      <div className={`grid items-stretch gap-4 ${zeroInterest ? "grid-cols-2" : "grid-cols-3"}`}>
+      <div className={`grid items-stretch divide-x divide-border [&>*]:border-y-0 [&>*]:border-r-0 [&>*:first-child]:border-l-0 ${zeroInterest ? "grid-cols-2" : "grid-cols-3"}`}>
         <HistoryChart title="Unpaid at due date" points={carry} kind="bar" />
         <HistoryChart title="Statement balances" points={balances} kind="line" />
         {!zeroInterest && <HistoryChart title="Interest charged, running total" tone="interest" kind="line" points={cumulative} />}

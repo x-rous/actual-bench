@@ -215,7 +215,8 @@ it("prepares estimates from Actual, pre-fills the editor with a check hint, and 
   render(<TestWorkspace />);
   openCard();
   fireEvent.click(screen.getByRole("tab", { name: /^Statements/ }));
-  expect(screen.getAllByText("Estimate").length).toBeGreaterThan(0);
+  // Money is owed and nothing was posted since.
+  expect(screen.getAllByText("Carried forward").length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole("button", { name: "Enter statement" }));
   expect(screen.getByLabelText("Statement balance")).toHaveValue("3,150.00");
   expect(screen.getByLabelText("Minimum due")).toHaveValue("63.00");

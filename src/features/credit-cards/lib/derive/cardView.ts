@@ -1,13 +1,38 @@
+import { addDays, daysBetween } from "@/lib/financial-models/calendar/dates";
 import type { ActivityRow, ActivitySnapshot } from "../activity";
-import { isOpeningStatement, type StatementDraft } from "../cycles";
+import { closingAfter, cycleDates, hasClosingRule, isOpeningStatement, SAME_CYCLE_DAYS, type StatementDraft } from "../cycles";
+import { formatCardDate } from "../displayDates";
 import { latestStatement } from "../insights";
 import type { Card, Statement, Workspace } from "../models";
-import { previewStatements, statementDrafts, statementReview } from "../statements";
+import { hasActivity, previewStatements, sumMinor, statementDrafts, statementReview } from "../statements";
 import { paymentAssignments, paymentRows, statementPayments, type StatementPayment } from "./payments";
-import { bankMatch, hasLaterStatement, needsAttention, paymentStatus, type BankMatch, type PaymentStatus } from "./status";
+import { bankMatch, hasLaterStatement, needsAttention, paymentStatus, type BankMatch, type PaymentStatus, type Tone } from "./status";
+
+/**
+ * What is known of one billing cycle that has closed. `missing`: it has no statement, though the bank should have issued one.
+ * `carried`: nothing was posted in it, and the card still owes. `no-activity`: nothing was posted and nothing is owed, so there
+ * may never have been a statement.
+ */
+export type CycleState = "recorded" | "missing" | "carried" | "no-activity" | /** The bank issued none, as the user said. */ "not-issued" | /** It has not closed yet. */ "upcoming";
+
+/** Days after a close in which a statement is still on its way rather than missing. */
+const ON_ITS_WAY = 10;
+/** A cycle without a statement, in words. */
+function cycleStatus(cycle: Exclude<CycleState, "recorded">, { closingDate, dueDate }: Statement, today: string): PaymentStatus {
+  const due = `Due ${formatCardDate(dueDate)} · estimated`, late = daysBetween(closingDate, today) > ON_ITS_WAY;
+  const [label, tone, line]: [string, Tone, string] = {
+    missing: [late ? "Statement missing" : "Statement expected", late ? "attention" : "muted", due],
+    carried: ["Carried forward", "muted", `Nothing was posted in this cycle · ${due}`],
+    "no-activity": ["No activity", "muted", "Nothing was posted and nothing is owed"],
+    "not-issued": ["No statement issued", "neutral", "As you marked it"],
+    upcoming: ["Open cycle", "info", `Closes ${formatCardDate(closingDate)} · estimated`],
+  }[cycle] as [string, Tone, string];
+  return { key: "estimate", label, tone, line, date: null, known: false, paid: false, late: false, overdue: false };
+}
 
 /** One statement as every screen shows it. */
 export type StatementRow = {
+  cycle: CycleState;
   statement: Statement;
   payment: StatementPayment | undefined;
   status: PaymentStatus;
@@ -36,6 +61,8 @@ export type CardView = {
   /** Payment and reversal rows with the statement each one pays first. */
   paymentList: { row: ActivityRow; date: string; statement: Statement | undefined }[];
   attentionCount: number;
+  /** Cycles that have no bill: the one that is running, and those the bank issued no statement for. Never counted as statements. */
+  otherCycles: StatementRow[];
 };
 
 type ViewInput = {
@@ -93,6 +120,16 @@ function startingPoint(card: Card, statement: Statement, workspace: Workspace, s
   return review.complete && !review.memberships.some((entry) => entry.decision === "included");
 }
 
+/** The cycle after the last close. It starts where the last saved statement ended, when that closed a few days off the billing days. */
+function upcomingCycle(card: Card, saved: readonly Statement[], today: string) {
+  const last = latestStatement([...saved], card.id)?.closingDate;
+  let closingDate = closingAfter(card, addDays(today, -1));
+  // This cycle's statement is there already.
+  if (last && daysBetween(last, closingDate) < SAME_CYCLE_DAYS) closingDate = closingAfter(card, closingDate);
+  const dates = cycleDates(card, closingDate);
+  return last && Math.abs(daysBetween(last, dates.periodStart)) < SAME_CYCLE_DAYS ? { ...dates, periodStart: addDays(last, 1) } : dates;
+}
+
 function calculate({ card, workspace, snapshot, rawSignedBalanceMinor, today }: ViewInput): CardView {
   const saved = workspace.statements.filter((entry) => entry.cardId === card.id);
   const drafts = snapshot && rawSignedBalanceMinor !== undefined
@@ -104,16 +141,29 @@ function calculate({ card, workspace, snapshot, rawSignedBalanceMinor, today }: 
   const statements = [...saved, ...previews];
   const payments = snapshot ? statementPayments(card, statementWorkspace, snapshot, today) : [];
   // Only the oldest estimate asks to be entered; later ones wait their turn.
-  const awaitingStatement = [...previews].sort((a, b) => a.closingDate.localeCompare(b.closingDate))[0];
+  const cycleOf = (statement: Statement): CycleState => !statement.estimate ? "recorded"
+    : !snapshot || hasActivity(snapshot, statement.periodStart, statement.closingDate) ? "missing" : statement.balanceMinor === 0 ? "no-activity" : "carried";
+  // One that may never have been issued is not asked for.
+  const awaitingStatement = previews.filter((entry) => cycleOf(entry) !== "no-activity").sort((a, b) => a.closingDate.localeCompare(b.closingDate))[0];
   const rows = statements.map((statement): StatementRow => {
     const payment = payments.find((entry) => entry.statementId === statement.id);
     const starting = startingPoint(card, statement, workspace, snapshot);
-    const status = paymentStatus(statement, payment, today, starting, hasLaterStatement(statements.filter((entry) => entry.closingDate <= today), statement));
+    const cycle = cycleOf(statement);
+    const status = cycle !== "recorded" ? cycleStatus(cycle, statement, today) : paymentStatus(statement, payment, today, starting, hasLaterStatement(statements.filter((entry) => entry.closingDate <= today), statement));
     const match = bankMatch(statement, statementWorkspace, snapshot);
     const attention = statement.estimate ? statement === awaitingStatement : needsAttention(match, status);
-    return { statement, payment, status, match, attention, startingPoint: starting };
+    return { cycle, statement, payment, status, match, attention, startingPoint: starting };
   });
   const bank = latestStatement(saved, card.id);
+  const other = (cycle: "not-issued" | "upcoming", dates: { periodStart: string; closingDate: string; dueDate: string }, balanceMinor: number): StatementRow => {
+    const statement: Statement = { ...previewStatements(card.id, [{ ...dates, balanceMinor, minimumDueMinor: 0, amountDueMinor: null, previousBalanceMinor: null, minimumKnown: false }])[0], id: `${cycle}:${card.id}:${dates.closingDate}` };
+    return { cycle, statement, payment: undefined, status: cycleStatus(cycle, statement, today), match: { key: "not-entered", label: "", tone: "muted", line: "", attention: false }, attention: false, startingPoint: false };
+  };
+  const owedNow = rawSignedBalanceMinor === undefined || !snapshot ? undefined : sumMinor([-rawSignedBalanceMinor, snapshot.futureDeltaMinor ?? 0]);
+  const otherCycles = [
+    ...(card.status === "active" && hasClosingRule(card) && owedNow !== undefined ? [other("upcoming", upcomingCycle(card, saved, today), owedNow)] : []),
+    ...card.noStatementDates.map((closingDate) => other("not-issued", cycleDates(card, closingDate), 0)),
+  ];
   const assignments = snapshot ? paymentAssignments(card, statementWorkspace, snapshot, today) : new Map<string, { statementId: string }>();
   const paymentList = snapshot
     ? paymentRows(card, statementWorkspace, snapshot).map(({ row, date }) => ({
@@ -133,5 +183,6 @@ function calculate({ card, workspace, snapshot, rawSignedBalanceMinor, today }: 
     awaitingStatement,
     paymentList,
     attentionCount: rows.filter((row) => row.attention).length,
+    otherCycles,
   };
 }

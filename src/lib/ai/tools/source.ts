@@ -1,3 +1,4 @@
+import type { ActivitySnapshot } from "@/features/credit-cards/lib/activity";
 import type { LoanRow } from "@/lib/assets-debt/services/loanSummaryEvents";
 import type { LoanTrial } from "@/features/assets-debt/lib/loanTrial";
 import type { TrackedLoanRead } from "@/features/assets-debt/lib/trackedLoan";
@@ -67,6 +68,8 @@ export type ToolSource = {
   /** One loan with its payments in Actual, as its Repayments tab plans them. */
   trackedLoan?(debtId: string): Promise<TrackedLoanRead>;
   cards(): Promise<{ cards: CardFact[]; /** Saved card records this version cannot read. */ unreadable: number; /** Accounts that hold the instalment plans of cards. */ planAccountIds?: readonly string[] }>;
+  /** What was posted on one card and in its plan accounts, by the card's account: a plan is only saved against it. Null when it could not be read. */
+  cardActivity?(accountId: string): Promise<ActivitySnapshot | null>;
   assets(period: ResolvedPeriod): Promise<{ rows: AssetValueRow[]; equity: HomeEquity; /** The day the value of each asset was last set or written down, by its id. */ valuedOn?: ReadonlyMap<string, string> }>;
   cashBuffer(): Promise<{ buffer: Status<CashBuffer>; settings: BufferSettings; /** What the typical month is made of. */ categories?: readonly BufferCategoryRow[] }>;
   /** The entries of an account from one day to another, as Bank Reconciliation compares them. */
@@ -113,7 +116,11 @@ export type CardFact = {
   name: string; accountId: string; owedMinor: number | null; /** Of what is owed, the part in instalment plans. */ inPlansMinor: number; /** And in plans that stay in the balance of the card itself. */ inBalancePlansMinor?: number; limitMinor: number | null; /** How much of the limit is used, as the page counts it: a payment or refund that has not cleared frees nothing yet. */ limitUsedMinor?: number | null; aprPercent: number | null; /** The least to pay on what is owed now, by the card's own rule. */ minimumMinor?: number | null;
   /** The last statement entered from the bank. */
   bill: { closingDate: string; dueDate: string; balanceMinor: number; leftToPayMinor: number | null; minimumLeftMinor: number | null; status: string; /** What the entries in Actual come to for it, and whether the page could compare the two. */ match?: { state: "matches" | "differs" | "open"; calculatedMinor: number | null; label: string } } | null;
-  statements: { closingDate: string; dueDate: string; balanceMinor: number; paidMinor: number | null; leftToPayMinor: number | null; status: string; estimate: boolean }[];
+  statements: { closingDate: string; dueDate: string; balanceMinor: number; paidMinor: number | null; leftToPayMinor: number | null; status: string; estimate: boolean; /** What the bank printed, and how it compares. */ more?: { periodStart: string; minimumMinor: number | null; amountDueMinor: number | null; previousMinor: number | null; calculatedMinor: number | null; match: string } }[];
+  /** Cycles the user marked as having no statement from the bank, by their closing date. */ noStatement?: string[];
+  /** What held before, and from when: the limit and the billing days. The first line has no date. */ history?: { from: string | null; what: "limit" | "billing days"; value: string }[];
+  /** Every plan, ended ones too, and those found in the plan accounts that are not added yet. */
+  planList?: { name: string; state: string; where: string; originalMinor: number | null; leftMinor: number | null; start: string | null; end: string | null; terms: string; problem: string | null }[];
   plans: { name: string; status: string; leftMinor: number | null }[];
   problem: string | null;
 };

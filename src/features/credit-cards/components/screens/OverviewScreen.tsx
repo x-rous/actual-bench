@@ -11,6 +11,7 @@ import { BalanceHistory } from "../BalanceHistory";
 import type { CardEntry } from "../cardEntry";
 import { cardAttention } from "../cardAttention";
 import { autoPayLine } from "../../lib/feeRenewal";
+import { Band } from "../primitives/Band";
 import { StatusBadge } from "../primitives/StatusBadge";
 import { money, plural, shortDate } from "../primitives/format";
 
@@ -31,11 +32,8 @@ type Props = {
 type Attention = { key: string; icon: "warning" | "danger" | "estimate"; text: ReactNode; action: string; run: () => void; rank: number };
 
 function Panel({ title, action, children, label }: { title: ReactNode; action?: ReactNode; children: ReactNode; label: string }) {
-  return <section aria-label={label} className="min-w-0 rounded-lg border bg-background">
-    <div className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
-      <h2 className="text-sm font-semibold">{title}</h2>
-      {action}
-    </div>
+  return <section aria-label={label} className="min-w-0 bg-background">
+    <Band title={title} actions={action} />
     <div className="px-4 py-3">{children}</div>
   </section>;
 }
@@ -99,14 +97,12 @@ export function OverviewScreen({ entry, workspace, onStatement, onEnter, onRevie
     : payment?.minimumLeftMinor === 0 ? `minimum ${money(bank.minimumDueMinor)} met` : `minimum left ${money(payment?.minimumLeftMinor)}`;
 
   return <div className="min-h-0 flex-1 overflow-auto">
-    <div className="space-y-4 p-4">
-      {attention.length > 0 && <section aria-label="Needs your attention" className="rounded-lg border border-amber-500/40 bg-background">
-        <h2 className="rounded-t-lg border-b border-amber-500/30 bg-amber-50 px-4 py-2.5 text-sm font-semibold dark:bg-amber-950/30">
-          Needs your attention ({attention.length})
-        </h2>
-        <ul className="divide-y px-4">{(showAll ? attention : attention.slice(0, 5)).map((item) => {
+    <div className="divide-y divide-border border-b border-border">
+      {attention.length > 0 && <section aria-label="Needs your attention" className="bg-background">
+        <Band title={<>Needs your attention ({attention.length})</>} className="bg-amber-50 dark:bg-amber-950/30" />
+        <ul className="divide-y divide-border/60 px-4">{(showAll ? attention : attention.slice(0, 5)).map((item) => {
           const Icon = ICONS[item.icon];
-          return <li key={item.key} className="flex items-center gap-3 py-2 text-sm">
+          return <li key={item.key} className="flex items-center gap-3 py-1.5 text-[13px]">
             <Icon className={ICON_TONES[item.icon]} aria-hidden />
             <span className="min-w-0 flex-1">{item.text}</span>
             <Button size="xs" variant="outline" onClick={item.run}>{item.action}</Button>
@@ -119,7 +115,7 @@ export function OverviewScreen({ entry, workspace, onStatement, onEnter, onRevie
         </div>}
       </section>}
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-px bg-border md:grid-cols-2 xl:grid-cols-3">
         <Panel
           label="Next payment"
           title={bank ? `Next payment · statement ${shortDate(bank.closingDate, today)}` : "Next payment"}
@@ -127,7 +123,7 @@ export function OverviewScreen({ entry, workspace, onStatement, onEnter, onRevie
         >
           {bank ? <div className="space-y-2">
             <p>
-              <span className="text-2xl font-semibold tabular-nums">{money(payment?.leftToPayMinor)}</span>
+              <span className="text-xl font-semibold tabular-nums">{money(payment?.leftToPayMinor)}</span>
               <span className="text-muted-foreground"> left to pay</span>
             </p>
             <div
@@ -137,9 +133,9 @@ export function OverviewScreen({ entry, workspace, onStatement, onEnter, onRevie
               aria-valuemax={100}
               aria-valuenow={Math.round(percent)}
               aria-valuetext={`${money(paid)} paid of ${money(due)}${minimumText ? `; ${minimumText}` : ""}`}
-              className="relative h-2 rounded-full bg-muted"
+              className="relative h-2 rounded-xs bg-muted"
             >
-              <div className="h-2 rounded-full bg-foreground/70" style={{ width: `${percent}%` }} />
+              <div className="h-2 rounded-xs bg-foreground/70" style={{ width: `${percent}%` }} />
               {marker > 0 && <span aria-hidden className="absolute -top-1 h-4 w-0.5 bg-foreground" style={{ left: `min(calc(100% - 2px), ${marker}%)` }} />}
             </div>
             <p className="text-xs text-muted-foreground">{money(paid)} paid of {money(due)} amount due{minimumText ? ` · ${minimumText}` : ""}</p>
@@ -153,7 +149,7 @@ export function OverviewScreen({ entry, workspace, onStatement, onEnter, onRevie
         </Panel>
 
         <Panel label="Total owed" title="Total owed">
-          <p className="mb-2 text-2xl font-semibold tabular-nums">{money(totalMinor)}</p>
+          <p className="mb-2 text-xl font-semibold tabular-nums">{money(totalMinor)}</p>
           <dl>
             {owed?.hasPlanAccounts && <>
               <Line label="On card" value={money(owed.onCardMinor)} />
@@ -176,11 +172,11 @@ export function OverviewScreen({ entry, workspace, onStatement, onEnter, onRevie
         </Panel>
 
         <Panel label="Credit" title="Credit">
-          <p className="mb-2"><span className="text-2xl font-semibold tabular-nums">{money(facility?.availableMinor)}</span>
+          <p className="mb-2"><span className="text-xl font-semibold tabular-nums">{money(facility?.availableMinor)}</span>
             <span className="text-muted-foreground"> available</span></p>
           {used !== null && <div role="progressbar" aria-label="Credit used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, used)}
-            className="mb-2 h-2 rounded-full bg-muted">
-            <div className="h-2 rounded-full bg-foreground/70" style={{ width: `${Math.min(100, used)}%` }} />
+            className="mb-2 h-2 rounded-xs bg-muted">
+            <div className="h-2 rounded-xs bg-foreground/70" style={{ width: `${Math.min(100, used)}%` }} />
           </div>}
           <dl>
             <Line label="Credit used" value={used !== null ? `${money(creditUsed)} · ${used}%` : money(creditUsed)} />
@@ -201,7 +197,7 @@ export function OverviewScreen({ entry, workspace, onStatement, onEnter, onRevie
           onStatement={onStatement}
           onPayment={onPayment}
         />
-        : <div aria-label="Loading balance chart" className="h-[320px] animate-pulse rounded-lg border bg-muted/30" />}
+        : <div aria-label="Loading balance chart" className="h-[320px] animate-pulse bg-muted/30" />}
 
       {plans.length > 0 && <Panel
         label="Instalment plans"
@@ -213,11 +209,11 @@ export function OverviewScreen({ entry, workspace, onStatement, onEnter, onRevie
           const status = planStatus(plan, card, workspace, snapshot, today);
           const total = progress.tracked.length;
           const where = plan.recordedAs === "plan-account" ? "in plan account" : "on the card";
-          return <li key={plan.id} className="grid grid-cols-[120px_120px_minmax(0,1fr)_auto] items-center gap-3 py-2 text-sm">
+          return <li key={plan.id} className="grid grid-cols-[220px_160px_minmax(0,1fr)_auto] items-center gap-3 py-2 text-sm">
             <span className="truncate font-medium">{plan.name}</span>
             {total ? <div role="progressbar" aria-label={`${plan.name} billed`} aria-valuemin={0} aria-valuemax={total} aria-valuenow={progress.billedCount}
-              className="h-1.5 rounded-full bg-muted">
-              <div className="h-1.5 rounded-full bg-foreground/70" style={{ width: `${progress.billedCount / total * 100}%` }} />
+              className="h-1.5 rounded-xs bg-muted">
+              <div className="h-1.5 rounded-xs bg-foreground/70" style={{ width: `${progress.billedCount / total * 100}%` }} />
             </div>
               : <span className="text-xs text-muted-foreground">Balance only</span>}
             <span className="truncate text-muted-foreground">

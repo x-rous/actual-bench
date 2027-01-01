@@ -48,8 +48,8 @@ export function BalanceHistory({ card, workspace, snapshot, signedBalanceMinor, 
     <dd className="mt-0.5 text-sm font-semibold tabular-nums">{value}</dd>
     {detail && <dd className="text-[11px] text-muted-foreground">{detail}</dd>}
   </div>;
-  return <figure aria-label="Balance over time" className="min-w-0 rounded-lg border bg-background">
-    <figcaption className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-2.5">
+  return <figure aria-label="Balance over time" className="min-w-0 bg-background">
+    <figcaption className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/60 px-4 py-1.5">
       <div className="min-w-0">
         <h2 className="text-sm font-semibold">Balance over time</h2>
         <p className="text-[11px] text-muted-foreground">

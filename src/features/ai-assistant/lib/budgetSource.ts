@@ -27,6 +27,7 @@ import { assetValues, homeEquity, type AssetBook } from "@/lib/financial-insight
 import type { ConnectionInstance } from "@/store/connection";
 import { connectionFingerprint } from "@/lib/sync/connectionRef";
 import { readLoanTrial } from "@/features/assets-debt/lib/loanTrial";
+import { readCards } from "@/features/credit-cards/lib/readCards";
 import { cardFacts, loanFacts, loanRowFacts, planReader } from "./pageReaders";
 
 /**
@@ -50,6 +51,8 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
   const records = () => once("records", () => readAccountRecords(connection.budgetSyncId));
   const insights = () => once("insights", () => readBudgetFacts(connection, today, { accounts, records }));
   const plans = planReader(connection, queryClient, today, async () => { const { accountClasses, accountFlags } = await records(); return { classes: classMapsFromRecords(accountClasses), flags: flagMapsFromRecords(accountFlags) }; });
+
+  const cardReads = () => once("cardReads", () => readCards(connection));
 
   return {
     today, budgetName: connection.label, accounts,
@@ -78,7 +81,8 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
     loanTrial: (id) => once(`trial:${id}`, () => readLoanTrial(connection, id, today)),
     loanRows: (id) => once(`loan:${id}`, () => loanRowFacts(connection, id, today)),
     trackedLoan: async (id) => readTrackedLoan(connection, await getDebt(id), today),
-    cards: () => once("cards", () => cardFacts(connection)),
+    cards: () => once("cards", async () => cardFacts(await cardReads())),
+    cardActivity: async (accountId) => (await cardReads()).entries.find((entry) => entry.card.accountId === accountId && entry.fresh)?.snapshot ?? null,
     assets: (period) => once(`assets:${period.startMonth}:${period.endMonth}`, async () => {
       const { raw, snapshot } = await insights();
       const ledger = buildLedger(snapshot.facts);

@@ -18,16 +18,18 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "
 import { formatAmount, minorToMajorText, parseMajorToMinor } from "@/features/assets-debt/lib/money";
 import type { Account } from "@/types/entities";
 import { CARD_DATE_FORMAT, formatCardDate } from "../lib/displayDates";
-import { bankToday, closingAfter, cycleDates, shiftClosing, type StatementDraft } from "../lib/cycles";
+import { bankToday, closingAfter, cycleDates, hasClosingRule, shiftClosing, type StatementDraft } from "../lib/cycles";
 import { CARD_COLORS } from "../lib/cardColors";
 import { formatPercentBps, parsePercentBps } from "../lib/percent";
 import { creditCardStore } from "../lib/store/store";
 import { cn } from "@/lib/utils";
-import { NEW_CARD_DEFAULTS, type Card, type DueRule, type LimitChange, type Statement } from "../lib/models";
+import { NEW_CARD_DEFAULTS, type BillingChange, type Card, type LimitChange, type Statement } from "../lib/models";
 import { useDiscardChanges } from "../hooks/useDiscardChanges";
 import { CardMark } from "./CardIdentity";
 import { cardNetworkLabel, CARD_NETWORK_OPTIONS } from "./CardNetwork";
+import { BillingChangesDialog, billingFrom, BillingRuleFields } from "./BillingChangesDialog";
 import { BillingCyclePreview } from "./BillingCyclePreview";
+import { billingWords } from "../lib/billingWords";
 import { LimitChangesDialog, type LimitChangeDraft } from "./LimitChangesDialog";
 import { plural } from "./primitives/format";
 import { INSTALMENT_PLANS_DESCRIPTION } from "../lib/vocabulary";
@@ -134,13 +136,6 @@ function draftFor(card: Card | undefined) {
   };
 }
 
-function dueRuleFrom(kind: string, value: string): DueRule | null {
-  if (!value.trim()) return null;
-  const number = Number(value);
-  if (!Number.isInteger(number)) throw new Error("Enter whole days for the due rule");
-  return { kind: kind === "days-after-close" ? "days-after-close" : "day-of-month", value: number };
-}
-
 export function CardEditor({
   budgetSyncId, card, accounts, categories = [], categoriesLoading = false, categoriesError = false,
   onRetryCategories, canRegister, onClose, onSaved, onDeleted, planAccounts, limitChanges = [],
@@ -160,6 +155,8 @@ export function CardEditor({
   const [initialDraft] = useState(() => draftFor(card));
   const [limits, setLimits] = useState<LimitChangeDraft[]>(() => limitChanges.map(({ effectiveDate, limitMinor }) => ({ effectiveDate, limitMinor })));
   const [recordingLimit, setRecordingLimit] = useState(false);
+  const [billingChanges, setBillingChanges] = useState<BillingChange[]>(card?.billingChanges ?? []);
+  const [changingBilling, setChangingBilling] = useState(false);
   // The user's additions and removals, applied to the live list: chips and Save both follow what is
   // registered now, so a change made in another tab while this editor is open is neither hidden nor undone.
   const [staged, setStaged] = useState<{ added: string[]; removed: string[] }>({ added: [], removed: [] });
@@ -179,7 +176,7 @@ export function CardEditor({
   const [extra, setExtra] = useState(initialDraft);
   const change = (key: keyof typeof extra, value: string | boolean) => setExtra((current) => ({ ...current, [key]: value }));
   const [error, setError] = useState("");
-  const signature = JSON.stringify({ accountId, limit, apr, timeZone, extra, color, network, staged, usesPlanAccount, limits });
+  const signature = JSON.stringify({ accountId, limit, apr, timeZone, extra, color, network, staged, usesPlanAccount, limits, billingChanges });
   const [initialSignature] = useState(signature);
   const { requestClose, discardDialog } = useDiscardChanges(signature !== initialSignature, onClose);
   const accountName = accounts.find((account) => account.id === accountId)?.name;
@@ -192,16 +189,7 @@ export function CardEditor({
         invalid.focus();
         throw new Error("Correct the invalid date before saving");
       }
-      const floating = extra.dueKind === "close-before-due";
-      const closingDay = !floating && extra.closingDay.trim() ? Number(extra.closingDay) : null;
-      const closingDaysBeforeDue = floating ? Number(extra.closingDaysBeforeDue) : null;
-      if (closingDaysBeforeDue !== null && (!Number.isInteger(closingDaysBeforeDue) || closingDaysBeforeDue < 1 || closingDaysBeforeDue > 28)) {
-        throw new Error("Enter 1 to 28 days from closing to the due date");
-      }
-      if (floating && !extra.dueValue.trim()) throw new Error("Enter the payment due day");
-      if (closingDay !== null && (!Number.isInteger(closingDay) || closingDay < 1 || closingDay > 31)) {
-        throw new Error("Enter a statement closing day from 1 to 31");
-      }
+      const billing = billingFrom(extra);
       if (!initialCard && (!canRegister || !accounts.some((account) => account.id === accountId))) {
         throw new Error("This account is no longer eligible. Refresh its classification and try again.");
       }
@@ -217,9 +205,8 @@ export function CardEditor({
         status: extra.status,
         network,
         color,
-        closingDay,
-        dueRule: dueRuleFrom(extra.dueKind, extra.dueValue),
-        closingDaysBeforeDue,
+        ...billing,
+        billingChanges,
         billingDaysSource: initialCard ? initialCard.billingDaysSource : billingUntouched ? "default" : "user",
         minimumPercentBps: parsePercentBps(extra.minimumPercent),
         minimumFloorMinor: readAmount(extra.minimumFloor),
@@ -333,60 +320,13 @@ export function CardEditor({
     </div>
   </div>;
 
-  const billingFields = <>
-    <Field label="Statement closing day" htmlFor={`${prefix}-closing-day`}>
-      <Input
-        id={`${prefix}-closing-day`}
-        value={extra.dueKind === "close-before-due" ? "" : extra.closingDay}
-        onChange={(event) => change("closingDay", event.target.value)}
-        disabled={extra.dueKind === "close-before-due"}
-        placeholder={extra.dueKind === "close-before-due" ? "Varies by month" : undefined}
-        type="number"
-        min={1}
-        max={31}
-      />
-    </Field>
-    <Field label="Due date rule" htmlFor={`${prefix}-due-kind`}>
-      <Select
-        id={`${prefix}-due-kind`}
-        value={extra.dueKind}
-        onValueChange={(value) => change("dueKind", value)}
-        options={[{ value: "days-after-close", label: "Days after closing" }, { value: "day-of-month", label: "Day of month" },
-          { value: "close-before-due", label: "Day of month, closing varies" }]}
-      />
-    </Field>
-    <Field label={extra.dueKind === "days-after-close" ? "Days until payment due" : "Payment due day"} htmlFor={`${prefix}-due-value`}>
-      <Input
-        id={`${prefix}-due-value`}
-        type="number"
-        min={extra.dueKind === "days-after-close" ? 0 : 1}
-        max={extra.dueKind === "days-after-close" ? 90 : 31}
-        value={extra.dueValue}
-        onChange={(event) => change("dueValue", event.target.value)}
-      />
-    </Field>
-    {extra.dueKind === "close-before-due" && <Field label="Days from closing to due date" htmlFor={`${prefix}-close-before`}>
-      <Input
-        id={`${prefix}-close-before`}
-        type="number"
-        min={1}
-        max={28}
-        value={extra.closingDaysBeforeDue}
-        onChange={(event) => change("closingDaysBeforeDue", event.target.value)}
-      />
-    </Field>}
-  </>;
+  const billingFields = <BillingRuleFields value={extra} onChange={change} />;
 
   let preview: { closingDate: string; dueDate: string } | null = null;
   let followingPreview: { closingDate: string; dueDate: string } | null = null;
   try {
-    const floating = extra.dueKind === "close-before-due";
-    const day = floating ? null : Number(extra.closingDay);
-    const days = floating ? Number(extra.closingDaysBeforeDue) : null;
-    const rules = { closingDay: day, closingDaysBeforeDue: days, dueRule: dueRuleFrom(extra.dueKind, extra.dueValue) };
-    const complete = floating
-      ? Number.isInteger(days) && days! >= 1 && days! <= 28 && rules.dueRule !== null && rules.dueRule.value >= 1 && rules.dueRule.value <= 31
-      : day! >= 1 && day! <= 31;
+    const rules = { ...billingFrom(extra), billingChanges };
+    const complete = hasClosingRule(rules) && (rules.dueRule?.kind !== "day-of-month" || (rules.dueRule.value >= 1 && rules.dueRule.value <= 31));
     if (complete) {
       const close = closingAfter(rules, bankToday(timeZone));
       preview = cycleDates(rules, close);
@@ -396,6 +336,16 @@ export function CardEditor({
     preview = null;
     followingPreview = null;
   }
+
+  const startingBilling = (() => {
+    try { const rule = billingFrom(extra); return hasClosingRule(rule) ? rule : null; } catch { return null; }
+  })();
+  const billingNow = billingChanges.findLast((entry) => entry.effectiveDate <= bankToday(timeZone));
+  const billingNote = card && <div className="col-span-full flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+    {billingChanges.length > 0 && <span>{billingNow ? `Since ${formatCardDate(billingNow.effectiveDate)}: ${billingWords(billingNow)}. The days above are the ones before ${formatCardDate(billingChanges[0].effectiveDate)}.`
+      : `${billingWords(billingChanges[0])} from ${formatCardDate(billingChanges[0].effectiveDate)}.`}</span>}
+    <button type="button" disabled={!startingBilling} className="font-medium text-primary hover:underline disabled:opacity-50" onClick={() => setChangingBilling(true)}>Change billing days from a date</button>
+  </div>;
 
   const startingLimit = (() => {
     try { return readAmount(limit); } catch { return null; }
@@ -582,6 +532,7 @@ export function CardEditor({
             </>)}
             {group("Billing", <>
               {billingFields}
+              {billingNote}
               {preview && <div className="col-span-full"><BillingCyclePreview today={bankToday(timeZone)} cycle={preview} next={followingPreview} /></div>}
             </>)}
             {group("Categories in Actual", <>
@@ -623,6 +574,8 @@ export function CardEditor({
           </div>
         </form>
       </SheetContent>
+      {changingBilling && startingBilling && <BillingChangesDialog starting={{ ...startingBilling, billingChanges }} today={bankToday(timeZone)}
+        onChange={setBillingChanges} onClose={() => setChangingBilling(false)} />}
       {recordingLimit && <LimitChangesDialog startingMinor={startingLimit} changes={limits} today={bankToday(timeZone)}
         onChange={setLimits} onClose={() => setRecordingLimit(false)} />}
       {card && <Dialog open={deleting} onOpenChange={setDeleting}>

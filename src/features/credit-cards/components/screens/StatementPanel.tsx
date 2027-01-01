@@ -24,13 +24,14 @@ type Props = {
   onEnter: () => void;
   onEdit: () => void;
   onAction: (kind: StatementAction) => void;
+  onNoStatement: (none: boolean) => void;
   onPayment: (id: string) => void;
 };
 
 const MARKS = { "on-time": "●", late: "◆", pending: "○", reversal: "✕" } as const;
 
 /** The statement panel (§9.4): the bank's figures, this bill and the payments toward it. */
-export function StatementPanel({ row, entry, eligible, onClose, returnFocus, headerHeight, onStep, onReview, onEnter, onEdit, onAction, onPayment }: Props) {
+export function StatementPanel({ row, entry, eligible, onClose, returnFocus, headerHeight, onStep, onReview, onEnter, onEdit, onAction, onNoStatement, onPayment }: Props) {
   const { statement, payment, status, match, breakdown } = row;
   const { snapshot, today } = entry;
   const met = payment?.minimumLeftMinor === 0 && statement.minimumDueMinor > 0;
@@ -41,7 +42,7 @@ export function StatementPanel({ row, entry, eligible, onClose, returnFocus, hea
     else return false;
     return true;
   };
-  const title = `${statement.estimate ? "Estimated statement" : "Statement"} ${shortDate(statement.closingDate, today)}`;
+  const title = `${row.cycle === "not-issued" || row.cycle === "upcoming" ? "Cycle closing" : statement.estimate ? "Estimated statement" : "Statement"} ${shortDate(statement.closingDate, today)}`;
   return <SidePanel
     title={title}
     description={formatStatementPeriod(statement.periodStart, statement.closingDate)}
@@ -60,7 +61,7 @@ export function StatementPanel({ row, entry, eligible, onClose, returnFocus, hea
   >
     <PanelSection
       title="On the bank statement"
-      action={statement.estimate ? <StatusBadge label="Estimate" tone="muted" /> : <button
+      action={statement.estimate ? <StatusBadge label={status.label} tone={status.tone} line={status.line} /> : <button
         type="button"
         disabled={!snapshot}
         onClick={onReview}
@@ -70,9 +71,18 @@ export function StatementPanel({ row, entry, eligible, onClose, returnFocus, hea
       ><StatusBadge label={match.label} tone={match.tone} line={match.line} /><ChevronRight className="size-3.5 text-muted-foreground" aria-hidden /></button>}
     >
       {statement.estimate
-        ? <>
-          <p className="text-[13px] text-muted-foreground">Estimated from Actual: {money(statement.balanceMinor)}. Enter the bank figures to track this bill.</p>
-          <div className="mt-2 flex justify-end"><Button size="sm" disabled={!eligible} onClick={onEnter}>Verify</Button></div>
+        ? row.cycle === "not-issued" ? <>
+          <p className="text-[13px] text-muted-foreground">The bank issued no statement for this cycle. Whatever was owed or posted carries over to the next statement.</p>
+          <div className="mt-2 flex justify-end"><Button size="sm" variant="outline" onClick={() => onNoStatement(false)}>Expect a statement again</Button></div>
+        </> : row.cycle === "upcoming" ? <p className="text-[13px] text-muted-foreground">
+          This cycle is still open. {money(statement.balanceMinor)} is owed on the card so far; the statement should close on {formatCardDate(statement.closingDate)} and be due on {formatCardDate(statement.dueDate)}.
+        </p> : <>
+          <p className="text-[13px] text-muted-foreground">{row.cycle === "no-activity" ? "Nothing was posted in this cycle and nothing is owed, so the bank may not have issued a statement. "
+            : row.cycle === "carried" ? "Nothing was posted in this cycle, and the balance carries over from before. " : ""}Estimated from Actual: {money(statement.balanceMinor)}. Enter the bank figures to track this bill.</p>
+          <div className="mt-2 flex justify-end gap-2">
+            <Button size="sm" variant="outline" onClick={() => onNoStatement(true)}>No statement issued</Button>
+            <Button size="sm" disabled={!eligible} onClick={onEnter}>Verify</Button>
+          </div>
         </>
         : <>
           <dl>

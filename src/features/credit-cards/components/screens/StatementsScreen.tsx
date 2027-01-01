@@ -38,12 +38,18 @@ type Props = {
   onEdit: (statement: Statement) => void;
   onReview: (statement: Statement) => void;
   onAction: (kind: StatementAction, statement: Statement) => void;
+  /** Says that the bank issued no statement for these cycles, or takes that back. */
+  onNoStatement: (rows: readonly Statement[], none: boolean) => void;
   onPayment: (id: string) => void;
   /** The statement just reviewed: its row gets focus when the table returns. */
   focusId?: string | null;
 };
 
 type Line = StatementRow & { breakdown: StatementBreakdown | null };
+
+/** A saved statement with nothing owed and nothing on it, other than the one tracking starts from: it may only stand for a cycle that had none. */
+const emptyBill = (row: Line) => !row.startingPoint && row.statement.balanceMinor === 0 && row.statement.minimumDueMinor === 0
+  && Boolean(row.breakdown?.known) && !row.breakdown!.chargesMinor && !row.breakdown!.paymentsAndCreditsMinor && !row.breakdown!.interestAndFeesMinor;
 
 /** When the amount due was paid against the due date (§9.4), with the date abbreviated. */
 function AgainstDueDate({ row, today }: { row: StatementRow; today: string }) {
@@ -67,8 +73,8 @@ function AgainstDueDate({ row, today }: { row: StatementRow; today: string }) {
 }
 
 export function statementLabel(row: StatementRow) {
-  const kind = row.statement.estimate ? "Estimated statement" : "Statement";
-  return `${kind} ${formatCardDate(row.statement.closingDate)} · ${row.status.label} · ${row.match.label}`;
+  const kind = row.cycle === "not-issued" || row.cycle === "upcoming" ? "Billing cycle" : row.statement.estimate ? "Estimated statement" : "Statement";
+  return [`${kind} ${formatCardDate(row.statement.closingDate)}`, row.status.label, row.match.label].filter(Boolean).join(" · ");
 }
 
 /**
@@ -76,7 +82,7 @@ export function statementLabel(row: StatementRow) {
  * figure is in the table; the panel holds the transaction-level evidence.
  */
 export function StatementsScreen(props: Props) {
-  const { entry, workspace, eligible, filter, onFilter, panelId, onPanel, onEnter, onEdit, onReview, onAction, onPayment, focusId } = props;
+  const { entry, workspace, eligible, filter, onFilter, panelId, onPanel, onEnter, onEdit, onReview, onAction, onNoStatement, onPayment, focusId } = props;
   const { card, view, snapshot, today, name } = entry;
   const [search, setSearch] = useState("");
   const table = useRef<TableController | null>(null);
@@ -84,12 +90,13 @@ export function StatementsScreen(props: Props) {
   useEffect(() => {
     if (focusId) requestAnimationFrame(() => table.current?.focusRow(focusId));
   }, [focusId]);
-  const lines: Line[] = useMemo(() => [...view.rows]
+  const lines: Line[] = useMemo(() => [...view.rows, ...view.otherCycles]
     .sort((a, b) => b.statement.closingDate.localeCompare(a.statement.closingDate))
     .map((row) => ({
       ...row,
       breakdown: snapshot && !row.statement.estimate ? statementBreakdown(card, row.statement, view.statementWorkspace, snapshot) : null,
     })), [view, card, snapshot]);
+  const inactive = lines.filter((row) => row.cycle === "no-activity").map((row) => row.statement);
   const counts = {
     all: lines.length,
     attention: lines.filter((row) => row.attention).length,
@@ -119,14 +126,14 @@ export function StatementsScreen(props: Props) {
       cell: (row) => <span className={row.statement.estimate ? undefined : "font-medium"}>{shortDate(row.statement.closingDate, today)}</span>,
       footer: "Totals",
     },
-    { key: "dueDate", header: "Due", width: 80, description: "The payment due date.", cell: (row) => shortDate(row.statement.dueDate, today) },
+    { key: "dueDate", header: "Due", width: 80, description: "The payment due date.", cell: (row) => (row.cycle === "not-issued" || row.cycle === "no-activity" ? MISSING : shortDate(row.statement.dueDate, today)) },
     {
-      key: "payments", header: "Payments & credits", group: "On the bank statement", width: 128, align: "right",
+      key: "payments", header: "Payments & credits", group: "On the bank statement", width: 120, align: "right",
       description: "Payments and credits printed on this statement; they usually pay the previous bill.",
       cell: (row) => money2(row, known2(row)?.paymentsAndCreditsMinor), footer: known((row) => row.breakdown?.paymentsAndCreditsMinor),
     },
     {
-      key: "charges", header: "Charges", group: "On the bank statement", width: 108, align: "right",
+      key: "charges", header: "Charges", group: "On the bank statement", width: 96, align: "right",
       description: "Debits printed on this statement other than interest and fees, plan instalments included.",
       cell: (row) => money2(row, known2(row)?.chargesMinor), footer: known((row) => row.breakdown?.chargesMinor),
     },
@@ -138,7 +145,7 @@ export function StatementsScreen(props: Props) {
     {
       key: "balance", header: "Statement balance", group: "On the bank statement", width: 128, align: "right",
       description: "The closing balance printed on the statement.",
-      cell: (row) => <span className={row.statement.estimate ? undefined : "font-semibold"}>{money(row.statement.balanceMinor)}</span>,
+      cell: (row) => <span className={row.statement.estimate ? undefined : "font-semibold"}>{row.cycle === "not-issued" ? MISSING : money(row.statement.balanceMinor)}</span>,
     },
     {
       key: "due", header: "Amount due", group: "This bill", width: 108, align: "right", description: "What the bank asks you to pay by the due date.",
@@ -149,7 +156,7 @@ export function StatementsScreen(props: Props) {
       cell: (row) => money2(row, row.statement.minimumDueMinor),
     },
     {
-      key: "paid", header: "Paid", group: "This bill", width: 104, align: "right",
+      key: "paid", header: "Paid", group: "This bill", width: 96, align: "right",
       description: "Payments toward this bill, wherever they were printed. Amber includes payments not cleared in Actual yet.",
       cell: (row) => {
         if (blank(row) || !row.payment?.known) return MISSING;
@@ -171,12 +178,12 @@ export function StatementsScreen(props: Props) {
       cell: (row) => <AgainstDueDate row={row} today={today} />,
     },
     {
-      key: "payment", header: "Payment", group: "Status", width: 140, description: "Whether this bill is paid, and when.",
+      key: "payment", header: "Payment", group: "Status", width: 168, description: "Whether this bill is paid, and when.",
       cell: (row) => <StatusBadge label={row.status.label} tone={row.status.tone} line={row.status.line} />,
     },
     {
-      key: "match", header: "Bank match", group: "Status", width: 140, description: "Whether the transactions on this statement add up to its balance.",
-      cell: (row) => <StatusBadge label={row.match.label} tone={row.match.tone} line={row.match.line} />,
+      key: "match", header: "Bank match", group: "Status", width: 176, description: "Whether the transactions on this statement add up to its balance.",
+      cell: (row) => (row.cycle === "recorded" || row.cycle === "missing" || row.cycle === "carried" ? <StatusBadge label={row.match.label} tone={row.match.tone} line={row.match.line} /> : MISSING),
     },
     {
       key: "next", header: "Next step", hiddenHeader: true, width: 84, align: "center",
@@ -198,11 +205,15 @@ export function StatementsScreen(props: Props) {
         />}><MoreHorizontal className="size-3.5" /></DropdownMenuTrigger>
         <CardMenuContent>
           <DropdownMenuItem onClick={() => onPanel(row.statement.id)}>Open statement</DropdownMenuItem>
-          {row.statement.estimate
-            ? <DropdownMenuItem disabled={!eligible} onClick={() => onEnter(row.statement)}>Enter bank figures</DropdownMenuItem>
-            : <>
+          {row.cycle === "not-issued" ? <DropdownMenuItem onClick={() => onNoStatement([row.statement], false)}>Expect a statement again</DropdownMenuItem>
+            : row.cycle === "upcoming" ? null : row.statement.estimate
+            ? <>
+              <DropdownMenuItem disabled={!eligible} onClick={() => onEnter(row.statement)}>Enter bank figures</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => onNoStatement([row.statement], true)}>No statement issued</DropdownMenuItem>
+            </> : <>
               <DropdownMenuItem disabled={!snapshot} onClick={() => onReview(row.statement)}>Review transactions</DropdownMenuItem>
               <DropdownMenuItem onClick={() => onEdit(row.statement)}>Edit bank figures</DropdownMenuItem>
+              {emptyBill(row) && <DropdownMenuItem onClick={() => onNoStatement([row.statement], true)}>Replace with No statement issued</DropdownMenuItem>}
               <DropdownMenuItem onClick={() => onAction("reset", row.statement)}>Reset review</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem variant="destructive" onClick={() => onAction("delete", row.statement)}>Delete statement</DropdownMenuItem>
@@ -251,6 +262,9 @@ export function StatementsScreen(props: Props) {
         {" · "}Fees <span className="font-medium text-foreground tabular-nums">{money(fees?.totalMinor)}</span> (tracked)
         {suggested > 0 && ` · ${plural(suggested, "suggestion")} not counted`}
       </p>
+      {inactive.length > 1 && <Button size="sm" variant="outline" title="Nothing was posted in these cycles and nothing is owed" onClick={() => onNoStatement(inactive, true)}>
+        Mark {inactive.length} inactive cycles as not issued
+      </Button>}
       <Button size="sm" variant="outline" disabled={!visible.length} title="Export the statements shown (CSV)"
         onClick={() => downloadCsv(exportFileName(name, "statements", today), statementsCsv(visible), { includeBom: true })}>
         <Download className="size-3.5" aria-hidden />Export
@@ -291,6 +305,7 @@ export function StatementsScreen(props: Props) {
         onEnter={() => onEnter(panelRow.statement)}
         onEdit={() => onEdit(panelRow.statement)}
         onAction={(kind) => onAction(kind, panelRow.statement)}
+        onNoStatement={(none) => onNoStatement([panelRow.statement], none)}
         onPayment={onPayment}
       />}
     </div>

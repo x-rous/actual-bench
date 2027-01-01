@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { AppDbConflictError, AppDbValidationError } from "./errors";
 import { getAppDb, resetAppDbForTests } from "./connection";
 import { applyCreditCardChanges, readCreditCardWorkspace } from "./creditCardRepository";
+import { runMigrations } from "./migrations";
 import type { SqliteDatabase } from "./types";
 import { diffWorkspaces, EMPTY_CHANGES, type ChangeSet } from "@/lib/credit-cards/changes";
 import { cardSchema, EMPTY_WORKSPACE, NEW_CARD_DEFAULTS, statementSchema } from "@/lib/credit-cards/schema";
@@ -55,6 +56,18 @@ describe("credit-card repository", () => {
     expect(workspace.statements[0]).toMatchObject({ balanceMinor: 0, previousBalanceMinor: 0, amountDueMinor: null });
     expect(workspace.cards[0]).toMatchObject({ purchaseAprBps: null, minimumPercentBps: 500 });
     expect(readCreditCardWorkspace(db, BUDGET).workspace).toEqual(workspace);
+  });
+
+  it("upgrades cards saved before billing changes and cycles without a statement, and keeps both after that", () => {
+    const db = tempDb();
+    const old = card("one");
+    applyCreditCardChanges(db, { budgetSyncId: BUDGET, changes: changes({ cards: { put: [old], remove: [] } }) });
+    db.exec("ALTER TABLE credit_cards DROP COLUMN billing_changes; ALTER TABLE credit_cards DROP COLUMN no_statement_dates; UPDATE app_meta SET value = '90' WHERE key = 'schema_version'");
+    runMigrations(db);
+    expect(readCreditCardWorkspace(db, BUDGET)).toMatchObject({ unsupported: 0, workspace: { cards: [{ id: "one", billingChanges: [], noStatementDates: [] }] } });
+    const change = { effectiveDate: "2026-06-01", closingDay: 25, dueRule: { kind: "day-of-month" as const, value: 18 }, closingDaysBeforeDue: null };
+    const { workspace: saved } = setup({ accountId: "two", billingChanges: [change], noStatementDates: ["2026-03-10"] }, [], direct(db));
+    expect(readCreditCardWorkspace(db, BUDGET).workspace.cards.find((entry) => entry.accountId === "two")).toEqual(saved().cards.find((entry) => entry.accountId === "two"));
   });
 
   it("writes the first statement's billing days with the statement, in one transaction (D18)", () => {

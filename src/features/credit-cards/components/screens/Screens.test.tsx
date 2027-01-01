@@ -100,7 +100,7 @@ describe("Statements", () => {
     const result = scenario(kind);
     const onPanel = jest.fn();
     const view = render(<StatementsScreen entry={result.entry} workspace={result.workspace} eligible filter="all" onFilter={noop} panelId={panelId}
-      onPanel={onPanel} onEnter={noop} onEdit={noop} onReview={noop} onAction={noop} onPayment={noop} />);
+      onPanel={onPanel} onEnter={noop} onEdit={noop} onReview={noop} onAction={noop} onNoStatement={noop} onPayment={noop} />);
     return { ...result, onPanel, view };
   }
 
@@ -111,7 +111,9 @@ describe("Statements", () => {
     for (const name of ["Due", "Amount due", "Minimum due", "Paid", "Left to pay", "Payment against due date", "Payment", "Bank match"]) {
       expect(within(table).getByRole("columnheader", { name })).toBeVisible();
     }
-    const latest = bodyRows(table)[0];
+    // The open cycle comes first; the newest statement is under it.
+    expect(bodyRows(table)[0]).toHaveAccessibleName(/^Billing cycle 31 Oct 2026 · Open cycle/);
+    const latest = bodyRows(table)[1];
     expect(latest).toHaveAccessibleName("Statement 30 Sep 2026 · Overdue · Matches bank");
     expect(within(latest).getAllByRole("cell")[1]).toHaveTextContent("01 Oct");
     // One line per row: cells hold a single value, never a second muted line.
@@ -127,7 +129,7 @@ describe("Statements", () => {
     const column = within(table).getAllByRole("columnheader").filter((header) => header.getAttribute("scope") === "col")
       .findIndex((header) => header.textContent === "Payment against due date");
     const cells = bodyRows(table).map((item) => within(item).getAllByRole("cell")[column].textContent ?? "");
-    expect(cells[0]).toMatch(/^\d+ days overdue · unpaid$/);
+    expect(cells[1]).toMatch(/^\d+ days overdue · unpaid$/);
     expect(cells.some((text) => /^\d\d \w{3}( \d{4})? · \d+ days? late$/.test(text))).toBe(true);
     expect(cells.some((text) => /^\d\d \w{3}( \d{4})? · on time$/.test(text))).toBe(true);
     for (const name of ["Pending", "Unpaid at due"]) expect(within(table).queryByRole("columnheader", { name })).not.toBeInTheDocument();
@@ -151,7 +153,7 @@ describe("Statements", () => {
     const latest = [...result.workspace.statements].sort((a, b) => b.closingDate.localeCompare(a.closingDate))[0];
     const onPanel = jest.fn();
     render(<StatementsScreen entry={result.entry} workspace={result.workspace} eligible filter="all" onFilter={noop} panelId={latest.id}
-      onPanel={onPanel} onEnter={noop} onEdit={noop} onReview={noop} onAction={noop} onPayment={noop} />);
+      onPanel={onPanel} onEnter={noop} onEdit={noop} onReview={noop} onAction={noop} onNoStatement={noop} onPayment={noop} />);
     const panel = screen.getByRole("complementary", { name: "Statement 30 Sep" });
     for (const name of ["On the bank statement", "This bill", "Payments toward this bill"]) {
       expect(within(panel).getByRole("region", { name })).toBeVisible();
@@ -170,7 +172,7 @@ describe("Statements", () => {
   it("offers Review on statements that need it and a transactions icon on the rest", () => {
     statements("full");
     const table = screen.getByRole("table", { name: "Statements for Visa" });
-    const latest = bodyRows(table)[0];
+    const latest = bodyRows(table)[1];
     expect(within(latest).getByRole("button", { name: /^Review transactions of / })).toBeInTheDocument();
   });
 });
@@ -382,6 +384,10 @@ describe("Instalment plans found in plan accounts", () => {
     expect(found).toHaveTextContent("BALANCE TRANSFER");
     expect(found).toHaveTextContent(/Finished/);
     expect(found).toHaveTextContent("50,000.00 remaining");
+    // The transfers behind a found plan can be read before it is added.
+    fireEvent.click(within(found).getByRole("button", { name: /^Show transactions of BALANCE TRANSFER/ }));
+    const shown = screen.getByRole("complementary", { name: /BALANCE TRANSFER/ });
+    expect(within(shown).getByRole("region", { name: "Transactions of this plan" })).toHaveTextContent(/Booked38,640\.0038,640\.00.*Moved back38,640\.000\.00/);
     fireEvent.click(within(found).getAllByRole("button", { name: "Add plan" })[0]);
     expect(onAddFound).toHaveBeenCalledWith(expect.objectContaining({ tag: "#EMI_QC", accountId: "loans", originalMinor: 5000000 }));
     expect(screen.getByRole("status")).toHaveTextContent("1 transfer carries two plan tags");

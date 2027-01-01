@@ -1,11 +1,11 @@
 import { evidenceHash } from "./evidence";
-import { addDays, parseIsoDate } from "@/lib/financial-models/calendar/dates";
+import { addDays, daysBetween, parseIsoDate } from "@/lib/financial-models/calendar/dates";
 import type { ActivityRow, ActivitySnapshot } from "./activity";
 import type { Card, Decision, Statement, Workspace } from "./models";
 import { minorAmountSchema } from "./models";
 import { safeIntegerSum } from "./minor";
 import { formatCardDate } from "./displayDates";
-import { cycleDates, isOpeningStatement, minimumEstimate, recentClosings, trackingStart, type StatementDraft } from "./cycles";
+import { cycleDates, hasClosingRule, hasNoStatement, isOpeningStatement, minimumEstimate, recentClosings, SAME_CYCLE_DAYS, shiftClosing, trackingStart, type StatementDraft } from "./cycles";
 import { decisionsFor } from "./derive/indexes";
 import { planBalanceAt } from "./derive/planAccounts";
 
@@ -86,6 +86,8 @@ export function statementDrafts(
   if (firstTracked && firstTracked <= today && !closings.includes(firstTracked)) closings.push(firstTracked);
   return closings.sort().reverse().flatMap((closingDate) => {
     if (firstTracked && closingDate < firstTracked) return [];
+    // The user said that the bank issued none for it.
+    if (hasNoStatement(card, closingDate)) return [];
     const dates = cycleDates(card, closingDate);
     const priorException = cardStatements
       .filter((entry) => entry.closingDate < closingDate
@@ -239,6 +241,38 @@ function rowsBetween(rows: readonly ActivityRow[], from: string, to: string) {
   return index.rows.slice(lower(from, true), lower(to, false));
 }
 
+/** Whether anything is posted to the card from one day to another. */
+export const hasActivity = (snapshot: ActivitySnapshot, from: string, to: string) => rowsBetween(snapshot.rows, from, to).length > 0;
+
+/**
+ * Whether the days between two saved statements are accounted for without one: nothing was posted in them, or the
+ * user said of every cycle in them that the bank issued no statement. The balance then carries over to the later one.
+ */
+function gapExplained(card: Card, prior: Statement, statement: Statement, snapshot: ActivitySnapshot) {
+  const from = addDays(prior.closingDate, 1), to = addDays(statement.periodStart, -1);
+  if (from > to || snapshot.from > from || snapshot.to < to || snapshot.issues.length) return false;
+  if (!hasActivity(snapshot, from, to)) return true;
+  if (!hasClosingRule(card)) return false;
+  let cycles = 0;
+  for (let close = shiftClosing(card, prior.closingDate, 1); daysBetween(close, statement.closingDate) >= SAME_CYCLE_DAYS; close = shiftClosing(card, close, 1)) {
+    if (!hasNoStatement(card, close)) return false;
+    cycles += 1;
+  }
+  return cycles > 0;
+}
+
+/** What was posted after the earlier statement and is on neither of the two: it is in the balance the later one starts from. */
+function postedBetween(prior: Statement, statement: Statement, onStatement: ReadonlySet<string>, workspace: Workspace, snapshot: ActivitySnapshot, decisions: readonly Decision[]) {
+  return rowsBetween(snapshot.rows, addDays(prior.periodStart, -2), addDays(statement.periodStart, -1)).filter((row) => {
+    if (onStatement.has(row.id) || membershipOwner(statement, row.id, workspace, decisions)) return false;
+    const own = decisionsFor(decisions, statement.cardId, row.id).find((entry) => entry.statementId === prior.id);
+    const membership = effectiveMembership(prior, row, own);
+    return row.date > prior.closingDate ? membership.decision !== "included"
+      // Dated before the close, and the user said that the bank posted it later.
+      : own !== undefined && membership.decision === "excluded";
+  });
+}
+
 export type StatementReview = ReturnType<typeof calculateStatementReview>;
 const reviewCache = new WeakMap<Workspace, WeakMap<ActivitySnapshot, WeakMap<readonly Decision[], WeakMap<Statement, StatementReview>>>>();
 
@@ -292,19 +326,22 @@ function calculateStatementReview(statement: Statement, workspace: Workspace, sn
     const membership = effectiveMembership(statement, row, own.get(row.id));
     const owner = membershipOwner(statement, row.id, workspace, decisions);
     if (owner) return { ...membership, decision: "excluded", ownerId: owner.id, reason: `On statement ${formatCardDate(owner.closingDate)}` };
-    const carried = prior && !own.has(row.id) && row.date >= from && row.date < statement.periodStart
+    const billedLater = prior && !own.has(row.id) && row.date >= from && row.date < statement.periodStart
       && decisionsFor(decisions, statement.cardId, row.id)
         .some((entry) => entry.statementId === prior.id && entry.decision === "excluded" && entry.sourceHash === row.fingerprint);
-    return carried ? { ...membership, decision: "included", reason: "Not billed on the previous statement" } : membership;
+    return billedLater ? { ...membership, decision: "included", reason: "Not billed on the previous statement" } : membership;
   });
   const included = rows.filter((_, index) => memberships[index].decision === "included");
   const coverage = snapshot.from <= statement.periodStart && snapshot.to >= statement.closingDate && !snapshot.issues.length;
   const unresolved = memberships.filter((entry) => entry.decision === "review").length;
   const opening = card ? isOpeningStatement(card, statement, saved) : false;
   // Start: the previous bank statement when continuous, else the entered previous balance (D3).
-  const startingBalanceMinor = continuity ? prior!.balanceMinor : statement.previousBalanceMinor;
+  // Without either, the balance of the last statement carries over the cycles that had none.
+  const carried = !continuity && statement.previousBalanceMinor === null && card && prior && gapExplained(card, prior, statement, snapshot)
+    ? sumMinor([prior.balanceMinor, -sumMinor(postedBetween(prior, statement, new Set(included.map((row) => row.id)), workspace, snapshot, decisions).map((row) => row.amountMinor))]) : null;
+  const startingBalanceMinor = continuity ? prior!.balanceMinor : statement.previousBalanceMinor ?? carried;
   // D15: the bank's balance includes plan principal, so add its change over the period.
-  const planChangeMinor = card?.statementsIncludePlanBalances ? planChange(card, statement, workspace, snapshot) : 0;
+  const planChangeMinor = card?.statementsIncludePlanBalances ? planChange(card, statement, carried === null ? addDays(statement.periodStart, -1) : prior!.closingDate, workspace, snapshot) : 0;
   const calculatedMinor = startingBalanceMinor === null || planChangeMinor === null
     ? null
     : sumMinor([startingBalanceMinor, -sumMinor(included.map((row) => row.amountMinor)), planChangeMinor]);
@@ -339,6 +376,8 @@ function calculateStatementReview(statement: Statement, workspace: Workspace, sn
     unresolved,
     coverage,
     continuity,
+    /** The closing date of the statement whose balance was carried over the cycles without one. */
+    carriedFrom: carried === null ? null : prior!.closingDate,
     duplicate,
     opening,
     /** Complete, decided and reconciled: saving marks it verified (D26). */
@@ -348,8 +387,8 @@ function calculateStatementReview(statement: Statement, workspace: Workspace, sn
 }
 
 /** Change in plan-account principal from the previous close to this close, or null if unknown. */
-function planChange(card: Card, statement: Statement, workspace: Workspace, snapshot: ActivitySnapshot) {
-  const before = planBalanceAt(card, workspace, snapshot, addDays(statement.periodStart, -1));
+function planChange(card: Card, statement: Statement, since: string, workspace: Workspace, snapshot: ActivitySnapshot) {
+  const before = planBalanceAt(card, workspace, snapshot, since);
   const after = planBalanceAt(card, workspace, snapshot, statement.closingDate);
   return before === null || after === null ? null : sumMinor([after, -before]);
 }

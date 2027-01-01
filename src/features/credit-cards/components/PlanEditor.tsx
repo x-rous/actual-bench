@@ -12,13 +12,14 @@ import { generateId } from "@/lib/uuid";
 import { formatAmount, minorToMajorText, parseMajorToMinor } from "@/features/assets-debt/lib/money";
 import { addMonths } from "@/lib/financial-models/calendar/dates";
 import { CARD_DATE_FORMAT, formatCardDate } from "../lib/displayDates";
-import { bankToday } from "../lib/cycles";
+import { bankToday, billingOn } from "../lib/cycles";
 import { formatPercentBps, parsePercentBps } from "../lib/percent";
 import { creditCardStore } from "../lib/store/store";
 import { planSchema, type Card, type PlanEntry, type RepaymentPlan, type Workspace } from "../lib/models";
 import type { ActivityRow, ActivitySnapshot } from "../lib/activity";
 import { planEntryFor, planProgress, planProjection } from "../lib/plans";
 import type { PlanCandidate } from "../lib/derive/planDiscovery";
+import { foundPlanProblem } from "./FoundPlanPanel";
 import { GuideLink } from "./guide/CreditCardGuide";
 import { useDiscardChanges } from "../hooks/useDiscardChanges";
 import { cn } from "@/lib/utils";
@@ -66,7 +67,8 @@ export function PlanEditor({ budget, card, row, plan, candidate, workspace, snap
   const [scheduleKind, setScheduleKind] = useState<RepaymentPlan["scheduleKind"]>(plan ? plan.scheduleKind : row ? "fixed" : null);
   const [months, setMonths] = useState(String(plan?.instalmentCount ?? (row ? 6 : "")));
   const [monthly, setMonthly] = useState(minorToMajorText(plan?.instalmentMinor ?? (row ? Math.floor(-row.amountMinor / 6) : null), 2));
-  const dueDay = card.dueRule?.kind === "day-of-month" ? card.dueRule.value : 3;
+  const dueRule = billingOn(card, bankToday(card.bankTimeZone)).dueRule;
+  const dueDay = dueRule?.kind === "day-of-month" ? dueRule.value : 3;
   const [firstDue, setFirstDue] = useState(plan?.firstDueDate ?? (start ? addMonths(start, 1, dueDay) : ""));
   const [apr, setApr] = useState(formatPercentBps(plan?.aprBps ?? 0));
   const [upfront, setUpfront] = useState(minorToMajorText(plan?.upfrontFeeMinor ?? 0, 2));
@@ -216,6 +218,7 @@ export function PlanEditor({ budget, card, row, plan, candidate, workspace, snap
               {date("Plan start date", start, setStart)}
               {status !== "active" && date("Plan end (optional)", endedOn, setEndedOn)}
             </div>
+            {candidate && foundPlanProblem(candidate) && <p role="status" className="text-xs text-amber-800 dark:text-amber-300">{foundPlanProblem(candidate)}</p>}
             {status !== "active" && <p className="text-xs text-muted-foreground">Changing the status never repays or removes recorded debt.</p>}
             {originals.length > 0 && <p className="text-xs text-muted-foreground">
               Made from {originals.map((item) => {

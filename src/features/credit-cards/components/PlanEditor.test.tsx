@@ -73,7 +73,7 @@ it("opens filled in from a plan found in a plan account, finished when its princ
   void purchase;
   render(<PlanEditor budget={BUDGET} card={card} workspace={workspace()} snapshot={read} available onClose={jest.fn()} candidate={{
     key: "loans:#EMI_BT", accountId: "loans", accountName: "Credit card loans", tag: "#EMI_BT", alternativeTags: ["#BANK"], name: "BALANCE TRANSFER",
-    startDate: "2025-08-09", originalMinor: 3864000, movedBackMinor: 3864000, remainingMinor: 0, finished: true, lastDate: "2025-11-25",
+    startDate: "2025-08-09", originalMinor: 3864000, movedBackMinor: 3864000, excessMinor: 0, remainingMinor: 0, finished: true, lastDate: "2025-11-25",
     transfers: 3, bookings: 1, rowIds: [],
   }} />);
   expect(screen.getByLabelText("Plan name")).toHaveValue("BALANCE TRANSFER");
