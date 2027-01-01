@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, CircleCheck, Info, Landmark, LockKeyhole, MoreHorizontal, TriangleAlert } from "lucide-react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, CircleCheck, Info, Landmark, LockKeyhole, TriangleAlert } from "lucide-react";
 import { ClearedHeader, ClearedStatus } from "@/components/ui/cleared-status";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { PillGroup } from "@/components/ui/pill-group";
 import { SearchInput } from "@/components/ui/search-input";
@@ -19,16 +19,18 @@ import { planEligibleKinds, typeLabel } from "../lib/classifications";
 import { statementBreakdown } from "../lib/derive/breakdown";
 import { planForTransaction } from "../lib/derive/indexes";
 import { bankMatchFor } from "../lib/derive/status";
-import { transactionType } from "../lib/derive/types";
+import { transactionType, type TypeResolution } from "../lib/derive/types";
 import { creditCardStore, type ReviewAnswer, type TypeChange } from "../lib/store/store";
 import { draftDecisions, statementReview, sumMinor, type Membership, type StatementMove } from "../lib/statements";
 import { useDiscardChanges } from "../hooks/useDiscardChanges";
-import { CardMenuContent } from "./CardMenuContent";
+import { useHandlers } from "../hooks/useHandlers";
 import { TypeChip } from "./TypeChip";
-import { amountClass, PlanMark, planOf } from "./planLink";
+import { amountClass, PlanMark, planOf, type PlanLink } from "./planLink";
 import { TypeMenu } from "./TypeMenu";
 import type { CardEntry } from "./cardEntry";
 import { DataTable, Notes, Text, type Column } from "./primitives/DataTable";
+import { RowMenu } from "./primitives/RowMenu";
+import { Stepper, stepKeys } from "./primitives/Stepper";
 import { MISSING, money, plural, shortDate } from "./primitives/format";
 
 type Props = {
@@ -41,6 +43,9 @@ type Props = {
   /** Actual is being read again: figures stay, the strip says so (UI-2). */
   refreshing?: boolean;
   onClose: () => void;
+  /** Open the saved statements before and after this one; missing at either end. */
+  older?: () => void;
+  newer?: () => void;
   /** Opens the bank figures editor for this statement (after discarding unsaved answers). */
   onEditFigures?: () => void;
   onMakePlan?: (rowId: string) => void;
@@ -56,6 +61,31 @@ const ANSWERS: { value: Decision; label: string; text: string }[] = [
   { value: "excluded", label: "No", text: "Not on this statement" },
   { value: "review", label: "?", text: "Unsure" },
 ];
+
+type Item = {
+  row: ActivityRow;
+  membership: Membership;
+  shown: Decision;
+  locked: boolean;
+  type: TypeResolution;
+  link: PlanLink;
+  note: string;
+  /** Its type was changed and not saved yet. */
+  staged: boolean;
+  editing: boolean;
+  canPlan: boolean;
+};
+const itemsByRow = new WeakMap<ActivityRow, Item>();
+const sameValues = (a: object, b: object) => Object.entries(b).every(([key, value]) => Object.is((a as Record<string, unknown>)[key], value));
+/** The item as it was when nothing in it changed, so an answer draws one row again and not all of them. */
+function keptItem(item: Item): Item {
+  const old = itemsByRow.get(item.row);
+  const next = old ? { ...item, ...(sameValues(old.membership, item.membership) && { membership: old.membership }), ...(sameValues(old.type, item.type) && { type: old.type }), ...(sameValues(old.link, item.link) && { link: old.link }) } : item;
+  if (old && sameValues(old, next)) return old;
+  itemsByRow.set(item.row, next);
+  return next;
+}
+const rowName = (row: ActivityRow) => `${row.label} · ${formatCardDate(row.date)} · ${money(row.amountMinor)}`;
 
 /** Staged type changes as they would be saved, so the strip and badge reflect them before Save. */
 function stagedTypes(workspace: Workspace, cardId: string, snapshot: ActivitySnapshot, types: Record<string, TypeChange>): Workspace {
@@ -77,7 +107,7 @@ function stagedTypes(workspace: Workspace, cardId: string, snapshot: ActivitySna
  * statement whose transactions add up to its balance is saved as Matches bank (D26).
  */
 export function StatementReview(props: Props) {
-  const { budget, statement, entry, workspace, snapshot, available, refreshing = false, onClose, onEditFigures, onMakePlan, onOpenPlan, tools } = props;
+  const { budget, statement, entry, workspace, snapshot, available, refreshing = false, onClose, older, newer, onEditFigures, onMakePlan, onOpenPlan, tools } = props;
   const card = entry.card;
   const heading = useRef<HTMLHeadingElement>(null);
   const [initialRevision] = useState(statement.revision);
@@ -118,20 +148,23 @@ export function StatementReview(props: Props) {
   const breakdown = statementBreakdown(card, statement, draft, snapshot);
   const unsaved = Object.keys(drafts).length + Object.keys(types).length + moves.length;
   const { requestClose, confirmThen, discardDialog } = useDiscardChanges(unsaved > 0, onClose);
+  const steps = { older: older && (() => confirmThen(older)), newer: newer && (() => confirmThen(newer)) };
   // An explicit Unsure overrides the suggestion on screen; it is saved as no answer.
   const items = review.rows.map((row, index) => {
-    const membership = review.memberships[index];
-    return { row, membership, shown: drafts[row.id]?.decision ?? membership.decision };
+    const membership = review.memberships[index], type = transactionType(row, card, typed, snapshot);
+    return keptItem({
+      row, membership, type, shown: drafts[row.id]?.decision ?? membership.decision, locked: Boolean(membership.ownerId), link: planOf(row, card, typed, snapshot),
+      note: drafts[row.id]?.note ?? membership.note ?? "", staged: Boolean(types[row.id]), editing: editingNote === row.id,
+      canPlan: Boolean(onMakePlan) && row.amountMinor < 0 && planEligibleKinds.includes(type.kind) && !planForTransaction(workspace, row.id),
+    });
   });
-  type Item = (typeof items)[number];
-  const locked = (membership: Membership) => Boolean(membership.ownerId);
   const targets = workspace.statements
     .filter((item) => item.cardId === card.id && item.id !== statement.id && !item.estimate)
     .sort((a, b) => a.closingDate.localeCompare(b.closingDate));
 
   function answer(transactionId: string, decision: Decision) {
     const item = items.find((entry) => entry.row.id === transactionId);
-    if (!item || locked(item.membership)) return;
+    if (!item || item.locked) return;
     setMoves((current) => current.filter((move) => move.transactionId !== transactionId));
     setDrafts((current) => ({
       ...current,
@@ -157,7 +190,7 @@ export function StatementReview(props: Props) {
       },
     }));
   }
-  async function save() {
+  async function save(then: () => void) {
     setSaving(true);
     try {
       if (!available) throw new Error("Refresh Actual before saving");
@@ -171,7 +204,7 @@ export function StatementReview(props: Props) {
         return [{ transactionId: row.id, decision: membership.decision, bankPostingDate: membership.bankPostingDate, note: membership.note }];
       });
       await creditCardStore.getState().saveReview(budget, statement.id, initialRevision, snapshot, toSave, moves, Object.values(types));
-      onClose();
+      then();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Couldn't save the review");
     } finally {
@@ -189,66 +222,62 @@ export function StatementReview(props: Props) {
     setMoveTarget("");
   }
 
-  const needle = search.trim().toLowerCase();
+  const needle = useDeferredValue(search).trim().toLowerCase();
   const counts = {
     review: items.filter((item) => item.shown === "review").length,
     included: items.filter((item) => item.shown === "included").length,
     excluded: items.filter((item) => item.shown === "excluded").length,
     all: items.length,
   };
-  const typeOf = (row: ActivityRow) => typeLabel(transactionType(row, card, typed, snapshot).kind, row.amountMinor);
-  const kinds = [...new Set(items.map(({ row }) => typeOf(row)))].sort();
-  const visible = items.filter(({ row, membership, shown }) => (filter === "all" || shown === filter)
-    && (!typeFilter || typeOf(row) === typeFilter)
-    && (!needle || [row.label, row.notes ?? "", formatCardDate(row.date), money(row.amountMinor), membership.reason].join(" ").toLowerCase().includes(needle)))
+  const typeOf = ({ row, type }: Item) => typeLabel(type.kind, row.amountMinor);
+  const kinds = [...new Set(items.map(typeOf))].sort();
+  const visible = items.filter((item) => { const { row, membership, shown } = item; return (filter === "all" || shown === filter)
+    && (!typeFilter || typeOf(item) === typeFilter)
+    && (!needle || [row.label, row.notes ?? "", formatCardDate(row.date), money(row.amountMinor), membership.reason].join(" ").toLowerCase().includes(needle)); })
     .sort((a, b) => a.row.date.localeCompare(b.row.date) || a.row.id.localeCompare(b.row.id));
-  const label = (row: ActivityRow) => `${row.label} · ${formatCardDate(row.date)} · ${money(row.amountMinor)}`;
-  const selectedItems = items.filter(({ row, membership }) => selected.has(row.id) && !locked(membership));
+  const selectedItems = items.filter(({ row, locked }) => selected.has(row.id) && !locked);
   // Select all covers the rows shown by the current search and filters, never locked ones.
-  const selectable = visible.filter(({ membership }) => !locked(membership)).map(({ row }) => row.id);
+  const selectable = visible.filter(({ locked }) => !locked).map(({ row }) => row.id);
   const allShownSelected = selectable.length > 0 && selectable.every((id) => selected.has(id));
   const someShownSelected = selectable.some((id) => selected.has(id));
 
-  const columns: Column<Item>[] = [
+  const act = useHandlers({
+    answer, setMenu, setEditingNote, note,
+    move: (rowId: string) => { setMoving([rowId]); setMoveTarget(""); },
+    makePlan: (rowId: string) => onMakePlan?.(rowId),
+    openPlan: (planId: string) => onOpenPlan?.(planId),
+    select: (rowId: string, checked: boolean) => setSelected((current) => {
+      const next = new Set(current);
+      if (checked) next.add(rowId); else next.delete(rowId);
+      return next;
+    }),
+  });
+  const canMove = targets.length > 0, canOpenPlan = Boolean(onOpenPlan), today = entry.today;
+  const base = useMemo((): Column<Item>[] => [
     {
       key: "select", header: "Select all", hiddenHeader: true, width: 36, align: "center",
-      headerIcon: <Checkbox
-        aria-label="Select all shown transactions"
-        checked={allShownSelected}
-        indeterminate={someShownSelected && !allShownSelected}
-        disabled={!selectable.length}
-        onCheckedChange={() => setSelected((current) => {
-          const next = new Set(current);
-          for (const id of selectable) if (allShownSelected) next.delete(id); else next.add(id);
-          return next;
-        })}
-      />,
-      cell: ({ row, membership }) => <Checkbox tabIndex={-1} aria-label={`Select ${label(row)}`} disabled={locked(membership)} checked={selected.has(row.id)}
-        onCheckedChange={(checked) => setSelected((current) => {
-          const next = new Set(current);
-          if (checked) next.add(row.id); else next.delete(row.id);
-          return next;
-        })} />,
+      cell: ({ row, locked }, ticked) => <Checkbox tabIndex={-1} aria-label={`Select ${rowName(row)}`} disabled={locked} checked={ticked}
+        onCheckedChange={(checked) => act.select(row.id, checked)} />,
     },
-    { key: "date", header: "Date", width: 84, cell: ({ row }) => shortDate(row.date, entry.today) },
+    { key: "date", header: "Date", width: 96, cell: ({ row }) => shortDate(row.date, today) },
     { key: "payee", header: "Payee", width: 200, cell: ({ row }) => <Text className="font-medium">{row.label}</Text> },
     { key: "notes", header: "Notes", width: 340, cell: ({ row }) => <Notes notes={row.notes} /> },
     { key: "category", header: "Category", width: 240, cell: ({ row }) => <Text>{activityCategoryLabel(row, snapshot)}</Text> },
     {
       key: "type", header: "Type", width: 115,
       // The plan mark is its own button, so it sits beside the type chip's button, never inside it.
-      cell: ({ row }) => <span className="inline-flex max-w-full items-center gap-1">
-        <button type="button" tabIndex={-1} data-type-chip className="min-w-0 text-left" aria-label={`Change type of ${label(row)}`}
-          onClick={(event) => setMenu({ row, anchor: event.currentTarget })}>
-          <TypeChip type={transactionType(row, card, typed, snapshot)} amountMinor={row.amountMinor} />
+      cell: ({ row, type, link, staged }) => <span className="inline-flex max-w-full items-center gap-1">
+        <button type="button" tabIndex={-1} data-type-chip className="min-w-0 text-left" aria-label={`Change type of ${rowName(row)}`}
+          onClick={(event) => act.setMenu({ row, anchor: event.currentTarget })}>
+          <TypeChip type={type} amountMinor={row.amountMinor} />
         </button>
-        <PlanMark link={planOf(row, card, typed, snapshot)} onOpen={onOpenPlan} />
-        {types[row.id] && <span className="text-[11px] text-muted-foreground">unsaved</span>}
+        <PlanMark link={link} onOpen={canOpenPlan ? act.openPlan : undefined} />
+        {staged && <span className="text-[11px] text-muted-foreground">unsaved</span>}
       </span>,
     },
     {
       key: "amount", header: "Amount", width: 120, align: "right",
-      cell: ({ row }) => <span className={amountClass(transactionType(row, card, typed, snapshot).kind, row.amountMinor)}>{money(row.amountMinor)}</span>,
+      cell: ({ row, type }) => <span className={amountClass(type.kind, row.amountMinor)}>{money(row.amountMinor)}</span>,
     },
     {
       key: "cleared", header: "Cleared", headerIcon: <ClearedHeader />, width: 44, align: "center",
@@ -256,11 +285,11 @@ export function StatementReview(props: Props) {
     },
     {
       key: "answer", header: "On this statement?", width: 170,
-      cell: ({ row, membership, shown }) => (locked(membership)
+      cell: ({ row, membership, shown, locked }) => (locked
         ? <span className="inline-flex items-center gap-1 text-xs text-muted-foreground" title={membership.reason}>
           <LockKeyhole className="size-3.5" aria-hidden /><span className="truncate">{membership.reason}</span>
         </span>
-        : <span className="inline-flex items-center gap-1.5"><div role="radiogroup" aria-label={`On this statement? ${label(row)}`} className="inline-flex overflow-hidden rounded-md border">
+        : <span className="inline-flex items-center gap-1.5"><div role="radiogroup" aria-label={`On this statement? ${rowName(row)}`} className="inline-flex overflow-hidden rounded-md border">
           {ANSWERS.map((choice) => {
             const on = shown === choice.value;
             return <button
@@ -270,7 +299,7 @@ export function StatementReview(props: Props) {
               tabIndex={-1}
               aria-checked={on}
               aria-label={choice.text}
-              onClick={() => answer(row.id, choice.value)}
+              onClick={() => act.answer(row.id, choice.value)}
               className={cn("h-6 min-w-9 border-r px-2 text-xs font-medium last:border-r-0",
                 on && choice.value === "review" ? "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
                   : on ? "bg-foreground text-background" : "text-muted-foreground hover:bg-muted")}
@@ -280,47 +309,50 @@ export function StatementReview(props: Props) {
     },
     {
       key: "note", header: "Your note", width: 220, description: "Click the cell, or press Enter on the row, to write a note. It is saved with the review.",
-      cell: ({ row, membership }) => {
-        const current = drafts[row.id]?.note ?? membership.note ?? "";
-        if (editingNote === row.id) {
+      cell: ({ row, note: current, editing, locked }) => {
+        if (editing) {
           return <NoteInput
-            label={`Note for ${label(row)}`}
+            label={`Note for ${rowName(row)}`}
             initial={current}
-            onDone={(text) => { if (text !== null && text !== current) note(row.id, text); setEditingNote(null); }}
+            onDone={(text) => { if (text !== null && text !== current) act.note(row.id, text); act.setEditingNote(null); }}
           />;
         }
-        return <button type="button" tabIndex={-1} disabled={locked(membership)} onClick={() => setEditingNote(row.id)}
-          aria-label={`${current ? "Edit" : "Add"} note for ${label(row)}`}
+        return <button type="button" tabIndex={-1} disabled={locked} onClick={() => act.setEditingNote(row.id)}
+          aria-label={`${current ? "Edit" : "Add"} note for ${rowName(row)}`}
           className="block w-full truncate rounded px-1 text-left hover:bg-muted disabled:hover:bg-transparent" title={current || undefined}>
-          {current || <span className="text-muted-foreground">{locked(membership) ? "-" : "Add a note"}</span>}
+          {current || <span className="text-muted-foreground">{locked ? "-" : "Add a note"}</span>}
         </button>;
       },
     },
     {
       key: "actions", header: "Actions", hiddenHeader: true, width: 44, align: "center", sticky: "end",
-      cell: ({ row, membership }) => <DropdownMenu>
-        <DropdownMenuTrigger render={<Button data-row-menu tabIndex={-1} size="icon-xs" variant="ghost" aria-label={`Actions for ${label(row)}`} />}>
-          <MoreHorizontal className="size-3.5" />
-        </DropdownMenuTrigger>
-        <CardMenuContent>
-          <DropdownMenuItem disabled={locked(membership) || !targets.length} onClick={() => { setMoving([row.id]); setMoveTarget(""); }}>
-            Move to another statement
-          </DropdownMenuItem>
-          {onMakePlan && row.amountMinor < 0 && !planForTransaction(workspace, row.id)
-            && planEligibleKinds.includes(transactionType(row, card, typed, snapshot).kind)
-            && <DropdownMenuItem onClick={() => onMakePlan(row.id)}>Make this a plan</DropdownMenuItem>}
-        </CardMenuContent>
-      </DropdownMenu>,
+      cell: ({ row, locked, canPlan }) => <RowMenu label={`Actions for ${rowName(row)}`}>
+        <DropdownMenuItem disabled={locked || !canMove} onClick={() => act.move(row.id)}>Move to another statement</DropdownMenuItem>
+        {canPlan && <DropdownMenuItem onClick={() => act.makePlan(row.id)}>Make this a plan</DropdownMenuItem>}
+      </RowMenu>,
     },
-  ];
+  ], [act, canMove, canOpenPlan, snapshot, today]);
+  const selectAll = <Checkbox
+        aria-label="Select all shown transactions"
+        checked={allShownSelected}
+        indeterminate={someShownSelected && !allShownSelected}
+        disabled={!selectable.length}
+        onCheckedChange={() => setSelected((current) => {
+          const next = new Set(current);
+          for (const id of selectable) if (allShownSelected) next.delete(id); else next.add(id);
+          return next;
+        })}
+      />;
+  const columns = base.map((column) => (column.key === "select" ? { ...column, headerIcon: selectAll } : column));
 
-  return <section aria-label={`Review statement · ${formatCardDate(statement.closingDate)}`} className="flex min-h-0 flex-1 flex-col">
+  return <section aria-label={`Review statement · ${formatCardDate(statement.closingDate)}`} className="flex min-h-0 flex-1 flex-col" onKeyDown={(event) => stepKeys(event, steps)}>
     <div className="shrink-0 space-y-2 border-b px-4 py-2">
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="outline" size="xs" onClick={requestClose}><ArrowLeft className="size-3.5" aria-hidden />Statements</Button>
         <h2 ref={heading} tabIndex={-1} className="text-base font-semibold whitespace-nowrap outline-none">
           Review statement · {shortDate(statement.closingDate, entry.today)}
         </h2>
+        <Stepper noun="statement" {...steps} />
         <p className="min-w-0 truncate text-xs text-muted-foreground">
           {entry.name} · {formatStatementPeriod(statement.periodStart, statement.closingDate)} · due {formatCardDate(statement.dueDate)}
         </p>
@@ -359,7 +391,8 @@ export function StatementReview(props: Props) {
             <Landmark className="size-3.5" aria-hidden />Edit bank figures
           </Button>}
           <Button variant="outline" size="sm" disabled={!unsaved} onClick={() => { setDrafts({}); setTypes({}); setMoves([]); }}>Discard</Button>
-          <Button size="sm" disabled={!available || saving} onClick={save}>{saving ? "Saving…" : "Save"}</Button>
+          <Button size="sm" disabled={!available || saving} onClick={() => { void save(onClose); }}>{saving ? "Saving…" : "Save"}</Button>
+          {newer && <Button size="sm" variant="outline" disabled={!available || saving} title="Save, then review the next statement" onClick={() => { void save(newer); }}>Save and next</Button>}
         </div>
       </div>
       {/* The selection bar of the other tables (/payees): a light tint, the count in the primary colour,
@@ -382,7 +415,8 @@ export function StatementReview(props: Props) {
       columns={columns}
       rows={visible}
       rowKey={({ row }) => row.id}
-      rowLabel={({ row }) => label(row)}
+      rowLabel={({ row }) => rowName(row)}
+      selectedKeys={selected}
       onRowKeys={(event, { row }) => {
         const key = event.key.toLowerCase();
         if (key === "y" || key === "n" || event.key === "?") {

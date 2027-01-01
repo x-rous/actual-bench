@@ -1,33 +1,31 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * An in-memory stand-in for `next/navigation` in component tests:
+ * Stands in for `next/navigation` in component tests:
  * `jest.mock("next/navigation", () => jest.requireActual("../components/testing/navigationMock").navigation)`.
- * `push` and `replace` update the search params and re-render subscribers, like the app router.
+ * The address is jsdom's own. As in the app, `history.pushState` and `replaceState` update `useSearchParams`.
  */
-let search = "";
-const history: string[] = [];
+const visited: string[] = [];
 const listeners = new Set<() => void>();
-const notify = () => { for (const listener of listeners) listener(); };
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
+const search = () => window.location.search.replace(/^\?/, "");
+const real = window.history.replaceState.bind(window.history);
 
 function navigate(href: string, mode: "push" | "replace") {
-  const next = href.includes("?") ? href.slice(href.indexOf("?") + 1) : "";
-  if (mode === "push") history.push(search);
-  search = next;
-  notify();
+  if (mode === "push") visited.push(search());
+  real(null, "", href.startsWith("?") || href.startsWith("/") ? href : `/${href}`);
+  for (const listener of listeners) listener();
 }
+window.history.pushState = (_state, _title, href) => navigate(String(href), "push");
+window.history.replaceState = (_state, _title, href) => navigate(String(href), "replace");
 
 const router = {
   push: (href: string) => navigate(href, "push"),
   replace: (href: string) => navigate(href, "replace"),
-  back: () => {
-    search = history.pop() ?? "";
-    notify();
-  },
+  back: () => navigate(`/credit-cards?${visited.pop() ?? ""}`, "replace"),
   forward: () => undefined,
   refresh: () => undefined,
   prefetch: () => undefined,
@@ -36,17 +34,13 @@ const router = {
 export const navigation = {
   useRouter: () => router,
   usePathname: () => "/credit-cards",
-  useSearchParams: () => {
-    const current = useSyncExternalStore(subscribe, () => search, () => search);
-    return new URLSearchParams(current);
-  },
+  useSearchParams: () => new URLSearchParams(useSyncExternalStore(subscribe, search, search)),
 };
 
 export function resetNavigation(query = "") {
-  search = query.replace(/^\?/, "");
-  history.length = 0;
-  notify();
+  navigate(`/credit-cards?${query.replace(/^\?/, "")}`, "replace");
+  visited.length = 0;
 }
 
-export const currentSearch = () => new URLSearchParams(search);
+export const currentSearch = () => new URLSearchParams(search());
 export const navigationRouter = router;

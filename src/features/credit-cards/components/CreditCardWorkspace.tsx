@@ -35,7 +35,7 @@ import { preloadHistoryCharts } from "./HistoryChart";
 import { preloadWhenIdle } from "./charts/lazyChart";
 import { billingWords } from "../lib/billingWords";
 import { CardMark } from "./CardIdentity";
-import { CardStrip } from "./CardStrip";
+import { CardSwitcher } from "./CardSwitcher";
 import { cardNetworkLabel } from "./CardNetwork";
 import { StatementReview } from "./StatementReview";
 import { GuideProvider, useGuide } from "./guide/CreditCardGuide";
@@ -150,6 +150,12 @@ function ConnectedWorkspace({ connection }: { connection: ConnectionInstance }) 
   useAssistantRecord(current?.name);
   const view = current?.view;
   const reviewing = card ? workspace.statements.find((entry) => entry.id === url.review && entry.cardId === card.id) : undefined;
+  // Saved statements in time order, for ‹ › in the review. A step replaces the address, so Back still leaves the review.
+  const reviewable = reviewing ? workspace.statements.filter((entry) => entry.cardId === reviewing.cardId && !entry.estimate).sort((a, b) => a.closingDate.localeCompare(b.closingDate)) : [];
+  const reviewStep = (offset: number) => {
+    const next = reviewable[reviewable.findIndex((entry) => entry.id === reviewing?.id) + offset];
+    return next ? () => go({ review: next.id }, "replace") : undefined;
+  };
   const reading = refreshing || directory.isFetching || activityQueries.some((entry) => entry.isFetching);
   const readAt = directory.data?.fetchedAt;
   const sourceText = reading ? "Refreshing…" : readAt ? `Read from Actual ${readTime(readAt)}` : "Reading Actual…";
@@ -276,7 +282,8 @@ function ConnectedWorkspace({ connection }: { connection: ConnectionInstance }) 
         {card && <CardMark card={card} />}
         <div className="min-w-0">
           <h1 ref={headingRef} tabIndex={-1} className="truncate text-base font-semibold outline-none">
-            {current?.name ?? "Credit cards"}
+            {current ? <CardSwitcher entries={entries} workspace={workspace} selected={current}
+              onSelect={(id) => go({ card: id, statement: null, review: null, payment: null, view: null, in: null, plan: null })} /> : "Credit cards"}
             {card && card.status !== "active" && <span className="ml-2 text-xs font-normal text-muted-foreground">Inactive</span>}
           </h1>
           {card && <p className="truncate text-xs text-muted-foreground">{termsLine(card, current?.limitMinor ?? null) || "Set the card's terms in Settings"}</p>}
@@ -295,8 +302,6 @@ function ConnectedWorkspace({ connection }: { connection: ConnectionInstance }) 
           </Button>}
       </div>
     </div>
-    {card && entries.length > 1 && <div className="border-t"><CardStrip entries={entries} workspace={workspace} selected={card.id}
-      onSelect={(id) => go({ card: id, statement: null, review: null, payment: null, view: null, in: null, plan: null })} /></div>}
     {card && !reviewing && <TabsList aria-label="Card views" className="gap-1 border-0 px-3">
       {tabs.map((tab) => <TabsTrigger key={tab.value} value={tab.value} className="h-9 shrink-0 gap-1.5 px-2 text-[13px] whitespace-nowrap">
         {tab.label}
@@ -333,6 +338,8 @@ function ConnectedWorkspace({ connection }: { connection: ConnectionInstance }) 
       available={activityAvailable}
       refreshing={reading}
       tools={<><span role="status" className="text-xs text-muted-foreground">{sourceText}</span>{refreshButton}{helpButton}</>}
+      older={reviewStep(-1)}
+      newer={reviewStep(1)}
       onClose={() => { setReviewed(reviewing.id); go({ review: null, tab: "statements", statement: null }); }}
       onEditFigures={() => setEditor({ kind: "statement", statement: reviewing, fromReview: true })}
       onMakePlan={(rowId) => setEditor({ kind: "plan", rowId })}
@@ -372,6 +379,7 @@ function ConnectedWorkspace({ connection }: { connection: ConnectionInstance }) 
         onReview={(statement) => go({ review: statement.id })}
         onAction={statementAction}
         onNoStatement={noStatement}
+        onActivity={(id) => setTab("activity", { in: id })}
         onPayment={(id) => setTab("payments", { payment: id })}
       />}
       {url.tab === "payments" && <PaymentsScreen

@@ -16,6 +16,8 @@ type Props = {
   footer?: ReactNode;
   /** Match the header height of the table beside it (px); the title and description share the first line. */
   headerHeight?: number;
+  /** Beside the close button, such as ‹ › to the next record. */
+  actions?: ReactNode;
   /** A second header line, such as a status badge and the main action. */
   headerExtra?: ReactNode;
   /** A muted hint under the footer actions (for example keyboard keys). */
@@ -29,8 +31,9 @@ type Props = {
  * Render it as the last child of a `flex` row whose first child is the table area.
  */
 export function SidePanel(props: Props) {
-  const { title, description, onClose, onKeys, returnFocus, children, footer, headerHeight, headerExtra, hint, className } = props;
+  const { title, description, onClose, onKeys, returnFocus, children, footer, headerHeight, actions, headerExtra, hint, className } = props;
   const headingId = useId();
+  const panel = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const restore = useRef(returnFocus);
@@ -43,7 +46,8 @@ export function SidePanel(props: Props) {
       else if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
     };
   }, []);
-  useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [title]);
+  // Another record in the same panel: a button or key used inside it keeps the focus, so it can be used again.
+  useEffect(() => { if (!panel.current?.contains(document.activeElement)) heading.current?.focus({ preventScroll: true }); }, [title]);
   function keys(event: KeyboardEvent<HTMLElement>) {
     if (event.defaultPrevented) return;
     if (event.key === "Escape") {
@@ -54,6 +58,7 @@ export function SidePanel(props: Props) {
     if (onKeys?.(event)) event.preventDefault();
   }
   return <aside
+    ref={panel}
     aria-labelledby={headingId}
     onKeyDown={keys}
     className={cn("flex w-[400px] min-w-[360px] shrink-0 flex-col border-l bg-background", className)}
@@ -64,12 +69,15 @@ export function SidePanel(props: Props) {
     >
       <div className="min-w-0 flex-1">
         <div className={cn("min-w-0", headerHeight && "flex items-baseline gap-2")}>
-          <h2 id={headingId} ref={heading} tabIndex={-1} className="shrink-0 truncate text-sm font-semibold outline-none">{title}</h2>
+          <h2 id={headingId} ref={heading} tabIndex={-1} aria-live="polite" className="shrink-0 truncate text-sm font-semibold outline-none">{title}</h2>
           {description && <div className={cn("text-xs text-muted-foreground", headerHeight ? "truncate" : "mt-0.5")}>{description}</div>}
         </div>
         {headerExtra && <div className="mt-1 flex items-center justify-between gap-2">{headerExtra}</div>}
       </div>
-      <Button variant="ghost" size="icon-sm" aria-label={`Close ${title}`} onClick={onClose}><X className="size-4" aria-hidden /></Button>
+      <div className="flex shrink-0 items-center">
+        {actions}
+        <Button variant="ghost" size="icon-sm" aria-label={`Close ${title}`} onClick={onClose}><X className="size-4" aria-hidden /></Button>
+      </div>
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
     {(footer || hint) && <div className="shrink-0 space-y-2 border-t px-4 py-3">

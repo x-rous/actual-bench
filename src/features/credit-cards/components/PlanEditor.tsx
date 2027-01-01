@@ -1,5 +1,5 @@
 "use client";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { DateInput } from "@/components/ui/date-input";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Check, Circle } from "lucide-react";
+import { Check, Circle, CircleCheck, TriangleAlert } from "lucide-react";
 import { generateId } from "@/lib/uuid";
 import { formatAmount, minorToMajorText, parseMajorToMinor } from "@/features/assets-debt/lib/money";
 import { addMonths } from "@/lib/financial-models/calendar/dates";
@@ -17,9 +17,11 @@ import { formatPercentBps, parsePercentBps } from "../lib/percent";
 import { creditCardStore } from "../lib/store/store";
 import { planSchema, type Card, type PlanEntry, type RepaymentPlan, type Workspace } from "../lib/models";
 import type { ActivityRow, ActivitySnapshot } from "../lib/activity";
-import { planEntryFor, planProgress, planProjection } from "../lib/plans";
-import type { PlanCandidate } from "../lib/derive/planDiscovery";
+import { planEntryFor, planProgress, planProjection, planTermsRemaining } from "../lib/plans";
+import { planLedger, planSignedAt } from "../lib/derive/planAccounts";
+import { discoverPlans, type PlanCandidate } from "../lib/derive/planDiscovery";
 import { foundPlanProblem } from "./FoundPlanPanel";
+import { plural } from "./primitives/format";
 import { GuideLink } from "./guide/CreditCardGuide";
 import { useDiscardChanges } from "../hooks/useDiscardChanges";
 import { cn } from "@/lib/utils";
@@ -31,6 +33,16 @@ function minor(value: string, optional = false) {
 }
 
 const whole = (value: string) => (value.trim() ? Number(value) : null);
+
+/** What the tag list offers besides tags, which always start with #. */
+const NO_TAG = "none", TYPE_TAG = "type";
+
+/** The amount spread evenly over the months, with a fee the monthly amount includes; "" until both are known. */
+function evenMonthly(amount: string, months: string, fee: string, includesCosts: boolean) {
+  const principal = parseMajorToMinor(amount.replaceAll(",", ""), 2), monthlyFee = parseMajorToMinor(fee.replaceAll(",", ""), 2), count = Number(months);
+  if (!principal.ok || !principal.value || !Number.isInteger(count) || count < 1) return "";
+  return minorToMajorText(Math.floor(principal.value / count) + (includesCosts && monthlyFee.ok ? monthlyFee.value ?? 0 : 0), 2);
+}
 
 type Props = {
   budget: string;
@@ -46,8 +58,8 @@ type Props = {
 };
 
 /**
- * Create or edit a plan (§8.2, §8.3, §9.10) in a two-column dialog: settings on the left, what Bench
- * sees on the right. From a transaction, from a balance, or already running. Linking happens in the
+ * Create or edit a plan (§8.2, §8.3, §9.10) in a two-column dialog: three questions on the left, what
+ * the answers come to on the right. From a transaction, from a balance, or already running. Linking happens in the
  * plan view, not here; plan-account rows are owned by account or tag and need no links (D4).
  * Choosing a plan account registers it (the full list is in card Settings › Instalment plans).
  */
@@ -70,12 +82,15 @@ export function PlanEditor({ budget, card, row, plan, candidate, workspace, snap
   const dueRule = billingOn(card, bankToday(card.bankTimeZone)).dueRule;
   const dueDay = dueRule?.kind === "day-of-month" ? dueRule.value : 3;
   const [firstDue, setFirstDue] = useState(plan?.firstDueDate ?? (start ? addMonths(start, 1, dueDay) : ""));
+  const [initialDates] = useState({ start, firstDue });
   const [apr, setApr] = useState(formatPercentBps(plan?.aprBps ?? 0));
   const [upfront, setUpfront] = useState(minorToMajorText(plan?.upfrontFeeMinor ?? 0, 2));
   const [fee, setFee] = useState(minorToMajorText(plan?.monthlyFeeMinor ?? 0, 2));
   const [includesCosts, setIncludesCosts] = useState(plan?.includesCosts ?? true);
-  const [minimumPercent, setMinimumPercent] = useState(formatPercentBps(plan?.minimumPercentBps ?? card.minimumPercentBps ?? 500));
-  const [minimumFloor, setMinimumFloor] = useState(minorToMajorText(plan?.minimumFloorMinor ?? card.minimumFloorMinor ?? 10_000, 2));
+  // The card's minimum is only where a new one starts: a saved plan keeps its own, also without a floor.
+  const minimum = plan?.scheduleKind === "minimum-deadline" ? plan : { minimumPercentBps: card.minimumPercentBps ?? 500, minimumFloorMinor: card.minimumFloorMinor ?? 10_000 };
+  const [minimumPercent, setMinimumPercent] = useState(formatPercentBps(minimum.minimumPercentBps ?? 0));
+  const [minimumFloor, setMinimumFloor] = useState(minorToMajorText(minimum.minimumFloorMinor, 2));
   const [expiry, setExpiry] = useState(plan?.expiryDate ?? "");
   const [note, setNote] = useState(plan?.note ?? "");
   // A found plan whose principal is all back on the card is saved as finished on its last movement.
@@ -87,6 +102,8 @@ export function PlanEditor({ budget, card, row, plan, candidate, workspace, snap
     return [planEntryFor(initial.id, row, "original")];
   });
   const [error, setError] = useState("");
+  const [typingTag, setTypingTag] = useState(false);
+  const today = bankToday(card.bankTimeZone);
   const scheduled = scheduleKind === "fixed" || scheduleKind === "minimum-deadline";
   const needsOpening = recordedAs !== "plan-account" || shared;
 
@@ -128,8 +145,33 @@ export function PlanEditor({ budget, card, row, plan, candidate, workspace, snap
     }
   })();
   const value = parsed.value;
+  const opening = parsed.value?.opening ?? null;
   const projection = value ? planProjection(value, card) : null;
-  const progress = value ? planProgress(value, card, workspace, snapshot) : null;
+
+  // The workspace as it would be once saved, so the transfers and instalments shown are this draft's own.
+  const others = useMemo(() => ({ ...workspace, plans: workspace.plans.filter((entry) => entry.id !== initial.id) }), [workspace, initial.id]);
+  const withDraft = (draft: RepaymentPlan) => ({
+    ...others, plans: [...others.plans, draft], planEntries: [...workspace.planEntries.filter((entry) => entry.planId !== draft.id), ...entries],
+  });
+  const progress = value && projection?.calculated ? planProgress(value, card, withDraft(value), snapshot) : null;
+  const inAccount = (id: string) => discoverPlans(card, others, snapshot).candidates.filter((entry) => entry.accountId === id && entry.tag);
+  const found = new Map(inAccount(accountId).flatMap((entry) => [entry.tag!, ...entry.alternativeTags].map((name) => [name, entry] as const)));
+  const tags = [...new Set([...found.keys(), ...[plan?.planAccountTag, candidate?.tag].filter((name) => name != null)])];
+  const tagChoice = !shared ? NO_TAG : typingTag || !tags.length || (tag && !tags.includes(tag)) ? TYPE_TAG : tag;
+  /** What the transfers of the chosen account and tag add up to, whatever else is still missing. */
+  const transfers = (() => {
+    if (recordedAs !== "plan-account" || !accountId || (shared && !tag.trim())) return null;
+    const probe = planSchema.safeParse({ id: initial.id, cardId: card.id, revision: 1, name: "Draft", recordedAs, planAccountId: accountId, planAccountTag: shared ? tag : null, opening });
+    if (!probe.success) return null;
+    const ledger = planLedger(card, withDraft(probe.data), snapshot);
+    if (ledger.unavailable.includes(accountId)) return { read: false as const };
+    const rows = ledger.rowsByPlan.get(initial.id) ?? [];
+    const booked = -rows.reduce((sum, entry) => sum + Math.min(0, entry.amountMinor), 0);
+    return {
+      read: true as const, count: rows.length, booked, back: rows.reduce((sum, entry) => sum + Math.max(0, entry.amountMinor), 0),
+      left: -(planSignedAt(probe.data, ledger, "9999-12-31") ?? 0),
+    };
+  })();
   const signature = JSON.stringify({
     name, recordedAs, accountId, shared, tag, amount, start, openingDate, openingPrincipal, scheduleKind, months, monthly, firstDue,
     apr, upfront, fee, includesCosts, minimumPercent, minimumFloor, expiry, note, status, endedOn, entries,
@@ -150,219 +192,302 @@ export function PlanEditor({ budget, card, row, plan, candidate, workspace, snap
     }
   }
 
-  const field = (label: string, element: ReactNode) => <div className="space-y-1">
+  // The monthly amount follows the other terms until it is typed: a hand-typed one is never replaced.
+  const followTerms = (next: { amount?: string; months?: string; fee?: string; includesCosts?: boolean }) => {
+    const before = evenMonthly(amount, months, fee, includesCosts);
+    if (monthly.trim() && monthly !== before) return;
+    setMonthly(evenMonthly(next.amount ?? amount, next.months ?? months, next.fee ?? fee, next.includesCosts ?? includesCosts));
+  };
+  const chooseAccount = (id: string) => {
+    setAccountId(id);
+    // An account with other plans, or tags waiting to be one, needs a tag; the choice stays open.
+    if (!tag) setShared(others.plans.some((entry) => entry.planAccountId === id) || inAccount(id).length > 0);
+  };
+  const chooseTag = (next: string) => {
+    setShared(next !== NO_TAG);
+    setTypingTag(next === TYPE_TAG);
+    if (next === NO_TAG || next === TYPE_TAG) return;
+    setTag(next);
+    // What the transfers already say fills the fields that are still empty.
+    const match = found.get(next);
+    if (!match) return;
+    if (!name.trim()) setName(match.name);
+    if (!plan && match.startDate && start === initialDates.start) {
+      setStart(match.startDate);
+      if (firstDue === initialDates.firstDue) setFirstDue(addMonths(match.startDate, 1, dueDay));
+    }
+    if (!amount.trim() && match.originalMinor) {
+      const text = minorToMajorText(match.originalMinor, 2);
+      setAmount(text);
+      followTerms({ amount: text });
+    }
+  };
+
+  const field = (label: string, element: ReactNode) => <div className="min-w-0 space-y-1">
     <Label className="text-xs leading-4 text-muted-foreground" htmlFor={`${prefix}-${label}`}>{label}</Label>
     {element}
   </div>;
-  const input = (label: string, text: string, update: (value: string) => void) => field(label,
-    <Input id={`${prefix}-${label}`} value={text} onChange={(event) => update(event.target.value)} />);
+  const input = (label: string, text: string, update: (value: string) => void, placeholder?: string) => field(label,
+    <Input id={`${prefix}-${label}`} value={text} placeholder={placeholder} onChange={(event) => update(event.target.value)} />);
   const date = (label: string, text: string, update: (value: string) => void) => field(label,
     <DateInput id={`${prefix}-${label}`} value={text} onValueChange={update} dateFormat={CARD_DATE_FORMAT} />);
-  // Segmented choice, styled like the chart range toggle; the selected option's meaning shows underneath.
-  const choice = <T extends string | null>(label: string, current: T, options: [T, string, string][], update: (value: T) => void) => <div className="space-y-1.5">
-    <div role="radiogroup" aria-label={label} className="inline-flex flex-wrap overflow-hidden rounded-md border text-xs">
-      {options.map(([option, text]) => <button
-        key={String(option)}
-        type="button"
-        role="radio"
-        aria-checked={current === option}
-        onClick={() => update(option)}
-        className={cn("h-7 px-2.5 font-medium", current === option ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}
-      >{text}</button>)}
-    </div>
-    <p className="text-xs text-muted-foreground">{options.find(([option]) => option === current)?.[2]}</p>
+  // Every option says what it means before it is picked.
+  const choice = <T extends string | null>(label: string, current: T, options: [T, string, string][], update: (value: T) => void) => <div
+    role="radiogroup" aria-label={label} className={cn("grid gap-2", options.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
+    {options.map(([option, title, meaning]) => <button
+      key={String(option)}
+      type="button"
+      role="radio"
+      aria-checked={current === option}
+      aria-label={title}
+      aria-describedby={`${prefix}-${label}-${option}`}
+      onClick={() => update(option)}
+      className={cn("flex flex-col gap-0.5 rounded-md border px-3 py-2 text-left text-xs", current === option ? "border-foreground ring-1 ring-foreground ring-inset" : "hover:bg-muted/50")}
+    >
+      <span className="text-sm font-medium">{title}</span>
+      <span id={`${prefix}-${label}-${option}`} className="text-muted-foreground">{meaning}</span>
+    </button>)}
   </div>;
-  const section = (title: string, children: ReactNode, aside?: ReactNode) => <section aria-label={title} className="space-y-3 border-b px-5 py-4 last:border-b-0">
+  const section = (title: string, children: ReactNode, aside?: ReactNode) => <section aria-label={title} className="space-y-3 border-b px-5 py-3.5 last:border-b-0">
     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
       <h3 className="text-sm font-semibold">{title}</h3>
       {aside}
     </div>
     {children}
   </section>;
-  const accountLabel = accounts.find((entry) => entry.id === accountId)?.name;
+
+  const account = (snapshot.accounts ?? []).find((entry) => entry.id === accountId);
   const trackedAs = recordedAs === "plan-account"
-    ? `${accountLabel ? `In ${accountLabel}` : "In a plan account (choose one)"}${shared ? `, by the tag ${tag || "(enter a tag)"}` : ", the whole account"}`
+    ? `${account ? `In ${account.name}` : "In a separate account (choose one)"}${shared ? `, by the tag ${tag || "(choose a tag)"}` : ", the whole account"}`
     : recordedAs === "card-instalments" ? "Instalments billed on the card" : "Part of the card balance";
-  // What the schedule still needs, for the empty state.
-  // The plan account (and its tag when shared) are needed before Bench can estimate anything.
   const placement: [string, boolean][] = recordedAs === "plan-account"
-    ? [["Plan account", Boolean(accountId)], ...(shared ? [["Plan tag", Boolean(tag.trim())] as [string, boolean]] : [])]
+    ? [["Account", Boolean(accountId)], ...(shared ? [["Tag", Boolean(tag.trim())] as [string, boolean]] : [])]
     : [];
-  const schedule: [string, boolean][] = scheduleKind === "fixed" ? [
-    ["Original amount", Boolean(amount.trim())], ["First instalment due", Boolean(firstDue)],
-    ["Number of instalments", Boolean(months.trim())], ["Monthly instalment", Boolean(monthly.trim())],
-  ] : scheduleKind === "minimum-deadline" ? [
-    ["Original amount", Boolean(amount.trim())], ["First instalment due", Boolean(firstDue)],
-    ["Number of instalments", Boolean(months.trim())], ["Monthly minimum % or floor", Boolean(minimumPercent.trim() || minimumFloor.trim())],
+  const terms: [string, boolean][] = scheduled ? [
+    ["Number of months", Boolean(months.trim())],
+    scheduleKind === "fixed" ? ["Each month", Boolean(monthly.trim())] : ["Minimum %", Boolean(minimumPercent.trim())],
+    ["First one due", Boolean(firstDue)],
   ] : [];
-  const missing = schedule.length ? [...placement, ...schedule] : [];
+  // What the schedule on the right still needs, and (by name) what keeps the plan from being saved.
+  const missing = terms.length ? [...placement, ["Amount", Boolean(amount.trim())] as [string, boolean], ...terms] : [];
+  const needed = [
+    ["Name", Boolean(name.trim())] as [string, boolean],
+    ...(recordedAs === "plan-account" ? [] : [["Amount, or what is left to pay", Boolean(amount.trim() || (openingDate && openingPrincipal.trim()))] as [string, boolean]]),
+    ...placement, ...terms,
+  ].filter(([, done]) => !done).map(([label]) => label);
+  const ready = value !== null && !needed.length;
+  const standing = !available ? "Refresh Actual activity before saving."
+    : needed.length ? `Still needed: ${needed.join(", ")}.`
+      : value ? "Saved in Bench only. Actual stays unchanged." : parsed.error;
+
+  const principal = value?.originalAmountMinor ?? null;
+  const transferNote = !transfers ? null : !transfers.read ? { tone: "muted", text: "Bench reads the transfers of this account once the plan is saved." }
+    : !transfers.count ? { tone: "muted", text: shared ? "No transfer with this tag yet." : "No transfer that belongs to this plan yet." }
+      : {
+        tone: transfers.left < 0 || (!opening && principal !== null && transfers.booked !== principal) ? "warn" : "ok",
+        text: `${plural(transfers.count, "transfer")} found${opening ? ` after ${formatCardDate(opening.date)}` : ""}: ${formatAmount(transfers.booked, 2)} booked, ${formatAmount(transfers.back, 2)} moved back, ${
+          transfers.left < 0 ? `${formatAmount(-transfers.left, 2)} too much` : `${formatAmount(transfers.left, 2)} left`}.${
+          !opening && principal !== null && transfers.booked !== principal ? ` That is not the amount above (${formatAmount(principal, 2)}).` : ""}`,
+      };
+  const left = transfers?.read && transfers.count ? Math.max(0, transfers.left) : value ? planTermsRemaining(value, card, today) : null;
+  const extra = projection?.calculated ? projection.totalMinor - projection.principalMinor : 0;
+  // An even split rounded to the cent comes to less than one cent a month more: not a cost.
+  const costly = projection?.calculated ? extra > projection.rows.length : false;
+  const stateOf = (index: number, dueDate: string) => {
+    if (!progress) return "";
+    const at = index - 1 - progress.earlier;
+    if (at < 0) return "Earlier";
+    if (at < progress.billedCount) return "Billed";
+    if (dueDate <= today) return recordedAs !== "card-balance" && dueDate >= snapshot.from ? "Not seen" : "Past";
+    return progress.next?.index === index || progress.rows.find((entry) => entry.date > today)?.index === index ? "Next" : "To come";
+  };
+
   return <>
     <Dialog open onOpenChange={(open) => { if (!open) requestClose(); }}>
-      <DialogContent className="flex h-[90dvh] w-[min(1040px,95vw)] flex-col gap-0 p-0 sm:max-w-[1040px]">
-        <div className="border-b px-5 py-4 pr-12">
-          <DialogTitle>{plan ? `Edit instalment plan ${plan.name}` : "Add instalment plan"}</DialogTitle>
-          <DialogDescription>Describe the plan and where its principal is. Bench never creates a transaction or extra debt.</DialogDescription>
+      <DialogContent className="flex max-h-[94dvh] w-[min(1320px,95vw)] flex-col gap-0 p-0 sm:max-w-[1320px]">
+        <div className="flex items-center justify-between gap-4 border-b px-5 py-3 pr-14">
+          <div className="min-w-0">
+            <DialogTitle className="truncate">{plan ? `Edit instalment plan ${plan.name}` : "Add instalment plan"}</DialogTitle>
+            <DialogDescription>Describe the plan and how Actual shows it. Bench never creates a transaction or extra debt.</DialogDescription>
+          </div>
+          <div role="radiogroup" aria-label="Plan status" className="inline-flex shrink-0 overflow-hidden rounded-md border text-xs">
+            {([["active", "Active"], ["completed", "Finished"], ["cancelled", "Cancelled"]] as const).map(([option, text]) => <button
+              key={option} type="button" role="radio" aria-checked={status === option} onClick={() => setStatus(option)}
+              className={cn("h-7 px-3 font-medium", status === option ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}
+            >{text}</button>)}
+          </div>
         </div>
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_400px]">
-        <div className="min-h-0 overflow-y-auto">
-          {section("Plan details", <>
-            <div className="grid grid-cols-2 gap-3">
-              {input("Plan name", name, setName)}
-              {field("Plan status", <Select
-                id={`${prefix}-Plan status`}
-                value={status}
-                onValueChange={(next) => setStatus(next as typeof status)}
-                options={[{ value: "active", label: "Active" }, { value: "completed", label: "Finished" }, { value: "cancelled", label: "Cancelled" }]}
-              />)}
-              {input("Original amount (if known)", amount, setAmount)}
-              {date("Plan start date", start, setStart)}
-              {status !== "active" && date("Plan end (optional)", endedOn, setEndedOn)}
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_380px]">
+          <div className="min-h-0 overflow-y-auto">
+            {section("What is it?", <>
+              <div className={cn("grid gap-3", status === "active" ? "grid-cols-3" : "grid-cols-4")}>
+                {input("Name", name, setName)}
+                {input("Amount", amount, (next) => { setAmount(next); followTerms({ amount: next }); }, "If known")}
+                {date("Started on", start, setStart)}
+                {status !== "active" && date("Ended on (optional)", endedOn, setEndedOn)}
+              </div>
+              {candidate && foundPlanProblem(candidate) && <p role="status" className="text-xs text-amber-800 dark:text-amber-300">{foundPlanProblem(candidate)}</p>}
+              {status !== "active" && <p className="text-xs text-muted-foreground">Changing the status never repays or removes recorded debt.</p>}
+              {originals.length > 0 && <p className="text-xs text-muted-foreground">
+                Made from {originals.map((item) => {
+                  const source = snapshot.rows.find((entry) => entry.id === item.transactionId);
+                  return source ? `${formatCardDate(source.date)} · ${source.label} · ${formatAmount(source.amountMinor, 2)}` : "an unavailable transaction";
+                }).join(", ")}. Link more transactions in the plan view.
+              </p>}
+            </>)}
+            {section("How does Actual show it?", <>
+              {choice("How does Actual show it?", recordedAs, [
+                ["plan-account", "In a separate account", "The debt moves to an off-budget account and comes back with each instalment."],
+                ["card-instalments", "As monthly charges", "The bank converts the purchase and bills one instalment on each statement."],
+                ["card-balance", "Only the purchase", "It stays in the card balance; Bench estimates what is left from the terms."],
+              ], setRecordedAs)}
+              {recordedAs === "plan-account" && <>
+                <div className={cn("grid gap-3", tagChoice === TYPE_TAG ? "grid-cols-3" : "grid-cols-2")}>
+                  {field("Account", <Select
+                    id={`${prefix}-Account`}
+                    value={accountId}
+                    onValueChange={chooseAccount}
+                    options={[{ value: "", label: "Choose an off-budget account" }, ...accounts.map((entry) => ({ value: entry.id, label: entry.name })),
+                      // A saved plan keeps its account after that was closed in Actual.
+                      ...(accountId && !accounts.some((entry) => entry.id === accountId) ? [{ value: accountId, label: account ? `${account.name} (closed)` : "An account not in Actual" }] : [])]}
+                  />)}
+                  {field("Tag in the transfer notes", <Select
+                    id={`${prefix}-Tag in the transfer notes`}
+                    value={tagChoice}
+                    onValueChange={chooseTag}
+                    placeholder="Choose a tag"
+                    options={[
+                      ...tags.map((entry) => ({ value: entry, label: found.get(entry)?.originalMinor ? `${entry} · ${formatAmount(found.get(entry)!.originalMinor, 2)} booked` : entry })),
+                      { value: TYPE_TAG, label: "Type a tag" },
+                      { value: NO_TAG, label: "None, the account holds only this plan" },
+                    ]}
+                  />)}
+                  {tagChoice === TYPE_TAG && input("Tag", tag, (next) => { setTag(next); setTypingTag(true); }, "#laptop-plan")}
+                </div>
+                {transferNote && <p role="status" className={cn("flex items-start gap-2 rounded-md px-3 py-2 text-xs",
+                  transferNote.tone === "ok" ? "bg-green-50 text-green-800 dark:bg-green-950/40 dark:text-green-300"
+                    : transferNote.tone === "warn" ? "bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200" : "bg-muted/50 text-muted-foreground")}>
+                  {transferNote.tone === "ok" ? <CircleCheck className="size-4 shrink-0" aria-hidden /> : transferNote.tone === "warn" ? <TriangleAlert className="size-4 shrink-0" aria-hidden /> : null}
+                  {transferNote.text}
+                </p>}
+                {shared && candidate?.alternativeTags.length ? <p className="text-xs text-muted-foreground">
+                  These transfers also carry {candidate.alternativeTags.join(", ")}. Use whichever tag names this plan.
+                </p> : null}
+                <p className="text-xs text-muted-foreground">{shared
+                  ? "Transfers whose notes contain this exact tag belong to the plan."
+                  : "Everything in this account belongs to the plan; no tags or links needed."}
+                {" "}Saving registers it as a plan account; the full list is in card Settings › Instalment plans.</p>
+              </>}
+              {needsOpening && <div className="grid grid-cols-2 gap-3">
+                {input("Already running? Left to pay", openingPrincipal, setOpeningPrincipal, "Optional")}
+                {date("At the end of this date", openingDate, setOpeningDate)}
+              </div>}
+            </>, <GuideLink section="plans">How instalment plans work</GuideLink>)}
+            {section("How do you repay it?", <>
+              {choice("How do you repay it?", scheduleKind, [
+                ["fixed", "Same amount monthly", "A set number of equal instalments."],
+                ["minimum-deadline", "Minimum, then the rest", "A monthly minimum, and whatever is left on the last date."],
+                ["promotional", "Special terms", "They end on a date; no schedule is estimated."],
+                [null, "Just track what is left", "The balance only, without a schedule."],
+              ], (next) => { setScheduleKind(next); if (next === "fixed") followTerms({}); })}
+              {scheduled && <div className="grid grid-cols-3 gap-3">
+                {input("Number of months", months, (next) => { setMonths(next); followTerms({ months: next }); })}
+                {scheduleKind === "fixed" && input("Each month", monthly, setMonthly, "Worked out")}
+                {date("First one due", firstDue, setFirstDue)}
+                {scheduleKind === "minimum-deadline" && <div className="grid grid-cols-2 gap-3">
+                  {input("Minimum %", minimumPercent, setMinimumPercent)}
+                  {input("At least", minimumFloor, setMinimumFloor)}
+                </div>}
+                {input("Interest % a year", apr, setApr)}
+                {input("One-time fee", upfront, setUpfront)}
+                {input("Fee each month", fee, (next) => { setFee(next); followTerms({ fee: next }); })}
+              </div>}
+              {scheduleKind === "fixed" && <div className="flex items-center gap-2">
+                <Checkbox id={`${prefix}-includes-costs`} checked={includesCosts} onCheckedChange={(next) => { setIncludesCosts(next); followTerms({ includesCosts: next }); }} />
+                <Label htmlFor={`${prefix}-includes-costs`} className="text-xs">The monthly amount includes interest and fees</Label>
+              </div>}
+              {scheduleKind === "promotional" && <div className="grid grid-cols-3 gap-3">{date("Terms end on", expiry, setExpiry)}</div>}
+              {input("Note", note, setNote, "Optional")}
+            </>)}
+          </div>
+          <section aria-label="Your plan" className="min-h-0 space-y-4 overflow-y-auto border-l bg-muted/30 px-5 py-3.5">
+            <div>
+              <h3 className="text-sm font-semibold">Your plan</h3>
+              <p className="text-xs text-muted-foreground">{trackedAs}</p>
             </div>
-            {candidate && foundPlanProblem(candidate) && <p role="status" className="text-xs text-amber-800 dark:text-amber-300">{foundPlanProblem(candidate)}</p>}
-            {status !== "active" && <p className="text-xs text-muted-foreground">Changing the status never repays or removes recorded debt.</p>}
-            {originals.length > 0 && <p className="text-xs text-muted-foreground">
-              Made from {originals.map((item) => {
-                const source = snapshot.rows.find((entry) => entry.id === item.transactionId);
-                return source ? `${formatCardDate(source.date)} · ${source.label} · ${formatAmount(source.amountMinor, 2)}` : "an unavailable transaction";
-              }).join(", ")}. Link more transactions in the plan view.
-            </p>}
-          </>)}
-          {section("Where the principal is", <>
-            {choice("Where the principal is", recordedAs, [
-              ["plan-account", "Plan account in Actual", "The principal moves to an off-budget account in Actual and comes back with each instalment."],
-              ["card-instalments", "Bank bills instalments", "The bank converts the purchase and bills one instalment on each statement."],
-              ["card-balance", "Stays in card balance", "Actual shows only the purchase; Bench estimates what is left from the terms."],
-            ], setRecordedAs)}
-            {recordedAs === "plan-account" && <>
-              {field("Plan account", <Select
-                id={`${prefix}-Plan account`}
-                value={accountId}
-                onValueChange={setAccountId}
-                options={[{ value: "", label: "Choose an off-budget account" }, ...accounts.map((entry) => ({ value: entry.id, label: entry.name }))]}
-              />)}
-              <div className="flex items-center gap-2">
-                <Checkbox id={`${prefix}-shared`} checked={shared} onCheckedChange={setShared} />
-                <Label htmlFor={`${prefix}-shared`} className="text-xs">Shared with other plans</Label>
+            {value && projection?.calculated ? <>
+              <div>
+                <p className="text-xl font-semibold tabular-nums">{scheduleKind === "fixed"
+                  ? `${formatAmount(value.instalmentMinor ?? 0, 2)} × ${plural(value.instalmentCount ?? 0, "month")}`
+                  : `Minimum monthly, the rest by ${formatCardDate(projection.rows.at(-1)!.date)}`}</p>
+                <p className={cn("text-sm", costly ? "text-muted-foreground" : "text-green-700 dark:text-green-400")}>{costly
+                  ? `Costs ${formatAmount(extra, 2)} on top of ${formatAmount(projection.principalMinor, 2)}` : extra > 0 ? `No extra cost, only ${formatAmount(extra, 2)} of rounding` : "No extra cost"}</p>
               </div>
-              {shared && input("Plan tag (in the transfer notes)", tag, setTag)}
-              {shared && candidate?.alternativeTags.length ? <p className="text-xs text-muted-foreground">
-                These transfers also carry {candidate.alternativeTags.join(", ")}. Use whichever tag names this plan.
-              </p> : null}
-              <p className="text-xs text-muted-foreground">{shared
-                ? "Transfers whose notes contain this exact tag belong to the plan."
-                : "Everything in this account belongs to the plan; no tags or links needed."}
-              {" "}Saving registers the account as a plan account; the full list is in card Settings › Instalment plans.</p>
-            </>}
-            {needsOpening && <>
-              <p className="text-xs text-muted-foreground">Already running? Enter the principal still owed at the end of a date.</p>
-              <div className="grid grid-cols-2 gap-3">
-                {date("Remaining principal date", openingDate, setOpeningDate)}
-                {input("Remaining principal", openingPrincipal, setOpeningPrincipal)}
-              </div>
-            </>}
-          </>, <GuideLink section="plans">How instalment plans work</GuideLink>)}
-          {section("Schedule & terms (optional)", <>
-            {choice("Repayment schedule", scheduleKind, [
-              [null, "Balance only", "Bench tracks the plan's balance without a schedule."],
-              ["fixed", "Fixed instalments", "The same amount each month for a number of months."],
-              ["minimum-deadline", "Minimum by a deadline", "A monthly minimum, with whatever is left due on the last date."],
-              ["promotional", "Other terms", "Special terms that end on an expiry date; no schedule is estimated."],
-            ], setScheduleKind)}
-            {scheduled && <div className="grid grid-cols-2 gap-3">
-              {date("First instalment due", firstDue, setFirstDue)}
-              {input("Number of instalments", months, setMonths)}
-              {scheduleKind === "fixed" && input("Monthly instalment", monthly, setMonthly)}
-              {input("Interest rate % a year", apr, setApr)}
-              {input("Upfront fee", upfront, setUpfront)}
-              {input("Monthly plan fee", fee, setFee)}
-            </div>}
-            {scheduleKind === "fixed" && <div className="flex items-center gap-2">
-              <Checkbox id={`${prefix}-includes-costs`} checked={includesCosts} onCheckedChange={setIncludesCosts} />
-              <Label htmlFor={`${prefix}-includes-costs`} className="text-xs">The monthly amount includes interest and fees</Label>
-            </div>}
-            {scheduleKind === "minimum-deadline" && <div className="grid grid-cols-2 gap-3">
-              {input("Monthly minimum %", minimumPercent, setMinimumPercent)}
-              {input("Monthly minimum floor", minimumFloor, setMinimumFloor)}
-            </div>}
-            {scheduleKind === "promotional" && date("Expiry date", expiry, setExpiry)}
-            {input("Note", note, setNote)}
-          </>)}
-        </div>
-          <section aria-label="What Bench sees" className="min-h-0 space-y-5 overflow-y-auto border-l bg-muted/30 px-5 py-4">
-            <h3 className="text-sm font-semibold">What Bench sees</h3>
-            <PanelBlock title="Tracked as">
-              <p className="text-sm">{trackedAs}</p>
-            </PanelBlock>
-            {projection?.calculated ? <>
-              <PanelBlock title="Cost">
-                <dl className="space-y-1 text-sm">
-                  {([
-                    ["Principal", projection.principalMinor],
-                    ["Finance cost (estimated)", projection.interestMinor],
-                    ["Upfront fee", projection.upfrontFeeMinor],
-                    ["Monthly fees", projection.monthlyFeesMinor],
-                  ] as const).map(([label, total]) => <div key={label} className="flex justify-between gap-3">
-                    <dt className="text-muted-foreground">{label}</dt><dd className="tabular-nums">{formatAmount(total, 2)}</dd>
-                  </div>)}
-                  <div className="flex justify-between gap-3 border-t pt-1 font-semibold">
-                    <dt>Expected total</dt><dd className="tabular-nums">{formatAmount(projection.totalMinor, 2)}</dd>
-                  </div>
-                </dl>
-              </PanelBlock>
-              <PanelBlock title="Expected schedule" aside={progress ? `${progress.billedCount} of ${progress.tracked.length} billed` : undefined}>
-                <table className="w-full text-left text-xs">
-                  <caption className="sr-only">Expected schedule</caption>
-                  <thead className="text-muted-foreground">
-                    <tr><th className="py-1 font-medium">#</th><th className="font-medium">Due</th><th className="text-right font-medium">Expected</th></tr>
-                  </thead>
-                  <tbody>{projection.rows.map((entry) => <tr key={entry.index} className={cn("border-t", entry.final && "font-medium")}>
+              {progress && progress.tracked.length > 0 && <div className="space-y-1">
+                <div className="h-2 overflow-hidden rounded-full bg-border" aria-hidden>
+                  <div className="h-full bg-foreground" style={{ width: `${(progress.billedCount / progress.tracked.length) * 100}%` }} />
+                </div>
+                <p className="text-xs text-muted-foreground">{progress.billedCount} of {progress.tracked.length} billed{left === null ? "" : `, ${formatAmount(left, 2)} left`}</p>
+              </div>}
+              {projection.warning && <p className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                {projection.warning}
+              </p>}
+              <dl className="space-y-1 text-sm">
+                {([
+                  ["Amount", projection.principalMinor],
+                  ["Interest (estimated)", projection.interestMinor],
+                  ["One-time fee", projection.upfrontFeeMinor],
+                  ["Monthly fees", projection.monthlyFeesMinor],
+                ] as const).map(([label, total]) => <div key={label} className="flex justify-between gap-3">
+                  <dt className="text-muted-foreground">{label}</dt><dd className="tabular-nums">{formatAmount(total, 2)}</dd>
+                </div>)}
+                <div className="flex justify-between gap-3 border-t pt-1 font-semibold">
+                  <dt>You pay in all</dt><dd className="tabular-nums">{formatAmount(projection.totalMinor, 2)}</dd>
+                </div>
+              </dl>
+              <table className="w-full text-left text-xs">
+                <caption className="sr-only">Expected schedule</caption>
+                <thead className="text-muted-foreground">
+                  <tr><th className="py-1 font-medium">#</th><th className="font-medium">Due</th><th className="text-right font-medium">Expected</th><th className="w-20 text-right font-medium">State</th></tr>
+                </thead>
+                <tbody>{projection.rows.map((entry) => {
+                  const state = stateOf(entry.index, entry.date);
+                  return <tr key={entry.index} className={cn("border-t", entry.final && "font-medium")}>
                     <td className="py-1">{entry.index}</td>
                     <td>{formatCardDate(entry.date)}</td>
                     <td className="text-right tabular-nums">{formatAmount(entry.amountMinor, 2)}</td>
-                  </tr>)}</tbody>
-                </table>
-              </PanelBlock>
-              <PanelBlock title="How it is estimated">
-                <p className="text-xs text-muted-foreground">{projection.reason}</p>
-                {projection.warning && <p className="rounded-md border border-amber-500/40 bg-amber-50 px-2 py-1.5 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-                  {projection.warning}
-                </p>}
-              </PanelBlock>
-            </> : <PanelBlock title="Expected schedule">
-              {missing.length ? <>
-                <p className="text-xs text-muted-foreground">Enter these to see the expected schedule:</p>
-                <ul className="space-y-1 text-sm">{missing.map(([label, done]) => <li key={label} className="flex items-center gap-2">
-                  {done ? <Check className="size-3.5 text-green-700 dark:text-green-400" aria-hidden /> : <Circle className="size-3.5 text-muted-foreground" aria-hidden />}
-                  <span className={done ? "text-muted-foreground line-through" : undefined}>{label}</span>
-                  <span className="sr-only">{done ? "(entered)" : "(missing)"}</span>
-                </li>)}</ul>
-              </> : <p className="text-xs text-muted-foreground">{projection?.reason ?? parsed.error ?? "Enter the plan details to see the expected schedule."}</p>}
-            </PanelBlock>}
+                    <td className={cn("text-right", state === "Billed" ? "text-green-700 dark:text-green-400" : state === "Not seen" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
+                      {state === "Billed" && <Check className="mr-1 inline size-3" aria-hidden />}{state}
+                    </td>
+                  </tr>;
+                })}</tbody>
+              </table>
+              <p className="text-xs text-muted-foreground">{projection.reason}</p>
+            </> : missing.some(([, done]) => !done) ? <>
+              <p className="text-xs text-muted-foreground">Enter these to see every instalment here:</p>
+              <ul className="space-y-1 text-sm">{missing.map(([label, done]) => <li key={label} className="flex items-center gap-2">
+                {done ? <Check className="size-3.5 text-green-700 dark:text-green-400" aria-hidden /> : <Circle className="size-3.5 text-muted-foreground" aria-hidden />}
+                <span className={done ? "text-muted-foreground line-through" : undefined}>{label}</span>
+                <span className="sr-only">{done ? "(entered)" : "(missing)"}</span>
+              </li>)}</ul>
+            </> : <>
+              {left !== null && <p className="text-xl font-semibold tabular-nums">{formatAmount(left, 2)} left</p>}
+              <p className="text-xs text-muted-foreground">{projection?.reason ?? (needed.length ? "Enter the plan details to see what they come to." : parsed.error)}</p>
+            </>}
             <p className="border-t pt-3 text-xs text-muted-foreground">
               Expectations never create payments, fees or debt. Link billed instalments in the plan view.
             </p>
           </section>
         </div>
         <div className="flex items-center justify-between gap-3 border-t px-5 py-3">
-          {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : <p className="text-xs text-muted-foreground">Actual stays unchanged.</p>}
-          <div className="flex gap-2">
+          {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : <p role="status" aria-label="Before saving" className="text-xs text-muted-foreground">{standing}</p>}
+          <div className="flex shrink-0 gap-2">
             <Button variant="outline" onClick={requestClose}>Cancel</Button>
-            <Button disabled={!available} onClick={save}>Save plan</Button>
+            <Button disabled={!available || !ready} onClick={save}>Save plan</Button>
           </div>
         </div>
       </DialogContent>
     </Dialog>
     {discardDialog}
   </>;
-}
-
-/** One labelled block of the "What Bench sees" panel, headed like the guide's sections. */
-function PanelBlock({ title, aside, children }: { title: string; aside?: string; children: ReactNode }) {
-  return <div className="space-y-1.5">
-    <div className="flex items-baseline justify-between gap-2">
-      <h4 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{title}</h4>
-      {aside && <span className="text-xs text-muted-foreground">{aside}</span>}
-    </div>
-    {children}
-  </div>;
 }

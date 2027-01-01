@@ -1,5 +1,6 @@
 import { closingAfter, cycleDates, hasNoStatement } from "./cycles";
 import { deriveCardView } from "./derive/cardView";
+import { statementDrafts } from "./statements";
 import { facts, row, setup, snapshot } from "./fixtures/testKit";
 
 const change = { effectiveDate: "2026-06-01", closingDay: 25, dueRule: { kind: "day-of-month" as const, value: 18 }, closingDaysBeforeDue: null };
@@ -11,6 +12,13 @@ it("keeps the old billing days before a change and makes one longer cycle at it"
   expect(closes).toEqual(["2026-04-10", "2026-05-10", "2026-06-25", "2026-07-25"]);
   expect(cycleDates(card(), "2026-05-10")).toMatchObject({ dueDate: "2026-06-03" });
   expect(cycleDates(card(), "2026-06-25")).toEqual({ periodStart: "2026-05-11", closingDate: "2026-06-25", dueDate: "2026-07-18" });
+});
+
+it("keeps every cycle when changed billing days close twice in one month", () => {
+  const rule = { dueRule: { kind: "day-of-month" as const, value: 5 }, closingDaysBeforeDue: null };
+  const { card } = setup({ closingDay: 1, firstTrackedStatementDate: "2026-01-01", billingChanges: [{ effectiveDate: "2026-01-02", closingDay: 16, ...rule }, { effectiveDate: "2026-03-17", closingDay: 31, ...rule }] });
+  const closes = statementDrafts(card(), "2026-03-31", undefined, snapshot([row({ id: "a", date: "2025-12-20", amount: -100 })], { from: "2025-11-01", to: "2026-04-30" }), -100).map((draft) => draft.closingDate);
+  expect(closes).toEqual(expect.arrayContaining(["2026-01-16", "2026-02-16", "2026-03-16", "2026-03-31"]));
 });
 
 it("tells apart a missing statement, a carried balance, no activity and one the bank did not issue", async () => {

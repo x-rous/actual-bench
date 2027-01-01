@@ -14,6 +14,8 @@ import { saveDepreciationSettings } from "@/lib/app-db/assetDepreciationReposito
 import { deleteSyncCredential, upsertSyncCredential } from "@/lib/credentials/unattendedCredentials";
 import { answerLocally, whileWriting } from "@/lib/mcp/localApi";
 import { applyItems } from "./apply";
+import { httpPersistence } from "@/features/credit-cards/lib/store/persistence";
+import { EMPTY_CHANGES } from "@/lib/credit-cards/changes";
 import { assetValue, createBench } from "./bench";
 import { planChange } from "./plan";
 import { createState } from "./state";
@@ -334,6 +336,14 @@ it("holds repayments back while a write to the loan is not settled, or when the 
   expect(await bench.loanBlocked(id, planned)).toContain("was changed");
 });
 
+it("replaces a saved empty statement only when its transactions were read", async () => {
+  await applied("settings", TYPES); await applied("cards", { items: [CARD, { do: "statement", card: "visa", closing_date: "2026-03-15", due_date: "2026-04-05", balance: "0", minimum: "0" }] });
+  const input = { items: [{ do: "no-statement", card: "visa", closing_date: "2026-03-15" }] };
+  const ask = (read: unknown) => planChange({ today: "2026-06-15", source: { ...source, cardActivity: async () => read } as unknown as ToolSource, state: createState(transport), bench }, "cards", input);
+  expect(await ask(null)).toMatchObject({ ok: false, error: expect.stringContaining("could not be checked") });
+  expect(await ask({ ...snapshot([], { from: "2026-01-01", to: "2026-06-15" }), accountId: "visa" })).toMatchObject({ ok: true });
+});
+
 it("corrects a saved statement in part, marks a cycle without one, dates a change of billing days, and takes all of it back", async () => {
   await applied("settings", TYPES); await applied("cards", { items: [CARD, { do: "statement", card: "visa", closing_date: "2026-03-15", due_date: "2026-04-05", balance: "812.40", minimum: "40" }] });
   const before = await everything();
@@ -375,6 +385,11 @@ it("adds plans, by hand and from what was found in a plan account, and changes t
   expect((await bench.cards()).plans).toMatchObject([{ name: "Laptop", planAccountTag: "#EMI_LAPTOP", originalAmountMinor: 600000, scheduleKind: "fixed", instalmentCount: 6 }]);
   await apply(await ask({ plan: "Deadline", kept_in: "card-balance", original: "900", start: "2026-05-01", schedule: "minimum-deadline", first_due: "2026-06-05", instalments: 6, plan_until: "2026-12-01", minimum_percent: 4, minimum_at_least: "25" }));
   expect((await bench.cards()).plans.find((p) => p.name === "Deadline")).toMatchObject({ scheduleKind: "minimum-deadline", minimumPercentBps: 400, minimumFloorMinor: 2500 });
+  // A plan without a floor stays without one: the card's is only where a new one starts.
+  const { cards: [visa], ...rest } = await bench.cards(), deadline = rest.plans.find((p) => p.name === "Deadline")!;
+  await whileWriting(async () => httpPersistence.commit(BUDGET, { ...EMPTY_CHANGES, plans: { put: [{ ...deadline, minimumFloorMinor: null, revision: deadline.revision + 1 }], remove: [] }, cards: { put: [{ ...visa, minimumFloorMinor: 9900, revision: visa.revision + 1 }], remove: [] } }));
+  await apply(await ask({ plan: "Deadline", rename: "By December" }));
+  expect((await bench.cards()).plans.find((p) => p.name === "By December")).toMatchObject({ minimumPercentBps: 400, minimumFloorMinor: null });
   await apply(await ask({ plan: "Laptop", state: "completed", ended_on: "2026-06-01" }));
   await apply(await ask({ plan: "#emi_phone" }));
   const plans = (await bench.cards()).plans;

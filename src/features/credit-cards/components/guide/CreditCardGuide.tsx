@@ -280,7 +280,7 @@ function Plans() {
         <Example caption="A 6,000.00 laptop over 12 months" head={["Account", "Date", "Notes", "Amount"]} rows={[
           ["Card", "10 Aug", "Laptop store", "−6,000.00"],
         ]} />
-        <Para>In the plan editor choose <b>Stays in card balance</b> and enter the terms; Bench estimates what remains from them.</Para>
+        <Para>In the plan editor choose <b>Only the purchase</b> and enter the terms; Bench estimates what remains from them.</Para>
       </>}
       {scenario === "billed" && <>
         <Para>The bank converts the purchase into a plan and bills one instalment on each statement. Every step is a card transaction in Actual.</Para>
@@ -292,7 +292,7 @@ function Plans() {
           ["Card", "20 Oct", "Plan settlement", "Plan instalment", "−5,000.00"],
         ]} />
         <Para>
-          Start the plan from the purchase: open its Type menu and tick <b>Make this a plan</b>, then choose <b>Bank bills instalments</b>.
+          Start the plan from the purchase: open its Type menu and tick <b>Make this a plan</b>, then choose <b>As monthly charges</b>.
           The plan view suggests each instalment as it arrives; Link confirms it. For anything else, use <b>Add transaction</b> in the plan view.
         </Para>
       </>}

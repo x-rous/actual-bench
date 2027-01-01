@@ -11,7 +11,7 @@ Open it from **Financial Management → Credit Cards**. It reads your card trans
 changes anything in Actual; your cards, statements and answers are saved in Bench. It is marked
 experimental while it is shaped by feedback.
 
-**All cards** lists each card with its balance, credit used, next due date and anything needing attention. A card has six tabs: **Overview**, **Statements**, **Payments**, **Activity**, **Instalment Plans** and **Insights**. The strip above them has your other cards, with what is due on each. **Guide** opens the built-in guide, with a searchable glossary.
+**All cards** lists each card with its balance, credit used, next due date and anything needing attention. A card has six tabs: **Overview**, **Statements**, **Payments**, **Activity**, **Instalment Plans** and **Insights**. Choose the card's name to go to another card on the same tab; the list shows what is due on each. **Guide** opens the built-in guide, with a searchable glossary.
 
 ![All cards: total owed, left to pay, minimum left, available credit and interest and fees, then each card with its next payment, due date, statement balance, credit used and anything needing attention.](../../../assets/screenshots/user-guide/cards-all.png)
 
@@ -87,7 +87,7 @@ Saving the figures opens **Review statement**. The bar at the top reads as an eq
 - A difference (amber) shows the amount still unexplained.
 - While some transactions are undecided, the figures are greyed and the box says how many are left to decide. Select that line to show only those transactions. When answering **Yes** to all of them would close the gap exactly, it says so.
 
-Answer **On this statement?** for each transaction with **Yes**, **No** or **?** (unsure), or press **Y**, **N**, **?** on the focused row (**T** changes its type). Select several rows to answer them together or **Move** them to another statement. Tags such as `#2026-10` in a transaction's notes suggest which statement it belongs to; your answer always wins. A transaction belongs to one statement only.
+Answer **On this statement?** for each transaction with **Yes**, **No** or **?** (unsure), or press **Y**, **N**, **?** on the focused row (**T** changes its type). Select several rows to answer them together or **Move** them to another statement. Tags such as `#2026-10` in a transaction's notes suggest which statement it belongs to; your answer always wins. A transaction belongs to one statement only. **Save and next** saves your answers and opens the next statement, and **‹ ›** (or **[** and **]**) go to the older or newer one. The same arrows are in the statement and payment panels.
 
 If you typed a figure wrong, use **Edit bank figures** in the review. Unsaved answers are discarded first, after a confirmation, and the review reopens on the corrected figures.
 
@@ -119,13 +119,15 @@ Every transaction has a **type** (purchase, interest, fee, payment, refund, plan
 
 *A plan's progress at a glance: how many instalments are billed and what is still to come.*
 
-An instalment plan is a purchase, balance transfer or cash the bank lets you repay in instalments. Add one from **Instalment Plans → Add instalment plan**, or from a transaction's menu with **Make this a plan**. Choose where the principal is kept:
+An instalment plan is a purchase, balance transfer or cash the bank lets you repay in instalments. Add one from **Instalment Plans → Add instalment plan**, or from a transaction's menu with **Make this a plan**. The editor asks three questions: what it is, how Actual shows it, and how you repay it. For the second, choose:
 
-- **Plan account in Actual**: the principal moves to an off-budget account and comes back to the card with each instalment.
-- **Bank bills instalments**: the bank bills each instalment on the card.
-- **Stays in card balance**: the plan is part of the card balance (for example a 0% promotion with a deadline).
+- **In a separate account**: the principal moves to an off-budget account and comes back to the card with each instalment.
+- **As monthly charges**: the bank bills each instalment on the card.
+- **Only the purchase**: the plan is part of the card balance (for example a 0% promotion with a deadline).
 
-Then pick the schedule: **Balance only**, **Fixed instalments**, **Minimum by a deadline** or **Other terms**; the editor shows the expected schedule and cost.
+Then pick how you repay it: **Same amount monthly**, **Minimum, then the rest**, **Special terms** or **Just track what is left**. The monthly amount is worked out from the amount and the months until you type your own. The right side shows what the plan costs in all and every instalment with its state (billed, not seen, next or to come). The line at the bottom names what is still needed before you can save.
+
+For a separate account, pick the tag from those found in its transfers, type another, or say that the account holds only this plan. The editor shows at once what those transfers add up to, and warns when that is not the amount you entered.
 
 **Shared plan accounts.** One off-budget account can hold several plans. Give each plan a tag (for example `#EMI_LAPTOP`) and put it in the transfer notes; Bench assigns transfers by their exact tag and only looks at transfers with this card. Tags it finds that no plan uses yet appear under **Found in your plan accounts**, with **Show transactions** to see every transfer behind it, and **Add plan** to set it up. When more came back to the card than was booked, Bench says so: a booking is missing, or a transfer carries the wrong tag. Month tags such as `#2026-10` are never plan tags.
 

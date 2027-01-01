@@ -33,7 +33,7 @@ function screens(): [string, ReactElement][] {
     ["Overview", <OverviewScreen key="o" budget="b" entry={entry} workspace={late.workspace} onStatement={noop} onEnter={noop} onReview={noop}
       onActivityCurrent={noop} onPlans={noop} onPayment={noop} />],
     ["Statements with panel", <StatementsScreen key="s" entry={entry} workspace={late.workspace} eligible filter="all" onFilter={noop} panelId={latest.id}
-      onPanel={noop} onEnter={noop} onEdit={noop} onReview={noop} onAction={noop} onNoStatement={noop} onPayment={noop} />],
+      onPanel={noop} onEnter={noop} onEdit={noop} onReview={noop} onAction={noop} onNoStatement={noop} onPayment={noop} onActivity={noop} />],
     ["Payments", <PaymentsScreen key="pa" entry={entry} accounts={[]} filter={null} onFilter={noop} panelId={null} onPanel={noop} onStatement={noop} />],
     ["Activity", <ActivityScreen key="a" budget="b" entry={planEntry} workspace={plan.workspace()} snapshot={plan.snapshot} available statementFilter={null}
       planFilter={null} typeFilter={null} onFilters={noop} onMappings={noop} onMakePlan={noop} onOpenPlan={noop} />],

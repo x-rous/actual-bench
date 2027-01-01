@@ -1,8 +1,9 @@
 "use client";
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react";
 import { observeElementRect, useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useHandlers } from "../../hooks/useHandlers";
 
 export type SortState = { key: string; direction: "asc" | "desc" };
 
@@ -23,7 +24,8 @@ export type Column<T> = {
   hiddenHeader?: boolean;
   /** Visual header in place of the text (for example the Cleared check); the text stays the accessible name. */
   headerIcon?: ReactNode;
-  cell: (row: T) => ReactNode;
+  /** Rows are memoised: keep this function the same between renders (`useMemo`, `useHandlers`) and a row is drawn again only when it changed. */
+  cell: (row: T, selected: boolean) => ReactNode;
   footer?: ReactNode;
   sortable?: boolean;
 };
@@ -40,6 +42,8 @@ type Props<T> = {
   onOpen?: (row: T) => void;
   /** The row shown in a side panel; it is highlighted and keeps the tab stop. */
   activeKey?: string | null;
+  /** Keys of the ticked rows, handed to each cell. */
+  selectedKeys?: ReadonlySet<string>;
   rowClassName?: (row: T) => string | undefined;
   /** Screen keys such as T, Space or Y/N; return true when handled. */
   onRowKeys?: (event: KeyboardEvent<HTMLTableRowElement>, row: T) => boolean;
@@ -76,6 +80,69 @@ function observeViewport(instance: Virtualizer<HTMLDivElement, Element>, notify:
 
 const INTERACTIVE = "button, a, input, select, textarea, label, [role=menuitem], [role=checkbox], [role=radio], [role=combobox]";
 
+const stickyClass = (column: Pick<Column<never>, "sticky">) => cn(
+  column.sticky === "start" && "sticky left-0 z-[1]",
+  column.sticky === "end" && "sticky right-0 z-[1]",
+);
+const alignClass = (column: Pick<Column<never>, "align">) => (column.align === "right" ? "text-right" : column.align === "center" ? "text-center" : "text-left");
+
+type RowProps<T> = {
+  id: string;
+  row: T;
+  columns: Column<T>[];
+  label: string;
+  /** Undefined in a table without a panel. */
+  active: boolean | undefined;
+  tabStop: boolean;
+  selected: boolean;
+  opens: boolean;
+  height?: number;
+  cellHeight: number | null;
+  cellClass: string;
+  className?: string;
+  handlers: {
+    rowKeys: (event: KeyboardEvent<HTMLTableRowElement>, row: T) => void;
+    click: (event: MouseEvent<HTMLTableRowElement>, row: T) => void;
+    focus: (key: string) => void;
+  };
+};
+
+/** Headers and totals may change (Select all, a filter) without the cells of any row changing. */
+const sameCells = <T,>(a: Column<T>[], b: Column<T>[]) => a === b || (a.length === b.length
+  && a.every((column, index) => column.key === b[index].key && column.cell === b[index].cell && column.align === b[index].align && column.sticky === b[index].sticky));
+function sameRow<T>(a: RowProps<T>, b: RowProps<T>) {
+  return (Object.keys(b) as (keyof RowProps<T>)[]).every((key) => (key === "columns" ? sameCells(a.columns, b.columns) : Object.is(a[key], b[key])));
+}
+
+const Row = memo(function Row<T>({ id, row, columns, label, active, tabStop, selected, opens, height, cellHeight, cellClass, className, handlers }: RowProps<T>) {
+  return <tr
+    data-row-key={id}
+    tabIndex={tabStop ? 0 : -1}
+    aria-label={label}
+    aria-selected={active}
+    onFocus={(event) => { if (event.target === event.currentTarget) handlers.focus(id); }}
+    onKeyDown={(event) => handlers.rowKeys(event, row)}
+    onClick={(event) => handlers.click(event, row)}
+    style={height ? { height } : undefined}
+    className={cn(
+      "group/row scroll-mt-14 scroll-mb-8 outline-none focus-visible:bg-muted/40 focus-visible:[&>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]",
+      opens && "cursor-pointer",
+      active ? "bg-blue-50/70 dark:bg-blue-950/30 [&>td:first-child]:shadow-[inset_3px_0_0_var(--color-blue-600)]" : "hover:bg-muted/30",
+      className,
+    )}
+  >{columns.map((column) => <td
+    key={column.key}
+    className={cn(
+      "border-b border-border/70 bg-inherit px-2 align-middle whitespace-nowrap tabular-nums",
+      cellClass,
+      alignClass(column),
+      stickyClass(column),
+      column.sticky && (active ? "bg-blue-50 dark:bg-blue-950" : "bg-background group-hover/row:bg-muted"),
+    )}
+    style={cellHeight ? { height: cellHeight } : undefined}
+  >{column.cell(row, selected)}</td>)}</tr>;
+}, sameRow) as <T>(props: RowProps<T>) => ReactNode;
+
 /**
  * The feature's table (§9.4, UI-14): grouped headers, two-line cells, sticky first and last
  * columns, sticky footer totals and optional virtualisation. The body is one tab stop: ↑/↓,
@@ -83,17 +150,22 @@ const INTERACTIVE = "button, a, input, select, textarea, label, [role=menuitem],
  * reached with the screen's keys, never Tab, so value cells are text, not buttons.
  */
 export function DataTable<T>(props: Props<T>) {
-  const { label, columns, rows, rowKey, rowLabel, onOpen, activeKey, rowClassName, onRowKeys, rowHeight, sort, onSort, empty, controller, compact, dense = false, stacked = false, onNearEnd, className } = props;
+  const { label, columns, rows, rowKey, rowLabel, onOpen, activeKey, selectedKeys, rowClassName, onRowKeys, rowHeight, sort, onSort, empty, controller, compact, dense = false, stacked = false, onNearEnd, className } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const pending = useRef<string | null>(null);
   const keys = rows.map(rowKey);
   const current = [focused, activeKey].find((key) => key && keys.includes(key)) ?? keys[0];
+  const hasFooter = columns.some((column) => column.footer !== undefined);
+  const headerHeight = HEADER_ROW_HEIGHT + (columns.some((column) => column.group) ? GROUP_ROW_HEIGHT : 0);
   const virtualizer = useVirtualizer({
     count: rowHeight ? rows.length : 0,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowHeight ?? 40,
     overscan: 12,
+    // The header and totals cover the edges of the scroll area.
+    scrollPaddingStart: headerHeight,
+    scrollPaddingEnd: hasFooter ? HEADER_ROW_HEIGHT : 0,
     initialRect: FALLBACK_RECT,
     observeElementRect: observeViewport,
   });
@@ -125,6 +197,16 @@ export function DataTable<T>(props: Props<T>) {
       pending.current = null;
     }
   });
+  // The open record stays in sight when it is changed from outside the table (‹ ›, a link).
+  useEffect(() => {
+    if (!activeKey) return;
+    const index = keys.indexOf(activeKey);
+    if (index < 0) return;
+    if (rowHeight) virtualizer.scrollToIndex(index, { align: "auto" });
+    else scrollRef.current?.querySelector<HTMLElement>(`tr[data-row-key="${CSS.escape(activeKey)}"]`)?.scrollIntoView?.({ block: "nearest" });
+    // Only when another record opens: new rows or a refresh must not move the table.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeKey]);
   useEffect(() => {
     if (!controller) return;
     controller.current = { focusRow: (key) => focusKey(key) };
@@ -139,9 +221,9 @@ export function DataTable<T>(props: Props<T>) {
     focusKey(keys[Math.max(0, Math.min(rows.length - 1, target))]);
     return true;
   }
-  function rowKeys(event: KeyboardEvent<HTMLTableRowElement>, row: T, index: number) {
+  function rowKeys(event: KeyboardEvent<HTMLTableRowElement>, row: T) {
     if (event.target !== event.currentTarget && (event.target as HTMLElement).closest("input, textarea, select")) return;
-    if (move(event, index)) {
+    if (move(event, keys.indexOf(rowKey(row)))) {
       event.preventDefault();
       return;
     }
@@ -167,6 +249,8 @@ export function DataTable<T>(props: Props<T>) {
     onOpen?.(row);
   }
 
+  const handlers = useHandlers({ rowKeys, click, focus: (key: string) => setFocused(key) });
+
   const denseHeight = dense === true ? 30 : dense || null;
   const groups = columns.some((column) => column.group)
     ? columns.reduce<{ label: string; span: number }[]>((all, column) => {
@@ -178,13 +262,6 @@ export function DataTable<T>(props: Props<T>) {
     }, [])
     : null;
   const width = columns.reduce((total, column) => total + column.width, 0);
-  const stickyClass = (column: Column<T>) => cn(
-    column.sticky === "start" && "sticky left-0 z-[1]",
-    column.sticky === "end" && "sticky right-0 z-[1]",
-  );
-  const alignClass = (column: Column<T>) => (column.align === "right" ? "text-right" : column.align === "center" ? "text-center" : "text-left");
-  const hasFooter = columns.some((column) => column.footer !== undefined);
-
   return <div ref={scrollRef} className={cn("min-h-0 min-w-0 flex-1 overflow-auto", className)}>
     <table className={cn("table-fixed border-separate border-spacing-0 text-left", dense ? "text-[12.5px]" : compact ? "text-xs" : "text-[13px]")} style={{ width: "100%", minWidth: width }}
       aria-label={label}>
@@ -229,36 +306,24 @@ export function DataTable<T>(props: Props<T>) {
       </thead>
       <tbody>
         {paddingTop > 0 && <tr aria-hidden><td colSpan={columns.length} style={{ height: paddingTop, padding: 0 }} /></tr>}
-        {visible.map(({ row, index }) => {
+        {visible.map(({ row }) => {
           const key = rowKey(row);
-          const active = key === activeKey;
-          return <tr
+          return <Row<T>
             key={key}
-            data-row-key={key}
-            tabIndex={key === current ? 0 : -1}
-            aria-label={rowLabel(row)}
-            aria-selected={activeKey !== undefined ? active : undefined}
-            onFocus={(event) => { if (event.target === event.currentTarget) setFocused(key); }}
-            onKeyDown={(event) => rowKeys(event, row, index)}
-            onClick={(event) => click(event, row)}
-            style={rowHeight ? { height: rowHeight } : undefined}
-            className={cn(
-              "group/row outline-none focus-visible:bg-muted/40 focus-visible:[&>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]",
-              onOpen && "cursor-pointer",
-              active ? "bg-blue-50/70 dark:bg-blue-950/30 [&>td:first-child]:shadow-[inset_3px_0_0_var(--color-blue-600)]" : "hover:bg-muted/30",
-              rowClassName?.(row),
-            )}
-          >{columns.map((column) => <td
-            key={column.key}
-            className={cn(
-              "border-b border-border/70 bg-inherit px-2 align-middle tabular-nums",
-              stacked ? "h-14 py-1.5 whitespace-nowrap" : dense ? "py-0 whitespace-nowrap" : "h-9 py-1 whitespace-nowrap",
-              alignClass(column),
-              stickyClass(column),
-              column.sticky && (active ? "bg-blue-50 dark:bg-blue-950" : "bg-background group-hover/row:bg-muted"),
-            )}
-            style={denseHeight ? { height: denseHeight } : undefined}
-          >{column.cell(row)}</td>)}</tr>;
+            id={key}
+            row={row}
+            columns={columns}
+            label={rowLabel(row)}
+            active={activeKey === undefined ? undefined : key === activeKey}
+            tabStop={key === current}
+            selected={selectedKeys?.has(key) ?? false}
+            opens={Boolean(onOpen)}
+            height={rowHeight}
+            cellHeight={denseHeight}
+            cellClass={stacked ? "h-14 py-1.5" : dense ? "py-0" : "h-9 py-1"}
+            className={rowClassName?.(row)}
+            handlers={handlers}
+          />;
         })}
         {paddingBottom > 0 && <tr aria-hidden><td colSpan={columns.length} style={{ height: paddingBottom, padding: 0 }} /></tr>}
       </tbody>

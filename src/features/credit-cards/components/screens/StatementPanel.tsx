@@ -1,11 +1,12 @@
 "use client";
 import type { KeyboardEvent } from "react";
-import { ChevronRight, Landmark, RotateCcw, Trash2 } from "lucide-react";
+import { ChevronRight, Landmark, ListFilter, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { StatementBreakdown } from "../../lib/derive/breakdown";
 import type { StatementRow } from "../../lib/derive/cardView";
 import { formatCardDate, formatStatementPeriod } from "../../lib/displayDates";
 import type { CardEntry } from "../cardEntry";
+import { Stepper, stepKeys } from "../primitives/Stepper";
 import { PanelRow, PanelSection, SidePanel } from "../primitives/SidePanel";
 import { StatusBadge } from "../primitives/StatusBadge";
 import { money, shortDate } from "../primitives/format";
@@ -18,27 +19,30 @@ type Props = {
   onClose: () => void;
   returnFocus?: () => void;
   headerHeight?: number;
-  /** Move to the next (+1) or previous (−1) statement in the table. */
-  onStep: (offset: number) => void;
+  /** To the statements beside this one in the table; missing at either end. */
+  older?: () => void;
+  newer?: () => void;
   onReview: () => void;
   onEnter: () => void;
   onEdit: () => void;
   onAction: (kind: StatementAction) => void;
   onNoStatement: (none: boolean) => void;
   onPayment: (id: string) => void;
+  onActivity: () => void;
 };
 
 const MARKS = { "on-time": "●", late: "◆", pending: "○", reversal: "✕" } as const;
 
 /** The statement panel (§9.4): the bank's figures, this bill and the payments toward it. */
-export function StatementPanel({ row, entry, eligible, onClose, returnFocus, headerHeight, onStep, onReview, onEnter, onEdit, onAction, onNoStatement, onPayment }: Props) {
+export function StatementPanel({ row, entry, eligible, onClose, returnFocus, headerHeight, older, newer, onReview, onEnter, onEdit, onAction, onNoStatement, onPayment, onActivity }: Props) {
   const { statement, payment, status, match, breakdown } = row;
   const { snapshot, today } = entry;
   const met = payment?.minimumLeftMinor === 0 && statement.minimumDueMinor > 0;
   const keys = (event: KeyboardEvent<HTMLElement>) => {
+    if (stepKeys(event, { older, newer })) return true;
     if ((event.target as HTMLElement).closest("input, textarea, [role=menu]")) return false;
-    if (event.key === "ArrowDown") onStep(1);
-    else if (event.key === "ArrowUp") onStep(-1);
+    if (event.key === "ArrowDown") older?.();
+    else if (event.key === "ArrowUp") newer?.();
     else return false;
     return true;
   };
@@ -47,12 +51,14 @@ export function StatementPanel({ row, entry, eligible, onClose, returnFocus, hea
     title={title}
     description={formatStatementPeriod(statement.periodStart, statement.closingDate)}
     headerHeight={headerHeight}
-    hint="↑/↓ other statements"
+    hint="[ and ] or ↑/↓ for other statements"
+    actions={<Stepper noun="statement" older={older} newer={newer} />}
     onClose={onClose}
     onKeys={keys}
     returnFocus={returnFocus}
     footer={statement.estimate ? undefined : <>
       <Button size="sm" variant="outline" onClick={onEdit}><Landmark className="size-3.5" aria-hidden />Edit figures</Button>
+      <Button size="sm" variant="outline" disabled={!snapshot} onClick={onActivity}><ListFilter className="size-3.5" aria-hidden />View in Activity</Button>
       <Button size="sm" variant="outline" onClick={() => onAction("reset")}><RotateCcw className="size-3.5" aria-hidden />Reset review</Button>
       <Button size="sm" variant="outline" className="text-destructive" aria-label="Delete statement" onClick={() => onAction("delete")}>
         <Trash2 className="size-3.5" aria-hidden />Delete

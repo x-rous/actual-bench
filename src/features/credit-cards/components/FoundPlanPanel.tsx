@@ -5,7 +5,7 @@ import { ClearedHeader, ClearedStatus } from "@/components/ui/cleared-status";
 import type { ActivitySnapshot } from "../lib/activity";
 import { peerOf, rowIndex } from "../lib/derive/planAccounts";
 import type { PlanCandidate } from "../lib/derive/planDiscovery";
-import { Notes } from "./primitives/DataTable";
+import { HEADER_ROW_HEIGHT, Notes } from "./primitives/DataTable";
 import { PanelRow, PanelSection, SidePanel } from "./primitives/SidePanel";
 import { MISSING, money, plural, shortDate } from "./primitives/format";
 
@@ -22,7 +22,7 @@ export function FoundPlanPanel({ candidate, snapshot, today, canAdd, onAdd, onCl
   const rows = candidate.rowIds.flatMap((id) => rowIndex(snapshot).rows.get(id) ?? []);
   const lines = rows.map((row, index) => ({ row, card: peerOf(row, snapshot), left: -rows.slice(0, index + 1).reduce((sum, entry) => sum + entry.amountMinor, 0) }));
   const problem = foundPlanProblem(candidate);
-  return <SidePanel title={candidate.name} description={`${candidate.tag ?? "Whole account"} · ${candidate.accountName}`} onClose={onClose} className="w-[640px] max-w-[60%]"
+  return <SidePanel title={candidate.name} description={`${candidate.tag ?? "Whole account"} · ${candidate.accountName}`} onClose={onClose} headerHeight={HEADER_ROW_HEIGHT} className="w-[580px] max-w-[60%]"
     footer={<Button size="sm" disabled={!canAdd} onClick={onAdd}><Plus className="size-3.5" aria-hidden />Add this plan</Button>}
     hint="Nothing is saved until you add the plan, and nothing changes in Actual.">
     <PanelSection title="What the transfers come to">

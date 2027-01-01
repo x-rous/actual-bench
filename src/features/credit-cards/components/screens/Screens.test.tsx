@@ -100,7 +100,7 @@ describe("Statements", () => {
     const result = scenario(kind);
     const onPanel = jest.fn();
     const view = render(<StatementsScreen entry={result.entry} workspace={result.workspace} eligible filter="all" onFilter={noop} panelId={panelId}
-      onPanel={onPanel} onEnter={noop} onEdit={noop} onReview={noop} onAction={noop} onNoStatement={noop} onPayment={noop} />);
+      onPanel={onPanel} onEnter={noop} onEdit={noop} onReview={noop} onAction={noop} onNoStatement={noop} onPayment={noop} onActivity={noop} />);
     return { ...result, onPanel, view };
   }
 
@@ -153,7 +153,7 @@ describe("Statements", () => {
     const latest = [...result.workspace.statements].sort((a, b) => b.closingDate.localeCompare(a.closingDate))[0];
     const onPanel = jest.fn();
     render(<StatementsScreen entry={result.entry} workspace={result.workspace} eligible filter="all" onFilter={noop} panelId={latest.id}
-      onPanel={onPanel} onEnter={noop} onEdit={noop} onReview={noop} onAction={noop} onNoStatement={noop} onPayment={noop} />);
+      onPanel={onPanel} onEnter={noop} onEdit={noop} onReview={noop} onAction={noop} onNoStatement={noop} onPayment={noop} onActivity={noop} />);
     const panel = screen.getByRole("complementary", { name: "Statement 30 Sep" });
     for (const name of ["On the bank statement", "This bill", "Payments toward this bill"]) {
       expect(within(panel).getByRole("region", { name })).toBeVisible();
@@ -162,9 +162,13 @@ describe("Statements", () => {
     // The bank-match badge opens the review; there is no separate Review transactions button.
     expect(within(panel).getByRole("button", { name: /^Matches bank.*Review transactions$/ })).toBeVisible();
     expect(within(within(panel).getByRole("region", { name: "This bill" })).getAllByText("Paid in full")).toHaveLength(1);
-    expect(within(panel).getByText("↑/↓ other statements")).toBeVisible();
+    expect(within(panel).getByRole("button", { name: "Newer statement" })).toHaveAttribute("aria-disabled", "false"); // The open cycle.
     fireEvent.keyDown(within(panel).getByRole("heading", { name: "Statement 30 Sep" }), { key: "ArrowDown" });
     expect(onPanel).toHaveBeenLastCalledWith(result.workspace.statements.find((statement) => statement.closingDate === "2026-08-31")!.id);
+    for (const older of [() => fireEvent.click(within(panel).getByRole("button", { name: "Older statement" })), () => fireEvent.keyDown(panel, { key: "[" })]) {
+      onPanel.mockClear(); older();
+      expect(onPanel).toHaveBeenLastCalledWith(result.workspace.statements.find((statement) => statement.closingDate === "2026-08-31")!.id);
+    }
     fireEvent.keyDown(panel, { key: "Escape" });
     expect(onPanel).toHaveBeenLastCalledWith(null);
   });
@@ -379,16 +383,16 @@ describe("Instalment plans found in plan accounts", () => {
     const onAddFound = jest.fn();
     const { container } = render(<PlansScreen budget="budget" entry={entry} workspace={test.workspace()} canEdit planId={null} onOpenPlan={noop}
       onAdd={noop} onAddFound={onAddFound} onEdit={noop} onActivity={noop} />);
-    const found = screen.getByRole("region", { name: "Found in your plan accounts" });
-    expect(found).toHaveTextContent("2 instalment plans found in your plan accounts");
+    expect(screen.getByRole("heading", { name: "2 instalment plans found in your plan accounts" })).toBeVisible();
+    const found = screen.getByRole("table", { name: "Found in your plan accounts" });
     expect(found).toHaveTextContent("BALANCE TRANSFER");
     expect(found).toHaveTextContent(/Finished/);
-    expect(found).toHaveTextContent("50,000.00 remaining");
+    expect(found).toHaveTextContent("50,000.00");
     // The transfers behind a found plan can be read before it is added.
     fireEvent.click(within(found).getByRole("button", { name: /^Show transactions of BALANCE TRANSFER/ }));
     const shown = screen.getByRole("complementary", { name: /BALANCE TRANSFER/ });
     expect(within(shown).getByRole("region", { name: "Transactions of this plan" })).toHaveTextContent(/Booked38,640\.0038,640\.00.*Moved back38,640\.000\.00/);
-    fireEvent.click(within(found).getAllByRole("button", { name: "Add plan" })[0]);
+    fireEvent.click(within(found).getAllByRole("button", { name: /^Add plan/ })[0]);
     expect(onAddFound).toHaveBeenCalledWith(expect.objectContaining({ tag: "#EMI_QC", accountId: "loans", originalMinor: 5000000 }));
     expect(screen.getByRole("status")).toHaveTextContent("1 transfer carries two plan tags");
     expect(screen.queryByRole("region", { name: "Plan account entries without a plan" })).not.toBeInTheDocument();

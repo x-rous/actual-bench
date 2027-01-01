@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useRef, useState } from "react";
+import { useDeferredValue, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ClearedHeader, ClearedStatus } from "@/components/ui/cleared-status";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -9,12 +9,13 @@ import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
 import { compareValues } from "@/components/ui/sortable-header";
 import { activityCategoryLabel, type ActivityRow, type ActivitySnapshot } from "../../lib/activity";
-import type { RepaymentPlan, Statement, TransactionType, Workspace } from "../../lib/models";
+import type { Card, RepaymentPlan, Statement, TransactionType, Workspace } from "../../lib/models";
 import { formatCardDate } from "../../lib/displayDates";
 import { sourceLabels, typeChoices, typeLabel, typeLabels } from "../../lib/classifications";
 import { familyOf, isCreditKind } from "../../lib/derive/families";
 import { transactionType, type TypeResolution } from "../../lib/derive/types";
 import { statementsByRow } from "../../lib/statements";
+import { useHandlers } from "../../hooks/useHandlers";
 import { creditCardStore } from "../../lib/store/store";
 import type { CardEntry } from "../cardEntry";
 import { TypeChip } from "../TypeChip";
@@ -22,6 +23,7 @@ import { amountClass, planOf } from "../planLink";
 import { TypeMenu } from "../TypeMenu";
 import { PlanLinkDialog } from "../PlanLinkDialog";
 import { DataTable, Notes, Text, type Column, type SortState } from "../primitives/DataTable";
+import { Stepper, stepKeys } from "../primitives/Stepper";
 import { MISSING, money, plural, shortDate } from "../primitives/format";
 
 export type TypeFilter = "all" | "purchases" | "payments" | "credits" | "costs" | "plans" | "suggested";
@@ -35,7 +37,6 @@ type View = {
   plan: RepaymentPlan | null;
   role: string;
   via: string;
-  search: string;
 };
 
 type Props = {
@@ -56,6 +57,45 @@ type Props = {
 
 const ROW_HEIGHT = 30;
 
+type Activity = { statements: Statement[]; views: View[]; counts: Record<TypeFilter, number> };
+const activities = new WeakMap<ActivitySnapshot, { card: Card; workspace: Workspace; value: Activity }>();
+
+/** Every transaction with its type, statement and plan. Kept with the read it came from, so coming back to the tab costs nothing. */
+function activityOf(card: Card, workspace: Workspace, snapshot: ActivitySnapshot): Activity {
+  const kept = activities.get(snapshot);
+  if (kept?.card === card && kept.workspace === workspace) return kept.value;
+  const statements = workspace.statements
+    .filter((item) => item.cardId === card.id && !item.estimate)
+    .sort((a, b) => b.closingDate.localeCompare(a.closingDate));
+  const onStatement = statementsByRow(card.id, workspace, snapshot);
+  const latest = statements[0]?.closingDate ?? "";
+  const views = snapshot.rows.map((row): View => {
+    const statement = onStatement.get(row.id) ?? null;
+    return { row, type: transactionType(row, card, workspace, snapshot), category: activityCategoryLabel(row, snapshot), statement,
+      current: !statement && row.date > latest, ...planOf(row, card, workspace, snapshot) };
+  });
+  const count = (key: Exclude<TypeFilter, "all">) => views.filter(TYPE_FILTERS[key]).length;
+  const value: Activity = { statements, views, counts: {
+    all: views.length, purchases: count("purchases"), payments: count("payments"), credits: count("credits"), costs: count("costs"), plans: count("plans"), suggested: count("suggested"),
+  } };
+  activities.set(snapshot, { card, workspace, value });
+  return value;
+}
+
+const searchTexts = new WeakMap<View, string>();
+/** What a search looks through; put together at the first search, not each time the tab opens. */
+function searchText(view: View) {
+  let text = searchTexts.get(view);
+  if (text === undefined) {
+    const { row, type, category, plan, statement } = view;
+    text = [row.label, row.notes ?? "", category, typeLabel(type.kind, row.amountMinor), sourceLabels[type.source],
+      plan?.name ?? "", statement ? formatCardDate(statement.closingDate) : "current cycle", formatCardDate(row.date), money(row.amountMinor)]
+      .join(" ").toLowerCase();
+    searchTexts.set(view, text);
+  }
+  return text;
+}
+const label = (row: ActivityRow) => `${row.label.trim() || "No payee"} · ${formatCardDate(row.date)} · ${money(row.amountMinor)}`;
 
 const TYPE_FILTERS: Record<Exclude<TypeFilter, "all">, (view: View) => boolean> = {
   purchases: (view) => familyOf(view.type.kind) === "charge",
@@ -75,6 +115,8 @@ export function ActivityScreen(props: Props) {
   const { budget, entry, workspace, snapshot, available, statementFilter, planFilter, typeFilter, onFilters, onMappings, onMakePlan, onOpenPlan } = props;
   const { card, name, today } = entry;
   const [search, setSearch] = useState("");
+  // Typing stays quick: the list follows when there is time.
+  const query = useDeferredValue(search);
   const [sort, setSort] = useState<SortState>({ key: "date", direction: "desc" });
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ row: ActivityRow; anchor: Element } | null>(null);
@@ -83,37 +125,19 @@ export function ActivityScreen(props: Props) {
   const [acceptError, setAcceptError] = useState("");
   const searchBox = useRef<HTMLDivElement>(null);
   const plans = workspace.plans.filter((plan) => plan.cardId === card.id);
-  const { statements, views } = useMemo(() => {
-    const statements = workspace.statements
-      .filter((item) => item.cardId === card.id && !item.estimate)
-      .sort((a, b) => b.closingDate.localeCompare(a.closingDate));
-    const onStatement = statementsByRow(card.id, workspace, snapshot);
-    const latest = statements[0]?.closingDate ?? "";
-    const views = snapshot.rows.map((row): View => {
-      const type = transactionType(row, card, workspace, snapshot);
-      const statement = onStatement.get(row.id) ?? null;
-      const { plan, role, via } = planOf(row, card, workspace, snapshot);
-      const category = activityCategoryLabel(row, snapshot);
-      const search = [row.label, row.notes ?? "", category, typeLabel(type.kind, row.amountMinor), sourceLabels[type.source],
-        plan?.name ?? "", statement ? formatCardDate(statement.closingDate) : "current cycle", formatCardDate(row.date), money(row.amountMinor)]
-        .join(" ").toLowerCase();
-      return { row, type, category, statement, current: !statement && row.date > latest, plan, role, via, search };
-    });
-    return { statements, views };
-  }, [card, workspace, snapshot]);
+  const { statements, views, counts } = useMemo(() => activityOf(card, workspace, snapshot), [card, workspace, snapshot]);
   const filter = (typeFilter ?? "all") as TypeFilter;
   const rows = useMemo(() => {
-    const needle = search.trim().toLowerCase();
+    const needle = query.trim().toLowerCase();
     const value = (view: View) => (sort.key === "amount" ? view.row.amountMinor : sort.key === "payee" ? view.row.label
       : sort.key === "type" ? typeLabel(view.type.kind, view.row.amountMinor) : view.row.date);
     return views
       .filter((view) => (statementFilter === "current" ? view.current : !statementFilter || view.statement?.id === statementFilter)
         && (!planFilter || view.plan?.id === planFilter)
         && (filter === "all" || TYPE_FILTERS[filter](view))
-        && (!needle || view.search.includes(needle)))
+        && (!needle || searchText(view).includes(needle)))
       .sort((a, b) => compareValues(value(a), value(b), sort.direction) || b.row.date.localeCompare(a.row.date) || a.row.id.localeCompare(b.row.id));
-  }, [views, statementFilter, planFilter, filter, search, sort]);
-  const count = (key: Exclude<TypeFilter, "all">) => views.filter(TYPE_FILTERS[key]).length;
+  }, [views, statementFilter, planFilter, filter, query, sort]);
   const filtered = Boolean(search.trim() || statementFilter || planFilter || filter !== "all");
   const clearFilters = () => {
     setSearch("");
@@ -130,15 +154,22 @@ export function ActivityScreen(props: Props) {
     const anchor = from?.querySelector("[data-type-chip]") ?? from;
     if (anchor) setMenu({ row, anchor });
   };
-  const label = (row: ActivityRow) => `${row.label.trim() || "No payee"} · ${formatCardDate(row.date)} · ${money(row.amountMinor)}`;
+  const inStatement = (value: string | null) => { setSelected(new Set()); onFilters({ in: value }); };
+  // ‹ › through the choices of the Statement filter: the current cycle, then the statements, newest first.
+  const series = ["current", ...statements.map((statement) => statement.id)];
+  const at = statementFilter ? series.indexOf(statementFilter) : -1;
+  const to = (index: number) => (index >= 0 && index < series.length ? () => inStatement(series[index]) : undefined);
+  const older = to(at + 1), newer = to(at - 1);
 
-  const columns: Column<View>[] = [
+  const act = useHandlers({ toggle, openMenu, onOpenPlan });
+  const hasPlans = plans.length > 0;
+  const columns = useMemo((): Column<View>[] => [
     {
       key: "select", header: "Select", hiddenHeader: true, width: 36, align: "center",
-      cell: (view) => <Checkbox tabIndex={-1} aria-label={`Select ${label(view.row)}`} disabled={!available}
-        checked={selected.has(view.row.id)} onCheckedChange={(checked) => toggle([view.row.id], checked)} />,
+      cell: (view, ticked) => <Checkbox tabIndex={-1} aria-label={`Select ${label(view.row)}`} disabled={!available}
+        checked={ticked} onCheckedChange={(checked) => act.toggle([view.row.id], checked)} />,
     },
-    { key: "date", header: "Date", width: 84, sortable: true, cell: (view) => shortDate(view.row.date, today) },
+    { key: "date", header: "Date", width: 96, sortable: true, cell: (view) => shortDate(view.row.date, today) },
     { key: "payee", header: "Payee", width: 240, sortable: true, cell: (view) => <Text>{view.row.label.trim() || MISSING}</Text> },
     { key: "notes", header: "Notes", width: 300, grow: true, cell: (view) => <Notes notes={view.row.notes} /> },
     { key: "category", header: "Category", width: 290, cell: (view) => <Text>{view.category}</Text> },
@@ -152,7 +183,7 @@ export function ActivityScreen(props: Props) {
         className="block max-w-full text-left"
         aria-label={`Change type of ${label(view.row)}`}
         title={`${sourceLabels[view.type.source]} · ${view.type.reason}`}
-        onClick={(event) => openMenu(view.row, event.currentTarget)}
+        onClick={(event) => act.openMenu(view.row, event.currentTarget)}
       ><TypeChip type={view.type} amountMinor={view.row.amountMinor} /></button>,
     },
     {
@@ -165,14 +196,14 @@ export function ActivityScreen(props: Props) {
     },
     { key: "statement", header: "Statement", width: 110,
       cell: (view) => (view.statement ? shortDate(view.statement.closingDate, today) : view.current ? "Current cycle" : MISSING) },
-    ...(plans.length ? [{
+    ...(hasPlans ? [{
       key: "plan", header: "Plan", width: 140,
       cell: (view: View) => (view.plan
         ? <button type="button" tabIndex={-1} className="block max-w-full truncate text-left hover:underline" title={`${view.plan.name} · ${view.role} · ${view.via}`}
-          onClick={() => onOpenPlan(view.plan!.id)}>{view.plan.name} · {view.role}</button>
+          onClick={() => act.onOpenPlan(view.plan!.id)}>{view.plan.name} · {view.role}</button>
         : MISSING),
     }] : []),
-  ];
+  ], [act, available, hasPlans, today]);
   const choices = selectedRows.length
     ? typeChoices(selectedRows[0]).filter((choice) => selectedRows.every((row) => typeChoices(row).includes(choice)))
     : [];
@@ -183,7 +214,7 @@ export function ActivityScreen(props: Props) {
       if (event.key === "/" && !(event.target as HTMLElement).closest("input, textarea")) {
         event.preventDefault();
         searchBox.current?.querySelector("input")?.focus();
-      }
+      } else stepKeys(event, { older, newer });
     }}
   >
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
@@ -195,13 +226,14 @@ export function ActivityScreen(props: Props) {
         className="w-52"
         aria-label="Statement"
         value={statementFilter ?? ""}
-        onValueChange={(value) => { setSelected(new Set()); onFilters({ in: value || null }); }}
+        onValueChange={(value) => inStatement(value || null)}
         options={[
           { value: "", label: "All statements" },
           { value: "current", label: "Current cycle" },
           ...statements.map((statement) => ({ value: statement.id, label: `${formatCardDate(statement.closingDate)} · ${money(statement.balanceMinor)}` })),
         ]}
       />
+      <Stepper noun="statement" older={older} newer={newer} />
       {plans.length > 0 && <Select
         size="sm"
         className="w-40"
@@ -214,13 +246,13 @@ export function ActivityScreen(props: Props) {
         value={filter}
         onChange={(value) => onFilters({ view: value === "all" ? null : value })}
         options={[
-          { value: "all", label: "All", count: views.length },
-          { value: "purchases", label: "Purchases", count: count("purchases") },
-          { value: "payments", label: "Payments", count: count("payments") },
-          { value: "credits", label: "Credits", count: count("credits") },
-          { value: "costs", label: "Interest & fees", count: count("costs") },
-          { value: "plans", label: "Plans", count: count("plans") },
-          { value: "suggested", label: "Suggested", count: count("suggested") },
+          { value: "all", label: "All", count: counts.all },
+          { value: "purchases", label: "Purchases", count: counts.purchases },
+          { value: "payments", label: "Payments", count: counts.payments },
+          { value: "credits", label: "Credits", count: counts.credits },
+          { value: "costs", label: "Interest & fees", count: counts.costs },
+          { value: "plans", label: "Plans", count: counts.plans },
+          { value: "suggested", label: "Suggested", count: counts.suggested },
         ]}
       />
       {filter === "suggested" && rows.length > 0 && <Button
@@ -258,6 +290,7 @@ export function ActivityScreen(props: Props) {
       rowKey={(view) => view.row.id}
       rowLabel={(view) => label(view.row)}
       rowHeight={ROW_HEIGHT}
+      selectedKeys={selected}
       sort={sort}
       onSort={setSort}
       onRowKeys={(event, view) => {

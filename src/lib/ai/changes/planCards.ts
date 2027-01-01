@@ -83,9 +83,10 @@ function planOf(line: Line, card: Card, workspace: Workspace, snapshot: Activity
   };
   // As in the plan editor: only this schedule has a minimum, which starts as the card's own.
   if (plan.scheduleKind !== "minimum-deadline" && (line.minimum_percent ?? line.minimum_at_least) !== undefined) throw new ToolError("A minimum payment belongs to a plan with the schedule minimum-deadline.");
+  const own = start.scheduleKind === "minimum-deadline" ? start : card;
   const minimum = plan.scheduleKind !== "minimum-deadline" ? { minimumPercentBps: null, minimumFloorMinor: null } : {
-    minimumPercentBps: line.minimum_percent === undefined ? start.minimumPercentBps ?? card.minimumPercentBps : Math.round(line.minimum_percent * 100),
-    minimumFloorMinor: line.minimum_at_least === undefined ? start.minimumFloorMinor ?? card.minimumFloorMinor : signed(line.minimum_at_least),
+    minimumPercentBps: line.minimum_percent === undefined ? own.minimumPercentBps ?? null : Math.round(line.minimum_percent * 100),
+    minimumFloorMinor: line.minimum_at_least === undefined ? own.minimumFloorMinor ?? null : signed(line.minimum_at_least),
   };
   return { plan: { ...plan, ...minimum }, existing, found };
 }
@@ -149,8 +150,11 @@ export async function planCards(reader: ChangeReader, input: ChangeInput<"cards"
         const marked = hasNoStatement(card, line.closing_date), none = !line.expect_again;
         if (marked === none) continue;
         const saved = now().statements.find((s) => s.cardId === card.id && s.closingDate === line.closing_date);
-        const activity = none && saved ? await reader.source.cardActivity?.(account.id) : undefined;
-        if (saved && activity && statementReview(saved, now(), activity).memberships.some((m) => m.decision === "included")) throw new ToolError(`The statement closed ${line.closing_date} has transactions on it, so the bank did issue one.`);
+        if (none && saved) {
+          const activity = await reader.source.cardActivity?.(account.id), review = activity && statementReview(saved, now(), activity);
+          if (!review?.complete) throw new ToolError(`It could not be checked that the saved statement closed ${line.closing_date} is empty: its transactions are not all read or decided. Try again later, or look at it on the Credit Cards page.`);
+          if (review.memberships.some((m) => m.decision === "included")) throw new ToolError(`The statement closed ${line.closing_date} has transactions on it, so the bank did issue one.`);
+        }
         await copy.getState().setNoStatement(budget, card.id, card.revision, [line.closing_date], none, none && saved ? { id: saved.id, revision: saved.revision } : undefined);
         const [not, expected] = ["no statement issued", "statement expected"];
         shown = [`Cycle of ${account.name} closing ${line.closing_date}`, saved ? figures(saved, false) : none ? expected : not, none ? not : expected];

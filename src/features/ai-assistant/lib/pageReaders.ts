@@ -71,7 +71,7 @@ function planListOf({ card, snapshot, today }: CardEntry, workspace: Workspace):
       return {
         name: p.name, state: status.label, where: p.recordedAs === "plan-account" ? `${account(p.planAccountId)}${p.planAccountTag ? ` ${p.planAccountTag}` : ""}` : p.recordedAs === "card-balance" ? "card balance" : "billed on the card",
         originalMinor: p.originalAmountMinor, leftMinor: status.principalMinor, start: p.startDate, end: p.endedOn,
-        terms: [p.scheduleKind ?? "no schedule", p.instalmentCount && `${p.instalmentCount} instalments`, p.instalmentMinor && `${formatAmount(p.instalmentMinor, 2)} each`, p.firstDueDate && `first due ${p.firstDueDate}`, p.aprBps && `${p.aprBps / 100}% a year`, p.upfrontFeeMinor && `fee ${formatAmount(p.upfrontFeeMinor, 2)}`, p.monthlyFeeMinor && `monthly fee ${formatAmount(p.monthlyFeeMinor, 2)}`, p.expiryDate && `until ${p.expiryDate}`].filter(Boolean).join(", "), problem: status.check ? status.detail || status.label : null,
+        terms: [p.scheduleKind ?? "no schedule", p.instalmentCount && `${p.instalmentCount} instalments`, p.instalmentMinor && `${formatAmount(p.instalmentMinor, 2)} each`, p.minimumPercentBps !== null && `minimum ${p.minimumPercentBps / 100}%${p.minimumFloorMinor === null ? "" : ` at least ${formatAmount(p.minimumFloorMinor, 2)}`}`, p.firstDueDate && `first due ${p.firstDueDate}`, p.aprBps && `${p.aprBps / 100}% a year`, p.upfrontFeeMinor && `fee ${formatAmount(p.upfrontFeeMinor, 2)}`, p.monthlyFeeMinor && `monthly fee ${formatAmount(p.monthlyFeeMinor, 2)}`, p.expiryDate && `until ${p.expiryDate}`].filter(Boolean).join(", "), problem: status.check ? status.detail || status.label : null,
       };
     }),
     ...found.map((c) => ({

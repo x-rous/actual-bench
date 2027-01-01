@@ -175,8 +175,35 @@ function PlanList({ budget, entry, workspace, canEdit, onOpenPlan, onAdd, onAddF
 
   const shown = found?.candidates.find((candidate) => candidate.key === shownKey);
 
-  return <div className="flex min-h-0 flex-1">
-  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+  const foundColumns: Column<PlanCandidate>[] = [
+    { key: "name", header: "Found plan", width: 216, cell: (candidate) => <Text className="font-medium">{candidate.name}</Text> },
+    { key: "tag", header: "Tag", width: 136, cell: (candidate) => <Text>{candidate.tag ?? "Whole account"}</Text> },
+    { key: "account", header: "Plan account", width: 120, cell: (candidate) => <Text>{candidate.accountName}</Text> },
+    { key: "booked", header: "Booked", width: 88, align: "right", cell: (candidate) => money(candidate.originalMinor) },
+    { key: "from", header: "From", width: 92, cell: (candidate) => (candidate.startDate ? shortDate(candidate.startDate, today) : MISSING) },
+    {
+      key: "stands", header: "Remaining", width: 168,
+      cell: (candidate) => (foundPlanProblem(candidate)
+        ? <span title={foundPlanProblem(candidate)!} className="flex items-center gap-1 text-amber-800 dark:text-amber-300"><TriangleAlert className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{candidate.excessMinor ? `${money(candidate.excessMinor)} extra back` : "Check before adding"}</span></span>
+        : candidate.finished ? `Finished ${shortDate(candidate.lastDate, today)}` : money(candidate.remainingMinor)),
+    },
+    {
+      key: "transfers", header: "Transfers", width: 72, align: "right",
+      cell: (candidate) => <span title={candidate.bookings > 1 ? `${candidate.bookings} bookings` : undefined}>{candidate.transfers}</span>,
+    },
+    {
+      key: "actions", header: "Actions", hiddenHeader: true, width: 236, sticky: "end", align: "right",
+      cell: (candidate) => <span className="inline-flex items-center gap-2">
+        <Button tabIndex={-1} size="xs" variant="outline" aria-expanded={shownKey === candidate.key} aria-label={`${shownKey === candidate.key ? "Hide" : "Show"} transactions of ${candidate.name}`}
+          onClick={() => setShownKey(shownKey === candidate.key ? null : candidate.key)}>{shownKey === candidate.key ? "Hide transactions" : "Show transactions"}</Button>
+        <Button tabIndex={-1} size="xs" variant="outline" disabled={!canEdit || !onAddFound} aria-label={`Add plan ${candidate.name}`}
+          onClick={() => onAddFound?.(candidate)}><Plus className="size-3" aria-hidden />Add plan</Button>
+      </span>,
+    },
+  ];
+  const candidates = found?.candidates ?? [];
+
+  return <div className="flex min-h-0 flex-1 flex-col">
     <div className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-2">
       <div className="min-w-0">
         <p className="text-sm">{plural(plans.filter((plan) => plan.status === "active").length, "active instalment plan")}</p>
@@ -184,24 +211,24 @@ function PlanList({ budget, entry, workspace, canEdit, onOpenPlan, onAdd, onAddF
       </div>
       <Button size="sm" disabled={!canEdit} onClick={onAdd}><Plus className="size-3.5" aria-hidden />Add instalment plan</Button>
     </div>
-    {found && found.candidates.length > 0 && <section aria-label="Found in your plan accounts" className="shrink-0 border-b px-4 py-2 text-sm">
-      <h2 className="text-sm font-semibold">
-        {plural(found.candidates.length, "instalment plan")} found in your plan accounts
-      </h2>
+    {candidates.length > 0 && <div className="shrink-0 border-b px-4 py-2">
+      <h2 className="text-sm font-semibold">{plural(candidates.length, "instalment plan")} found in your plan accounts</h2>
       <p className="text-xs text-muted-foreground">Transfers with this card under a #tag no plan uses yet. Look at the transactions of each, then add it to track it; nothing changes in Actual.</p>
-      <ul className="mt-1.5 divide-y divide-border/60">{found.candidates.map((candidate) => <li key={candidate.key} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-1.5 text-xs">
-        <span className="w-56 truncate font-medium" title={candidate.name}>{candidate.name}</span>
-        <span className="w-40 truncate text-muted-foreground">{candidate.tag ?? "Whole account"} · {candidate.accountName}</span>
-        <span className="w-44 tabular-nums">{money(candidate.originalMinor)} from {candidate.startDate ? shortDate(candidate.startDate, today) : MISSING}</span>
-        <span className="w-48 whitespace-nowrap tabular-nums">{candidate.excessMinor ? `${money(candidate.excessMinor)} moved back too much` : candidate.finished ? `Finished ${shortDate(candidate.lastDate, today)}` : `${money(candidate.remainingMinor)} remaining`}</span>
-        <span className="text-muted-foreground">{plural(candidate.transfers, "transfer")}{candidate.bookings > 1 ? ` · ${candidate.bookings} bookings` : ""}</span>
-        {foundPlanProblem(candidate) && <span title={foundPlanProblem(candidate)!} className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300"><TriangleAlert className="size-3.5" aria-hidden />Check before adding</span>}
-        <span className="ml-auto flex items-center gap-2"><Button size="xs" variant="outline" aria-expanded={shownKey === candidate.key} aria-label={`Show transactions of ${candidate.name}`}
-          onClick={() => setShownKey(shownKey === candidate.key ? null : candidate.key)}>{shownKey === candidate.key ? "Hide transactions" : "Show transactions"}</Button>
-        <Button size="xs" variant="outline" disabled={!canEdit || !onAddFound}
-          onClick={() => onAddFound?.(candidate)}><Plus className="size-3" aria-hidden />Add plan</Button></span>
-      </li>)}</ul>
-    </section>}
+    </div>}
+    <div className="flex min-h-0 flex-1">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    {/* The first thing in this column, so its header is level with the panel's. */}
+    {candidates.length > 0 && <DataTable<PlanCandidate>
+      label="Found in your plan accounts"
+      compact
+      className={plans.length ? "max-h-1/2 flex-initial border-b" : "flex-initial"}
+      columns={foundColumns}
+      rows={candidates}
+      rowKey={(candidate) => candidate.key}
+      rowLabel={(candidate) => `${candidate.name} · ${candidate.tag ?? candidate.accountName}`}
+      activeKey={shownKey}
+      onOpen={(candidate) => setShownKey(candidate.key)}
+    />}
     {found && found.ambiguous.length > 0 && <p role="status" className="shrink-0 border-b bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
       {plural(found.ambiguous.length, "transfer")} {found.ambiguous.length === 1 ? "carries" : "carry"} two plan tags ({found.ambiguous.slice(0, 3).map((row) => `${shortDate(row.date, today)} ${money(row.amountMinor)}`).join(", ")}
       {found.ambiguous.length > 3 ? ", …" : ""}). Keep one plan tag per transfer in Actual, then Refresh.
@@ -227,14 +254,15 @@ function PlanList({ budget, entry, workspace, canEdit, onOpenPlan, onAdd, onAddF
         rowLabel={({ plan, status }) => `${plan.name} · ${status.label}`}
         onOpen={({ plan }) => onOpenPlan(plan.id)}
       />
-      : <p className="px-4 py-6 text-sm text-muted-foreground">No instalment plans yet. Add one here, or choose Make this a plan on a purchase.</p>}
+      : <p className="px-4 py-6 text-sm text-muted-foreground">{candidates.length ? "No instalment plans yet. Add one of those found above, or choose Make this a plan on a purchase." : "No instalment plans yet. Add one here, or choose Make this a plan on a purchase."}</p>}
     {rows.some((row) => row.outside !== null) && <p className="shrink-0 border-t px-4 py-2 text-xs text-muted-foreground">
       * Not recorded in Actual: estimated from the plan terms. Billed counts statement cycles, not calendar months.
     </p>}
     {actions.dialog}
-  </div>
-    {shown && snapshot && <FoundPlanPanel key={shown.key} candidate={shown} snapshot={snapshot} today={today} canAdd={canEdit && Boolean(onAddFound)}
+    </div>
+    {shown && snapshot && <FoundPlanPanel candidate={shown} snapshot={snapshot} today={today} canAdd={canEdit && Boolean(onAddFound)}
       onAdd={() => onAddFound?.(shown)} onClose={() => setShownKey(null)} />}
+    </div>
   </div>;
 }
 

@@ -80,7 +80,8 @@ export function statementDrafts(
   const firstTracked = trackingStart(card, cardStatements);
   const start = firstTracked ? parseIsoDate(firstTracked) : null;
   const end = parseIsoDate(today);
-  const cycleCount = count ?? (start ? Math.max(1, (end.year - start.year) * 12 + end.month - start.month + 1) : 6);
+  // A change of the billing days can put two closes in one month. Those before tracking are dropped below.
+  const cycleCount = count ?? (start ? Math.max(1, (end.year - start.year) * 12 + end.month - start.month + 1 + card.billingChanges.length) : 6);
   const closings = recentClosings(card, today, cycleCount);
   // An explicitly selected opening cycle stays actionable, including bank closing-date exceptions.
   if (firstTracked && firstTracked <= today && !closings.includes(firstTracked)) closings.push(firstTracked);

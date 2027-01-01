@@ -1,5 +1,5 @@
 "use client";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 
 export const WORKSPACE_TABS = ["overview", "statements", "payments", "activity", "plans", "insights"] as const;
 export type WorkspaceTab = (typeof WORKSPACE_TABS)[number];
@@ -52,17 +52,18 @@ export function workspaceQuery(state: Partial<WorkspaceUrl>) {
   return query ? `?${query}` : "";
 }
 
+/** Everything is on the page already, so the address changes in the browser alone: the app router would ask the server first. */
+function go(patch: Partial<WorkspaceUrl>, mode: "push" | "replace" = "push") {
+  const { pathname, search } = window.location;
+  const href = `${pathname}${workspaceQuery({ ...parseWorkspaceUrl(new URLSearchParams(search)), ...patch })}`;
+  if (mode === "push") window.history.pushState(null, "", href); else window.history.replaceState(null, "", href);
+}
+
 /**
  * Navigation (card, tab, review) pushes a history entry so Back works; panels and filters replace
  * the current one so Back does not step through every row opened.
  */
 export function useWorkspaceUrl() {
   const params = useSearchParams();
-  const router = useRouter();
-  const pathname = usePathname();
-  const state = parseWorkspaceUrl(new URLSearchParams(params?.toString() ?? ""));
-  const go = (patch: Partial<WorkspaceUrl>, mode: "push" | "replace" = "push") => {
-    router[mode](`${pathname}${workspaceQuery({ ...state, ...patch })}`, { scroll: false });
-  };
-  return { url: state, go };
+  return { url: parseWorkspaceUrl(new URLSearchParams(params?.toString() ?? "")), go };
 }
