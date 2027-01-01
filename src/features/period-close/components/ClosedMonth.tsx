@@ -36,19 +36,22 @@ export function closedGroups({ snapshot: s }: CloseRecord): Group[] {
   ].filter((g) => g.items.length);
 }
 
+/** Where the record does not hold every line. */
+const Cut = () => <p className="text-[13px] text-muted-foreground">There were more lines than a record keeps, so the numbers above are not the whole. The result of the check is.</p>;
 /** What was recorded about one line. None of it is read again, and the page says so. */
 export function ClosedDetails({ close, item, lost, onBackup }: { close: CloseRecord; item: ItemId; lost: BackupLost | null; onBackup: () => void }) {
   const s = close.snapshot, check = s.checks.find((c) => c.id === item), task = s.tasks.find((t) => `task:${t.id}` === item);
   if (check) return (
     <Details title={CHECK_LABEL[check.id]} summary={check.summary} badge={<StatusBadge status={check.status} label={s.accepted?.checks.includes(check.id) ? `Accepted · ${STATUS_LABEL[check.status]}` : undefined} />}>
-      {check.id === "balances" && s.accounts.length > 0 ? <RecordedBalances snapshot={s} /> : hasEvidence(check.id, s.evidence) ? <EvidenceOf id={check.id} evidence={s.evidence} month={s.month} days={s.bills} live={null} /> : <Lines lines={check.details} all={check.findings} />}
+      {check.id === "balances" && s.accounts.length > 0 ? <RecordedBalances snapshot={s} /> : hasEvidence(check.id, s.evidence) ? <><EvidenceOf id={check.id} evidence={s.evidence} month={s.month} days={s.bills} live={null} />{!!check.unread?.length && <Lines lines={check.unread} all={check.unread.length} />}{s.evidence?.cut?.includes(check.id) && <Cut />}</>
+        : <>{check.id === "cards" && s.bills && <p className="text-[13px] text-muted-foreground">Bills due from {formatDay(s.bills.from)} to {formatDay(s.bills.through)}</p>}<Lines lines={check.details} all={check.findings} /></>}
       <Recorded />
     </Details>);
   if (task) {
     const { icon: Icon, tone } = taskLook(stateOf(task)), more = [task.evidence ? `${task.evidence.text}, ${money(task.evidence.amountMinor)} on ${formatDay(task.evidence.date)}` : task.detail, task.reason].filter(Boolean).join(" · ");
     return <Details title={task.name} summary={more} badge={<span className={cn("inline-flex items-center gap-1.5 text-[13px] font-medium", tone)}><Icon className="size-4" aria-hidden />{isTaskOpen(task) ? `Accepted · ${wordOf(task)}` : wordOf(task)}</span>}><Recorded /></Details>;
   }
-  if (item === "planning" && s.planning) return <Details title="Planning review" summary={s.planning.problem ? `Couldn't check: ${s.planning.problem}` : planningWords(s.planning)}>{s.evidence?.planning ? <PlanningRows rows={s.evidence.planning} month={s.month} live={null} /> : <Lines lines={s.planning.details} all={s.planning.in + s.planning.out + s.planning.conflicts} />}<Recorded /></Details>;
+  if (item === "planning" && s.planning) return <Details title="Planning review" summary={s.planning.problem ? `Couldn't check: ${s.planning.problem}` : planningWords(s.planning)}>{s.evidence?.planning ? <PlanningRows rows={s.evidence.planning} month={s.month} live={null} /> : <Lines lines={s.planning.details} all={s.planning.in + s.planning.out + s.planning.conflicts} />}{s.evidence?.cut?.includes("planning") && <Cut />}<Recorded /></Details>;
   const figures: [string, number | null][] = [["Income", s.receivedMinor], ["Spending", s.spentMinor], ["Net", s.netMinor], ...(s.plannedMinor === null ? [] : [[s.budgetMode === "envelope" ? "Assigned" : "Planned spending", s.plannedMinor] as [string, number]])];
   const accepted = s.accepted && [...s.checks.filter((c) => s.accepted!.checks.includes(c.id)).map((c) => `${CHECK_LABEL[c.id]} (${STATUS_LABEL[c.status].toLowerCase()})`), ...s.tasks.filter((t) => s.accepted!.tasks.includes(t.id)).map((t) => `${t.name} (${wordOf(t).toLowerCase()})`)], Icon = accepted ? CircleAlert : CheckCircle2;
   return (

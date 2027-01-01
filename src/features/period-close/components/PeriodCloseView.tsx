@@ -14,7 +14,7 @@ import { selectActiveInstance, useConnectionStore, type ConnectionInstance } fro
 import { useChecks, type CheckView } from "../hooks/useChecks";
 import { useCloseBackup } from "../hooks/useCloseBackup";
 import { usePeriodClose } from "../hooks/usePeriodClose";
-import { canReview, CHECK_LABEL, count, reviewSign, STATUS_LABEL, type CheckResult } from "../lib/checks";
+import { canReview, CHECK_LABEL, count, reviewSign, STATUS_LABEL, unreadIn, type CheckResult } from "../lib/checks";
 import { planningRows } from "../lib/planning";
 import { moment, monthFrom, monthName } from "../lib/months";
 import { targetWords } from "../lib/occurrences";
@@ -119,7 +119,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
 
   const checkDetails = (id: CheckId, view: CheckView) => {
     const { result } = view, status = result?.status ?? null, failed = !!result && status === "unavailable" && !result.findings.length, review = result && canReview(id, result) ? { id: id as ReviewableId, sign: reviewSign(result), kept: kept?.reviews[id as ReviewableId] } : null;
-    const say = (sign: string | null) => change.mutate({ action: "review", month, check: review!.id, sign }), unread = result?.findings.filter((f) => f.key === "unsupported" || f.key.startsWith("unread:")) ?? [];
+    const say = (sign: string | null) => change.mutate({ action: "review", month, check: review!.id, sign }), unread = unreadIn(result?.findings ?? []);
     return (
       <Details title={CHECK_LABEL[id]} checking={view.checking && !!result} badge={<StatusBadge status={status} label={labelOf(result)} />} summary={<>{result?.summary}{review && status === "reviewed" && <span className="text-muted-foreground"> · Reviewed by you{review.kept && ` on ${moment(review.kept.at)}`}. It is asked about again when something here changes.</span>}</>}
         actions={<>

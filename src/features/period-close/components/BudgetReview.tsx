@@ -39,7 +39,7 @@ export function BudgetReview({ budget, month, live }: { budget: Budget; month: s
           <ul className="space-y-2 text-[13px]">{[...over.slice(0, LARGEST).map((r) => ({ key: r.id, name: r.name, minor: overBy(r), rest: false })), ...(over.length > LARGEST ? [{ key: "rest", name: `${count(over.length - LARGEST, "other category", "other categories")}`, minor: over.slice(LARGEST).reduce((n, r) => n + overBy(r), 0), rest: true }] : [])].map((b, _, bars) => (
             <li key={b.key} className="space-y-1"><span className="flex items-baseline justify-between gap-3"><span className="min-w-0 break-words">{b.name}</span><span className="tabular-nums">{money(b.minor)}</span></span><Bar part={b.minor} of={Math.max(...bars.map((x) => x.minor))} over={!b.rest} /></li>))}</ul>
         </section>}
-        {!over.length && <p className="text-[13px]"><State tone="good">{tracking ? "No category is over its plan" : "Every category is covered"}</State></p>}
+        {!over.length && <p className="text-[13px]"><State tone="good">{tracking ? "No category is over its plan" : "No category needs review"}</State></p>}
       </div>
       <section aria-label="Categories" className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2"><h3 className="text-[13px] font-semibold">Categories</h3><PillGroup options={[{ value: "review", label: `Needs review ${over.length}` }, { value: "all", label: `All ${budget.rows.length}` }]} value={shown} onChange={(v) => { setShown(v); setAll(false); }} /></div>

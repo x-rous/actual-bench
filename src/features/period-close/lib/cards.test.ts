@@ -125,3 +125,16 @@ it("says that a bill could not be checked, also where no statement accounts for 
   // Where the card itself is said to be unread, it is not said once more for each bill.
   const april = unread("2026-04").findings.map((f) => f.key.split(":")[0]); expect(april).toContain("unread"); expect(april).not.toContain("bill-unknown");
 });
+
+describe("a cycle that was not entered", () => {
+  it("is asked about when its bill falls due as late as a card allows", () => {
+    // Closed on 10 March and due 90 days later, on 8 June. The statements after it account for the month.
+    const entered = ["2026-02-10", "2026-04-10", "2026-05-10", "2026-06-10", "2026-07-10"].map((d) => facts(d, 0, { dueDate: "2026-09-30" }));
+    const read = check("2026-06", [], entered, { dueRule: { kind: "days-after-close", value: 90 } }, "2026-07-20", true, { from: "2026-06-08", through: "2026-07-07" });
+    expect(billsOf(read)).toContainEqual(expect.objectContaining({ key: "unknown:2026-03-10", dueDate: "2026-06-08", label: "Payment status unknown" }));
+  });
+  it("is asked about when it is the first one the card is followed from", () => {
+    const read = check("2026-04", [], [], { firstTrackedStatementDate: "2026-04-10" }, "2026-06-01", true, { from: "2026-04-08", through: "2026-05-07" });
+    expect(billsOf(read).map((b) => b.key)).toContain("unknown:2026-04-10");
+  });
+});

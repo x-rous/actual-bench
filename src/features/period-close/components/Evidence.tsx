@@ -55,7 +55,7 @@ function Schedules({ rows, live }: { rows: NonNullable<Kept["schedules"]>; live:
 
 const LOAN: Record<NonNullable<Kept["loans"]>[number]["state"], [Tone, string]> = { paid: ["good", "Paid"], short: ["look", "Paid in part"], check: ["look", "Needs review"], missing: ["late", "Missed"], upcoming: ["quiet", "Awaiting"], unknown: ["bad", "Couldn't check"] };
 function Loans({ rows, live }: { rows: NonNullable<Kept["loans"]>; live: Live | null }) {
-  const now = rows.filter((r) => !r.earlier), before = rows.filter((r) => r.earlier), due = now.filter((r) => r.state !== "unknown"), paid = due.filter((r) => r.state === "paid").length, left = rows.reduce((n, r) => n + (r.leftMinor ?? 0), 0);
+  const now = rows.filter((r) => !r.earlier), before = rows.filter((r) => r.earlier), due = now.filter((r) => r.state !== "unknown"), paid = due.filter((r) => r.state === "paid").length, left = rows.reduce((n, r) => n + (r.leftMinor ?? 0), 0), unsure = rows.some((r) => r.leftMinor === null);
   const table = (list: typeof rows, caption: string) => (
     <Table caption={caption} heads={[{ label: "Loan" }, { label: "Due" }, { label: "Expected", right: true }, { label: "Paid", right: true }, { label: "Paid on" }, { label: "Outstanding", right: true }, { label: "Status", wide: true }, ...(live ? [OPEN] : [])]}>
       {list.map((r) => { const [tone, word] = LOAN[r.state], about = r.no === null ? r.name : `${r.name}, installment ${r.no}`; return (
@@ -64,7 +64,7 @@ function Loans({ rows, live }: { rows: NonNullable<Kept["loans"]>; live: Live | 
           {live && <td><span className="flex justify-end">{r.payment && <FixButton quiet fix={{ label: "View payment", to: "entries", title: r.name, ids: [r.payment.id] }} about={about} onFix={live.onFix} />}{r.state !== "paid" && <FixButton quiet fix={{ label: "Open loan", to: "page", href: `/loans/${encodeURIComponent(r.loan)}` }} about={about} onFix={live.onFix} />}</span></td>}</tr>); })}
     </Table>);
   return <>
-    <Figures items={[{ label: "Repayments due", value: due.length }, { label: "Recorded", value: paid, tone: due.length > 0 && paid === due.length ? "good" : undefined }, { label: "Outstanding", value: money(left), tone: left ? "look" : undefined }]} />
+    <Figures items={[{ label: "Repayments due", value: due.length }, { label: "Recorded", value: paid, tone: due.length > 0 && paid === due.length ? "good" : undefined }, { label: "Outstanding", value: !unsure ? money(left) : left ? `At least ${money(left)}` : "-", tone: left ? "look" : undefined, note: unsure ? "Not known for every repayment" : undefined }]} />
     {before.length > 0 && <section aria-label="Still open from earlier months" className="space-y-1"><Title>Still open from earlier months</Title>{table(before, "Repayments of earlier months that are still open")}</section>}
     {now.length > 0 && <section aria-label="Due in the month" className="space-y-1">{before.length > 0 && <Title>Due in the month</Title>}{table(now, "Repayments due in the month")}</section>}
   </>;

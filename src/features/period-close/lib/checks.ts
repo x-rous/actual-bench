@@ -9,6 +9,7 @@ import { emptyFilterState } from "@/components/transactions/transactionPickerQue
 import { isLiability, type AccountClass } from "@/lib/account-class";
 import { scheduleDates } from "@/lib/cashflow-planning/scheduleDates";
 import { cellOf } from "@/lib/financial-insights/budget";
+import { MAX_DUE_DAYS } from "@/lib/credit-cards/schema";
 import { formatDay } from "@/lib/financial-insights/period";
 import type { BillDays } from "@/lib/period-close/days";
 import { isReviewable, type CheckId, type CheckReview, type CheckStatus, type CloseProof, type CloseSettings, type Evidence, type ReviewableId, type Tone } from "@/lib/period-close/model";
@@ -175,9 +176,9 @@ const COVERED: Record<CoverageState, Tone> = { matches: "good", review: "look", 
 function unentered({ card, view, today }: CardsRead["entries"][number], days: BillDays): string[] {
   const saved = view.statements.filter((s) => !s.estimate), begun = trackingStart(card, saved), found: string[] = [];
   if (!card.dueRule || !hasClosingRule(card) || !begun) return found;
-  for (let close = closingAfter(card, addDays(days.from, -75)); close < today && close <= days.through; close = closingAfter(card, close)) {
+  for (let close = closingAfter(card, addDays(days.from, -1 - MAX_DUE_DAYS)); close < today && close <= days.through; close = closingAfter(card, close)) {
     const { dueDate } = cycleDates(card, close);
-    if (close > begun && dueDate >= days.from && dueDate <= days.through && !saved.some((s) => Math.abs(daysBetween(s.closingDate, close)) < 15)) found.push(close);
+    if (close >= begun && dueDate >= days.from && dueDate <= days.through && !saved.some((s) => Math.abs(daysBetween(s.closingDate, close)) < 15)) found.push(close);
   }
   return found;
 }
@@ -238,9 +239,10 @@ export function checkLoans(loans: readonly LoanRead[], span: Span): CheckResult 
     const of = { loan: loan.id, name: loan.name.slice(0, 300) };
     if ("problem" in loan) { findings.push({ key: `unknown:${loan.id}`, text: loan.name, detail: loan.problem, unknown: true, fix }); rows.push({ key: loan.id, ...of, no: null, due: null, expectedMinor: null, payment: null, leftMinor: null, state: "unknown", earlier: false, note: loan.problem.slice(0, 1_000) }); continue; }
     for (const i of loan.installments) {
+      const payment = i.payment ?? i.settledBy ?? null;
       const open = i.status === "missing" || i.status === "upcoming", short = i.status === "check" && i.checkKind === "short", earlier = i.dueDate < span.start;
       // Of the months before only what is still open, not years of repayments that were made.
-      if (!earlier || open || short) rows.push({ key: `${loan.id}:${i.no}`, ...of, no: i.no, due: i.dueDate, expectedMinor: i.scheduledMinor, payment: i.payment && { id: i.payment.id, date: i.payment.date, amountMinor: i.payment.amountMinor }, leftMinor: open ? i.scheduledMinor : i.status === "check" ? null : 0, state: open ? (i.status as "missing" | "upcoming") : short ? "short" : i.status === "check" ? "check" : "paid", earlier, note: i.note?.slice(0, 1_000) ?? null });
+      if (!earlier || open || short) rows.push({ key: `${loan.id}:${i.no}`, ...of, no: i.no, due: i.dueDate, expectedMinor: i.scheduledMinor, payment: payment && { id: payment.id, date: payment.date, amountMinor: payment.amountMinor }, leftMinor: open ? i.scheduledMinor : i.status === "check" ? null : 0, state: open ? (i.status as "missing" | "upcoming") : short ? "short" : i.status === "check" ? "check" : "paid", earlier, note: i.note?.slice(0, 1_000) ?? null });
       const what = `Installment ${i.no}, due on ${formatDay(i.dueDate)}`;
       if (i.status === "missing" || i.status === "upcoming") findings.push({ key: `missing:${loan.id}:${i.no}`, text: loan.name, detail: `${what}: ${i.status === "missing" ? "missed" : "not paid yet"}`, amountMinor: i.scheduledMinor, state: i.status === "missing" ? "overdue" : "awaiting", fix });
       // A payment that is there and needs a decision belongs to its own month; one that is short stays open until it is made up.
@@ -252,6 +254,8 @@ export function checkLoans(loans: readonly LoanRead[], span: Span): CheckResult 
   return { status: statusOf(findings), summary: said || (findings.length ? `${count(findings.length, "loan")} could not be checked` : `${count(rows.length, "repayment")} due, all recorded`), findings, fixes, evidence: { loans: rows.sort((a, b) => (a.due ?? "").localeCompare(b.due ?? "") || a.name.localeCompare(b.name)) } };
 }
 
+/** What could not be read at all, which the lines a check went by say nothing about. */
+export const unreadIn = (findings: readonly Finding[]) => findings.filter((f) => f.key === "unsupported" || f.key.startsWith("unread:"));
 /** What a check says, in short: kept with "Mark as reviewed", so that anything new in it is asked about again. */
 export const reviewSign = (result: CheckResult) => { const said = JSON.stringify([result.summary, result.findings.map((f) => JSON.stringify([f.key, f.text, f.detail, f.amountMinor])).sort()]); return `${fnv1aHex(said)}${fnv1aHex(`${said.length}:${said}`)}-${said.length}`; };
 /** Whether there is something here the user can be content with. A read that failed shows nothing to look at. */

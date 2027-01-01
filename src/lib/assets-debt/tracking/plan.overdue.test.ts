@@ -100,7 +100,7 @@ describe("overdue instalments on a tracked loan", () => {
     const m = { ...base, terms: { ...base.terms, openingDate: "2026-06-27" }, rates: [{ accrualEffectiveFrom: "2026-06-27", annualRateDecimal: "0.0449" }] } as LoanModelSnapshot;
     const { result } = plan("2027-01-02", { m, extra: [transfer("2026-12-27", 16_757_82)] });
     const [november, december] = [result.installments[4], result.installments[5]];
-    expect(november.note).toBe("Paid with installment 6.");
+    expect(november.note).toBe("Paid with installment 6."); expect(november.settledBy).toMatchObject({ date: "2026-12-27", amountMinor: 16_757_82 });
     const counted = result.installments.filter((i) => i.status !== "upcoming").reduce((sum, i) => sum + i.interestMinor, 0);
     expect(december.interestMinor).toBeLessThan(november.interestMinor * 1.1);
     expect(result.figures.interestPaidMinor).toBe(counted);
@@ -312,7 +312,7 @@ describe("a tracked loan paid off in Actual", () => {
   it("an installment missed before the payoff is paid by it, and is not overdue", () => {
     const payout = transfer("2026-11-10", left + 8_378_91);
     const { result } = plan("2026-12-05", { paid: PAID.slice(0, 3), extra: [payout], extraPrincipal: [payout.loan.id] });
-    expect(result.installments[3]).toMatchObject({ no: 4, status: "recorded", note: "Paid when the loan was paid off on 2026-11-10." });
+    expect(result.installments[3]).toMatchObject({ no: 4, status: "recorded", payment: null, settledBy: { date: "2026-11-10", amountMinor: left + 8_378_91 }, note: "Paid when the loan was paid off on 2026-11-10." });
     expect(result.figures).toMatchObject({ overdue: null, nextPayment: null, counts: { missing: 0 } });
   });
 

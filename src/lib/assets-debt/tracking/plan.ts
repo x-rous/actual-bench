@@ -114,6 +114,8 @@ export type Installment = {
   scheduledMinor: number;
   status: InstallmentStatus;
   payment: Payment | null;
+  /** The payment that settled it where it has none of its own: that of another installment, or the one that paid the loan off. */
+  settledBy?: Pick<Payment, "id" | "date" | "amountMinor">;
   /** What Actual holds (Recorded) or what Bench would write (Unrecorded); the calculation otherwise. */
   principalMinor: number;
   interestMinor: number;
@@ -1251,7 +1253,7 @@ export function planTracking(input: TrackingInput): TrackingResult {
     const by = coveredBy.get(current.dueDate);
     const covering = by ? installments.find((x) => x.dueDate === by && x.payment) : undefined;
     if (current.status === "missing" && covering) {
-      installments[i] = { ...current, status: covering.status === "recorded" ? "recorded" : covering.status, note: `Paid with installment ${covering.no}.` };
+      installments[i] = { ...current, status: covering.status === "recorded" ? "recorded" : covering.status, note: `Paid with installment ${covering.no}.`, ...(covering.payment ? { settledBy: covering.payment } : {}) };
       if (holdsEarlierInterest(covering)) paidInLaterInstallment.add(current.no);
       if (covering.payment) settledOn.set(current.no, covering.payment.date);
     } else if (!current.payment && paidByPayoff({ date: current.dueDate })) {
@@ -1260,8 +1262,9 @@ export function planTracking(input: TrackingInput): TrackingResult {
       const payer = installments.find((x) => x !== current && x.payment?.date === clearedOn);
       if (payer && holdsEarlierInterest(payer)) paidInLaterInstallment.add(current.no);
       if (clearedOn) settledOn.set(current.no, clearedOn);
+      const payoff = loanRows.findLast((r) => r.date === clearedOn && r.amount > 0), settledBy = payer?.payment ?? (payoff && (byId.get(paymentOfRow.get(payoff.id) ?? "") ?? { id: payoff.id, date: payoff.date, amountMinor: payoff.amount }));
       // Its own period's interest, so the installments one payoff paid count each day's interest once.
-      installments[i] = { ...current, status: "recorded", interestMinor: ownInterest, calculatedInterestMinor: ownInterest, note: `Paid when the loan was paid off on ${clearedOn}.` };
+      installments[i] = { ...current, status: "recorded", interestMinor: ownInterest, calculatedInterestMinor: ownInterest, note: `Paid when the loan was paid off on ${clearedOn}.`, ...(settledBy ? { settledBy } : {}) };
     }
   }
 
