@@ -128,7 +128,7 @@ export type BudgetRead = Awaited<ReturnType<typeof readBudget>>;
 export const readCreditCards = (connection: ConnectionInstance) => readCards(connection);
 export type CardsRead = Awaited<ReturnType<typeof readCards>>;
 
-export type LoanRead = { id: string; name: string } & ({ installments: Pick<Installment, "no" | "dueDate" | "status" | "scheduledMinor" | "note" | "checkKind" | "payment">[] } | { problem: string });
+export type LoanRead = { id: string; name: string } & ({ installments: Pick<Installment, "no" | "dueDate" | "status" | "scheduledMinor" | "note" | "checkKind" | "payment" | "settledBy">[] } | { problem: string });
 /** The loans tracked in Actual by the end of the month, planned as they stood then. Repayments still in their grace days may be a little later. */
 export async function readLoans(connection: ConnectionInstance, { cutoff, today }: Pick<Span, "cutoff" | "today">, /** The due days that belong to the month, as with card bills. */ days: BillDays): Promise<LoanRead[]> {
   // As the loan stood on the last of these days. What is paid after it settles nothing in this month.

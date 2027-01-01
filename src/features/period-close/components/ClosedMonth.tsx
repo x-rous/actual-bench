@@ -35,12 +35,15 @@ export function closedGroups({ snapshot: s }: CloseRecord): Group[] {
   ].filter((g) => g.items.length);
 }
 
+/** Where the record does not hold every line. */
+const Cut = () => <Note>There were more lines than a record keeps, so the numbers above are not the whole. The result of the check is.</Note>;
 /** What was recorded about one line. None of it is read again, and the page says so. */
 export function ClosedDetails({ close, item, lost, onBackup }: { close: CloseRecord; item: ItemId; lost: BackupLost | null; onBackup: () => void }) {
   const s = close.snapshot, check = s.checks.find((c) => c.id === item);
   if (check) return (
     <Details title={CHECK_LABEL[check.id]} summary={check.summary} badge={<StatusBadge status={check.status} label={s.accepted?.checks.includes(check.id) ? `Accepted · ${STATUS_LABEL[check.status]}` : undefined} />}>
-      {check.id === "balances" && s.accounts.length > 0 ? <RecordedBalances snapshot={s} /> : hasEvidence(check.id, s.evidence) ? <EvidenceOf id={check.id} evidence={s.evidence} month={s.month} days={s.bills} live={null} /> : <Lines lines={check.details} all={check.findings} />}
+      {check.id === "balances" && s.accounts.length > 0 ? <RecordedBalances snapshot={s} /> : hasEvidence(check.id, s.evidence) ? <><EvidenceOf id={check.id} evidence={s.evidence} month={s.month} days={s.bills} live={null} />{!!check.unread?.length && <Lines lines={check.unread} all={check.unread.length} />}{s.evidence?.cut?.includes(check.id) && <Cut />}</>
+        : <>{check.id === "cards" && s.bills && <Note>Bills due from {formatDay(s.bills.from)} to {formatDay(s.bills.through)}</Note>}<Lines lines={check.details} all={check.findings} /></>}
       <Recorded />
     </Details>);
   if (item === "tasks") return (
@@ -48,7 +51,7 @@ export function ClosedDetails({ close, item, lost, onBackup }: { close: CloseRec
       <Table caption="Custom tasks" heads={[{ label: "Task" }, { label: "Due" }, { label: "How it stood" }, { label: "Status" }]}>
         {s.tasks.map((t) => <tr key={t.id}><td className="min-w-40">{t.name}</td><td className={when}>{t.due ? formatDay(t.due) : "-"}</td><td className="text-muted-foreground">{[t.evidence ? `${t.evidence.text}, ${money(t.evidence.amountMinor)} on ${formatDay(t.evidence.date)}` : t.detail, t.reason].filter(Boolean).join(" · ") || "-"}</td><td><State tone={taskTone[stateOf(t)]}>{isTaskOpen(t) ? `Accepted · ${wordOf(t)}` : wordOf(t)}</State></td></tr>)}
       </Table><Recorded /></Details>);
-  if (item === "planning" && s.planning) return <Details title="Planning review" summary={s.planning.problem ? `Couldn't check: ${s.planning.problem}` : planningWords(s.planning)}>{s.evidence?.planning ? <PlanningRows rows={s.evidence.planning} month={s.month} live={null} /> : <Lines lines={s.planning.details} all={s.planning.in + s.planning.out + s.planning.conflicts} />}<Recorded /></Details>;
+  if (item === "planning" && s.planning) return <Details title="Planning review" summary={s.planning.problem ? `Couldn't check: ${s.planning.problem}` : planningWords(s.planning)}>{s.evidence?.planning ? <PlanningRows rows={s.evidence.planning} month={s.month} live={null} /> : <Lines lines={s.planning.details} all={s.planning.in + s.planning.out + s.planning.conflicts} />}{s.evidence?.cut?.includes("planning") && <Cut />}<Recorded /></Details>;
   const figure = (label: string, value: number | null): Figure => ({ label, value: value === null ? "-" : money(value) });
   const accepted = s.accepted && [...s.checks.filter((c) => s.accepted!.checks.includes(c.id)).map((c) => `${CHECK_LABEL[c.id]} (${STATUS_LABEL[c.status].toLowerCase()})`), ...s.tasks.filter((t) => s.accepted!.tasks.includes(t.id)).map((t) => `${t.name} (${wordOf(t).toLowerCase()})`)];
   return (

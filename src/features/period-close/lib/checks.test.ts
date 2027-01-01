@@ -150,3 +150,9 @@ it("never passes what could not be read, and notices when a finding changed", ()
   expect(fingerprintOf({ quality: one })).not.toBe(fingerprintOf({ quality: two }));
   expect(fingerprintOf({ quality: one })).toBe(fingerprintOf({ quality: { ...one } }));
 });
+
+it("keeps the payment of another installment as what paid one that has none of its own", () => {
+  const one = { no: 5, dueDate: "2026-12-10", status: "recorded", scheduledMinor: 1_000, note: "Paid with installment 6.", payment: null, settledBy: { id: "p6", date: "2026-12-27", amountMinor: 2_000 } };
+  const { evidence } = checkLoans([{ id: "l", name: "Car", installments: [one] }] as never, { from: "2026-12-08", through: "2027-01-07" });
+  expect(evidence!.loans).toMatchObject([{ state: "paid", leftMinor: 0, payment: { id: "p6", date: "2026-12-27", amountMinor: 2_000 } }]);
+});

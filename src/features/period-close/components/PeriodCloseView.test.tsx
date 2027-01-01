@@ -447,6 +447,13 @@ it("shows what a passed check went by, and the same from the record once the mon
   // Nothing is read for it again, and it leads nowhere.
   const before = reads.readLoans.mock.calls.length; await userEvent.click(line("Loans")); expect(details().getByRole("row", { name: row })).toBeInTheDocument(); expect(details().queryByRole("button", { name: /^View payment/ })).not.toBeInTheDocument(); expect(reads.readLoans).toHaveBeenCalledTimes(before);
 });
+it("counts a payment once when it paid two repayments", async () => {
+  const both = { id: "pay", date: "2026-01-19", amountMinor: 4_000 }, one = { status: "recorded", scheduledMinor: 2_000, note: null };
+  reads.readLoans.mockResolvedValue([{ id: "car", name: "Car loan", installments: [{ ...one, no: 7, dueDate: "2026-01-12", payment: null, settledBy: both }, { ...one, no: 8, dueDate: "2026-01-20", payment: both }] }]);
+  show(); await screen.findByText(/checks passed/); await userEvent.click(line("Loans"));
+  expect(details().getByText("2 of 2 paid", { selector: "dd *, dd" })).toBeInTheDocument();
+  const paid = details().getAllByText("Paid", { selector: "dt" })[0]; expect(paid.parentElement).toHaveTextContent(/^Paid40\.00/);
+});
 it("keeps counting a balance as not saved when the one before it was saved meanwhile", async () => {
   show(); const field = await balanceField(), answer = global.fetch as jest.Mock, before = answer.getMockImplementation()!;
   let go: () => void = () => {};
@@ -537,4 +544,14 @@ it("says when what was read is a while ago", async () => {
 it("keeps saying what could not be read of the cards once the month is closed", async () => {
   state = { ...state, months: { "2026-01": "closed-with-exceptions" }, close: { id: "x", month: "2026-01", closedAt: "2026-02-01T00:00:00Z", backup: null, snapshot: { version: 1, month: "2026-01", periodEnd: "2026-01-31", budgetMode: "envelope", accounts: [], excluded: [], receivedMinor: 1, spentMinor: 1, netMinor: 0, netNote: null, plannedMinor: null, checks: [{ id: "cards", status: "unavailable", summary: "1 item could not be checked", checkedAt: "2026-02-01T00:00:00Z", findings: 1, details: ["Credit Cards: 1 saved record cannot be read by this version"] }], tasks: [], accepted: { reason: "Later", checks: ["cards"], tasks: [] }, evidence: { cards: [] } } } };
   show(); await screen.findByRole("heading", { name: "January 2026 closed" }); await userEvent.click(line("Credit cards")); expect(details().getByText(/1 saved record cannot be read/)).toBeInTheDocument();
+});
+it("keeps what could not be read beside the cards that could", async () => {
+  state = { ...state, months: { "2026-01": "closed-with-exceptions" }, close: { id: "x", month: "2026-01", closedAt: "2026-02-01T00:00:00Z", backup: null, snapshot: { version: 1, month: "2026-01", periodEnd: "2026-01-31", budgetMode: "envelope", accounts: [], excluded: [], receivedMinor: 1, spentMinor: 1, netMinor: 0, netNote: null, plannedMinor: null, checks: [{ id: "cards", status: "unavailable", summary: "1 item could not be checked", checkedAt: "2026-02-01T00:00:00Z", findings: 1, details: ["Credit Cards: 1 saved record cannot be read by this version"], unread: ["Credit Cards: 1 saved record cannot be read by this version"] }], tasks: [], accepted: { reason: "Later", checks: ["cards"], tasks: [] }, bills: { from: "2026-01-08", through: "2026-02-07" }, evidence: { cut: ["cards"], cards: [{ id: "v", name: "Visa", note: null, statements: [], bills: [{ key: "b", dueDate: "2026-01-20", dueMinor: 500, paidMinor: 500, leftMinor: 0, label: "Paid in full", detail: "", tone: "good", carried: false, statement: null }] }] } } } };
+  show(); await screen.findByRole("button", { name: /^Closing record/ }); await userEvent.click(line("Credit cards")); expect(details().getByText(/1 saved record cannot be read/)).toBeInTheDocument();
+  expect(details().getByText("Paid in full")).toBeInTheDocument(); expect(details().getByText(/more lines than a record keeps/)).toBeInTheDocument();
+});
+it("still says which bills an older record looked at", async () => {
+  state = { ...state, months: { "2026-01": "closed-with-exceptions" }, close: { id: "x", month: "2026-01", closedAt: "2026-02-01T00:00:00Z", backup: null, snapshot: { version: 1, month: "2026-01", periodEnd: "2026-01-31", budgetMode: "envelope", accounts: [], excluded: [], receivedMinor: 1, spentMinor: 1, netMinor: 0, netNote: null, plannedMinor: null, checks: [{ id: "cards", status: "unavailable", summary: "1 item could not be checked", checkedAt: "2026-02-01T00:00:00Z", findings: 1, details: ["Credit Cards: 1 saved record cannot be read by this version"], unread: ["Credit Cards: 1 saved record cannot be read by this version"] }], tasks: [], accepted: { reason: "Later", checks: ["cards"], tasks: [] }, bills: { from: "2026-01-08", through: "2026-02-07" } } } };
+  show(); await screen.findByRole("button", { name: /^Closing record/ }); await userEvent.click(line("Credit cards")); expect(details().getByText(/1 saved record cannot be read/)).toBeInTheDocument();
+  expect(details().getByText("Bills due from 08 Jan 2026 to 07 Feb 2026")).toBeInTheDocument();
 });
