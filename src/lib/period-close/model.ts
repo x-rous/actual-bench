@@ -1,11 +1,13 @@
 import { z } from "zod";
+import { fnv1aHex } from "@/lib/sync/hash";
 import { isIsoDate } from "@/lib/financial-models/calendar/dates";
 import { comparesRecord, ruleConditionSchema, type RuleCondition } from "@/lib/transactions/conditions";
 import type { BillDays } from "./days";
 
 /**
  * What Monthly Close keeps in Bench's own database, shared by the server and the page. Amounts are signed integer minor units in Actual's
- * sign, dates `YYYY-MM-DD` and months `YYYY-MM`. Nothing here is ever written to Actual, and no transaction is kept.
+ * sign, dates `YYYY-MM-DD` and months `YYYY-MM`. Nothing here is ever written to Actual. Of the entries of a closed month only
+ * what is compared later is kept: no payee and no note.
  */
 
 const id = z.string().trim().min(1).max(200);
@@ -168,6 +170,19 @@ export type Evidence = z.infer<typeof evidenceSchema>;
 const planningSnapshot = z.strictObject({ in: z.number().int().nonnegative(), out: z.number().int().nonnegative(), conflicts: z.number().int().nonnegative(), details: z.array(z.string().max(600)).max(KEPT_FINDINGS), /** Why it could not be read. */ problem: z.string().max(1_000).nullable() });
 export const isTaskOpen = (t: { done: boolean; state?: TaskState }) => !t.done && t.state !== "skipped";
 
+/** How many entries of a month are kept to notice what changes later. With more, only the balances are compared. */
+export const KEPT_ENTRIES = 5_000;
+/** An entry of a closed month, a split by its lines: its id, date, amount, account and category. No payee and no note. */
+const keptEntry = z.tuple([id, date, minor, id, id.nullable()]), keptEntries = z.array(keptEntry).max(KEPT_ENTRIES), keptBalances = z.array(z.tuple([id, minor])).max(1_000);
+export type KeptEntry = z.infer<typeof keptEntry>;
+const figuresThen = z.strictObject({ month, receivedMinor: minor, spentMinor: minor, netMinor: minor.nullable() });
+/** What the month came to beside the one before it, and what to have in mind in the next one. */
+const summarySchema = z.strictObject({
+  before: figuresThen.nullable(), /** Categories whose spending moved the most, by how much. */ moved: z.array(z.strictObject({ name: z.string().max(300), spentMinor: minor, beforeMinor: minor })).max(5),
+  /** Over their plan, or not covered. */ over: z.array(z.strictObject({ name: z.string().max(300), minor })).max(5), /** Schedules with a date in the next month. Null where that is past. */ due: z.number().int().nonnegative().nullable(),
+});
+export type MonthSummary = z.infer<typeof summarySchema>;
+
 export const snapshotSchema = z.strictObject({
   version: z.literal(1), month, periodEnd: date, budgetMode: z.enum(["envelope", "tracking"]).nullable(),
   accounts: z.array(accountSnapshot).max(1_000), /** Open accounts of a kind that is checked, left out by the user. */ excluded: z.array(z.string().max(300)).max(1_000),
@@ -179,6 +194,7 @@ export const snapshotSchema = z.strictObject({
   /** Entries meant for another month by their tag; missing where the tags are not used. */ planning: planningSnapshot.nullable().optional(),
   /** The due days of the card bills that were looked at. The months around it begin and end where these do. */ bills: z.strictObject({ from: date, through: date }).optional(),
   /** What the checks went by. Missing in older records, which only have `details`. */ evidence: evidenceSchema.optional(),
+  /** What the month is compared with later. Missing where there were too many, or they could not be read. */ entries: keptEntries.optional(), summary: summarySchema.optional(),
   /** What was still open and was accepted. Its checks keep the status they had. */
   accepted: z.strictObject({ reason, checks: z.array(z.enum(CHECK_IDS)), tasks: z.array(id) }).nullable(),
 }).superRefine((s, ctx) => {
@@ -198,7 +214,15 @@ export type CloseBackup = z.infer<typeof backupSchema>;
 /** A backup nobody reports about any more, such as after its tab was closed, can be started again after this long. */
 export const BACKUP_SILENT_MS = 15 * 60_000;
 
-export type CloseRecord = { id: string; month: string; closedAt: string; snapshot: CloseSnapshot; backup: CloseBackup | null };
+const howMany = z.number().int().nonnegative(), changesSchema = z.strictObject({ added: howMany, removed: howMany, changed: howMany, /** What they come to in the month. */ netMinor: minor });
+export type ChangeCounts = z.infer<typeof changesSchema>;
+/** A closed month as the user accepted it after something in it changed in Actual. The record of the close stays as it was. */
+export const acceptedSchema = z.strictObject({ entries: keptEntries.nullable(), balances: keptBalances, changes: changesSchema });
+export type Baseline = Pick<z.infer<typeof acceptedSchema>, "entries" | "balances">;
+export type CloseRecord = { id: string; month: string; closedAt: string; snapshot: CloseSnapshot; backup: CloseBackup | null; /** Changes that were accepted since, the last one at the end. */ accepts: ({ at: string } & ChangeCounts)[]; /** What the month is compared with now, where that is not the record itself. */ baseline: Baseline | null };
+/** The entries of a month in a few characters, to see whether any of them changed. Their order does not matter. */
+export const markOf = (entries: readonly KeptEntry[]) => `${entries.length}:${fnv1aHex(entries.map((e) => JSON.stringify(e)).sort().join("\n"))}`;
+export type PeriodCloseWatch = { months: Record<string, MonthState>; /** Closed months that can be compared. */ watched: Record<string, string> };
 export type MonthState = "in-progress" | "closed" | "closed-with-exceptions";
 export type PeriodCloseState = {
   month: string; settings: CloseSettings; revision: number;
@@ -219,7 +243,8 @@ export const commandSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("proof"), ...base, accountId: id, proof: z.strictObject({ amountMinor: minor, actualMinor: minor }).nullable() }),
   z.strictObject({ action: z.literal("review"), ...base, check: z.enum(REVIEWABLE), sign: z.string().min(1).max(100).nullable() }),
   z.strictObject({ action: z.literal("close"), ...base, id, snapshot: snapshotSchema, backup: z.strictObject({ policyId: id, policyName: z.string().max(300), holdsBench: z.boolean() }).nullable() }),
-  z.strictObject({ action: z.literal("reopen"), ...base, id, reason }),
+  z.strictObject({ action: z.literal("reopen"), ...base, id, /** Empty when the user gave none. */ reason: z.string().trim().max(500) }),
+  z.strictObject({ action: z.literal("accept"), ...base, id, /** How many were accepted before, as the user saw it. */ seen: howMany, ...acceptedSchema.shape }),
   z.strictObject({ action: z.literal("backup-start"), ...base, id, attempt: id }),
   z.strictObject({ action: z.literal("backup-run"), ...base, id, attempt: id, runId: id }),
   z.strictObject({ action: z.literal("backup-end"), ...base, id, attempt: id, verified: z.boolean(), message: z.string().max(1_000).nullable() }),

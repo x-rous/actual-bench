@@ -1707,6 +1707,17 @@ export const PERIOD_CLOSE_CHOICE_STATEMENTS = [
   )`,
 ] as const;
 
+/** Changes to a closed month that the user accepted, each with what the month is compared with from then on. */
+export const PERIOD_CLOSE_ACCEPT_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS period_close_accepts (
+    id integer PRIMARY KEY AUTOINCREMENT,
+    close_id text NOT NULL,
+    accepted_at text NOT NULL,
+    body text NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS period_close_accepts_close ON period_close_accepts (close_id)",
+] as const;
+
 /** Checks the user looked at and is content with, by what the check said then. */
 export const PERIOD_CLOSE_REVIEW_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS period_close_reviews (

@@ -1,5 +1,5 @@
 import { lastDayOf } from "@/lib/financial-insights/period";
-import { BACKUP_SILENT_MS, backupSchema, choiceSchema, commandSchema, DEFAULT_SETTINGS, monthSchema, settingsSchema, snapshotSchema, upgradeSettings, type CheckReview, type CloseBackup, type CloseProof, type CloseRecord, type CloseSettings, type MonthState, type PeriodCloseState, type ReviewableId, type TaskChoice } from "@/lib/period-close/model";
+import { acceptedSchema, BACKUP_SILENT_MS, backupSchema, choiceSchema, commandSchema, DEFAULT_SETTINGS, markOf, monthSchema, settingsSchema, snapshotSchema, upgradeSettings, type CheckReview, type CloseBackup, type CloseProof, type CloseRecord, type CloseSettings, type KeptEntry, type MonthState, type PeriodCloseState, type PeriodCloseWatch, type ReviewableId, type TaskChoice } from "@/lib/period-close/model";
 import { billDays, type BillDays } from "@/lib/period-close/days";
 import { AppDbConflictError, AppDbValidationError } from "./errors";
 import type { SqliteDatabase } from "./types";
@@ -11,11 +11,12 @@ const requireMonth = (month: string) => { if (!monthSchema.safeParse(month).succ
 const parsed = (text: string): unknown => { try { return JSON.parse(text); } catch { return null; } };
 
 type CloseRow = { id: string; month: string; closed_at: string; snapshot: string; backup: string | null; reopened_at: string | null };
-function toRecord(row: CloseRow): CloseRecord {
+function toRecord(db: SqliteDatabase, row: CloseRow): CloseRecord {
   const snapshot = snapshotSchema.safeParse(parsed(row.snapshot)), backup = row.backup ? backupSchema.safeParse(parsed(row.backup)) : null;
   // Never shown as a month that is open: closing it again would put a second record beside one that is there.
   if (!snapshot.success) throw new Error("This month was closed, and its record cannot be read by this version of Bench.");
-  return { id: row.id, month: row.month, closedAt: row.closed_at, snapshot: snapshot.data, backup: backup?.success ? backup.data : null };
+  const accepts = db.prepare("SELECT accepted_at AS at, body FROM period_close_accepts WHERE close_id = ? ORDER BY id").all<{ at: string; body: string }>(row.id).map(({ at, body }) => ({ at, ...acceptedSchema.parse(parsed(body)) })), last = accepts.at(-1);
+  return { id: row.id, month: row.month, closedAt: row.closed_at, snapshot: snapshot.data, backup: backup?.success ? backup.data : null, accepts: accepts.map(({ at, changes }) => ({ at, ...changes })), baseline: last ? { entries: last.entries, balances: last.balances } : null };
 }
 function settingsOf(db: SqliteDatabase, budget: string): { settings: CloseSettings; revision: number } {
   const row = db.prepare("SELECT body, revision FROM period_close_settings WHERE budget_sync_id = ?").get<{ body: string; revision: number }>(budget);
@@ -38,20 +39,34 @@ const recordedBills = (db: SqliteDatabase, budget: string): (BillDays & { month:
   .map((r) => [r.month, { month: r.month, from: r.from ?? `${r.month}-01`, through: r.through ?? lastDayOf(r.month) }])).values()];
 const openClose = (db: SqliteDatabase, budget: string, month: string) => db.prepare("SELECT * FROM period_closes WHERE budget_sync_id = ? AND month = ? AND reopened_at IS NULL").get<CloseRow>(budget, month);
 
-export function readPeriodClose(db: SqliteDatabase, budgetSyncId: string, forMonth: string): PeriodCloseState {
-  const budget = requireBudget(budgetSyncId), month = requireMonth(forMonth), close = openClose(db, budget, month);
+/** How far each month is, and when the closed ones were closed. */
+function monthsOf(db: SqliteDatabase, budget: string) {
   const months: Record<string, MonthState> = {}, closedAt: Record<string, string> = {};
   const touched = db.prepare("SELECT month FROM period_close_tasks_done WHERE budget_sync_id = ? UNION SELECT month FROM period_close_proofs WHERE budget_sync_id = ? UNION SELECT month FROM period_close_task_choices WHERE budget_sync_id = ? UNION SELECT month FROM period_close_reviews WHERE budget_sync_id = ? UNION SELECT month FROM period_closes WHERE budget_sync_id = ?").all<{ month: string }>(budget, budget, budget, budget, budget);
   for (const row of touched) months[row.month] = "in-progress";
   for (const row of db.prepare("SELECT month, closed_at, json_type(snapshot, '$.accepted') AS accepted FROM period_closes WHERE budget_sync_id = ? AND reopened_at IS NULL").all<{ month: string; closed_at: string; accepted: string | null }>(budget)) {
     months[row.month] = row.accepted === "object" ? "closed-with-exceptions" : "closed"; closedAt[row.month] = row.closed_at;
   }
+  return { months, closedAt };
+}
+/** A mark of what each closed month held. Only what is needed to notice a change, so it can be asked for anywhere. */
+export function readPeriodCloseWatch(db: SqliteDatabase, budgetSyncId: string): PeriodCloseWatch {
+  const budget = requireBudget(budgetSyncId), watched: Record<string, string> = {};
+  const held = `SELECT c.month, CASE WHEN a.id IS NULL THEN json_extract(c.snapshot, '$.entries') ELSE json_extract(a.body, '$.entries') END AS entries FROM period_closes c
+    LEFT JOIN period_close_accepts a ON a.id = (SELECT max(id) FROM period_close_accepts WHERE close_id = c.id) WHERE c.budget_sync_id = ? AND c.reopened_at IS NULL`;
+  for (const { month, entries } of db.prepare(held).all<{ month: string; entries: string | null }>(budget)) if (entries) watched[month] = markOf(parsed(entries) as KeptEntry[]);
+  return { months: monthsOf(db, budget).months, watched };
+}
+
+export function readPeriodClose(db: SqliteDatabase, budgetSyncId: string, forMonth: string): PeriodCloseState {
+  const budget = requireBudget(budgetSyncId), month = requireMonth(forMonth), close = openClose(db, budget, month);
+  const { months, closedAt } = monthsOf(db, budget);
   const reopened = db.prepare("SELECT reopened_at AS at, reopen_reason AS reason FROM period_closes WHERE budget_sync_id = ? AND month = ? AND reopened_at IS NOT NULL ORDER BY reopened_at DESC LIMIT 1").get<{ at: string; reason: string }>(budget, month);
   const kept = settingsOf(db, budget), recorded = recordedBills(db, budget);
   return {
     month, ...kept, months, closedAt, bills: billDays(month, kept.settings.closing, recorded), recorded,
     reviews: Object.fromEntries(db.prepare("SELECT check_id AS id, sign, reviewed_at AS at FROM period_close_reviews WHERE budget_sync_id = ? AND month = ?").all<CheckReview & { id: ReviewableId }>(budget, month).map(({ id, ...review }) => [id, review])),
-    close: close ? toRecord(close) : null, reopened: reopened ? { at: reopened.at, reason: reopened.reason } : null,
+    close: close ? toRecord(db, close) : null, reopened: reopened ? { at: reopened.at, reason: reopened.reason } : null,
     done: db.prepare("SELECT task_id AS id FROM period_close_tasks_done WHERE budget_sync_id = ? AND month = ?").all<{ id: string }>(budget, month).map((r) => r.id),
     choices: choicesIn(db, budget, month), claims: claimsOutside(db, budget, month),
     proofs: db.prepare("SELECT account_id AS accountId, amount_minor AS amountMinor, actual_minor AS actualMinor, checked_at AS checkedAt FROM period_close_proofs WHERE budget_sync_id = ? AND month = ?").all<CloseProof>(budget, month),
@@ -71,7 +86,7 @@ export function changePeriodClose(db: SqliteDatabase, budgetSyncId: string, requ
   const setBackup = (id: string, change: (backup: CloseBackup) => CloseBackup) => {
     const row = openClose(db, budget, month);
     if (!row || row.id !== id) throw new AppDbConflictError("This close was reopened or replaced.");
-    const { backup } = toRecord(row);
+    const { backup } = toRecord(db, row);
     if (!backup) throw new AppDbConflictError("No backup was asked for with this close.");
     db.prepare("UPDATE period_closes SET backup = ? WHERE id = ?").run(JSON.stringify(change(backup)), id);
   };
@@ -141,6 +156,15 @@ export function changePeriodClose(db: SqliteDatabase, budgetSyncId: string, requ
       case "reopen": {
         const changed = db.prepare("UPDATE period_closes SET reopened_at = ?, reopen_reason = ? WHERE id = ? AND budget_sync_id = ? AND month = ? AND reopened_at IS NULL").run(at, command.reason, command.id, budget, month);
         if (!changed.changes) throw new AppDbConflictError("This month was reopened already.");
+        break;
+      }
+      case "accept": {
+        const row = openClose(db, budget, month);
+        if (!row || row.id !== command.id) throw new AppDbConflictError("This close was reopened or replaced.");
+        if (toRecord(db, row).accepts.length !== command.seen) throw new AppDbConflictError("Changes of this month were accepted in another tab. Look at it again.");
+        const { entries, balances, changes } = command;
+        if (entries?.some((e) => e[1].slice(0, 7) !== month)) throw new AppDbValidationError("The entries are of another month");
+        db.prepare("INSERT INTO period_close_accepts (close_id, accepted_at, body) VALUES (?, ?, ?)").run(row.id, at, JSON.stringify({ entries, balances, changes }));
         break;
       }
       case "backup-start":

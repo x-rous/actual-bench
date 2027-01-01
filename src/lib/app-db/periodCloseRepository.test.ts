@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lastDayOf } from "@/lib/financial-insights/period";
 import { billDays } from "@/lib/period-close/days";
-import { DEFAULT_SETTINGS, newTask, type CloseSnapshot } from "@/lib/period-close/model";
+import { DEFAULT_SETTINGS, markOf, newTask, type CloseSnapshot } from "@/lib/period-close/model";
 import { getAppDb, resetAppDbForTests } from "./connection";
-import { changePeriodClose, readPeriodClose } from "./periodCloseRepository";
+import { changePeriodClose, readPeriodClose, readPeriodCloseWatch } from "./periodCloseRepository";
 import type { SqliteDatabase } from "./types";
 
 let root: string, db: SqliteDatabase;
@@ -41,7 +41,6 @@ it("closes a month once, and keeps the earlier record when it is reopened", () =
   // The same confirmation again is no second close; another tab's is refused.
   expect(close().close?.id).toBe("c1");
   expect(() => close("c2")).toThrow(/another tab/);
-  expect(() => run({ action: "reopen", id: "c1", reason: " " })).toThrow();
   const reopened = run({ action: "reopen", id: "c1", reason: "A late receipt" }); expect(reopened.closedAt).toEqual({});
   expect(reopened).toMatchObject({ close: null, reopened: { reason: "A late receipt" }, months: { [month]: "in-progress" } });
   expect(() => close("c1")).toThrow(/already/);
@@ -162,4 +161,25 @@ it("turns a kept card task into a transfer to the card, and still reads the mont
   expect(kept.settings.tasks[0].completion).toMatchObject({ kind: "transaction", other: "visa", evidence: "cleared" }); expect(kept.close?.snapshot.tasks[0].kind).toBe("card");
   // What was read can be saved again as it is.
   expect(run({ action: "settings", settings: kept.settings, revision: 1 }).revision).toBe(2);
+});
+
+describe("what a closed month is compared with", () => {
+  const entries: CloseSnapshot["entries"] = [["x", "2026-12-03", -500, "a", "food"], ["y", "2026-12-04", -200, "a", "food"], ["z", "2026-12-05", 900, "a", null]], changes = { added: 0, removed: 1, changed: 0, netMinor: 200 };
+  const watch = () => readPeriodCloseWatch(db, "b1"), accept = (more: object = {}) => run({ action: "accept", id: "c1", seen: 0, entries: [entries![0]], balances: [["a", 5]], changes, ...more } as never);
+  it("marks what the record holds, for the closed months only", () => {
+    close("c1", { snapshot: snapshot({ entries }) }); expect(watch().months).toEqual({ [month]: "closed" });
+    expect(watch().watched).toEqual({ [month]: markOf(entries!) });
+    expect(readPeriodCloseWatch(db, "b2")).toEqual({ months: {}, watched: {} }); run({ action: "reopen", id: "c1", reason: "" }); expect(watch().watched).toEqual({});
+  });
+  it("tells a month without entries from one whose entries were not kept", () => {
+    close("c1", { snapshot: snapshot({ entries: [] }) }); expect(watch().watched).toEqual({ [month]: markOf([]) });
+    run({ action: "reopen", id: "c1", reason: "" }); close("c2"); expect(watch().watched).toEqual({});
+  });
+  it("goes by what was accepted last, and leaves the record as it was", () => {
+    close("c1", { snapshot: snapshot({ entries }) }); const after = accept().close!;
+    expect(after).toMatchObject({ snapshot: { entries }, accepts: [{ ...changes, at: expect.any(String) }], baseline: { entries: [entries![0]], balances: [["a", 5]] } }); expect(watch().watched[month]).toBe(markOf([entries![0]]));
+    // Another tab accepted meanwhile, or the month was reopened.
+    expect(() => accept()).toThrow(/another tab/); expect(accept({ seen: 1 }).close?.accepts).toHaveLength(2); expect(() => accept({ id: "c9", seen: 2 })).toThrow(/reopened or replaced/);
+    expect(() => accept({ seen: 2, entries: [["x", "2026-11-30", 1, "a", null]] })).toThrow(/another month/);
+  });
 });

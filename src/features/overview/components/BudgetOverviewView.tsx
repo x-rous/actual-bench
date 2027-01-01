@@ -6,6 +6,7 @@ import { BundleExportDialog } from "@/features/bundle/components/BundleExportDia
 import { BundleImportDialog } from "@/features/bundle/components/BundleImportDialog";
 import { useBudgetOverview } from "../hooks/useBudgetOverview";
 import { useOverviewHeaderState } from "../hooks/useOverviewHeaderState";
+import { MonthlyCloseReminder } from "@/features/period-close/components/MonthlyCloseReminder";
 import { OverviewHeader } from "./OverviewHeader";
 import { OverviewNavigationSection } from "./OverviewNavigationSection";
 import { OverviewPinned } from "./OverviewPinned";
@@ -50,6 +51,8 @@ export function BudgetOverviewView() {
             </p>
           )}
         </div>
+
+        <MonthlyCloseReminder firstMonth={snapshot?.firstMonth ?? null} />
 
         <OverviewPinned />
 

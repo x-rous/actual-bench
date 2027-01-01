@@ -44,6 +44,8 @@ export function useBudgetOverview(): UseBudgetOverviewResult {
       // What is pinned there is read again too, on its own time.
       void queryClient.invalidateQueries({ queryKey: ["aiPins", connection?.budgetSyncId] });
       void queryClient.invalidateQueries({ queryKey: ["aiPinned", connection?.id] });
+      // And whether a closed month changed (see WATCH_KEY of Monthly Close).
+      void queryClient.invalidateQueries({ queryKey: ["periodClose", "watch"] });
       const result = await query.refetch();
       const refreshedSnapshot = result.data ?? null;
       const refreshedHasPartialFailure = hasPartialFailure(refreshedSnapshot);

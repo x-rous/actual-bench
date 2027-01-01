@@ -34,6 +34,9 @@ const MONTH: Record<MonthState | "none", { label: string; full: string; icon: Lu
 };
 export const monthLook = (state: MonthState | undefined) => MONTH[state ?? "none"];
 
+/** A closed month in which something changed in Actual since. */
+export const CHANGED = { label: "Changed", full: "Changed since you closed it", icon: AlertTriangle, tone: TONE.look };
+
 /** Takes the user to where something is put right. The Transactions page says where they came from, and leads back to this month. */
 export function useFix(budgetSyncId: string, month: string, onSettings: () => void) {
   const router = useRouter();

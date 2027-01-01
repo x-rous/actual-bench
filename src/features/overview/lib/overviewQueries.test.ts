@@ -93,6 +93,7 @@ describe("overviewQueries", () => {
       details: { closedAccounts: 1, transferPayees: 1, hiddenCategories: 1, completedSchedules: 1 },
       budgetMode: "Envelope",
       budgetingSince: "Jan 2019",
+      firstMonth: "2019-01",
     });
 
     expect(scheduleAttempts).toBe(2);
@@ -130,6 +131,7 @@ describe("overviewQueries", () => {
       details: { closedAccounts: 2, transferPayees: 5, hiddenCategories: 4, completedSchedules: 1 },
       budgetMode: "Envelope",
       budgetingSince: "No transactions",
+      firstMonth: null,
     });
   });
 
@@ -167,6 +169,7 @@ describe("overviewQueries", () => {
       details: { closedAccounts: 1, transferPayees: 1, hiddenCategories: 1, completedSchedules: 1 },
       budgetMode: null,
       budgetingSince: "Jan 2019",
+      firstMonth: "2019-01",
     });
 
     expect(preferencesAttempts).toBe(2);
@@ -205,6 +208,7 @@ describe("overviewQueries", () => {
       details: { closedAccounts: 2, transferPayees: 5, hiddenCategories: 4, completedSchedules: 1 },
       budgetMode: "Tracking",
       budgetingSince: "Jan 2019",
+      firstMonth: "2019-01",
     });
 
     expect(mockRunQuery.mock.calls).toEqual([

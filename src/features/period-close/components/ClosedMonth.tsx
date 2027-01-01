@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Archive, CalendarRange, ListChecks } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -15,6 +15,7 @@ import { sourceOf } from "./AccountBalances";
 import { BackupStatus } from "./BackupStatus";
 import { QUESTIONS, type Group, type Item, type ItemId } from "./Checklist";
 import { Details } from "./Details";
+import { MonthSummaryParts } from "./MonthSummary";
 import { EvidenceOf, hasEvidence, PlanningRows } from "./Evidence";
 import { Band, DayLine, Figures, Note, number, State, Table, when, type Figure } from "./parts";
 import { planningWords } from "../lib/planningWords";
@@ -26,10 +27,10 @@ type Recorded = CloseSnapshot["tasks"][number];
 const stateOf = (t: Recorded): TaskState => t.state ?? (t.done ? "done" : "due"), wordOf = (t: Recorded) => (isTaskOpen(t) && stateOf(t) === "due" ? "Not done" : TASK_LABEL[stateOf(t)]);
 
 /** The list of a month that is done: the same questions, with what was recorded. */
-export function closedGroups({ snapshot: s }: CloseRecord): Group[] {
+export function closedGroups({ snapshot: s }: CloseRecord, /** Something in it changed in Actual since. */ changed: boolean): Group[] {
   const line = (id: CloseSnapshot["checks"][number]["id"]): Item[] => s.checks.filter((c) => c.id === id && c.status !== "not-applicable").map((c) => ({ id, title: CHECK_LABEL[id], look: statusLook(c.status), word: c.status === "review" ? "To review" : STATUS_LABEL[c.status] }));
   return [
-    { id: "record", title: "Closed month", items: [{ id: "close" as const, title: "Closing record", look: { icon: Archive, tone: TONE.quiet }, word: "" }] },
+    { id: "record", title: "Closed month", items: [{ id: "close" as const, title: "Closing record", look: { icon: Archive, tone: changed ? TONE.look : TONE.quiet }, word: changed ? "Changed" : "" }] },
     ...QUESTIONS.map((q) => ({ id: q.id, title: q.title, items: q.checks.flatMap(line) })),
     { id: "before", title: "Monthly review", items: [...line("budget"), ...(s.planning ? [{ id: "planning" as const, title: "Planning review", look: { icon: CalendarRange, tone: TONE.quiet }, word: "" }] : []), ...(s.tasks.length ? [{ id: "tasks" as const, title: "Custom tasks", look: s.tasks.some(isTaskOpen) ? { icon: ListChecks, tone: TONE.quiet } : statusLook("passed"), word: `${s.tasks.filter((t) => isComplete(stateOf(t))).length} of ${s.tasks.length}` }] : [])] },
   ].filter((g) => g.items.length);
@@ -38,7 +39,7 @@ export function closedGroups({ snapshot: s }: CloseRecord): Group[] {
 /** Where the record does not hold every line. */
 const Cut = () => <Note>There were more lines than a record keeps, so the numbers above are not the whole. The result of the check is.</Note>;
 /** What was recorded about one line. None of it is read again, and the page says so. */
-export function ClosedDetails({ close, item, lost, onBackup }: { close: CloseRecord; item: ItemId; lost: BackupLost | null; onBackup: () => void }) {
+export function ClosedDetails({ close, item, changes, lost, onBackup }: { close: CloseRecord; item: ItemId; /** What is different in Actual now. */ changes: ReactNode; lost: BackupLost | null; onBackup: () => void }) {
   const s = close.snapshot, check = s.checks.find((c) => c.id === item);
   if (check) return (
     <Details title={CHECK_LABEL[check.id]} summary={check.summary} badge={<StatusBadge status={check.status} label={s.accepted?.checks.includes(check.id) ? `Accepted · ${STATUS_LABEL[check.status]}` : undefined} />}>
@@ -58,15 +59,17 @@ export function ClosedDetails({ close, item, lost, onBackup }: { close: CloseRec
     <Details title={`${monthName(s.month)} closed`} badge={<State tone={accepted ? "look" : "good"}>{accepted ? "With exceptions" : "Nothing left open"}</State>}
       summary={[`Month ended ${formatDay(s.periodEnd)}`, s.evidenceAt ? `Evidence read ${moment(s.evidenceAt)}` : null].filter(Boolean).join(" · ")}>
       <DayLine label="Closed" day={moment(close.closedAt)} note={s.target ? `${closedAgainst(dayOfMoment(close.closedAt), s.target)}, ${formatDay(s.target)}` : undefined} />
+      {changes}
       <Figures items={[figure("Income", s.receivedMinor), figure("Spending", s.spentMinor), figure("Net", s.netMinor), ...(s.plannedMinor === null ? [] : [figure(s.budgetMode === "envelope" ? "Assigned" : "Planned spending", s.plannedMinor)])]} />
       {s.netNote && <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">{s.netNote}</p>}
       {accepted && <section aria-label="Exceptions"><Band title="Exceptions" /><div className="space-y-1 border-b border-border px-4 py-2.5 text-[13px] break-words"><p><span className="font-semibold">Accepted while open:</span> {accepted.join(", ")}</p><p><span className="font-semibold">Reason for closing with exceptions:</span> {s.accepted!.reason}</p></div></section>}
+      {s.summary && <MonthSummaryParts month={s.month} now={s} summary={s.summary} open={[...s.checks.filter((c) => s.accepted?.checks.includes(c.id)).map((c) => CHECK_LABEL[c.id]), ...s.tasks.filter((t) => s.accepted?.tasks.includes(t.id)).map((t) => t.name)]} />}
       <BackupStatus close={close} lost={lost} onBackup={onBackup} />
       <Recorded />
     </Details>
   );
 }
-const Recorded = () => <Note>Everything here is <strong className="font-semibold text-foreground">as recorded at close</strong>, not as it is now. Actual was not locked.</Note>;
+const Recorded = () => <Note>Everything here is <strong className="font-semibold text-foreground">as recorded at close</strong>, not as it is now, except what changed since. Actual was not locked.</Note>;
 const Lines = ({ lines, all }: { lines: readonly string[]; /** How many there were. */ all: number }) => (lines.length ? <div className="border-b border-border"><ul className="divide-y divide-border/60 text-[13px]">{lines.map((d, i) => <li key={i} className="px-4 py-1.5 break-words tabular-nums">{d}</li>)}</ul>{all > lines.length && <p className="px-4 py-1.5 text-xs text-muted-foreground">{lines.length} of {all} were recorded.</p>}</div> : null);
 
 function RecordedBalances({ snapshot: s }: { snapshot: CloseSnapshot }) {
@@ -87,8 +90,8 @@ export function ReopenDialog({ month, onReopen, onClose }: { month: string; onRe
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader><DialogTitle>Reopen {monthName(month)}?</DialogTitle><DialogDescription>The checks run again, and you can close the month once more. The record of this close is kept.</DialogDescription></DialogHeader>
-        <form id="reopen" className="space-y-1.5" onSubmit={(e) => { e.preventDefault(); if (!busy && reason.trim().length >= 3) void reopen(); }}><Label htmlFor="reopen-reason">Reason for reopening</Label><Input id="reopen-reason" autoFocus value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />{problem && <p role="alert" className="text-[13px] text-destructive">{problem}</p>}</form>
-        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="reopen" disabled={busy || reason.trim().length < 3}>Reopen month</Button></DialogFooter>
+        <form id="reopen" className="space-y-1.5" onSubmit={(e) => { e.preventDefault(); if (!busy) void reopen(); }}><Label htmlFor="reopen-reason">Reason (optional)</Label><Input id="reopen-reason" autoFocus value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />{problem && <p role="alert" className="text-[13px] text-destructive">{problem}</p>}</form>
+        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="reopen" disabled={busy}>Reopen month</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );
