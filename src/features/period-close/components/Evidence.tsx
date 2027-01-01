@@ -117,4 +117,4 @@ export function EvidenceOf({ id, evidence, findings = [], month, days, live }: {
   return null;
 }
 /** Whether the screen shows its own rows, so a plain list of findings is not needed as well. */
-export const hasEvidence = (id: CheckId, evidence: Kept | undefined) => id !== "balances" && evidence?.[id] !== undefined;
+export const hasEvidence = (id: CheckId, evidence: Kept | undefined) => id !== "balances" && evidence?.[id] !== undefined && (id !== "cards" || evidence.cards!.some((c) => c.statements.length + c.bills.length > 0));

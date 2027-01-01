@@ -493,3 +493,7 @@ it("says when what was read is a while ago", async () => {
   clock.mockReturnValue(at - 20 * 60_000); await userEvent.click(screen.getByRole("button", { name: "Check again" })); await waitFor(() => expect(screen.queryByText("Checking again…")).not.toBeInTheDocument()); clock.mockRestore();
   expect(await screen.findByText(/may be out of date/)).toBeInTheDocument();
 });
+it("keeps saying what could not be read of the cards once the month is closed", async () => {
+  state = { ...state, months: { "2026-01": "closed-with-exceptions" }, close: { id: "x", month: "2026-01", closedAt: "2026-02-01T00:00:00Z", backup: null, snapshot: { version: 1, month: "2026-01", periodEnd: "2026-01-31", budgetMode: "envelope", accounts: [], excluded: [], receivedMinor: 1, spentMinor: 1, netMinor: 0, netNote: null, plannedMinor: null, checks: [{ id: "cards", status: "unavailable", summary: "1 item could not be checked", checkedAt: "2026-02-01T00:00:00Z", findings: 1, details: ["Credit Cards: 1 saved record cannot be read by this version"] }], tasks: [], accepted: { reason: "Later", checks: ["cards"], tasks: [] }, evidence: { cards: [] } } } };
+  show(); await screen.findByRole("heading", { name: "January 2026 closed" }); await userEvent.click(line("Credit cards")); expect(details().getByText(/1 saved record cannot be read/)).toBeInTheDocument();
+});
