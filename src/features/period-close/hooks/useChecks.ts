@@ -5,6 +5,7 @@ import type { CheckId, CloseSettings, CloseTask } from "@/lib/period-close/model
 import type { ConnectionInstance } from "@/store/connection";
 import { balanceRows, checkBalances, checkBudget, checkCards, checkLoans, checkQuality, checkSchedules, checkUnreconciled, couldNotCheck, reasonOf, withReview, type CheckResult } from "../lib/checks";
 import { occurrenceOf } from "../lib/occurrences";
+import { callPeriodClose, stateKey } from "./usePeriodClose";
 import { planningOf } from "../lib/planning";
 import { readAccountBalances, readBudget, readCreditCards, readFigures, readLoans, readQuality, readSchedules, readTagged, readTaskEntries, readUnreconciled, spanOf, type Span } from "../lib/reads";
 import type { Kept, Look, PlanningLook } from "../lib/snapshot";
@@ -75,8 +76,10 @@ export function useChecks(connection: ConnectionInstance, span: Span, kept: Kept
   /** What a rule finds in a month, with the same reading and judging as the page. Nothing is kept. */
   const test = async (task: CloseTask, month: string, tags: boolean): Promise<TaskResult> => {
     const at = spanOf(month, span.today), wanted = needsOf([{ ...task, enabled: true, schedule: { ...task.schedule, frequency: "once", first: month } }], at), nothing = { data: undefined, error: null };
+    // What the same task took in other months, as that month sees it.
+    const claims = month === span.month ? kept.claims : (await client.fetchQuery({ queryKey: stateKey(connection.budgetSyncId, month), queryFn: () => callPeriodClose(connection.budgetSyncId, month), staleTime: 0, retry: false })).claims;
     const [entries, tagged] = await Promise.all([wanted ? fresh(entriesOf(at, wanted)) : nothing, tags && task.completion.kind !== "manual" && task.completion.scope.kind === "planning" ? fresh(taggedOf(at)) : nothing]);
-    return evaluateTask(occurrenceOf(task, month), { done: [], choices: {}, claims: month === span.month ? kept.claims : [] }, { entries, tagged }, at, tags);
+    return evaluateTask(occurrenceOf(task, month), { done: [], choices: {}, claims }, { entries, tagged }, at, tags);
   };
   /** How the month tags would move entries, before they are switched on. */
   const previewTags = async () => planningFrom(await fresh(taggedOf(span)), { ...settings, planningTags: true }, span)!;

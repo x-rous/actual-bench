@@ -414,3 +414,45 @@ it("shows what a passed check went by, and the same from the record once the mon
   // Nothing is read for it again, and it leads nowhere.
   const before = reads.readLoans.mock.calls.length; await userEvent.click(line("Loans")); expect(details().getByRole("row", { name: row })).toBeInTheDocument(); expect(details().queryByRole("button", { name: /^View payment/ })).not.toBeInTheDocument(); expect(reads.readLoans).toHaveBeenCalledTimes(before);
 });
+it("keeps counting a balance as not saved when the one before it was saved meanwhile", async () => {
+  show(); const field = await balanceField(), answer = global.fetch as jest.Mock, before = answer.getMockImplementation()!;
+  let go: () => void = () => {};
+  answer.mockImplementation(async (url: string, init?: RequestInit) => { if (init?.body && String(init.body).includes('"proof"')) { await new Promise<void>((r) => { go = r; }); state = { ...state, proofs: [{ accountId: "a", amountMinor: 6_000, actualMinor: 5_000, checkedAt: "" }] }; } return before(url, init); });
+  await userEvent.type(field, "60"); await act(async () => { fireEvent.blur(field); });
+  fireEvent.change(field, { target: { value: "50.00" } }); expect(field).toHaveValue("50.00"); await act(async () => { go(); await new Promise((r) => setTimeout(r, 20)); });
+  expect(field).toHaveValue("50.00"); expect(await within(await openDialog()).findByText(/not saved/i)).toBeInTheDocument();
+});
+it("is not ready to close while a balance is typed and not saved", async () => {
+  state = { ...state, settings: { ...state.settings, tasks: [] } }; show(); await screen.findByText("Ready to close"); await userEvent.type(await balanceField(), "x"); expect(screen.queryByText("Ready to close")).not.toBeInTheDocument();
+});
+/** Closes with a backup, whose end or whose state afterwards can be lost. */
+const closeWithBackup = async () => { show(); const dialog = await openDialog(), box = within(dialog).getByRole("checkbox", { name: /Create a backup/ }), confirm = within(dialog).getByRole("button", { name: "Confirm close" }); await waitFor(() => expect(box).toBeEnabled()); await userEvent.click(box); await waitFor(() => expect(confirm).toBeEnabled()); await userEvent.click(confirm); };
+it("does not follow a backup by what it was before, when Bench could not be read again", async () => {
+  runPolicyNow.mockImplementation(async (_rule, _all, onStarted: (id: string) => void) => { onStarted("r1"); return { stored: true, verified: true, message: null }; });
+  const answer = global.fetch as jest.Mock, before = answer.getMockImplementation()!; let away = false;
+  answer.mockImplementation(async (url: string, init?: RequestInit) => { if (away) throw new Error("Connection lost"); const result = await before(url, init); if (init?.body && String(init.body).includes('"backup-end"')) { away = true; throw new Error("Connection lost"); } return result; });
+  await closeWithBackup(); const retry = await screen.findByRole("button", { name: "Retry" }); await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+  expect(answer.mock.calls.some(([url]) => String(url).includes("/runs/"))).toBe(false); away = false; await userEvent.click(retry);
+  expect(await screen.findByText("Verified")).toBeInTheDocument(); expect(sent.filter((c) => c.action === "backup-end")).toHaveLength(1); expect(answer.mock.calls.some(([url]) => String(url).includes("/runs/"))).toBe(false);
+});
+it("ends a backup only once Bench knows its run, so a late answer does not say that it is still running", async () => {
+  runPolicyNow.mockImplementation(async (_rule, _all, onStarted: (id: string) => void) => { onStarted("r1"); return { stored: true, verified: true, message: null }; });
+  const answer = global.fetch as jest.Mock, before = answer.getMockImplementation()!;
+  answer.mockImplementation(async (url: string, init?: RequestInit) => { const result = await before(url, init); if (init?.body && String(init.body).includes('"backup-run"')) { const then = state; await new Promise((r) => setTimeout(r, 40)); return { ok: true, json: async () => then }; } return result; });
+  await closeWithBackup(); expect(await screen.findByText("Verified")).toBeInTheDocument(); await act(async () => { await new Promise((r) => setTimeout(r, 60)); }); expect(screen.getByText("Verified")).toBeInTheDocument(); expect(sent.map((c) => c.action).slice(-2)).toEqual(["backup-run", "backup-end"]);
+});
+it("keeps the editor and the reason of a task as they are while they are being saved", async () => {
+  state = { ...state, done: [] }; show(); await openTask("Check receipts"); const answer = global.fetch as jest.Mock, before = answer.getMockImplementation()!; let go: () => void = () => {};
+  answer.mockImplementation(async (url: string, init?: RequestInit) => { if (init?.body && /"(choice|settings)"/.test(String(init.body))) await new Promise<void>((r) => { go = r; }); return before(url, init); });
+  await userEvent.click(screen.getByRole("button", { name: "Skip this month" })); const why = screen.getByRole("textbox", { name: /Reason for skipping/ }); await userEvent.type(why, "Travel"); await userEvent.click(screen.getByRole("button", { name: "Skip it" }));
+  expect(why).toHaveAttribute("readonly"); expect(why).toHaveValue("Travel"); await act(async () => { go(); }); expect(await screen.findByText(/Left out this month · Travel/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Edit Check receipts" })); await userEvent.type(screen.getByRole("textbox", { name: "Task" }), " now"); await userEvent.click(screen.getByRole("button", { name: "Save task" }));
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }); expect(screen.getByRole("dialog")).toBeInTheDocument(); expect(screen.queryByText("Leave without saving this task?")).not.toBeInTheDocument(); await act(async () => { go(); }); await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+it("tests a rule in another month by what the task took there", async () => {
+  const later = { ...parents, schedule: { ...parents.schedule, first: "2026-02" } }, here = global.fetch as jest.Mock, before = here.getMockImplementation()!;
+  here.mockImplementation(async (url: string, init?: RequestInit) => (String(url).includes("month=2026-02") ? { ok: true, json: async () => ({ ...state, month: "2026-02", claims: [{ taskId: parents.id, id: "x", month: "2026-01" }] }) } : before(url, init)));
+  state = { ...state, settings: { ...state.settings, tasks: [later] } }; reads.readTaskEntries.mockResolvedValue(found(entry("x", "2026-02-24"))); show(); await screen.findByText(/checks passed/);
+  await userEvent.click(screen.getByRole("button", { name: "Manage" })); await userEvent.click(await screen.findByRole("button", { name: /^Edit/ })); await userEvent.click(screen.getByRole("button", { name: "Test rule" }));
+  await waitFor(() => expect(here.mock.calls.some(([url]) => String(url).includes("month=2026-02"))).toBe(true)); await waitFor(() => expect(screen.getByRole("button", { name: "Test rule" })).toBeEnabled()); expect(screen.queryByText(/Match found/)).not.toBeInTheDocument();
+});

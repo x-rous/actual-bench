@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { addDays, emptyFilterState } from "@/components/transactions/transactionPickerQuery";
+import { addDays, buildSearchFilter, emptyFilterState } from "@/components/transactions/transactionPickerQuery";
 import { getDebt, listDebts } from "@/features/assets-debt/lib/debtsApi";
 import { readTrackedLoan } from "@/features/assets-debt/lib/trackedLoan";
 import { budgetMonthDataQueryOptions, isMissingBudgetMonthError } from "@/features/budget-management/lib/monthDataQuery";
@@ -18,6 +18,7 @@ import { buildLedger, summarize } from "@/lib/financial-insights/measures";
 import { lastDayOf, resolvePeriod } from "@/lib/financial-insights/period";
 import { CHECKED_DAYS, findFindings, LIMITS, openFindings, type Decision } from "@/lib/transactions/findings";
 import { fetchEntries, fetchLedger, fetchLedgerTotals, ledgerConstraints, type LedgerEntry } from "@/lib/transactions/ledger";
+import { fnv1aHex } from "@/lib/sync/hash";
 import type { ConnectionInstance } from "@/store/connection";
 import { statementBalance, type StatementProof } from "./statementProof";
 
@@ -74,7 +75,7 @@ export async function readUnreconciled(connection: ConnectionInstance, span: Spa
 
 export const uncategorizedFilter = (span: Span) => emptyFilter({ base: emptyFilterState({ date: { preset: "custom", from: span.start, to: span.cutoff } }), uncategorized: true, closed: true });
 export type Pair = { /** The key of the finding, as Review has it. */ key: string; ids: string[] };
-export type QualityRead = { uncategorized: number; duplicates: Pair[]; transfers: Pair[]; /** Whether Review on the Transactions page, which looks back a year, has them too. */ inReview: boolean };
+export type QualityRead = { uncategorized: number; /** Which entries those are, in short, so that others in their place are noticed. */ sign?: string; duplicates: Pair[]; transfers: Pair[]; /** Whether Review on the Transactions page, which looks back a year, has them too. */ inReview: boolean };
 /**
  * The same findings as in Review on the Transactions page. One over the end of a month belongs to the month of its later entry, so it is
  * counted in one month only. A month of the last year shares the entries
@@ -92,7 +93,8 @@ export async function readQuality(connection: ConnectionInstance, client: QueryC
   const accounts = new Map((await getTransport(connection).getAccounts()).map((a) => [a.id, a])), { decisions } = await readBench<{ decisions: Decision[] }>("/api/transactions/findings", connection.budgetSyncId);
   const open = openFindings(findFindings({ entries: read.entries, accounts, schedules: [], payeeName: () => "", today: span.today }), decisions, span.today).filter((f) => f.date >= span.start && f.date <= span.cutoff);
   const of = (detector: string) => open.filter((f) => f.detector === detector).map((f) => ({ key: f.key, ids: f.entryIds }));
-  return { uncategorized: totals.entries, duplicates: of("duplicate"), transfers: of("transfer"), inReview };
+  const without = totals.entries ? await rowsOf<{ id: string }>(connection, { table: "transactions", options: { splits: "inline" }, filter: buildSearchFilter(filter.base, ledgerConstraints(filter), span.today), select: ["id"] }) : [];
+  return { uncategorized: totals.entries, sign: fnv1aHex(without.map((r) => r.id).sort().join()), duplicates: of("duplicate"), transfers: of("transfer"), inReview };
 }
 
 export type ScheduleEntry = { id: string; date: string; schedule: string | null; payee: string | null; account: string; amount: number };

@@ -59,7 +59,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   const settled = useSettled(month) === month;
   const { state, change, latest } = usePeriodClose(connection.budgetSyncId, month), kept = state.data, settings = kept?.settings ?? DEFAULT_SETTINGS, close = kept?.close ?? null;
   const [dialog, setDialog] = useState<SettingsPart | "close" | "reopen" | null>(null), [editing, setEditing] = useState<{ task: CloseTask; isNew: boolean } | null>(null), inSettings = dialog !== null && dialog !== "close" && dialog !== "reopen", fix = useFix(connection.budgetSyncId, month, () => setDialog("accounts"));
-  const checks = useChecks(connection, span, kept ?? NOTHING_KEPT, settled && !!kept && !close, latest, inSettings), backup = useCloseBackup(connection, close);
+  const checks = useChecks(connection, span, kept ?? NOTHING_KEPT, settled && !!kept && !close, latest, inSettings), backup = useCloseBackup(connection, /* One that could not be read again can be older than what Bench has, so nothing is followed by it. */ state.isError ? null : close);
   const [drafts, setDrafts] = useState<readonly string[]>([]), here = `${connection.id}:${connection.budgetSyncId}:${month}${close ? ":closed" : ""}`, [chosen, setChosen] = useState(chosenBefore), pane = useRef<HTMLDivElement>(null);
   useEffect(() => { chosenBefore = chosen; }, [chosen]);
   const go = (to: string) => { setDrafts([]); router.replace(`/period-close?month=${to}`, { scroll: false }); }, shut = () => setDialog(null);
@@ -125,6 +125,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   const check = CHECK_IDS.find((id) => id === selected), task = tasks.find((t) => `task:${t.task.id}` === selected), units = checks.planning ? planningUnits(checks.planning) : [];
   const closedTasks = close?.snapshot.tasks ?? [], counted = close ? { done: closedTasks.filter((t) => t.done).length, skipped: closedTasks.filter((t) => t.state === "skipped").length, all: closedTasks.length, left: 0 } : { done: tasks.filter((t) => isComplete(t.state)).length, skipped: tasks.filter((t) => t.state === "skipped").length, all: tasks.length, left: tasksLeft };
   const accepted = close?.snapshot.accepted, exceptions = accepted ? accepted.checks.length + accepted.tasks.length : 0;
+  const unsaved = drafts.filter((id) => checks.rows.some((r) => r.account.id === id)).length;
   const notes = close ? [`Closed on ${moment(close.closedAt)}`, exceptions ? `with ${count(exceptions, "exception")}` : null, close.snapshot.target ? `Target was ${formatDay(close.snapshot.target)}` : null]
     : [targetWords(settings.closing, month, today), checkedAt > 0 && !waiting ? `Checked ${moment(checkedAt)}` : null, kept?.reopened ? `Reopened on ${moment(kept.reopened.at)}: ${kept.reopened.reason}` : null];
   return (
@@ -136,7 +137,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
           {!close && checks.empty ? (
             <section aria-label="Nothing to check" className="px-4 py-12 text-center text-[13px]"><p className="font-medium">Nothing to check in {monthName(month)}</p><p className="text-muted-foreground">Actual has no transactions up to {formatDay(span.cutoff)}.</p></section>
           ) : <>
-            <SummaryLine statuses={close ? close.snapshot.checks.map((c) => c.status) : results.map((r) => r.view.result?.status ?? null)} checking={!close && checks.checking} tasks={counted} running={!close && !over} closed={!!close} notes={notes} />
+            <SummaryLine statuses={close ? close.snapshot.checks.map((c) => c.status) : results.map((r) => r.view.result?.status ?? null)} checking={!close && checks.checking} tasks={counted} running={!close && !over} unsaved={unsaved > 0} closed={!!close} notes={notes} />
             <div className="@4xl/page:flex @4xl/page:min-h-0 @4xl/page:flex-1">
               <div className="border-b border-border @4xl/page:w-[21.25rem] @4xl/page:shrink-0 @4xl/page:overflow-auto @4xl/page:border-r @4xl/page:border-b-0 @min-[90rem]/page:w-[25rem]"><Checklist groups={groups} selected={selected} onSelect={choose} /></div>
               {/* Whoever works in the details stays there, also while the rest is still being read. */}
@@ -156,7 +157,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
       </div>}
       {editing && kept && <TaskSheet task={editing.task} isNew={editing.isNew} month={month} tags={settings.planningTags} onTest={(task, at) => checks.test(task, at, settings.planningTags)} onSave={(task) => saveTask(task, editing.isNew, editing.task, kept.revision)} onClose={() => setEditing(null)} />}
       {inSettings && kept && <SettingsSheet at={dialog} month={month} today={today} onTest={checks.test} onPreviewTags={checks.previewTags} connection={connection} settings={settings} revision={kept.revision} accounts={checks.accounts?.accounts} accountsProblem={read("balances")?.status === "unavailable" ? read("balances")!.summary : null} onSave={saveSettings} onClose={shut} />}
-      {dialog === "close" && kept && !close && <CloseDialog connection={connection} span={span} settings={settings} today={today} drafts={drafts.filter((id) => checks.rows.some((r) => r.account.id === id)).length} seen={signOf(Object.fromEntries(results.flatMap((r) => (r.view.result ? [[r.id, r.view.result]] : []))) as Partial<Results>, tasks, checks.planning, checks.rows)} look={checks.look} onSettings={() => setDialog("backup")} onClose={shut}
+      {dialog === "close" && kept && !close && <CloseDialog connection={connection} span={span} settings={settings} today={today} drafts={unsaved} seen={signOf(Object.fromEntries(results.flatMap((r) => (r.view.result ? [[r.id, r.view.result]] : []))) as Partial<Results>, tasks, checks.planning, checks.rows)} look={checks.look} onSettings={() => setDialog("backup")} onClose={shut}
         onConfirm={async (command) => { const record = (await change.mutateAsync(command)).close; if (record?.backup) void backup.start(record); }} />}
       {dialog === "reopen" && close && <ReopenDialog month={month} onClose={shut} onReopen={(reason) => change.mutateAsync({ action: "reopen", month, id: close.id, reason })} />}
     </PageLayout>

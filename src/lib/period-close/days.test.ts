@@ -39,6 +39,10 @@ describe("a card task from before", () => {
     const { tasks: [task] } = settingsSchema.parse(upgradeSettings({ ...DEFAULT_SETTINGS, tasks: [{ ...old, completion: { ...old.completion, funding: ["bank", "savings"] } }] }));
     expect(task.completion).toMatchObject({ match: "any", conditions: [{ field: "account", operator: "equals", value: "bank" }, { field: "account", operator: "equals", value: "savings" }], other: "visa" });
   });
+  it("keeps every one of them, however many there are", () => {
+    const funding = Array.from({ length: 25 }, (_, i) => `a${i}`), { tasks: [task] } = settingsSchema.parse(upgradeSettings({ ...DEFAULT_SETTINGS, tasks: [{ ...old, completion: { ...old.completion, funding } }] }));
+    expect(task.completion).toMatchObject({ conditions: funding.map((value) => ({ value })) });
+  });
   it("leaves every other task and unreadable settings alone", () => {
     const settings = { ...DEFAULT_SETTINGS, tasks: [newTask("t", "Tick", null)] };
     expect(upgradeSettings(settings)).toEqual(settings); expect(upgradeSettings(null)).toBeNull();

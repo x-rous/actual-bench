@@ -69,7 +69,7 @@ function Line({ row: { account, balanceMinor, clearedMinor, proof, owed }, span,
     const sent = typed.current;
     setSaving(true); setFailed(null);
     // What was typed meanwhile stays, and is not saved yet.
-    try { await onSave(account.id, amountMinor, balanceMinor); if (typed.current === sent) type(null); } catch (error) { setFailed({ message: error instanceof Error ? error.message : "It could not be saved.", clear: amountMinor === null }); } finally { setSaving(false); }
+    try { await onSave(account.id, amountMinor, balanceMinor); if (typed.current === sent) type(null); else onDraft(account.id, typed.current !== null && typed.current !== (amountMinor === null ? "" : minorToMajorText(owed ? 0 - amountMinor : amountMinor, 2))); } catch (error) { setFailed({ message: error instanceof Error ? error.message : "It could not be saved.", clear: amountMinor === null }); } finally { setSaving(false); }
   };
   // Leaving the field keeps what is in it; one that cannot be read is only marked.
   const keep = () => { if (open && read.ok && !saving) void save(read.value); };

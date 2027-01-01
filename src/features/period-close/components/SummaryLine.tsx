@@ -20,10 +20,10 @@ export function CheckCounts({ statuses }: { statuses: readonly CheckStatus[] }) 
   );
 }
 
-type Props = { /** Null where one is not read yet. */ statuses: readonly (CheckStatus | null)[]; /** Being read again. */ checking: boolean; tasks: { done: number; skipped: number; all: number; left: number }; running: boolean; /** What is counted was recorded, and nothing is left to do. */ closed?: boolean; /** On the right: the target, and when it was read. */ notes: readonly (string | null)[] };
+type Props = { /** Null where one is not read yet. */ statuses: readonly (CheckStatus | null)[]; /** Being read again. */ checking: boolean; tasks: { done: number; skipped: number; all: number; left: number }; running: boolean; /** A balance is typed and not saved, so the month cannot be closed yet. */ unsaved?: boolean; /** What is counted was recorded, and nothing is left to do. */ closed?: boolean; /** On the right: the target, and when it was read. */ notes: readonly (string | null)[] };
 /** Where the month stands, in one line. The user's own tasks are counted apart from the checks. */
-export function SummaryLine({ statuses, checking, tasks, running, closed = false, notes }: Props) {
-  const read = statuses.filter((s) => s !== null), waiting = read.length < statuses.length, ready = !closed && !waiting && !checking && !running && !tasks.left && !read.some(isCheckOpen);
+export function SummaryLine({ statuses, checking, tasks, running, unsaved = false, closed = false, notes }: Props) {
+  const read = statuses.filter((s) => s !== null), waiting = read.length < statuses.length, ready = !closed && !unsaved && !waiting && !checking && !running && !tasks.left && !read.some(isCheckOpen);
   return (
     <section aria-label="Summary" className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-0.5 border-b border-border px-4 py-2 text-[13px]">
       <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-0.5">

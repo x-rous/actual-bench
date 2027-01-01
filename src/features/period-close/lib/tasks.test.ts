@@ -50,6 +50,9 @@ describe("a rule", () => {
   it("is upcoming, then open, then not found", () => {
     expect(["2026-11-25", "2026-11-30", "2026-12-05"].map((today) => judge([task()], [], { today })[0].state)).toEqual(["upcoming", "due", "missing"]);
   });
+  it("says whether money went out or came in", () => {
+    const any = task({ direction: "any" }); expect(judge([any], [paid("a", "2026-11-27", -300_000)])[0].detail).toContain("-3,000.00"); expect(judge([any], [paid("a", "2026-11-27", 300_000)])[0].detail).toContain("Recorded, 3,000.00");
+  });
   it("never counts what is dated after today", () => {
     expect(judge([task()], [paid("a", "2026-12-02", -100)], { today: "2026-12-01" })[0].state).toBe("due");
   });

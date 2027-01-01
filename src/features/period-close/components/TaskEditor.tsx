@@ -127,13 +127,14 @@ function TestResult({ found }: { found: TaskResult }) {
 
 /** The editor in a panel of its own, from the page. */
 export function TaskSheet({ onClose, ...props }: Omit<TaskEditorProps, "onCancel" | "onDirty" | "saveLabel"> & { onClose: () => void }) {
-  const [dirty, setDirty] = useState(false), [leaving, setLeaving] = useState(false), leave = () => (dirty ? setLeaving(true) : onClose());
+  const [dirty, setDirty] = useState(false), [leaving, setLeaving] = useState(false), [saving, setSaving] = useState(false), leave = () => { if (saving) return; if (dirty) setLeaving(true); else onClose(); };
   return (
     <Sheet open onOpenChange={(open) => { if (!open) leave(); }}>
       <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
         <SheetHeader className="border-b border-border"><SheetTitle>{props.isNew ? "Add task" : "Edit task"}</SheetTitle><SheetDescription>Your own list for the month. It only reads Actual.</SheetDescription></SheetHeader>
-        {leaving && <div role="alert" className="flex flex-wrap items-center gap-2 border-b border-border bg-amber-500/10 px-4 py-2 text-[13px]"><span className="mr-auto">Leave without saving this task?</span><Button size="sm" variant="outline" onClick={() => setLeaving(false)}>Keep editing</Button><Button size="sm" variant="destructive" onClick={onClose}>Discard</Button></div>}
-        <TaskEditor {...props} saveLabel="Save task" onCancel={leave} onDirty={(on) => { setDirty(on); setLeaving(false); }} />
+        {leaving && <div role="alert" className="flex flex-wrap items-center gap-2 border-b border-border bg-amber-500/10 px-4 py-2 text-[13px]"><span className="mr-auto">Leave without saving this task?</span><Button size="sm" variant="outline" onClick={() => setLeaving(false)}>Keep editing</Button><Button size="sm" variant="destructive" disabled={saving} onClick={onClose}>Discard</Button></div>}
+        {/* What is being saved has to settle first: it would close whatever is open by then. */}
+        <TaskEditor {...props} onSave={async (task) => { setSaving(true); try { await props.onSave(task); } finally { setSaving(false); } }} saveLabel="Save task" onCancel={leave} onDirty={(on) => { setDirty(on); setLeaving(false); }} />
       </SheetContent>
     </Sheet>
   );
