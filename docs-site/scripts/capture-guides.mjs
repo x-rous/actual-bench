@@ -266,9 +266,9 @@ try {
     await step("period-close-settings", async () => {
       await page.getByRole("button", { name: "Settings", exact: true }).click();
       await page.waitForTimeout(2000);
-      await dialog().getByText("On the first weekday after a date").click();
+      await dialog().getByText("On a specific day of the week after a date").click();
       await dialog().getByRole("tab", { name: "Accounts" }).click();
-      await page.getByRole("button", { name: "Reconcile all bank accounts" }).click();
+      await page.getByRole("button", { name: "Require reconciliation for all bank accounts" }).click();
       await element(dialog(), "period-close-settings");
       await page.getByRole("button", { name: "Save settings" }).click();
       await dialog().waitFor({ state: "hidden" });
@@ -282,7 +282,7 @@ try {
       const add = async (name, fill) => {
         await page.getByRole("button", { name: "Add task" }).click();
         await fill?.();
-        await dialog().getByLabel("Task", { exact: true }).fill(name);
+        await dialog().getByLabel("Name", { exact: true }).fill(name);
       };
       const save = async () => {
         await dialog().getByRole("button", { name: "Save task" }).click();
@@ -323,6 +323,10 @@ try {
     await step("period-close-cards", async () => {
       await line("Credit cards").click();
       await element(page.getByRole("region", { name: "Credit cards", exact: true }), "period-close-cards");
+    });
+    await step("period-close-budget", async () => {
+      await line("Budget review").click();
+      await shoot(page, "period-close-budget", belowChrome(640));
     });
     await step("period-close-tasks", async () => {
       await line("Pay the rewards card").click();

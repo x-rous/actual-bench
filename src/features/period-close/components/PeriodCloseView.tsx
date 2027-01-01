@@ -41,6 +41,15 @@ export function PeriodCloseView() {
   return connection ? <Workspace key={`${connection.id}:${connection.budgetSyncId}`} connection={connection} /> : null;
 }
 
+/** What was read a while ago can have changed in Actual since. */
+const STALE_MINUTES = 15;
+function LastCheck({ at, checking }: { at: number; checking: boolean }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(timer); }, []);
+  const stale = !checking && now - at > STALE_MINUTES * 60_000;
+  return <span className={cn("text-xs", stale ? TONE.look : "text-muted-foreground")}>{checking ? "Checking again…" : `Checked ${moment(at)}${stale ? ", may be out of date" : ""}`}</span>;
+}
+
 /** What was chosen in each month, so that coming back from putting something right finds the page as it was left. */
 let chosenBefore: Readonly<Record<string, ItemId>> = {};
 const NOTHING_KEPT: Kept = { settings: DEFAULT_SETTINGS, done: [], proofs: [], choices: {}, claims: [], reviews: {}, bills: { from: "", through: "" } };
@@ -91,12 +100,15 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
 
   const look = monthLook(kept?.months[month]), checkedAt = Math.min(...results.map((r) => r.view.checkedAt)), over = span.end < today;
   const why = !over ? "A month can be closed once it has ended" : checks.empty ? "There is nothing to close in this month" : waiting || checks.checking ? "The month is still being checked" : undefined;
+  const target = close ? close.snapshot.target && `Target was ${formatDay(close.snapshot.target)}` : targetWords(settings.closing, month, today);
   const header = (
     <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-4 py-2">
       <h1 className="text-sm font-semibold">Period Close</h1>
       <p className="text-sm font-semibold" aria-live="polite">{monthName(month)}</p>
       {kept && <span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", look.tone)}><look.icon className="size-3.5" aria-hidden />{look.full}</span>}
+      {target && <span className="text-xs text-muted-foreground">{target}</span>}
       <div className="ml-auto flex flex-wrap items-center gap-2">
+        {kept && !close && !waiting && checkedAt > 0 && <LastCheck at={checkedAt} checking={checks.checking} />}
         {kept && !close && <Button size="sm" variant="outline" disabled={checks.checking} onClick={checks.refresh}><RefreshCw className={cn(checks.checking && "animate-spin motion-reduce:animate-none")} />Check again</Button>}
         <Button size="sm" variant="outline" disabled={!kept} onClick={() => setDialog("general")}><Settings2 />Settings</Button>
         {close ? <Button size="sm" variant="outline" onClick={() => setDialog("reopen")}>Reopen month</Button>
@@ -126,8 +138,8 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   const closedTasks = close?.snapshot.tasks ?? [], counted = close ? { done: closedTasks.filter((t) => t.done).length, skipped: closedTasks.filter((t) => t.state === "skipped").length, all: closedTasks.length, left: 0 } : { done: tasks.filter((t) => isComplete(t.state)).length, skipped: tasks.filter((t) => t.state === "skipped").length, all: tasks.length, left: tasksLeft };
   const accepted = close?.snapshot.accepted, exceptions = accepted ? accepted.checks.length + accepted.tasks.length : 0;
   const unsaved = drafts.filter((id) => checks.rows.some((r) => r.account.id === id)).length;
-  const notes = close ? [`Closed on ${moment(close.closedAt)}`, exceptions ? `with ${count(exceptions, "exception")}` : null, close.snapshot.target ? `Target was ${formatDay(close.snapshot.target)}` : null]
-    : [targetWords(settings.closing, month, today), checkedAt > 0 && !waiting ? `Checked ${moment(checkedAt)}` : null, kept?.reopened ? `Reopened on ${moment(kept.reopened.at)}: ${kept.reopened.reason}` : null];
+  const notes = close ? [`Closed on ${moment(close.closedAt)}`, exceptions ? `with ${count(exceptions, "exception")}` : null]
+    : [kept?.reopened ? `Reopened on ${moment(kept.reopened.at)}: ${kept.reopened.reason}` : null];
   return (
     <PageLayout header={header} scrollManaged isLoading={state.isPending} isError={state.isError} error={state.error} onRetry={() => void state.refetch()}>
       {kept && <div className="@container/page min-h-0 flex-1">
@@ -156,8 +168,8 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
         </div>
       </div>}
       {editing && kept && <TaskSheet task={editing.task} isNew={editing.isNew} month={month} tags={settings.planningTags} onTest={(task, at) => checks.test(task, at, settings.planningTags)} onSave={(task) => saveTask(task, editing.isNew, editing.task, kept.revision)} onClose={() => setEditing(null)} />}
-      {inSettings && kept && <SettingsSheet at={dialog} month={month} today={today} onTest={checks.test} onPreviewTags={checks.previewTags} connection={connection} settings={settings} revision={kept.revision} accounts={checks.accounts?.accounts} accountsProblem={read("balances")?.status === "unavailable" ? read("balances")!.summary : null} onSave={saveSettings} onClose={shut} />}
-      {dialog === "close" && kept && !close && <CloseDialog connection={connection} span={span} settings={settings} today={today} drafts={unsaved} seen={signOf(Object.fromEntries(results.flatMap((r) => (r.view.result ? [[r.id, r.view.result]] : []))) as Partial<Results>, tasks, checks.planning, checks.rows)} look={checks.look} onSettings={() => setDialog("backup")} onClose={shut}
+      {inSettings && kept && <SettingsSheet at={dialog} month={month} today={today} recorded={kept.recorded} onTest={checks.test} onPreviewTags={checks.previewTags} connection={connection} settings={settings} revision={kept.revision} accounts={checks.accounts?.accounts} used={checks.accounts} accountsProblem={read("balances")?.status === "unavailable" ? read("balances")!.summary : null} onSave={saveSettings} onClose={shut} />}
+      {dialog === "close" && kept && !close && <CloseDialog connection={connection} span={span} settings={settings} today={today} drafts={unsaved} seen={signOf(Object.fromEntries(results.flatMap((r) => (r.view.result ? [[r.id, r.view.result]] : []))) as Partial<Results>, tasks, checks.planning, checks.rows)} look={checks.look} onShow={(id) => { shut(); choose(id); }} onSettings={() => setDialog("backup")} onClose={shut}
         onConfirm={async (command) => { const record = (await change.mutateAsync(command)).close; if (record?.backup) void backup.start(record); }} />}
       {dialog === "reopen" && close && <ReopenDialog month={month} onClose={shut} onReopen={(reason) => change.mutateAsync({ action: "reopen", month, id: close.id, reason })} />}
     </PageLayout>

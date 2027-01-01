@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
@@ -23,7 +23,8 @@ import { moment, monthName } from "../lib/months";
 import type { Span } from "../lib/reads";
 import { targetWords } from "../lib/occurrences";
 import { buildSnapshot, isOpen, isTaskLeft, signOf, type Look } from "../lib/snapshot";
-import { isComplete, taskLabel } from "../lib/tasks";
+import { isComplete, taskLabel, type TaskResult } from "../lib/tasks";
+import type { ItemId } from "./Checklist";
 import { money, StatusBadge } from "./shared";
 import { CheckCounts } from "./SummaryLine";
 import { taskLook } from "./TaskDetails";
@@ -32,11 +33,11 @@ import { taskLook } from "./TaskDetails";
 const FRESH_MS = 2 * 60_000;
 type Props = {
   connection: ConnectionInstance; span: Span; settings: CloseSettings; today: string; /** What the page showed when Close month was pressed, as `signOf` says it. */ seen: string; /** Accounts whose typed balance is not kept yet. */ drafts: number;
-  look: () => Promise<Look>; onConfirm: (command: Extract<CloseCommand, { action: "close" }>) => Promise<unknown>; onSettings: () => void; onClose: () => void;
+  look: () => Promise<Look>; /** Leaves the dialog for one of the lines of the page. */ onShow: (id: ItemId) => void; onConfirm: (command: Extract<CloseCommand, { action: "close" }>) => Promise<unknown>; onSettings: () => void; onClose: () => void;
 };
 
 /** The one question before a month is closed. Everything is read again first, and what changed since the user looked is asked about again. */
-export function CloseDialog({ connection, span, settings, today, seen, drafts, look, onConfirm, onSettings, onClose }: Props) {
+export function CloseDialog({ connection, span, settings, today, seen, drafts, look, onShow, onConfirm, onSettings, onClose }: Props) {
   const client = useQueryClient(), rules = useBackupRules(connection, true), staged = useStagedStore(selectHasChanges), budgetEdits = useBudgetEditsStore((s) => Object.keys(s.edits).length > 0 || Object.keys(s.holds).length > 0), [typed] = useState(() => (typedRows(connection.id)?.length ?? 0) > 0);
   const [found, setFound] = useState<Look | null>(null), [changed, setChanged] = useState(false), [problem, setProblem] = useState<string | null>(null), [working, setWorking] = useState<"reading" | "saving" | null>("reading");
   const [accepted, setAccepted] = useState(false), [reason, setReason] = useState(""), [backup, setBackup] = useState(settings.backup.after), [chosen, setChosen] = useState(settings.backup.policyId);
@@ -71,7 +72,10 @@ export function CloseDialog({ connection, span, settings, today, seen, drafts, l
       onClose();
     } catch (error) { setProblem(reasonOf(error)); setWorking(null); }
   };
-  const figures = found?.figures, line = "grid grid-cols-[8.5rem_minmax(0,1fr)] items-baseline gap-x-3 px-3 py-1.5";
+  const figures = found?.figures, line = "grid grid-cols-[8.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 px-3 py-1";
+  // What nobody can do anything about yet is no failure, so it is listed apart.
+  const isAhead = (t: TaskResult) => t.state === "upcoming", outstanding = { checks: open.filter((c) => c.status !== "awaiting"), tasks: left.filter((t) => !isAhead(t)) }, awaited = { checks: open.filter((c) => c.status === "awaiting"), tasks: left.filter(isAhead) };
+  const settled = (status: "passed" | "reviewed") => checks.filter((c) => c.status === status).map((c) => CHECK_LABEL[c.id]).join(", "), passed = settled("passed"), reviewed = settled("reviewed");
   return (
     <Dialog open onOpenChange={(o) => { if (!o && working !== "saving") onClose(); }}>
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-2xl">
@@ -82,13 +86,14 @@ export function CloseDialog({ connection, span, settings, today, seen, drafts, l
             {working && <p className="flex items-center gap-2 text-muted-foreground"><Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />{working === "saving" ? "Closing the month…" : "Checking everything once more…"}</p>}
             {found && changed && <p role="alert" className="rounded-md bg-amber-500/10 px-3 py-2">The results changed since you looked at them. Review the list below and confirm again.</p>}
             {found && <p className="flex flex-wrap gap-x-4 gap-y-1 font-medium"><CheckCounts statuses={checks.map((c) => c.status)} />{found.tasks.length > 0 && <span>{finished} of {count(found.tasks.length, "task")} done{ahead > 0 && `, ${ahead} not due yet`}</span>}</p>}
-            {figures && <dl className="flex flex-wrap gap-x-10 gap-y-2">{([["Income", figures.receivedMinor], ["Spending", figures.spentMinor], ["Net", figures.netMinor]] as const).map(([label, value]) => <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="text-base font-semibold tabular-nums">{value === null ? "-" : money(value)}</dd></div>)}</dl>}
+            {figures && <dl className="flex flex-wrap gap-x-10 gap-y-2">{([["Income", figures.receivedMinor], ["Spending", figures.spentMinor], ["Net", figures.netMinor]] as const).map(([label, value]) => <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="text-base font-semibold tabular-nums">{value === null ? "-" : money(value)}</dd></div>)}<div className="self-end text-xs text-muted-foreground">As in Financial Insights</div></dl>}
           </div>
-          {found && needsReason && <section aria-label="Still open"><h3 className="pb-1 font-semibold">Still open</h3>
+          {found && ([["Outstanding", outstanding], ["Awaiting", awaited]] as const).map(([title, part]) => part.checks.length + part.tasks.length > 0 && <section key={title} aria-label={title}><h3 className="pb-1 font-semibold">{title}</h3>
             <ul className="divide-y divide-border/50 rounded-md border border-border">
-              {open.map((c) => <li key={c.id} className={line}><StatusBadge status={c.status} /><span className="min-w-0 break-words"><span className="font-medium">{CHECK_LABEL[c.id]}</span> <span className="text-muted-foreground">{c.summary}</span></span></li>)}
-              {left.map((t) => { const { icon: Icon, tone } = taskLook(t.state); return <li key={t.task.id} className={line}><span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", tone)}><Icon className="size-3.5" aria-hidden />{taskLabel(t)}</span><span className="min-w-0 break-words"><span className="font-medium">{t.task.name}</span> <span className="text-muted-foreground">{t.detail}</span></span></li>; })}
-            </ul></section>}
+              {part.checks.map((c) => <li key={c.id} className={line}><StatusBadge status={c.status} /><span className="min-w-0 break-words"><span className="font-medium">{CHECK_LABEL[c.id]}</span> <span className="text-muted-foreground">{c.summary}</span></span><Button size="xs" variant="ghost" className="-mr-1.5 font-normal" disabled={working === "saving"} aria-label={`Review ${CHECK_LABEL[c.id]}`} onClick={() => onShow(c.id)}>Review</Button></li>)}
+              {part.tasks.map((t) => { const { icon: Icon, tone } = taskLook(t.state); return <li key={t.task.id} className={line}><span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", tone)}><Icon className="size-3.5" aria-hidden />{taskLabel(t)}</span><span className="min-w-0 break-words"><span className="font-medium">{t.task.name}</span> <span className="text-muted-foreground">{t.detail}</span></span><Button size="xs" variant="ghost" className="-mr-1.5 font-normal" disabled={working === "saving"} aria-label={`Review ${t.task.name}`} onClick={() => onShow(`task:${t.task.id}`)}>Review</Button></li>; })}
+            </ul></section>)}
+          {found && (passed || reviewed) && <dl className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-3 gap-y-1">{([["Reviewed by you", reviewed], ["Passed", passed]] as const).map(([title, names]) => names && <Fragment key={title}><dt className="font-semibold">{title}</dt><dd className="text-muted-foreground">{names}</dd></Fragment>)}</dl>}
           {essential && <p role="alert" className="text-destructive">{essential} A close needs them. <Button size="xs" variant="outline" disabled={!!working} onClick={() => void check()}>Try again</Button></p>}
           {blocked && <p role="alert" className="text-destructive">{blocked}</p>}
           {found && needsReason && <div className="space-y-2">

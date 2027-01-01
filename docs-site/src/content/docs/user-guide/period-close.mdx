@@ -34,8 +34,8 @@ month that is running, and close it once it has ended.
 ### When you want to be done
 
 A month ends on its last day, but you may need another week for the last statement to arrive. In
-**Settings → General** you can choose a day: **on a day of the month after**, such as the 7th, or **on the first
-weekday after a date**, such as the first Sunday after the 7th. For December 2026 the page then shows **Target
+**Settings → General** you can choose **a fixed day of the following month**, such as the 7th, or **a specific day of
+the week after a date**, such as the first Sunday after the 7th. For December 2026 the page then shows **Target
 07 Jan 2027** or **Target 10 Jan 2027**.
 
 It is a target and not a deadline. Nothing closes by itself, and you can close earlier or later. It does not
@@ -44,7 +44,8 @@ move the end of the month: all figures are still those of the month itself. Only
 
 ## The checklist
 
-The line under the months says how many checks passed, how many tasks are done, and your target. Below it, the
+The bar and the line under the months show how many checks passed and how many you reviewed, and how many tasks are
+done. Your target is beside the name of the month. Below, the
 checklist is on the left and the details of the chosen line are on the right. On a small screen the details are
 under the list. The page opens at the first line that needs you, and stays there while you work on it.
 
@@ -53,7 +54,7 @@ under the list. The page opens at the first line that needs you, and stays there
 | **Is my data accurate?** | Account balances, Unreconciled entries, Transaction quality |
 | **Are my obligations met?** | Schedules, Credit cards, Loans |
 | **My tasks** | Your own list |
-| **Before I close** | Budget, and the Planning review if you use month tags |
+| **Monthly review** | Budget review, and the Planning review if you use month tags |
 
 | Result | Meaning |
 |---|---|
@@ -65,8 +66,12 @@ under the list. The page opens at the first line that needs you, and stays there
 | Couldn't check | It could not be read, or there is not enough history to say. It never counts as passed. |
 | Not set up, Not applicable | There is nothing to look at. It is not counted. |
 
-The checks run again each time you open the page and when you press **Check again**. Until they are done, the
-month cannot be closed.
+The checks run again each time you open the page and when you press **Check again**. Beside that button you see when
+they ran, and that they may be out of date after a while. Until they are done, the month cannot be closed.
+
+Each check shows what it went by, also when it passed: the entry that was recorded for a schedule, the payment that
+covers a loan repayment, the spending of each category. Where something is wrong, the buttons beside it lead to the
+entries or to the page where you can put it right.
 
 When you go to Transactions from here, a line at the top takes you **back to the close** of the month you
 came from, and the page is as you left it.
@@ -74,7 +79,7 @@ came from, and the page is as you left it.
 ### Mark as reviewed
 
 Sometimes what was found is fine: you overspent on a holiday and know it, or you skipped a payment on
-purpose. In **Transaction quality**, **Schedules** and **Budget** you can then press **Mark as reviewed**. The line
+purpose. In **Transaction quality**, **Schedules** and **Budget review** you can then press **Mark as reviewed**. The line
 says **Reviewed** and does not keep the month open any more.
 
 It counts only for what you saw. If something in that check changes, such as another uncategorized entry, it
@@ -96,10 +101,18 @@ removes it.
   instead, when its statement has a closing balance and covers the end of the month.
 - If the balance in Actual changes later, the balance you typed is compared again.
 
+Under an account that does not match, the page says how much of Actual's balance is **cleared** and how much is **not
+cleared**. If the bank agrees with the cleared part, the difference is most likely an entry the bank does not have yet.
+Actual does not keep when an entry was cleared, so these two go by how the entries stand now. From there you can:
+
+- **Reconcile statement**: opens Bank Reconciliation with this account and month filled in,
+- look at the transactions of the month, those that are not cleared, or earlier ones,
+- **Correct the bank balance** you typed.
+
 ### Unreconciled entries
 
 In **Settings**, choose the accounts in which every entry should be reconciled. The page then counts the
-entries that are not reconciled up to the end of the month, older ones included. A balance that matches
+entries that are not reconciled, for the month itself and for earlier months apart, with what came in and went out. A balance that matches
 does not make its entries reconciled: these are two separate checks.
 
 ### Transaction quality
@@ -112,17 +125,27 @@ issues** opens the rest.
 
 ### Schedules
 
-Payments and income that were due in the month and have no entry linked to them. If an entry of the same payee
+Payments and income that were due in the month, each with the entry that was recorded for it, or with none. If an entry of the same payee
 is close to the date but not linked, the page points at it.
 
 Actual does not keep a list of what was due in the past. When it has already moved on from a date that
 has no entry, the payment may have been skipped on purpose, so the result is **Couldn't check** and not a
 missed payment. If you know why, mark it as reviewed.
 
-### Budget
+### Budget review
 
-- **Envelope budget**: categories that ended the month below zero and do not carry it over.
-- **Tracking budget**: categories that went over their plan, and spending in categories without one.
+- **Envelope budget**: what came in, what you assigned and spent, and what is available. Categories that ended the
+  month below zero and do not carry it over need review.
+- **Tracking budget**: what was planned and what happened, for income, spending and the month as a whole. Categories
+  that went over their plan, and spending in categories without one, need review.
+
+The largest ones are shown as bars. Together they can be more than the month as a whole is off, because other
+categories stayed under their plan. **All** lists every category that had something planned or spent.
+
+![The budget review of October 2026: the figures of the month, the categories that need review, and the table of categories.](../../../assets/screenshots/user-guide/period-close-budget.png)
+
+The figures are those of [Budget Cockpit](/actual-bench/user-guide/budget-management/). Income and spending in the
+closing record are counted as in Financial Insights, and can differ.
 
 ### Credit cards
 
@@ -142,6 +165,7 @@ A statement that matches says nothing about its bill, and a paid bill says nothi
 | Awaiting statement | Its days are not over yet. The expected date is shown. |
 | Statement needed | Its days are over, and you have not entered it. |
 | To review, or a difference | Open the statement to settle it. |
+| Payment status unknown | The statement is not entered, and a bill of it could be due in these days. |
 
 ![October 2026 for two cards: the days each statement covers, one that is still needed, and the bills that belong to the month, all paid.](../../../assets/screenshots/user-guide/period-close-cards.png)
 
@@ -166,7 +190,8 @@ that, type the balance of that day under **Account balances**.
 ### Loans
 
 Only loans tracked in Actual are checked, as they stood at the end of the month and with the days you allow
-for a late repayment. Until those days are over, a repayment is **Awaiting**; after them it is **Overdue**. A
+for a late repayment. Each repayment of the month is listed with the payment that covers it, and older ones that are
+still open come first. Until those days are over, a repayment is **Awaiting**; after them it is **Overdue**. A
 repayment made later than that still leaves the month open.
 
 ## My tasks
@@ -222,13 +247,15 @@ Tick your own tasks in the list. Click a task to **Choose** between entries, **C
 month**. You can take each of these back until the month is closed. One entry never stands for the same task in
 two months.
 
-**Manage** opens the list in Settings, where you can change, reorder, switch off or delete tasks.
+**Manage** opens the list in Settings. To leave a task out of one month, skip it. To stop using it, switch it off: you
+can switch it on again. Editing it changes every month that is not closed, and deleting it asks first.
 
 ## Close the month
 
 ![Closing October 2026 with checks still open and all tasks done: income, spending and net, what is still open, and the reason for closing anyway.](../../../assets/screenshots/user-guide/period-close-confirm.png)
 
-**Close month** checks everything once more and shows what is still open. If the results changed since
+**Close month** checks everything once more and shows what is outstanding, what is only awaited, what you reviewed and
+what passed. **Review** beside an open line takes you back to it. If the results changed since
 you looked, it says so and asks again. You can close with items open: tick **Accept what is still open**
 and give a short reason. The checks keep the result they had. What you marked as reviewed needs no reason.
 
@@ -241,8 +268,9 @@ A month cannot be closed when:
 
 The record keeps the balances with their proof, income, spending and the net result as
 [Financial Insights](/actual-bench/user-guide/financial-insights/) counts them, the result of each check,
-your tasks with the entry that was found for each, the days the card bills were looked at for, and what you accepted. It holds no transactions. A closed month shows these figures **as
-recorded at close**, not as they are now. Of a long list of findings, the first 25 are kept, with the full count.
+your tasks with the entry that was found for each, the days the card bills were looked at for, and what you accepted. It also keeps what each check went by, such as the
+bills, the repayments with their payments, and the figures of each category. It holds no other transactions. A closed month shows these figures **as
+recorded at close**, not as they are now. Months you closed with an older version show what was kept then.
 
 ![October 2026 closed with exceptions: the recorded checklist on the left, and the figures, the reason and the backup on the right.](../../../assets/screenshots/user-guide/period-close-closed.png)
 
@@ -253,8 +281,9 @@ recorded at close**, not as they are now. Of a long list of findings, the first 
 **Settings** has four tabs, kept for each budget:
 
 - **General**: when you want to be done with a month, and whether month tags are used.
-- **Accounts**: which balances to verify, and which accounts should be fully reconciled. You can search,
-  show only some accounts, and include closed ones.
+- **Accounts**: which balances to verify, and which accounts should be fully reconciled. What you chose
+  comes first, then what Bench suggests by the type of the account, then the others. You can search, and select or clear
+  all accounts that are listed.
 - **My tasks**: your tasks, how each is done and when it comes back.
 - **Backup**: whether a backup is ticked by itself, and which rule it uses.
 
@@ -265,7 +294,7 @@ recorded at close**, not as they are now. Of a long list of findings, the first 
 This is optional, and off until you switch it on in **Settings → General**.
 
 You may pay a November bill on 2 December and still think of it as November. Write the month in the notes of the
-entry, such as `#2026-11 Electricity`. **Planning review**, under **Before I close**, then lists what is meant for the month although it
+entry, such as `#2026-11 Electricity`. **Planning review**, under **Monthly review**, then lists what is meant for the month although it
 is dated in another, and what is dated in the month and meant for another.
 
 | Date in Actual | Notes | Listed with |
