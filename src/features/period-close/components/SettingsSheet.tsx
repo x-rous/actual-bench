@@ -11,7 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { accountClassLabel } from "@/lib/account-class";
 import { billDays, targetOf } from "@/lib/period-close/days";
-import { MAX_TASKS, newTask, type ClosingPreference, type CloseSettings, type CloseTask } from "@/lib/period-close/model";
+import { MAX_TASKS, newTask, type ClosingPreference, type CloseSettings, type PeriodCloseState, type CloseTask } from "@/lib/period-close/model";
 import { generateId } from "@/lib/uuid";
 import type { ConnectionInstance } from "@/store/connection";
 import { useBackupRules } from "../hooks/useCloseBackup";
@@ -26,13 +26,13 @@ import { TONE } from "./shared";
 import { TaskEditor } from "./TaskEditor";
 
 export type SettingsPart = "general" | "accounts" | "tasks" | "backup";
-type Props = { connection: ConnectionInstance; settings: CloseSettings; revision: number; accounts: readonly CloseAccount[] | undefined; /** What they held in the month, to say which are left out of it. */ used: AccountsRead | undefined; /** Why the accounts could not be read. */ accountsProblem: string | null; /** The part to begin at. */ at: SettingsPart; /** The month on the page. */ month: string; today: string; onTest: (task: CloseTask, month: string, tags: boolean) => Promise<TaskResult>; onPreviewTags: () => Promise<PlanningLook>; onSave: (settings: CloseSettings, revision: number) => Promise<unknown>; onClose: () => void };
+type Props = { connection: ConnectionInstance; settings: CloseSettings; revision: number; accounts: readonly CloseAccount[] | undefined; /** What they held in the month, to say which are left out of it. */ used: AccountsRead | undefined; /** Why the accounts could not be read. */ accountsProblem: string | null; /** The part to begin at. */ at: SettingsPart; /** The month on the page. */ month: string; today: string; /** The days of the card bills each month was closed with. They do not move with the target. */ recorded: PeriodCloseState["recorded"]; onTest: (task: CloseTask, month: string, tags: boolean) => Promise<TaskResult>; onPreviewTags: () => Promise<PlanningLook>; onSave: (settings: CloseSettings, revision: number) => Promise<unknown>; onClose: () => void };
 const COLUMNS = "@xl:grid-cols-[minmax(0,1fr)_9rem_7rem_7rem]", hint = "text-xs text-muted-foreground";
 /** The same settings, however they were reached. */
 const same = (a: CloseSettings, b: CloseSettings) => { const of = (s: CloseSettings) => JSON.stringify([[...s.include].sort(), [...s.exclude].sort(), [...s.reconcile].sort(), s.tasks, s.backup.after, s.backup.policyId, s.closing, s.planningTags]); return of(a) === of(b); };
 
 /** Which accounts are checked, the user's tasks, and what the closing dialog starts with. Nothing is kept until Save. */
-export function SettingsSheet({ connection, settings, revision, accounts, used, accountsProblem, at, month, today, onTest, onPreviewTags, onSave, onClose }: Props) {
+export function SettingsSheet({ connection, settings, revision, accounts, used, accountsProblem, at, month, today, recorded, onTest, onPreviewTags, onSave, onClose }: Props) {
   // As it was when the panel was opened: what another tab saved meanwhile is not written over.
   const [from] = useState({ settings, revision }), [draft, setDraft] = useState(settings), [part, setPart] = useState(at), [leaving, setLeaving] = useState(false), [saving, setSaving] = useState(false), [problem, setProblem] = useState<string | null>(null);
   const set = (more: Partial<CloseSettings>) => { setDraft((d) => ({ ...d, ...more })); setLeaving(false); }, dirty = !same(draft, from.settings), [task, setTask] = useState<{ task: CloseTask; isNew: boolean } | null>(null), [typing, setTyping] = useState(false);
@@ -52,7 +52,7 @@ export function SettingsSheet({ connection, settings, revision, accounts, used, 
         {/* What is changed while it is being saved would be lost when the panel closes. */}
         <Tabs inert={saving} value={part} onValueChange={(v) => setPart(v as SettingsPart)} className="min-h-0 flex-1">
           <TabsList className="px-2"><TabsTrigger value="general">General</TabsTrigger><TabsTrigger value="accounts">Accounts</TabsTrigger><TabsTrigger value="tasks">My tasks</TabsTrigger><TabsTrigger value="backup">Backup</TabsTrigger></TabsList>
-          <TabsContent value="general" className="overflow-auto p-4"><General draft={draft} set={set} month={month} today={today} onPreviewTags={onPreviewTags} /></TabsContent>
+          <TabsContent value="general" className="overflow-auto p-4"><General draft={draft} set={set} month={month} today={today} recorded={recorded} onPreviewTags={onPreviewTags} /></TabsContent>
           <TabsContent value="accounts" className="overflow-auto p-4"><Accounts draft={draft} accounts={accounts} used={used} month={month} problem={accountsProblem} set={set} /></TabsContent>
           <TabsContent value="tasks" className="overflow-auto p-4"><Tasks draft={draft} set={set} onEdit={(t) => setTask({ task: t, isNew: false })} onAdd={() => setTask({ task: newTask(generateId(), "", month), isNew: true })} /></TabsContent>
           <TabsContent value="backup" className="overflow-auto p-4"><Backup connection={connection} draft={draft} set={set} /></TabsContent>
@@ -74,8 +74,8 @@ const Leaving = ({ onStay, onLeave }: { onStay: () => void; onLeave: () => void 
 
 type Part = { draft: CloseSettings; set: (more: Partial<CloseSettings>) => void };
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], MONTH_DAYS = Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }));
-function General({ draft: { closing, planningTags }, set, month, today, onPreviewTags }: Part & Pick<Props, "month" | "today" | "onPreviewTags">) {
-  const [preview, setPreview] = useState<{ words: string } | "reading" | null>(null), shown = month < today.slice(0, 7) ? month : addMonths(today.slice(0, 7), -1), target = targetOf(closing, shown), bills = billDays(shown, closing, []).through;
+function General({ draft: { closing, planningTags }, set, month, today, recorded, onPreviewTags }: Part & Pick<Props, "month" | "today" | "recorded" | "onPreviewTags">) {
+  const [preview, setPreview] = useState<{ words: string } | "reading" | null>(null), shown = month < today.slice(0, 7) ? month : addMonths(today.slice(0, 7), -1), target = targetOf(closing, shown), bills = billDays(shown, closing, recorded).through;
   const kinds: { value: ClosingPreference["kind"]; label: string; start: ClosingPreference }[] = [{ value: "manual", label: "Whenever I'm ready", start: { kind: "manual" } }, { value: "day", label: "On a fixed day of the following month", start: { kind: "day", day: 7 } }, { value: "weekday", label: "On a specific day of the week after a date", start: { kind: "weekday", after: 7, weekday: 0 } }];
   const look = async () => { setPreview("reading"); try { const { data, problem } = await onPreviewTags(); setPreview({ words: data ? planningWords({ in: data.in.length, out: data.out.length, conflicts: data.conflicts.length }) : problem ?? "" }); } catch (error) { setPreview({ words: reasonOf(error) }); } };
   return (
@@ -104,7 +104,7 @@ function Accounts({ draft, accounts, used, month, problem, set }: Part & Pick<Pr
   // What was chosen when the panel was opened comes first, then what Bench suggests. They stay where they are while boxes are ticked.
   const [at] = useState(() => new Map((accounts ?? []).map((a) => [a.id, draft.include.includes(a.id) || reconciled(a) ? 0 : isBankAccount(a.accountClass) ? 1 : 2])));
   if (!accounts) return <p className="text-[13px] text-muted-foreground">{problem ? `The accounts could not be read: ${problem}` : "The accounts are being read…"}</p>;
-  const verify = (some: readonly CloseAccount[], on: boolean) => { const rest = (ids: string[]) => ids.filter((id) => !some.some((a) => a.id === id)), ids = (by: (a: CloseAccount) => boolean) => some.filter(by).map((a) => a.id); set({ include: [...rest(draft.include), ...ids((a) => on && (a.closed || !isBankAccount(a.accountClass)))], exclude: [...rest(draft.exclude), ...ids((a) => !on && isBankAccount(a.accountClass))] }); };
+  const verify = (some: readonly CloseAccount[], on: boolean) => { const rest = (ids: string[]) => ids.filter((id) => !some.some((a) => a.id === id)), ids = (by: (a: CloseAccount) => boolean) => some.filter(by).map((a) => a.id); set({ include: [...rest(draft.include), ...ids((a) => on && (draft.include.includes(a.id) || a.closed || !isBankAccount(a.accountClass)))], exclude: [...rest(draft.exclude), ...ids((a) => !on && isBankAccount(a.accountClass))] }); };
   const reconcile = (some: readonly CloseAccount[], on: boolean) => set({ reconcile: [...draft.reconcile.filter((id) => !some.some((a) => a.id === id)), ...(on ? some.map((a) => a.id) : [])] });
   const wanted = term.trim().toLocaleLowerCase(), names = new Map<string, number>();
   for (const a of accounts) names.set(a.name, (names.get(a.name) ?? 0) + 1);
