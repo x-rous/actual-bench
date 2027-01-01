@@ -20,6 +20,7 @@ import type { PlanningLook } from "../lib/snapshot";
 import { dueWords, frequencyWords, KIND_LABEL, scheduleWords, type TaskResult } from "../lib/tasks";
 import type { AccountsRead, CloseAccount } from "../lib/reads";
 import { planningWords } from "../lib/planningWords";
+import { yearEnds, yearEndTasks } from "../lib/yearEnd";
 import { Checklist, type Item } from "./Checklist";
 import { Details } from "./Details";
 import { Band, Figures, Split } from "./parts";
@@ -56,7 +57,7 @@ export function SettingsPage({ connection, settings, revision, accounts, used, a
           <div inert={saving}>
             {part === "general" && <General draft={draft} set={set} month={month} today={today} recorded={recorded} onPreviewTags={onPreviewTags} />}
             {part === "accounts" && <Accounts draft={draft} accounts={accounts} used={used} month={month} problem={accountsProblem} set={set} />}
-            {part === "tasks" && <Tasks draft={draft} set={set} onEdit={(t) => setTask({ task: t, isNew: false })} onAdd={() => setTask({ task: newTask(generateId(), "", month), isNew: true })} />}
+            {part === "tasks" && <Tasks draft={draft} set={set} month={month} today={today} onEdit={(t) => setTask({ task: t, isNew: false })} onAdd={() => setTask({ task: newTask(generateId(), "", month), isNew: true })} />}
             {part === "backup" && <Backup connection={connection} draft={draft} set={set} />}
           </div>
         </Details>}
@@ -137,12 +138,17 @@ function Accounts({ draft, accounts, used, month, problem, set }: Part & Pick<Pr
   );
 }
 
-function Tasks({ draft: { tasks }, set, onEdit, onAdd }: Part & { onEdit: (task: CloseTask) => void; onAdd: () => void }) {
+function Tasks({ draft: { tasks }, set, month, today, onEdit, onAdd }: Part & Pick<Props, "month" | "today"> & { onEdit: (task: CloseTask) => void; onAdd: () => void }) {
   const move = (at: number, by: number) => { const next = [...tasks]; [next[at], next[at + by]] = [next[at + by], next[at]]; set({ tasks: next }); }, [going, setGoing] = useState<string | null>(null);
+  const ends = yearEnds(month, today), [lastMonth, setLastMonth] = useState<string | null>(null), missing = yearEndTasks(tasks, lastMonth ?? ends.december, generateId), room = tasks.length + missing.length <= MAX_TASKS;
   const grid = "grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 @xl:grid-cols-[2.25rem_minmax(0,1fr)_7.5rem_7rem_7rem_4.75rem]";
   return (
     <>
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border px-4 py-3"><p className={`${hint} min-w-0 flex-1 basis-96`}>To leave a task out of one month, skip it on the page. Turn it off here to leave it out of every month that is not closed, and on again when you need it. Edit it to change what it looks for or when it is due. Closed months keep the tasks they were closed with.</p><Button size="sm" variant="outline" className="font-normal" disabled={tasks.length >= MAX_TASKS} onClick={onAdd}><Plus />Add task</Button></div>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border px-4 py-3"><p className={`${hint} min-w-0 flex-1 basis-96`}>To leave a task out of one month, skip it on the page. Turn it off here to leave it out of every month that is not closed, and on again when you need it. Edit it to change what it looks for or when it is due. Closed months keep the tasks they were closed with.</p><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" className="font-normal" disabled={!missing.length || !room || !!lastMonth} title={!missing.length ? "They are all in the list" : !room ? `There can be ${MAX_TASKS} tasks` : undefined} onClick={() => setLastMonth(ends.december)}>Add year-end tasks</Button><Button size="sm" variant="outline" className="font-normal" disabled={tasks.length >= MAX_TASKS} onClick={onAdd}><Plus />Add task</Button></div></div>
+      {lastMonth && missing.length > 0 && <div role="group" aria-label="Year-end tasks" className="space-y-2 border-b border-border bg-muted/40 px-4 py-3 text-[13px]">
+        <div className="flex flex-wrap items-center gap-2"><span>My year ends in</span><Select size="sm" className="w-44" aria-label="My year ends in" value={lastMonth} onValueChange={setLastMonth} options={ends.months.map((m) => ({ value: m, label: monthName(m) }))} />
+          <span className="ml-auto flex gap-2"><Button size="sm" variant="outline" className="font-normal" onClick={() => setLastMonth(null)}>Cancel</Button><Button size="sm" disabled={!room} onClick={() => { set({ tasks: [...tasks, ...missing] }); setLastMonth(null); }}>Add {count(missing.length, "task")}</Button></span></div>
+        <p className={hint}>{missing.map((t) => t.name).join(", ")}. They come back in that month every year, and you can edit or delete them like any other task.</p></div>}
       {!tasks.length && <p className="px-4 py-3 text-[13px] text-muted-foreground">No tasks yet. Add what you do for a month, such as paying a card or checking what others owe you.</p>}
       {tasks.length > 0 && <div><div aria-hidden className={`hidden border-b border-border bg-muted/40 px-4 py-1.5 text-xs font-medium text-muted-foreground @xl:grid ${grid}`}><span>Use</span><span>Name</span><span>Completion</span><span>Frequency</span><span>Due</span><span /></div>
         <ul className="divide-y divide-border/60 border-b border-border text-[13px]">{tasks.map((t, i) => (
