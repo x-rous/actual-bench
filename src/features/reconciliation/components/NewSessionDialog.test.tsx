@@ -66,3 +66,11 @@ it("begins with the account another page asked for, and starts nothing by itself
   fireEvent.click(screen.getByRole("button", { name: "Start" }));
   expect(onStart).toHaveBeenCalledWith("checking", "November 2026", false);
 });
+
+it("does not start with an account that cannot be reconciled, and says why", () => {
+  const onStart = jest.fn();
+  render(<NewSessionDialog open onOpenChange={() => {}} accounts={ACCOUNTS} accountGroups={[]} knownTags={[]} isCreating={false} initialAccountId="closed" onStart={onStart} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("cannot be reconciled"); expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
+  choose("Checking"); expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Start" })); expect(onStart).toHaveBeenCalledWith("checking", null, false);
+});

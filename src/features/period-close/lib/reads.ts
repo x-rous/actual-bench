@@ -127,7 +127,7 @@ export type BudgetRead = Awaited<ReturnType<typeof readBudget>>;
 export const readCreditCards = (connection: ConnectionInstance) => readCards(connection);
 export type CardsRead = Awaited<ReturnType<typeof readCards>>;
 
-export type LoanRead = { id: string; name: string } & ({ installments: Pick<Installment, "no" | "dueDate" | "status" | "scheduledMinor" | "note" | "checkKind" | "payment">[] } | { problem: string });
+export type LoanRead = { id: string; name: string } & ({ installments: Pick<Installment, "no" | "dueDate" | "status" | "scheduledMinor" | "note" | "checkKind" | "payment" | "settledBy">[] } | { problem: string });
 /** The loans tracked in Actual by the end of the month, planned as they stood then. Repayments still in their grace days may be a little later. */
 export async function readLoans(connection: ConnectionInstance, span: Span): Promise<LoanRead[]> {
   const tracked = (await listDebts(connection.budgetSyncId, true)).filter((d) => d.status !== "draft" && d.trackingStartDueDate && d.trackingStartDueDate <= span.cutoff && !(d.paidOffOn && d.paidOffOn < span.start));

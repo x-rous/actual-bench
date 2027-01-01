@@ -134,6 +134,8 @@ export const TONES = ["good", "look", "late", "bad", "quiet"] as const;
 export type Tone = (typeof TONES)[number];
 /** How many lines of one check are kept. */
 export const KEPT_ROWS = 1_000;
+/** And how many statements and bills of one card. */
+export const KEPT_OF_CARD = 100;
 const rows = <T extends z.ZodType>(row: T) => z.array(row).max(KEPT_ROWS);
 /**
  * What the checks went by, also where all is well. The page shows it, and the record of a close keeps it, so a closed month is never worked
@@ -154,12 +156,13 @@ export const evidenceSchema = z.strictObject({
   }),
   cards: rows(z.strictObject({
     id, name: text(300), note: text(600).nullable(),
-    statements: z.array(z.strictObject({ key: text(300), text: text(300), detail: text(600), tone: z.enum(TONES), /** The saved statement, where there is one. */ statement: id.nullable() })).max(100),
+    statements: z.array(z.strictObject({ key: text(300), text: text(300), detail: text(600), tone: z.enum(TONES), /** The saved statement, where there is one. */ statement: id.nullable() })).max(KEPT_OF_CARD),
     /** With the figures and the words of the Credit Cards page; null where that page has none. */
-    bills: z.array(z.strictObject({ key: text(300), dueDate: date, dueMinor: minor.nullable(), paidMinor: minor.nullable(), leftMinor: minor.nullable(), label: text(300), detail: text(600), tone: z.enum(TONES), /** Due in an earlier month, and still not paid. */ carried: z.boolean(), statement: id.nullable() })).max(100),
+    bills: z.array(z.strictObject({ key: text(300), dueDate: date, dueMinor: minor.nullable(), paidMinor: minor.nullable(), leftMinor: minor.nullable(), label: text(300), detail: text(600), tone: z.enum(TONES), /** Due in an earlier month, and still not paid. */ carried: z.boolean(), statement: id.nullable() })).max(KEPT_OF_CARD),
   })),
   loans: rows(z.strictObject({ key: text(300), loan: id, name: text(300), no: z.number().int().nullable(), due: date.nullable(), expectedMinor: minor.nullable(), payment: entryRef.nullable(), leftMinor: minor.nullable(), state: z.enum(["paid", "short", "check", "missing", "upcoming", "unknown"]), /** From a month before, and still open. */ earlier: z.boolean(), note: text(1_000).nullable() })),
   planning: rows(z.strictObject({ id, kind: z.enum(["in", "out", "conflict"]), date, month: month.nullable(), text: text(600), amountMinor: minor })),
+  /** Of these there were more lines than are kept, so what is counted from them is not the whole. */ cut: z.array(z.enum([...CHECK_IDS, "planning"])).max(CHECK_IDS.length + 1),
 }).partial();
 export type Evidence = z.infer<typeof evidenceSchema>;
 const planningSnapshot = z.strictObject({ in: z.number().int().nonnegative(), out: z.number().int().nonnegative(), conflicts: z.number().int().nonnegative(), details: z.array(z.string().max(600)).max(KEPT_FINDINGS), /** Why it could not be read. */ problem: z.string().max(1_000).nullable() });
@@ -170,7 +173,7 @@ export const snapshotSchema = z.strictObject({
   accounts: z.array(accountSnapshot).max(1_000), /** Open accounts of a kind that is checked, left out by the user. */ excluded: z.array(z.string().max(300)).max(1_000),
   /** As Financial Insights defines them. `netNote` says what may be counted twice, or why there is no net result. */
   receivedMinor: minor, spentMinor: minor, netMinor: minor.nullable(), netNote: z.string().max(1_000).nullable(), plannedMinor: minor.nullable(),
-  checks: z.array(z.strictObject({ id: z.enum(CHECK_IDS), status: z.enum(CHECK_STATUSES), summary: z.string().max(1_000), checkedAt: z.string().max(40), findings: z.number().int().nonnegative(), details: z.array(z.string().max(600)).max(KEPT_FINDINGS) })).max(CHECK_IDS.length),
+  checks: z.array(z.strictObject({ id: z.enum(CHECK_IDS), status: z.enum(CHECK_STATUSES), summary: z.string().max(1_000), checkedAt: z.string().max(40), findings: z.number().int().nonnegative(), details: z.array(z.string().max(600)).max(KEPT_FINDINGS), /** What could not be read at all. */ unread: z.array(z.string().max(600)).max(KEPT_FINDINGS).optional() })).max(CHECK_IDS.length),
   tasks: z.array(taskSnapshot).max(MAX_TASKS),
   /** The day the user meant to be done by, and when everything was last read. */ target: date.nullable().optional(), evidenceAt: z.string().max(40).optional(),
   /** Entries meant for another month by their tag; missing where the tags are not used. */ planning: planningSnapshot.nullable().optional(),
