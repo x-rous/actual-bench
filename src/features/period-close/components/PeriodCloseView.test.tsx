@@ -456,3 +456,7 @@ it("tests a rule in another month by what the task took there", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Manage" })); await userEvent.click(await screen.findByRole("button", { name: /^Edit/ })); await userEvent.click(screen.getByRole("button", { name: "Test rule" }));
   await waitFor(() => expect(here.mock.calls.some(([url]) => String(url).includes("month=2026-02"))).toBe(true)); await waitFor(() => expect(screen.getByRole("button", { name: "Test rule" })).toBeEnabled()); expect(screen.queryByText(/Match found/)).not.toBeInTheDocument();
 });
+it("keeps saying what could not be read of the cards once the month is closed", async () => {
+  state = { ...state, months: { "2026-01": "closed-with-exceptions" }, close: { id: "x", month: "2026-01", closedAt: "2026-02-01T00:00:00Z", backup: null, snapshot: { version: 1, month: "2026-01", periodEnd: "2026-01-31", budgetMode: "envelope", accounts: [], excluded: [], receivedMinor: 1, spentMinor: 1, netMinor: 0, netNote: null, plannedMinor: null, checks: [{ id: "cards", status: "unavailable", summary: "1 item could not be checked", checkedAt: "2026-02-01T00:00:00Z", findings: 1, details: ["Credit Cards: 1 saved record cannot be read by this version"] }], tasks: [], accepted: { reason: "Later", checks: ["cards"], tasks: [] }, evidence: { cards: [] } } } };
+  show(); await screen.findByRole("heading", { name: "January 2026 closed" }); await userEvent.click(line("Credit cards")); expect(details().getByText(/1 saved record cannot be read/)).toBeInTheDocument();
+});

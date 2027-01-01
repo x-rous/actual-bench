@@ -45,7 +45,7 @@ export function ClosedDetails({ close, item, lost, onBackup }: { close: CloseRec
       <Recorded />
     </Details>);
   if (task) {
-    const { icon: Icon, tone } = taskLook(stateOf(task)), more = [task.evidence ? `${task.evidence.text}, ${money(Math.abs(task.evidence.amountMinor))} on ${formatDay(task.evidence.date)}` : task.detail, task.reason].filter(Boolean).join(" · ");
+    const { icon: Icon, tone } = taskLook(stateOf(task)), more = [task.evidence ? `${task.evidence.text}, ${money(task.evidence.amountMinor)} on ${formatDay(task.evidence.date)}` : task.detail, task.reason].filter(Boolean).join(" · ");
     return <Details title={task.name} summary={more} badge={<span className={cn("inline-flex items-center gap-1.5 text-[13px] font-medium", tone)}><Icon className="size-4" aria-hidden />{isTaskOpen(task) ? `Accepted · ${wordOf(task)}` : wordOf(task)}</span>}><Recorded /></Details>;
   }
   if (item === "planning" && s.planning) return <Details title="Planning review" summary={s.planning.problem ? `Couldn't check: ${s.planning.problem}` : planningWords(s.planning)}>{s.evidence?.planning ? <PlanningRows rows={s.evidence.planning} month={s.month} live={null} /> : <Lines lines={s.planning.details} all={s.planning.in + s.planning.out + s.planning.conflicts} />}<Recorded /></Details>;
