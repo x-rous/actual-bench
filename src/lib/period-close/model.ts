@@ -4,7 +4,7 @@ import { comparesRecord, ruleConditionSchema, type RuleCondition } from "@/lib/t
 import type { BillDays } from "./days";
 
 /**
- * What Period Close keeps in Bench's own database, shared by the server and the page. Amounts are signed integer minor units in Actual's
+ * What Monthly Close keeps in Bench's own database, shared by the server and the page. Amounts are signed integer minor units in Actual's
  * sign, dates `YYYY-MM-DD` and months `YYYY-MM`. Nothing here is ever written to Actual, and no transaction is kept.
  */
 

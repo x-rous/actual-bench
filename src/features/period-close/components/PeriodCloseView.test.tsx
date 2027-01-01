@@ -127,7 +127,7 @@ it("shows the chosen check beside the list, and takes the user to what was found
   await userEvent.click(line("Transaction quality"));
   await userEvent.click(details().getByRole("button", { name: /^Review: Transaction quality/ }));
   expect(push).toHaveBeenCalledWith("/transactions?view=review");
-  expect(useTransactionsLink.getState().asked).toMatchObject({ budgetSyncId: "b1", review: ["duplicate:x+y"], origin: { back: "/period-close?month=2026-01", to: "January 2026 close" } });
+  expect(useTransactionsLink.getState().asked).toMatchObject({ budgetSyncId: "b1", review: ["duplicate:x+y"], origin: { back: "/monthly-close?month=2026-01", to: "January 2026 close" } });
 });
 
 it("lets the user be content with what was found, counts it apart from passed, and asks again when it changes", async () => {
@@ -163,7 +163,7 @@ it("goes to a month from the strip, and not to one that has not begun", async ()
   jest.useFakeTimers({ now: new Date("2026-03-10T12:00:00Z"), doNotFake: ["setTimeout", "setInterval", "queueMicrotask", "nextTick", "setImmediate", "requestAnimationFrame"] });
   try {
     state = { ...state, months: { "2026-02": "closed-with-exceptions" } }; show(); await screen.findByText(/checks passed/);
-    await userEvent.click(screen.getByRole("button", { name: /^Feb.*Closed with exceptions/ })); expect(replace).toHaveBeenCalledWith("/period-close?month=2026-02", { scroll: false });
+    await userEvent.click(screen.getByRole("button", { name: /^Feb.*Closed with exceptions/ })); expect(replace).toHaveBeenCalledWith("/monthly-close?month=2026-02", { scroll: false });
     expect(screen.getByRole("button", { name: /^Apr.*not begun/ })).toBeDisabled(); expect(screen.getByRole("button", { name: /^Mar.*Not started/ })).toBeEnabled();
   } finally { jest.useRealTimers(); }
 });
@@ -246,7 +246,7 @@ it("ticks a task by the entry that is there, and leads to it", async () => {
   expect(await card().findByText("Matched")).toBeInTheDocument(); expect(line("Custom tasks")).toHaveTextContent("1 of 1"); expect(card().getByRole("checkbox")).toBeChecked(); expect(card().getByRole("checkbox")).toBeDisabled();
   await openTask("Send money home");
   await userEvent.click(details().getByRole("button", { name: /View transaction/ }));
-  expect(useTransactionsLink.getState()).toMatchObject({ link: { constraints: { namedIds: ["x"] }, origin: { back: "/period-close?month=2026-01" } } });
+  expect(useTransactionsLink.getState()).toMatchObject({ link: { constraints: { namedIds: ["x"] }, origin: { back: "/monthly-close?month=2026-01" } } });
 });
 
 it("lets the user choose between two entries, take it back, and skip with a reason", async () => {

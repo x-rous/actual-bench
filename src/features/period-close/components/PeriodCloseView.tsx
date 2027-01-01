@@ -78,7 +78,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   const checks = useChecks(connection, span, kept ?? NOTHING_KEPT, settled && !!kept && !close, latest, inSettings), backup = useCloseBackup(connection, /* One that could not be read again can be older than what Bench has, so nothing is followed by it. */ state.isError ? null : close);
   const [drafts, setDrafts] = useState<readonly string[]>([]), here = `${connection.id}:${connection.budgetSyncId}:${month}${close ? ":closed" : ""}`, [chosen, setChosen] = useState(chosenBefore), pane = useRef<HTMLDivElement>(null);
   useEffect(() => { chosenBefore = chosen; }, [chosen]);
-  const go = (to: string) => leave(() => { setDrafts([]); router.replace(`/period-close?month=${to}`, { scroll: false }); }), shut = () => setDialog(null), openSettings = (at: SettingsPart) => leave(() => setSettingsAt(at));
+  const go = (to: string) => leave(() => { setDrafts([]); router.replace(`/monthly-close?month=${to}`, { scroll: false }); }), shut = () => setDialog(null), openSettings = (at: SettingsPart) => leave(() => setSettingsAt(at));
   const saveSettings = async (next: typeof settings, revision: number) => { setSaving(true); try { await change.mutateAsync({ action: "settings", month, settings: next, revision }); } finally { setSaving(false); } };
 
   const results = IN_ORDER.map((id) => ({ id, view: checks.checks[id] })), read = (id: CheckId) => checks.checks[id].result, waiting = results.some((r) => !r.view.result), tasks = checks.tasks, tasksLeft = tasks.filter(isTaskLeft).length;
@@ -103,7 +103,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   const target = close ? close.snapshot.target && `Target was ${formatDay(close.snapshot.target)}` : targetWords(settings.closing, month, today);
   const header = (
     <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-4 py-2">
-      <h1 className="text-base font-semibold">Period Close</h1>
+      <h1 className="text-base font-semibold">Monthly Close</h1>
       <div className="ml-auto flex flex-wrap items-center gap-2">
         {kept && !close && <Button size="sm" variant="outline" disabled={checks.checking} onClick={checks.refresh}><RefreshCw className={cn(checks.checking && "animate-spin motion-reduce:animate-none")} />Check again</Button>}
         <Button size="sm" variant="outline" disabled={!kept} aria-pressed={inSettings} onClick={() => { if (!inSettings) openSettings("general"); }}><Settings2 />Settings</Button>

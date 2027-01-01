@@ -14,7 +14,7 @@ const PAGES: Record<string, PageStarts> = {
   "/rules/diagnostics": { ask: ["Which rules are broken or never run?", "Which rules repeat each other?"], skills: ["tidy-up"] },
   "/schedules": { ask: ["What is due in the next 30 days?", "What do my repeated payments cost in a year, and which went up?", "Which schedules were missed?"], skills: ["subscription-audit"] },
   "/transactions": { ask: ["Which entries need a category, and which one fits?", "What are my largest payments this month?", "Which entries are not cleared yet?"], skills: ["tidy-up", "balance-check"] },
-  "/period-close": { ask: ["What is left to do before I close last month?", "How did last month compare with the one before?", "Which entries need a category, and which one fits?"], skills: ["month-end-close", "monthly-review"] },
+  "/monthly-close": { ask: ["What is left to do before I close last month?", "How did last month compare with the one before?", "Which entries need a category, and which one fits?"], skills: ["month-end-close", "monthly-review"] },
   "/financial-insights": { ask: ["How has my net worth moved this year, and why?", "Show my income statement for last year", "Which payees did I spend the most on in the last 6 months?"], skills: ["monthly-review", "safety-net"] },
   "/budget-management": { ask: ["Which categories are overspent this month?", "How do I deal with an overspent category?", "Why does Budget Cockpit show more spent than Financial Insights?"], skills: ["plan-next-month", "month-end-close"] },
   "/cashflow-planning": { ask: ["What is the lowest my cash will get in the next 12 months?", "What does my plan expect me to spend next March?"], skills: ["can-i-afford", "safety-net"] },

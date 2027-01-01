@@ -18,7 +18,7 @@ import { coverageOf, type CoverageState } from "./coverage";
 import type { AccountsRead, BudgetRead, CardsRead, CloseAccount, LoanRead, Pair, QualityRead, ScheduleEntry, SchedulesRead, Span, UnreconciledRead } from "./reads";
 import { uncategorizedFilter } from "./reads";
 
-/** Where something is put right. Period Close itself changes nothing in Actual. */
+/** Where something is put right. Monthly Close itself changes nothing in Actual. */
 export type Fix = { label: string } & ({ to: "filter"; filter: Partial<LedgerFilter> } | { to: "entries"; title: string; ids: string[] } | { to: "review"; keys: string[] } | { to: "page"; href: string } | { to: "settings" });
 export type Finding = { key: string; text: string; detail?: string; amountMinor?: number; /** Nothing wrong was found: it could not be looked at. */ unknown?: true; /** Still to come, or past its day; without it, something to look at. */ state?: "awaiting" | "overdue"; fix?: Fix };
 export type CheckResult = { status: CheckStatus; summary: string; findings: Finding[]; fixes: Fix[]; /** What it went by, also where all is well. */ evidence?: Evidence; /** It does not apply because nothing was set up for it. */ notSetUp?: true };

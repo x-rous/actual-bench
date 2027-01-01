@@ -6,7 +6,7 @@ import type { Tone } from "@/lib/period-close/model";
 import { cn } from "@/lib/utils";
 import { TONE } from "./shared";
 
-/** The parts every screen of Period Close is made of: flat, from edge to edge, with thin lines between them. */
+/** The parts every screen of Monthly Close is made of: flat, from edge to edge, with thin lines between them. */
 export const toneText = (tone: Tone | undefined) => tone && TONE[tone === "late" ? "bad" : tone];
 
 const CHIP: Record<Tone, ComponentProps<typeof Badge>["variant"]> = { good: "status-active", look: "status-warning", late: "status-error", bad: "status-error", quiet: "status-inactive" };

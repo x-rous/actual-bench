@@ -39,7 +39,7 @@ Other planning and historical docs are context only; their status text is never 
 | Cross Budget Sync | Preview first; written on **Apply** or opted-in safe-only automation |
 | Bank Reconciliation | Staged in session; written on **Apply** after a pre-flight re-read confirms rows are unchanged; never writes a category |
 | Sync flows, run history, FX registry, health metadata | App DB |
-| Period Close | App DB only (settings, tasks, typed balances, month records), each written at once; never writes Actual |
+| Monthly Close | App DB only (settings, tasks, typed balances, month records), each written at once; never writes Actual |
 | Credit cards | App DB; each explicit **Save** writes immediately as one guarded change set; never writes Actual |
 | Cashflow Planning | App DB; each plan edit is saved automatically a moment later with a revision check (a plan changed elsewhere is never overwritten silently); per-plan undo; reads Actual, never writes it, and never touches global staged Save |
 | Diagnostics, ActualQL | Read-only unless a named workflow applies changes |

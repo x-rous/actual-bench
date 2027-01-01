@@ -40,7 +40,7 @@ export function useFix(budgetSyncId: string, month: string, onSettings: () => vo
   return (fix: Fix, about: string) => {
     if (fix.to === "settings") return onSettings();
     if (fix.to === "page") return router.push(fix.href);
-    const link = useTransactionsLink.getState(), back = `/period-close?month=${month}`, origin = { back, to: `${monthName(month)} close`, about };
+    const link = useTransactionsLink.getState(), back = `/monthly-close?month=${month}`, origin = { back, to: `${monthName(month)} close`, about };
     if (fix.to === "entries") link.hand({ budgetSyncId, title: fix.title, base: emptyFilterState(), picks: emptyPicks(), constraints: { namedIds: fix.ids }, back, origin });
     else link.ask({ budgetSyncId, filter: fix.to === "filter" ? fix.filter : {}, origin, ...(fix.to === "review" ? { review: fix.keys } : {}) });
     router.push(fix.to === "review" ? "/transactions?view=review" : "/transactions");

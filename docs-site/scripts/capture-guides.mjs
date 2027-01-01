@@ -256,7 +256,7 @@ try {
   }
   if (want("close") && !isLocal()) console.log("skipped  close: it closes a month, so it needs a local seed (BENCH_URL)");
   else if (want("close")) {
-    await nav(page, "Period Close", 9000);
+    await nav(page, "Monthly Close", 9000);
     const line = (name) => page.getByRole("navigation", { name: "Monthly checklist" }).getByRole("button", { name: new RegExp(`^${name}( |$)`) });
     // The seed ends in 2026, and the page opens with the month before today.
     const months = page.getByRole("region", { name: "Months" });
@@ -264,18 +264,18 @@ try {
     await months.getByRole("button", { name: /^Oct/ }).click();
     await page.waitForTimeout(9000);
     const part = (name) => page.getByRole("region", { name, exact: true });
-    await step("period-close-settings", async () => {
+    await step("monthly-close-settings", async () => {
       await page.getByRole("button", { name: "Settings", exact: true }).click();
       await part("General").getByText("On a specific day of the week after a date").click();
       await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^Accounts/ }).click();
       await page.getByRole("button", { name: "Require reconciliation for all bank accounts" }).click();
       await page.mouse.move(0, 0);
-      await shoot(page, "period-close-settings", belowChrome(640));
+      await shoot(page, "monthly-close-settings", belowChrome(640));
       await page.getByRole("button", { name: "Save settings" }).click();
       await line("Account balances").waitFor();
       await page.waitForTimeout(5000);
     });
-    await step("period-close-tasks", async () => {
+    await step("monthly-close-tasks", async () => {
       const editor = part("Add task");
       const pick = async (label, option) => {
         await editor.getByLabel(label, { exact: true }).click();
@@ -307,7 +307,7 @@ try {
       // Tall enough for the whole editor: what is stuck to an edge would cover the rest.
       const size = page.viewportSize();
       await page.setViewportSize({ width: size.width, height: 1400 });
-      await element(editor, "period-close-task-rule");
+      await element(editor, "monthly-close-task-rule");
       await page.setViewportSize(size);
       await save();
       await add("File the receipts");
@@ -317,9 +317,9 @@ try {
       await part("Custom tasks").getByRole("button", { name: "Pay the rewards card", exact: true }).click();
       await page.waitForTimeout(1500);
       await page.mouse.move(0, 0);
-      await element(part("Custom tasks"), "period-close-tasks");
+      await element(part("Custom tasks"), "monthly-close-tasks");
     });
-    await step("period-close-balances", async () => {
+    await step("monthly-close-balances", async () => {
       await line("Account balances").click();
       // One account that agrees with the bank, and one that does not.
       const fields = page.getByRole("textbox", { name: /^Bank closing balance/ });
@@ -331,32 +331,32 @@ try {
         await page.waitForTimeout(1500);
       }
       await page.mouse.move(0, 0);
-      await element(part("Account balances"), "period-close-balances");
+      await element(part("Account balances"), "monthly-close-balances");
     });
-    await step("period-close", async () => {
+    await step("monthly-close", async () => {
       await page.getByRole("navigation", { name: "Monthly checklist" }).getByRole("button", { name: /^Overview/ }).click();
       await page.mouse.move(0, 0);
-      await shoot(page, "period-close", belowChrome(640));
+      await shoot(page, "monthly-close", belowChrome(640));
     });
-    await step("period-close-cards", async () => {
+    await step("monthly-close-cards", async () => {
       await line("Credit cards").click();
-      await element(part("Credit cards"), "period-close-cards");
+      await element(part("Credit cards"), "monthly-close-cards");
     });
-    await step("period-close-budget", async () => {
+    await step("monthly-close-budget", async () => {
       await line("Budget review").click();
-      await shoot(page, "period-close-budget", belowChrome(760));
+      await shoot(page, "monthly-close-budget", belowChrome(760));
     });
-    await step("period-close-confirm", async () => {
+    await step("monthly-close-confirm", async () => {
       await page.getByRole("button", { name: "Close month" }).click();
       const accept = dialog().getByRole("checkbox", { name: "Accept what is still open" });
       await accept.click({ timeout: 60000 });
       await dialog().getByRole("textbox").fill("Bank interest arrives next week");
       await page.waitForTimeout(500);
-      await element(dialog(), "period-close-confirm");
+      await element(dialog(), "monthly-close-confirm");
       await page.getByRole("button", { name: "Confirm close" }).click();
       await page.getByText("as recorded at close").waitFor({ timeout: 60000 });
       await page.waitForTimeout(3000);
-      await shoot(page, "period-close-closed", belowChrome(640));
+      await shoot(page, "monthly-close-closed", belowChrome(640));
     });
   }
 } finally {

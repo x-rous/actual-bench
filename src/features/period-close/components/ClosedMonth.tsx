@@ -53,7 +53,7 @@ export function ClosedDetails({ close, item, lost, onBackup }: { close: CloseRec
   const accepted = s.accepted && [...s.checks.filter((c) => s.accepted!.checks.includes(c.id)).map((c) => `${CHECK_LABEL[c.id]} (${STATUS_LABEL[c.status].toLowerCase()})`), ...s.tasks.filter((t) => s.accepted!.tasks.includes(t.id)).map((t) => `${t.name} (${wordOf(t).toLowerCase()})`)];
   return (
     <Details title={`${monthName(s.month)} closed`} badge={<State tone={accepted ? "look" : "good"}>{accepted ? "With exceptions" : "Nothing left open"}</State>}
-      summary={[`Period ended ${formatDay(s.periodEnd)}`, s.evidenceAt ? `Evidence read ${moment(s.evidenceAt)}` : null].filter(Boolean).join(" · ")}>
+      summary={[`Month ended ${formatDay(s.periodEnd)}`, s.evidenceAt ? `Evidence read ${moment(s.evidenceAt)}` : null].filter(Boolean).join(" · ")}>
       <DayLine label="Closed" day={moment(close.closedAt)} note={s.target ? `${closedAgainst(dayOfMoment(close.closedAt), s.target)}, ${formatDay(s.target)}` : undefined} />
       <Figures items={[figure("Income", s.receivedMinor), figure("Spending", s.spentMinor), figure("Net", s.netMinor), ...(s.plannedMinor === null ? [] : [figure(s.budgetMode === "envelope" ? "Assigned" : "Planned spending", s.plannedMinor)])]} />
       {s.netNote && <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">{s.netNote}</p>}

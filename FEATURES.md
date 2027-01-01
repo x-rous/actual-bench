@@ -66,9 +66,9 @@
 - **Open in Transactions:** on read-only transaction lists of other pages, with a way back. CSV export of the list or the selection; charts of the list
 - Not included: moving an entry to another account, posting a schedule, importing or reconciling (links to Bank Reconciliation), a running balance and pasting from a spreadsheet
 
-## Period Close
+## Monthly Close
 
-**Financial Management → Period Close** (experimental) is one page to finish a month: what still needs attention, where to put it right, and a record of the month once it is closed. It only reads Actual, in Direct and HTTP mode; everything it keeps is in Bench.
+**Financial Management → Monthly Close** (experimental) is one page to finish a month: what still needs attention, where to put it right, and a record of the month once it is closed. It only reads Actual, in Direct and HTTP mode; everything it keeps is in Bench.
 
 - **Months:** opens at the last month that is over; the month is in the address, so coming back from another page keeps it. A strip with the 12 months of a year shows Not started, In progress, Closed and closed with exceptions, with the planned or the actual closing day under each, and leads to each. The running month can be looked at, not closed
 - **Checklist and details:** a list grouped by what closing a month asks (Is my data accurate? Are my obligations met? Monthly review), with a word on how each line stands and the details of the chosen line beside it, or under it on a small screen. It opens at an overview: the planned closing day, the figures of the month, what is left with a button to each, and what is done. A closed month has the same layout with what was recorded

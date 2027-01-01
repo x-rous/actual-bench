@@ -4,7 +4,7 @@ import { billDays, type BillDays } from "@/lib/period-close/days";
 import { AppDbConflictError, AppDbValidationError } from "./errors";
 import type { SqliteDatabase } from "./types";
 
-/** What Period Close keeps about a budget: its settings, what was done in each month, and the closes. Actual is never touched. */
+/** What Monthly Close keeps about a budget: its settings, what was done in each month, and the closes. Actual is never touched. */
 
 const requireBudget = (id: string) => { const budget = id.trim(); if (!budget) throw new AppDbValidationError("budgetSyncId is required"); return budget; };
 const requireMonth = (month: string) => { if (!monthSchema.safeParse(month).success) throw new AppDbValidationError("month must be YYYY-MM"); return month; };
@@ -21,7 +21,7 @@ function settingsOf(db: SqliteDatabase, budget: string): { settings: CloseSettin
   const row = db.prepare("SELECT body, revision FROM period_close_settings WHERE budget_sync_id = ?").get<{ body: string; revision: number }>(budget);
   if (!row) return { settings: DEFAULT_SETTINGS, revision: 0 };
   const settings = settingsSchema.safeParse(upgradeSettings(parsed(row.body)));
-  if (!settings.success) throw new Error("The settings of Period Close cannot be read by this version of Bench.");
+  if (!settings.success) throw new Error("The settings of Monthly Close cannot be read by this version of Bench.");
   return { settings: settings.data, revision: row.revision };
 }
 /** Entries that stand for a task in another month: chosen by the user there, or kept with its close. */
