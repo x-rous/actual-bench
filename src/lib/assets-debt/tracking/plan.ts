@@ -1262,8 +1262,10 @@ export function planTracking(input: TrackingInput): TrackingResult {
       const payer = installments.find((x) => x !== current && x.payment?.date === clearedOn);
       if (payer && holdsEarlierInterest(payer)) paidInLaterInstallment.add(current.no);
       if (clearedOn) settledOn.set(current.no, clearedOn);
-      // Entries of one day have no order, so the payoff is the largest of them, not an installment paid late on that day.
-      const payoff = loanRows.filter((r) => r.date === clearedOn && r.amount > 0).sort((a, b) => b.amount - a.amount)[0], settledBy = payoff ? byId.get(paymentOfRow.get(payoff.id) ?? "") ?? { id: payoff.id, date: payoff.date, amountMinor: payoff.amount } : payer?.payment;
+      // Entries of one day have no order. A payment that is no more than its own installment paid nothing else, and where
+      // more than one is left it is not known which of them was the payoff, so none is named.
+      const thatDay = new Map(loanRows.filter((r) => r.date === clearedOn && r.amount > 0).map((r) => { const p = byId.get(paymentOfRow.get(r.id) ?? "") ?? { id: r.id, date: r.date, amountMinor: r.amount }; return [p.id, p] as const; }));
+      const able = [...thatDay.values()].filter((p) => !installments.some((x) => x.payment?.id === p.id && p.amountMinor <= x.scheduledMinor + debt.toleranceMinor)), settledBy = able.length === 1 ? able[0] : undefined;
       // Its own period's interest, so the installments one payoff paid count each day's interest once.
       installments[i] = { ...current, status: "recorded", interestMinor: ownInterest, calculatedInterestMinor: ownInterest, note: `Paid when the loan was paid off on ${clearedOn}.`, ...(settledBy ? { settledBy } : {}) };
     }
