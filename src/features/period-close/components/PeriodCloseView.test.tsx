@@ -269,7 +269,7 @@ it("does not call a task done when its entries could not be read", async () => {
 it("adds a task from the page that begins with its month, and refuses a rule that says nothing", async () => {
   show(); await screen.findByText(/checks passed/);
   await userEvent.click(screen.getByRole("button", { name: "Add task" }));
-  const sheet = await screen.findByRole("dialog"); await userEvent.type(within(sheet).getByRole("textbox", { name: "Task" }), "Look at investments");
+  const sheet = await screen.findByRole("dialog"); await userEvent.type(within(sheet).getByRole("textbox", { name: "Name" }), "Look at investments");
   await userEvent.click(within(sheet).getByRole("radio", { name: /Match a transaction/ })); await userEvent.click(within(sheet).getByRole("button", { name: "Save task" }));
   expect(within(sheet).getByRole("alert")).toHaveTextContent("Say what to look for"); expect(sent).toEqual([]);
   await userEvent.click(within(sheet).getByRole("radio", { name: /I tick it/ })); await userEvent.click(within(sheet).getByRole("button", { name: "Save task" }));
@@ -446,7 +446,7 @@ it("keeps the editor and the reason of a task as they are while they are being s
   answer.mockImplementation(async (url: string, init?: RequestInit) => { if (init?.body && /"(choice|settings)"/.test(String(init.body))) await new Promise<void>((r) => { go = r; }); return before(url, init); });
   await userEvent.click(screen.getByRole("button", { name: "Skip this month" })); const why = screen.getByRole("textbox", { name: /Reason for skipping/ }); await userEvent.type(why, "Travel"); await userEvent.click(screen.getByRole("button", { name: "Skip it" }));
   expect(why).toHaveAttribute("readonly"); expect(why).toHaveValue("Travel"); await act(async () => { go(); }); expect(await screen.findByText(/Left out this month · Travel/)).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Edit Check receipts" })); await userEvent.type(screen.getByRole("textbox", { name: "Task" }), " now"); await userEvent.click(screen.getByRole("button", { name: "Save task" }));
+  await userEvent.click(screen.getByRole("button", { name: "Edit Check receipts" })); await userEvent.type(screen.getByRole("textbox", { name: "Name" }), " now"); await userEvent.click(screen.getByRole("button", { name: "Save task" }));
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }); expect(screen.getByRole("dialog")).toBeInTheDocument(); expect(screen.queryByText("Leave without saving this task?")).not.toBeInTheDocument(); await act(async () => { go(); }); await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
 it("tests a rule in another month by what the task took there", async () => {
@@ -455,4 +455,41 @@ it("tests a rule in another month by what the task took there", async () => {
   state = { ...state, settings: { ...state.settings, tasks: [later] } }; reads.readTaskEntries.mockResolvedValue(found(entry("x", "2026-02-24"))); show(); await screen.findByText(/checks passed/);
   await userEvent.click(screen.getByRole("button", { name: "Manage" })); await userEvent.click(await screen.findByRole("button", { name: /^Edit/ })); await userEvent.click(screen.getByRole("button", { name: "Test rule" }));
   await waitFor(() => expect(here.mock.calls.some(([url]) => String(url).includes("month=2026-02"))).toBe(true)); await waitFor(() => expect(screen.getByRole("button", { name: "Test rule" })).toBeEnabled()); expect(screen.queryByText(/Match found/)).not.toBeInTheDocument();
+});
+
+describe("settings", () => {
+  const open = async (part: string) => { show(); await screen.findByText(/checks? passed/); await userEvent.click(screen.getByRole("button", { name: "Settings" })); const sheet = within(await screen.findByRole("dialog")); if (part !== "General") await userEvent.click(sheet.getByRole("tab", { name: part })); return sheet; };
+  const save = async (sheet: Awaited<ReturnType<typeof open>>) => { await userEvent.click(sheet.getByRole("button", { name: "Save settings" })); await waitFor(() => expect(sent.at(-1)).toMatchObject({ action: "settings" })); return (sent.at(-1) as Extract<CloseCommand, { action: "settings" }>).settings; };
+  it("say the whole day of the target, and up to when card bills count", async () => {
+    const sheet = await open("General"); expect(sheet.getByText("Target for January 2026").nextSibling).toHaveTextContent("None"); expect(sheet.getByText("Card bills counted").nextSibling).toHaveTextContent("Due up to Saturday, 7 February 2026");
+    await userEvent.click(sheet.getByRole("radio", { name: "On a specific day of the week after a date" })); expect(sheet.getByText("Target for January 2026").nextSibling).toHaveTextContent("Sunday, 8 February 2026");
+  });
+  it("tell chosen accounts from suggested ones, why some are left out, and change the listed ones together", async () => {
+    const account = (id: string, name: string, accountClass: string | null) => ({ id, name, closed: false, accountClass });
+    reads.readAccountBalances.mockResolvedValue({ accounts: [account("a", "Everyday", "bank"), account("b", "Empty", "bank"), account("c", "Broker", "investment"), account("d", "Box", null)], balances: new Map([["a", 5_000]]), cleared: new Map(), active: new Set(["a"]), statements: new Map() });
+    state = { ...state, settings: { ...state.settings, reconcile: ["a"] } }; const sheet = await open("Accounts");
+    expect(sheet.getByRole("region", { name: "Chosen by you" })).toHaveTextContent("Everyday"); expect(sheet.getByRole("region", { name: "Suggested by type" })).toHaveTextContent("Empty"); expect(sheet.getByRole("region", { name: "Other accounts" })).toHaveTextContent("Broker");
+    expect(sheet.getByText("2 to verify · 1 to be fully reconciled")).toBeInTheDocument(); expect(sheet.getByText(/In January 2026 it is 1: 1 account had no balance/)).toBeInTheDocument(); expect(sheet.getByText(/1 account has no type/)).toBeInTheDocument();
+    await userEvent.type(sheet.getByRole("textbox", { name: "Search accounts" }), "Br"); await userEvent.click(sheet.getByRole("button", { name: "Verify balance: select all listed" })); await userEvent.click(sheet.getByRole("button", { name: "Require reconciliation for all bank accounts" }));
+    expect(await save(sheet)).toMatchObject({ include: ["c"], exclude: [], reconcile: ["a", "b"] });
+  });
+  it("ask before a task is deleted", async () => {
+    const sheet = await open("My tasks"); await userEvent.click(sheet.getByRole("button", { name: "Delete Check receipts" })); await userEvent.click(sheet.getByRole("button", { name: "Keep it" })); expect(sheet.getByRole("button", { name: "Edit Check receipts" })).toBeInTheDocument();
+    await userEvent.click(sheet.getByRole("button", { name: "Delete Check receipts" })); await userEvent.click(sheet.getByRole("button", { name: "Delete task" })); expect((await save(sheet)).tasks).toEqual([]);
+  });
+  it("warn when the backup rule is gone, and only while a backup is wanted", async () => {
+    state = { ...state, settings: { ...state.settings, backup: { after: true, policyId: "old" } } }; const sheet = await open("Backup"); expect(await sheet.findByRole("alert")).toHaveTextContent("The rule you chose is gone"); await userEvent.click(sheet.getByRole("checkbox", { name: /Create a backup/ }));
+    expect(sheet.queryByRole("alert")).not.toBeInTheDocument(); expect(sheet.getByRole("combobox", { name: "Backup rule" })).toBeDisabled();
+  });
+});
+it("keeps what is outstanding, awaited, reviewed and passed apart before closing, and leads back to a line", async () => {
+  state = { ...state, settings: { ...state.settings, tasks: [{ ...newTask("u", "Call the bank", null), schedule: { frequency: "monthly", first: null, due: { offset: 1, day: 5 } } }] }, done: [] };
+  reads.readQuality.mockResolvedValue({ uncategorized: 2, duplicates: [], transfers: [], inReview: true }); show(); const dialog = within(await openDialog()), out = within(await dialog.findByRole("region", { name: "Outstanding" }));
+  expect(out.getByText("Transaction quality")).toBeInTheDocument(); expect(dialog.getByText("Passed").nextSibling).toHaveTextContent("Account balances"); expect(dialog.getByText("Passed").nextSibling).not.toHaveTextContent("Transaction quality");
+  await userEvent.click(out.getByRole("button", { name: "Review Transaction quality" })); await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument()); expect(details().getByRole("heading", { name: "Transaction quality" })).toBeInTheDocument(); expect(sent).toEqual([]);
+});
+it("says when what was read is a while ago", async () => {
+  const clock = jest.spyOn(Date, "now"), at = Date.now(); show(); await screen.findByText(/^Checked /); expect(screen.queryByText(/may be out of date/)).not.toBeInTheDocument();
+  clock.mockReturnValue(at - 20 * 60_000); await userEvent.click(screen.getByRole("button", { name: "Check again" })); await waitFor(() => expect(screen.queryByText("Checking again…")).not.toBeInTheDocument()); clock.mockRestore();
+  expect(await screen.findByText(/may be out of date/)).toBeInTheDocument();
 });

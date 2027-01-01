@@ -26,7 +26,7 @@ export const Figures = ({ items }: { items: readonly Figure[] }) => (
 
 export type Head = { label: string; right?: boolean; /** Takes the room that is left. */ wide?: boolean; /** Only for a screen reader. */ quiet?: boolean };
 /** A name: whole on one line where there is room for it. */
-export const title = "min-w-32 2xl:whitespace-nowrap";
+export const title = "min-w-32 @min-[50rem]:whitespace-nowrap";
 export const number = "text-right whitespace-nowrap tabular-nums", when = "whitespace-nowrap tabular-nums";
 /** One table for every screen: figures on the right, and no wider than an eye can follow along a line. */
 export const Table = ({ caption, heads, children }: { caption: string; heads: readonly Head[]; children: ReactNode }) => (

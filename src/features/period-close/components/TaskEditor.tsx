@@ -58,6 +58,8 @@ function draftOf(f: Fields, task: CloseTask) {
 const Field = ({ label, children }: { label: string; children: ReactNode }) => <div className="grid gap-1.5 sm:grid-cols-[7.5rem_minmax(0,1fr)] sm:items-start"><span aria-hidden className="pt-1 text-[13px] text-muted-foreground">{label}</span><div className="min-w-0 space-y-1.5">{children}</div></div>;
 
 /** One task: how it is done, and when it comes back. The same editor on the page and in the settings; nothing is kept before it is saved. */
+const Part = ({ title, children }: { title: string; children: ReactNode }) => { const id = useId(); return <section aria-labelledby={id} className="space-y-2.5 border-t border-border pt-4 first:border-0 first:pt-0"><h3 id={id} className="text-[13px] font-semibold">{title}</h3>{children}</section>; };
+
 export function TaskEditor({ task, isNew, month, tags, onTest, saveLabel, saveNote, onSave, onCancel, onDirty }: TaskEditorProps) {
   const [f, setF] = useState(() => fieldsOf(task)), [busy, setBusy] = useState<"test" | "save" | null>(null), [problem, setProblem] = useState<string | null>(null), [tested, setTested] = useState<{ of: Fields; result: TaskResult } | null>(null), [tried, setTried] = useState(false), nameId = useId(), noteId = useId();
   const reference = useTransactionReference(), /** Of the rule as it is now: a test of what it was before a change says nothing any more. */ found = tested?.of === f ? tested.result : null;
@@ -73,10 +75,11 @@ export function TaskEditor({ task, isNew, month, tags, onTest, saveLabel, saveNo
     <form className="flex min-h-0 flex-1 flex-col" onSubmit={(e) => { e.preventDefault(); if (!busy) void save(); }}>
       {/* What is changed while it is being saved would be lost when the editor closes. */}
       <div inert={busy === "save"} className="min-h-0 flex-1 space-y-5 overflow-auto p-4 text-[13px]">
-        <div className="space-y-1"><Label htmlFor={nameId}>Task</Label><Input id={nameId} autoFocus value={f.name} maxLength={120} placeholder="Such as: Send money to my parents" onChange={(e) => set({ name: e.target.value })} className="text-[13px]" /></div>
+        <Part title="Task"><div className="space-y-1"><Label htmlFor={nameId}>Name</Label><Input id={nameId} autoFocus value={f.name} maxLength={120} placeholder="Such as: Send money to my parents" onChange={(e) => set({ name: e.target.value })} className="text-[13px]" /></div>
         <ChoiceCards legend="How it is done" name="completion" columns={2} value={f.kind} onChange={(kind) => set({ kind })} options={[{ value: "manual", title: "I tick it", detail: "Something only you can tell, such as reviewing investments" }, { value: "transaction", title: "Match a transaction", detail: "Done once a fitting entry is in Actual, such as a transfer to a credit card" }]} />
+        <div className="space-y-1"><Label htmlFor={noteId}>Note (optional)</Label><Input id={noteId} value={f.note} maxLength={300} onChange={(e) => set({ note: e.target.value })} className="text-[13px]" /></div></Part>
 
-        <section aria-label="When" className="space-y-2">
+        <Part title="Schedule">
           <Field label="Repeats"><div className={row}>
             <Select size="sm" className="w-44" aria-label="Repeats" value={f.frequency} onValueChange={(v) => set({ frequency: v as Fields["frequency"], first: f.first ?? month })} options={[{ value: "once", label: "Only one month" }, { value: "monthly", label: "Every month" }, { value: "quarterly", label: "Every 3 months" }, { value: "yearly", label: "Every year" }]} />
             <span className="text-muted-foreground">{f.frequency === "once" ? "in" : "from"}</span>
@@ -85,9 +88,9 @@ export function TaskEditor({ task, isNew, month, tags, onTest, saveLabel, saveNo
             <Select size="sm" className="w-36" aria-label="Due day" value={f.day} onValueChange={(day) => set({ day, ...(day && !f.day && looks ? { scope: "due" as const } : !day && f.scope === "due" ? { scope: "month" as const } : {}) })} options={DAYS} />
             {f.day && <Select size="sm" className="w-44" aria-label="Month it is due in" value={f.offset} onValueChange={(v) => set({ offset: v as "0" | "1" })} options={[{ value: "0", label: "of the month itself" }, { value: "1", label: "of the month after" }]} />}
           </div>{occurrence?.due && <p className={hint}>For {monthName(occurrence.month)}: due on {formatDay(occurrence.due)}</p>}</Field>
-        </section>
+        </Part>
 
-        {looks && <section aria-label="What to look for" className="space-y-2 border-t border-border pt-4">
+        {looks && <Part title="Matching conditions">
           <ConditionsEditor value={f.rule} onChange={(rule) => set({ rule })} fields={["payee", "category", "account", "notes"]} />
           <Field label="Direction"><div className={row}><Select size="sm" className="w-44" aria-label="Direction" value={f.direction} onValueChange={(v) => set({ direction: v as Fields["direction"] })} options={[{ value: "out", label: "Money out" }, { value: "in", label: "Money in" }, { value: "any", label: "In or out" }]} /></div></Field>
           <Field label="Transfer with"><div className="max-w-80"><SearchableCombobox ariaLabel="Account at the other end of a transfer" value={f.other} options={reference.accountOptions} onChange={(other) => set({ other })} noneLabel="Any account, or no transfer" placeholder="Any account, or no transfer" /></div></Field>
@@ -101,13 +104,12 @@ export function TaskEditor({ task, isNew, month, tags, onTest, saveLabel, saveNo
             {f.scope === "due" && (["before", "after"] as const).map((side) => <Select key={side} size="sm" className="w-32" aria-label={`Days ${side} the due day`} value={String(f.around[side])} onValueChange={(v) => set({ around: { ...f.around, [side]: Number(v) } })} options={[...new Set([...AROUND, f.around[side]])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: `${n} ${n === 1 ? "day" : "days"} ${side}` }))} />)}
           </div>
             {occurrence && <p className={hint}>For {monthName(occurrence.month)}: {window ? `${formatDay(window.from)} to ${formatDay(window.to)}` : `entries dated in the month or tagged #${occurrence.month}`}</p>}</Field>
-          <div className="space-y-2 rounded-md border border-border bg-muted/20 px-3 py-2">
+          </Part>}
+        {looks && <Part title="Test and preview">
             <div className={row}><Button type="button" size="sm" variant="outline" disabled={!!busy || !at} onClick={() => void test()}>{busy === "test" && <Loader2 className="animate-spin motion-reduce:animate-none" />}Test rule</Button><span className={hint}>{at ? `Shows what it finds for ${monthName(at)}. Nothing is saved or changed.` : "Fill in the rule to test it."}</span></div>
             <div aria-live="polite">{found && <TestResult found={found} />}</div>
-          </div>
-        </section>}
+        </Part>}
 
-        <div className="space-y-1"><Label htmlFor={noteId}>Note (optional)</Label><Input id={noteId} value={f.note} maxLength={300} onChange={(e) => set({ note: e.target.value })} className="text-[13px]" /></div>
         {!isNew && <p className={hint}>A change counts for every month that is not closed. Closed months keep what was recorded.</p>}
       </div>
       <SheetFooter className="flex-col gap-2 border-t border-border">

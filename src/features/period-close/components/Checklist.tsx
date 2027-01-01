@@ -25,7 +25,7 @@ export function Checklist({ groups, selected, onSelect }: { groups: readonly Gro
           {g.items.length ? <ul>{g.items.map(({ id, title, look: { icon: Icon, tone, spin }, word, tick }) => {
             const on = id === selected;
             return (
-              <li key={id} className={cn("relative flex items-start gap-2.5 px-4 py-1.5 text-[13px] hover:bg-muted/50", on && "bg-accent before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-foreground hover:bg-accent")}>
+              <li key={id} className={cn("relative flex items-start gap-2.5 px-4 py-2 text-[13px] hover:bg-muted/50", on && "bg-accent before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-foreground hover:bg-accent")}>
                 {tick ? <Checkbox className="relative z-10 mt-0.5" checked={tick.done} aria-label={`Done: ${title}`} onCheckedChange={tick.onDone} /> : <Icon className={cn("mt-0.5 size-4 shrink-0", tone, spin && "animate-spin motion-reduce:animate-none")} aria-hidden />}
                 {/* The whole line chooses it; only the box lies above. */}
                 <button type="button" aria-current={on ? "true" : undefined} onClick={() => onSelect(id)} className="flex min-w-0 flex-1 items-start gap-2 text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset">
