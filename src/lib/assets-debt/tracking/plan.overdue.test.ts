@@ -331,6 +331,15 @@ describe("a tracked loan paid off in Actual", () => {
     expect(result.figures.overdue).toMatchObject({ count: 1, firstNo: 5 });
   });
 
+  it("names the payoff for an installment it paid, not another payment of the same day", () => {
+    const late = transfer("2026-11-10", 8_378_91), payout = transfer("2026-11-10", left + 8_378_91);
+    for (const extra of [[late, payout], [payout, late]]) {
+      const { result } = plan("2026-12-05", { paid: PAID.slice(0, 2), extra, extraPrincipal: [payout.loan.id], pinned: [{ id: late.loan.id, due: "2026-09-27" }] });
+      expect(result.installments[2]).toMatchObject({ no: 3, payment: { date: "2026-11-10", amountMinor: 8_378_91 } });
+      expect(result.installments[3]).toMatchObject({ no: 4, status: "recorded", payment: null, settledBy: { date: "2026-11-10", amountMinor: left + 8_378_91 } });
+    }
+  });
+
   it("keeps a payment matched by hand to an installment after the payoff", () => {
     const early = transfer("2026-09-20", 8_378_91);
     const payout = transfer("2026-09-22", 1_500_000_00 - 3 * 8_378_91);
