@@ -31,7 +31,7 @@ export type TaskScope = z.infer<typeof taskScopeSchema>;
 const evidence = z.enum(["recorded", "cleared"]);
 export const completionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("manual") }),
-  z.strictObject({ kind: z.literal("transaction"), match: z.enum(["all", "any"]), conditions: z.array(ruleConditionSchema).max(20), /** The account at the other end of a transfer. */ other: id.nullable(), direction: z.enum(["any", "in", "out"]), amount: amountRuleSchema, evidence, scope: taskScopeSchema }),
+  z.strictObject({ kind: z.literal("transaction"), match: z.enum(["all", "any"]), conditions: z.array(ruleConditionSchema).max(1_000), /** The account at the other end of a transfer. */ other: id.nullable(), direction: z.enum(["any", "in", "out"]), amount: amountRuleSchema, evidence, scope: taskScopeSchema }),
 ]);
 export type TaskCompletion = z.infer<typeof completionSchema>;
 
@@ -59,7 +59,7 @@ export function upgradeSettings(kept: unknown): unknown {
   return { ...(kept as object), tasks: tasks.map((task: { completion?: { kind?: unknown; cardAccountId?: unknown; funding?: unknown } } | null) => {
     if (task?.completion?.kind !== "card") return task;
     const { cardAccountId: other, funding, ...rest } = task.completion;
-    return { ...task, completion: { ...rest, kind: "transaction", match: "any", conditions: (Array.isArray(funding) ? funding : []).slice(0, 20).map((value: unknown) => ({ field: "account", operator: "equals", value })), other, direction: "out" } };
+    return { ...task, completion: { ...rest, kind: "transaction", match: "any", conditions: (Array.isArray(funding) ? funding : []).map((value: unknown) => ({ field: "account", operator: "equals", value })), other, direction: "out" } };
   }) };
 }
 /** The records a rule names, to notice when one of them is gone. */

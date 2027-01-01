@@ -63,7 +63,7 @@ function candidatesFor(o: Occurrence, sources: TaskSources, span: Span, tags: bo
   return { inside, outside };
 }
 
-const money = (minor: number) => formatAmount(Math.abs(minor), 2);
+const money = (minor: number) => formatAmount(minor, 2);
 export const candidateLine = (c: Candidate) => `${formatDay(c.date)} · ${c.text} · ${money(c.amountMinor)}`;
 
 export function evaluateTask(o: Occurrence, said: Said, sources: TaskSources, span: Span, tags: boolean): TaskResult {

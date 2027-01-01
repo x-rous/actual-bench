@@ -258,7 +258,10 @@ try {
   else if (want("close")) {
     await nav(page, "Period Close", 9000);
     const line = (name) => page.getByRole("navigation", { name: "Monthly checklist" }).getByRole("button", { name: new RegExp(`^${name} `) });
-    await page.getByRole("region", { name: "Months" }).getByRole("button", { name: /^Oct/ }).click();
+    // The seed ends in 2026, and the page opens with the month before today.
+    const months = page.getByRole("region", { name: "Months" });
+    while (Number((await months.innerText()).match(/20\d\d/)[0]) > 2026) await months.getByRole("button", { name: "Previous year" }).click();
+    await months.getByRole("button", { name: /^Oct/ }).click();
     await page.waitForTimeout(9000);
     await step("period-close-settings", async () => {
       await page.getByRole("button", { name: "Settings", exact: true }).click();

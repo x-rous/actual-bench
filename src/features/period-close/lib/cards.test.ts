@@ -110,3 +110,9 @@ it("has nothing to say about a budget without cards", () => {
 it("does not pass a month for the opening statement alone", () => {
   expect(check("2026-02", [], [facts("2026-02-28", 0, { periodStart: "2026-02-01", previousBalanceMinor: 0 })], { closingDay: 28 })).toMatchObject({ status: "not-applicable", findings: [] });
 });
+it("says that a bill could not be checked, also where no statement accounts for the month", () => {
+  const unread = (month: string) => check(month, [], [facts("2026-04-02", 50_000, { periodStart: "2026-04-01", dueDate: "2026-04-05" })], { openedDate: "2026-04-01" }, TODAY, false);
+  expect(unread("2026-03")).toMatchObject({ status: "unavailable", findings: [{ key: expect.stringMatching(/^bill-unknown:/), unknown: true }] }); expect(billsOf(unread("2026-03"))).toMatchObject([{ dueDate: "2026-04-05", leftMinor: null, tone: "bad" }]);
+  // Where the card itself is said to be unread, it is not said once more for each bill.
+  const april = unread("2026-04").findings.map((f) => f.key.split(":")[0]); expect(april).toContain("unread"); expect(april).not.toContain("bill-unknown");
+});

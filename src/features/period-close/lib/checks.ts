@@ -76,7 +76,7 @@ export function checkUnreconciled(read: UnreconciledRead, accounts: readonly Clo
 
 export function checkQuality(read: QualityRead, span: Span): CheckResult {
   const findings: Finding[] = [], of = (pairs: Pair[], title: string): Fix => (read.inReview ? { label: "Review", to: "review", keys: pairs.map((p) => p.key) } : { label: "View transactions", to: "entries", title, ids: [...new Set(pairs.flatMap((p) => p.ids))] }), keys = (pairs: Pair[]) => pairs.map((p) => p.key).sort().join();
-  if (read.uncategorized) findings.push({ key: `uncategorized:${read.uncategorized}`, text: count(read.uncategorized, "uncategorized entry", "uncategorized entries"), fix: { label: "View transactions", to: "filter", filter: uncategorizedFilter(span) } });
+  if (read.uncategorized) findings.push({ key: `uncategorized:${read.uncategorized}:${read.sign ?? ""}`, text: count(read.uncategorized, "uncategorized entry", "uncategorized entries"), fix: { label: "View transactions", to: "filter", filter: uncategorizedFilter(span) } });
   if (read.duplicates.length) findings.push({ key: `duplicates:${keys(read.duplicates)}`, text: count(read.duplicates.length, "possible duplicate"), fix: of(read.duplicates, "Possible duplicates") });
   if (read.transfers.length) findings.push({ key: `transfers:${keys(read.transfers)}`, text: count(read.transfers.length, "possible unlinked transfer"), fix: of(read.transfers, "Possible unlinked transfers") });
   return { status: statusOf(findings), summary: findings.map((f) => f.text).join(" · ") || "Everything has a category, and nothing looks doubled or unlinked", findings, fixes: [] };
@@ -167,14 +167,15 @@ export function checkCards({ workspace, entries, unsupported }: CardsRead, span:
         if (state !== "matches" && (snapshot || !l.statementId)) findings.push({ key: `${state}:${card.id}:${l.statementId ?? l.from}:${l.to}:${l.statementId ? l.text : ""}`, text: name, detail: `${when}: ${text}`, ...(state === "unknown" ? { unknown: true as const } : state === "awaiting" ? { state } : {}), fix: link(l.statementId) });
       }
     }
-    for (const { statement: s, payment, status, startingPoint } of snapshot ? issued : []) {
+    for (const { statement: s, payment, status, startingPoint } of issued) {
       const carried = s.dueDate < days.from;
       if (startingPoint || s.dueDate > days.through) continue;
       // An older one shows only while it is open, and not where a later bill of this month has taken its debt over.
-      if (carried && (status.paid || issued.some((r) => r.statement.closingDate > s.closingDate && r.statement.dueDate <= days.through))) continue;
-      const fix = link(s.id), when = `Bill due on ${formatDay(s.dueDate)}`, late = status.overdue || status.key === "not-paid", left = payment?.leftToPayMinor ?? null, known = status.key !== "unknown", open = known && !status.paid && status.key !== "minimum-paid";
+      if (carried && ((snapshot && status.paid) || issued.some((r) => r.statement.closingDate > s.closingDate && r.statement.dueDate <= days.through))) continue;
+      const fix = link(s.id), when = `Bill due on ${formatDay(s.dueDate)}`, late = status.overdue || status.key === "not-paid", left = payment?.leftToPayMinor ?? null, known = !!snapshot && status.key !== "unknown", open = known && !status.paid && status.key !== "minimum-paid";
       bills.push({ key: s.id, dueDate: s.dueDate, dueMinor: known ? payment?.amountDueMinor ?? null : null, paidMinor: known ? payment?.paidMinor ?? null : null, leftMinor: known ? left : null, label: status.label, detail: known ? status.line : "Its payments could not be read completely", tone: !known ? "bad" : late ? "late" : status.key === "minimum-paid" ? "look" : status.paid ? "good" : "quiet", carried, fix });
-      if (!known) findings.push({ key: `bill-unknown:${s.id}`, text: name, detail: `${when}: its payments could not be read completely`, unknown: true, fix });
+      // Where nothing of the card could be read, that is said once.
+      if (!known) { if (snapshot || !(followed || saved.length)) findings.push({ key: `bill-unknown:${s.id}`, text: name, detail: `${when}: its payments could not be read completely`, unknown: true, fix }); }
       // The days that are left change by themselves, and say nothing new.
       else if (open) { findings.push({ key: `bill:${s.id}:${left}:${status.key === "pending" ? "pending" : ""}`, text: name, detail: `${when}, ${late ? "not paid" : status.key === "pending" ? "paid and not cleared yet" : "to be paid"}: left to pay`, amountMinor: left ?? undefined, state: late ? "overdue" : "awaiting", fix }); if (late) overdue += 1; else toPay += 1; }
     }

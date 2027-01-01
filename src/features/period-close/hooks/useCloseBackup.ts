@@ -42,16 +42,18 @@ export function useCloseBackup(connection: ConnectionInstance, close: CloseRecor
       // Bench gives a close to one attempt only, so a second tab or a second click starts nothing.
       await send({ action: "backup-start", month, id, attempt });
     } catch (error) { letGo(attempt); toast.error(error instanceof Error ? error.message : "The backup could not be started"); void client.invalidateQueries({ queryKey: stateKey(budget, month) }); return; }
-    let end: { verified: boolean; message: string | null };
+    let end: { verified: boolean; message: string | null }, noted: Promise<unknown> = Promise.resolve();
     try {
       const rule = rulesFor(connection, await fetchRecoveryCenter()).find((p) => p.id === backup.policyId);
       if (!rule) throw new Error("The backup rule was deleted, switched off, or belongs to another budget. Look at it in Backups.");
-      end = said(await runPolicyNow(rule, useConnectionStore.getState().instances, (runId) => void send({ action: "backup-run", month, id, attempt, runId }).catch(() => {})));
+      end = said(await runPolicyNow(rule, useConnectionStore.getState().instances, (runId) => { noted = send({ action: "backup-run", month, id, attempt, runId }).catch(() => {}); }));
     } catch (error) {
       // It goes on at the server, and not being able to read how it stands does not say that it failed: it is followed from there.
       if (error instanceof RunStillGoingError || error instanceof RunReadError) { letGo(attempt); return; }
       end = { verified: false, message: error instanceof Error ? error.message : "The backup did not work." };
     }
+    // Its answer must not land after the end, and say that the backup is still running.
+    await noted;
     await send({ action: "backup-end", month, id, attempt, ...end, message: end.message?.slice(0, 1_000) ?? null }).catch(async (error: Error) => {
       // It may have been kept although its answer was lost: what Bench has now says so, before this page follows the run again.
       const now = await client.fetchQuery({ queryKey: stateKey(budget, month), queryFn: () => callPeriodClose(budget, month), staleTime: 0, retry: false }).catch(() => null);
