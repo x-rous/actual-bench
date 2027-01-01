@@ -1,25 +1,25 @@
 "use client";
 import { useState } from "react";
-import { Archive, CalendarRange, CheckCircle2, CircleAlert } from "lucide-react";
+import { Archive, CalendarRange, ListChecks } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatDay } from "@/lib/financial-insights/period";
 import { isTaskOpen, type CloseRecord, type CloseSnapshot, type TaskState } from "@/lib/period-close/model";
-import { cn } from "@/lib/utils";
 import type { BackupLost } from "../hooks/useCloseBackup";
-import { CHECK_LABEL, STATUS_LABEL } from "../lib/checks";
-import { moment, monthName } from "../lib/months";
-import { TASK_LABEL } from "../lib/tasks";
+import { CHECK_LABEL, count, STATUS_LABEL } from "../lib/checks";
+import { closedAgainst, dayOfMoment, moment, monthName } from "../lib/months";
+import { isComplete, TASK_LABEL } from "../lib/tasks";
 import { sourceOf } from "./AccountBalances";
 import { BackupStatus } from "./BackupStatus";
 import { QUESTIONS, type Group, type Item, type ItemId } from "./Checklist";
 import { Details } from "./Details";
-import { EvidenceOf, hasEvidence, number, PlanningRows, Table } from "./Evidence";
+import { EvidenceOf, hasEvidence, PlanningRows } from "./Evidence";
+import { Band, DayLine, Figures, Note, number, State, Table, when, type Figure } from "./parts";
 import { planningWords } from "../lib/planningWords";
 import { money, StatusBadge, statusLook, TONE } from "./shared";
-import { taskLook } from "./TaskDetails";
+import { taskTone } from "./CustomTasks";
 
 type Recorded = CloseSnapshot["tasks"][number];
 /** A record from before tasks had states knows only what was ticked. */
@@ -27,51 +27,52 @@ const stateOf = (t: Recorded): TaskState => t.state ?? (t.done ? "done" : "due")
 
 /** The list of a month that is done: the same questions, with what was recorded. */
 export function closedGroups({ snapshot: s }: CloseRecord): Group[] {
-  const line = (id: CloseSnapshot["checks"][number]["id"]): Item[] => s.checks.filter((c) => c.id === id && c.status !== "not-applicable").map((c) => ({ id, title: CHECK_LABEL[id], look: statusLook(c.status), word: STATUS_LABEL[c.status] }));
+  const line = (id: CloseSnapshot["checks"][number]["id"]): Item[] => s.checks.filter((c) => c.id === id && c.status !== "not-applicable").map((c) => ({ id, title: CHECK_LABEL[id], look: statusLook(c.status), word: c.status === "review" ? "To review" : STATUS_LABEL[c.status] }));
   return [
     { id: "record", title: "Closed month", items: [{ id: "close" as const, title: "Closing record", look: { icon: Archive, tone: TONE.quiet }, word: "" }] },
     ...QUESTIONS.map((q) => ({ id: q.id, title: q.title, items: q.checks.flatMap(line) })),
-    { id: "tasks", title: "My tasks", items: s.tasks.map((t): Item => ({ id: `task:${t.id}`, title: t.name, look: taskLook(stateOf(t)), word: wordOf(t) })) },
-    { id: "before", title: "Monthly review", items: [...line("budget"), ...(s.planning ? [{ id: "planning" as const, title: "Planning review", look: { icon: CalendarRange, tone: TONE.quiet }, word: "" }] : [])] },
+    { id: "before", title: "Monthly review", items: [...line("budget"), ...(s.planning ? [{ id: "planning" as const, title: "Planning review", look: { icon: CalendarRange, tone: TONE.quiet }, word: "" }] : []), ...(s.tasks.length ? [{ id: "tasks" as const, title: "Custom tasks", look: s.tasks.some(isTaskOpen) ? { icon: ListChecks, tone: TONE.quiet } : statusLook("passed"), word: `${s.tasks.filter((t) => isComplete(stateOf(t))).length} of ${s.tasks.length}` }] : [])] },
   ].filter((g) => g.items.length);
 }
 
 /** What was recorded about one line. None of it is read again, and the page says so. */
 export function ClosedDetails({ close, item, lost, onBackup }: { close: CloseRecord; item: ItemId; lost: BackupLost | null; onBackup: () => void }) {
-  const s = close.snapshot, check = s.checks.find((c) => c.id === item), task = s.tasks.find((t) => `task:${t.id}` === item);
+  const s = close.snapshot, check = s.checks.find((c) => c.id === item);
   if (check) return (
     <Details title={CHECK_LABEL[check.id]} summary={check.summary} badge={<StatusBadge status={check.status} label={s.accepted?.checks.includes(check.id) ? `Accepted · ${STATUS_LABEL[check.status]}` : undefined} />}>
       {check.id === "balances" && s.accounts.length > 0 ? <RecordedBalances snapshot={s} /> : hasEvidence(check.id, s.evidence) ? <EvidenceOf id={check.id} evidence={s.evidence} month={s.month} days={s.bills} live={null} /> : <Lines lines={check.details} all={check.findings} />}
       <Recorded />
     </Details>);
-  if (task) {
-    const { icon: Icon, tone } = taskLook(stateOf(task)), more = [task.evidence ? `${task.evidence.text}, ${money(task.evidence.amountMinor)} on ${formatDay(task.evidence.date)}` : task.detail, task.reason].filter(Boolean).join(" · ");
-    return <Details title={task.name} summary={more} badge={<span className={cn("inline-flex items-center gap-1.5 text-[13px] font-medium", tone)}><Icon className="size-4" aria-hidden />{isTaskOpen(task) ? `Accepted · ${wordOf(task)}` : wordOf(task)}</span>}><Recorded /></Details>;
-  }
+  if (item === "tasks") return (
+    <Details title="Custom tasks" summary={`${s.tasks.filter((t) => isComplete(stateOf(t))).length} of ${count(s.tasks.length, "task")} done`}>
+      <Table caption="Custom tasks" heads={[{ label: "Task" }, { label: "Due" }, { label: "How it stood" }, { label: "Status" }]}>
+        {s.tasks.map((t) => <tr key={t.id}><td className="min-w-40">{t.name}</td><td className={when}>{t.due ? formatDay(t.due) : "-"}</td><td className="text-muted-foreground">{[t.evidence ? `${t.evidence.text}, ${money(t.evidence.amountMinor)} on ${formatDay(t.evidence.date)}` : t.detail, t.reason].filter(Boolean).join(" · ") || "-"}</td><td><State tone={taskTone[stateOf(t)]}>{isTaskOpen(t) ? `Accepted · ${wordOf(t)}` : wordOf(t)}</State></td></tr>)}
+      </Table><Recorded /></Details>);
   if (item === "planning" && s.planning) return <Details title="Planning review" summary={s.planning.problem ? `Couldn't check: ${s.planning.problem}` : planningWords(s.planning)}>{s.evidence?.planning ? <PlanningRows rows={s.evidence.planning} month={s.month} live={null} /> : <Lines lines={s.planning.details} all={s.planning.in + s.planning.out + s.planning.conflicts} />}<Recorded /></Details>;
-  const figures: [string, number | null][] = [["Income", s.receivedMinor], ["Spending", s.spentMinor], ["Net", s.netMinor], ...(s.plannedMinor === null ? [] : [[s.budgetMode === "envelope" ? "Assigned" : "Planned spending", s.plannedMinor] as [string, number]])];
-  const accepted = s.accepted && [...s.checks.filter((c) => s.accepted!.checks.includes(c.id)).map((c) => `${CHECK_LABEL[c.id]} (${STATUS_LABEL[c.status].toLowerCase()})`), ...s.tasks.filter((t) => s.accepted!.tasks.includes(t.id)).map((t) => `${t.name} (${wordOf(t).toLowerCase()})`)], Icon = accepted ? CircleAlert : CheckCircle2;
+  const figure = (label: string, value: number | null): Figure => ({ label, value: value === null ? "-" : money(value) });
+  const accepted = s.accepted && [...s.checks.filter((c) => s.accepted!.checks.includes(c.id)).map((c) => `${CHECK_LABEL[c.id]} (${STATUS_LABEL[c.status].toLowerCase()})`), ...s.tasks.filter((t) => s.accepted!.tasks.includes(t.id)).map((t) => `${t.name} (${wordOf(t).toLowerCase()})`)];
   return (
-    <Details title={`${monthName(s.month)} closed`} badge={<span className={cn("inline-flex items-center gap-1.5 text-[13px] font-medium", accepted ? TONE.look : TONE.good)}><Icon className="size-4" aria-hidden />{accepted ? "With exceptions" : "Nothing left open"}</span>}
-      summary={[moment(close.closedAt), `Period ended ${formatDay(s.periodEnd)}`, s.evidenceAt ? `Evidence read ${moment(s.evidenceAt)}` : null].filter(Boolean).join(" · ")}>
-      <dl className="grid grid-cols-2 gap-x-8 gap-y-3 border-y border-border py-3 sm:flex sm:flex-wrap sm:gap-x-12">{figures.map(([label, value]) => <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="text-xl leading-7 font-semibold tabular-nums">{value === null ? "-" : money(value)}</dd></div>)}</dl>
-      {s.netNote && <p className="text-xs text-muted-foreground">{s.netNote}</p>}
-      {accepted && <div className="space-y-1 text-[13px] break-words"><p><span className="font-semibold">Accepted while open:</span> {accepted.join(", ")}</p><p><span className="font-semibold">Reason for closing with exceptions:</span> {s.accepted!.reason}</p></div>}
+    <Details title={`${monthName(s.month)} closed`} badge={<State tone={accepted ? "look" : "good"}>{accepted ? "With exceptions" : "Nothing left open"}</State>}
+      summary={[`Period ended ${formatDay(s.periodEnd)}`, s.evidenceAt ? `Evidence read ${moment(s.evidenceAt)}` : null].filter(Boolean).join(" · ")}>
+      <DayLine label="Closed" day={moment(close.closedAt)} note={s.target ? `${closedAgainst(dayOfMoment(close.closedAt), s.target)}, ${formatDay(s.target)}` : undefined} />
+      <Figures items={[figure("Income", s.receivedMinor), figure("Spending", s.spentMinor), figure("Net", s.netMinor), ...(s.plannedMinor === null ? [] : [figure(s.budgetMode === "envelope" ? "Assigned" : "Planned spending", s.plannedMinor)])]} />
+      {s.netNote && <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">{s.netNote}</p>}
+      {accepted && <section aria-label="Exceptions"><Band title="Exceptions" /><div className="space-y-1 border-b border-border px-4 py-2.5 text-[13px] break-words"><p><span className="font-semibold">Accepted while open:</span> {accepted.join(", ")}</p><p><span className="font-semibold">Reason for closing with exceptions:</span> {s.accepted!.reason}</p></div></section>}
       <BackupStatus close={close} lost={lost} onBackup={onBackup} />
       <Recorded />
     </Details>
   );
 }
-const Recorded = () => <p className="text-xs text-muted-foreground">Everything here is <strong className="font-semibold text-foreground">as recorded at close</strong>, not as it is now. Actual was not locked.</p>;
-const Lines = ({ lines, all }: { lines: readonly string[]; /** How many there were. */ all: number }) => (lines.length ? <div><ul className="divide-y divide-border/50 border-y border-border text-[13px]">{lines.map((d, i) => <li key={i} className="py-1.5 break-words tabular-nums">{d}</li>)}</ul>{all > lines.length && <p className="pt-1.5 text-xs text-muted-foreground">{lines.length} of {all} were recorded.</p>}</div> : null);
+const Recorded = () => <Note>Everything here is <strong className="font-semibold text-foreground">as recorded at close</strong>, not as it is now. Actual was not locked.</Note>;
+const Lines = ({ lines, all }: { lines: readonly string[]; /** How many there were. */ all: number }) => (lines.length ? <div className="border-b border-border"><ul className="divide-y divide-border/60 text-[13px]">{lines.map((d, i) => <li key={i} className="px-4 py-1.5 break-words tabular-nums">{d}</li>)}</ul>{all > lines.length && <p className="px-4 py-1.5 text-xs text-muted-foreground">{lines.length} of {all} were recorded.</p>}</div> : null);
 
 function RecordedBalances({ snapshot: s }: { snapshot: CloseSnapshot }) {
   return (
     <div>
-      <Table caption={`Balances on ${formatDay(s.periodEnd)}`} heads={[{ label: "Account" }, { label: `Actual, ${formatDay(s.periodEnd)}`, right: true }, { label: "Cleared", right: true }, { label: "Bank", right: true }, { label: "Difference", right: true }, { label: "Where the bank's balance is from", wide: true }]}>
+      <Table caption={`Balances on ${formatDay(s.periodEnd)}`} heads={[{ label: "Account" }, { label: `Actual, ${formatDay(s.periodEnd)}`, right: true }, { label: "Cleared", right: true }, { label: "Bank", right: true }, { label: "Difference", right: true }, { label: "Where the bank's balance is from" }]}>
         {s.accounts.map((a) => <tr key={a.id}><td className="min-w-40">{a.name}</td><td className={number}>{money(a.balanceMinor)}</td><td className={number}>{a.clearedMinor === undefined ? "-" : money(a.clearedMinor)}</td><td className={number}>{a.proof ? money(a.proof.amountMinor) : "-"}</td><td className={number}>{a.proof ? money(a.proof.amountMinor - a.balanceMinor) : "-"}</td><td className="text-muted-foreground">{a.proof ? sourceOf(a.proof) : "No bank balance"}</td></tr>)}
       </Table>
-      {s.excluded.length > 0 && <p className="border-t border-border/50 py-1.5 text-xs text-muted-foreground">Left out by you: {s.excluded.join(", ")}</p>}
+      {s.excluded.length > 0 && <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">Left out by you: {s.excluded.join(", ")}</p>}
     </div>
   );
 }

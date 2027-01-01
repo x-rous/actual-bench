@@ -205,6 +205,7 @@ export type PeriodCloseState = {
   /** Entries that stand for a task in another month already: chosen there, or in its record. */ claims: { month: string; taskId: string; id: string }[];
   close: CloseRecord | null; /** The last time this month was opened again. */ reopened: { at: string; reason: string } | null;
   /** Months with something kept. One that is not here was not started. */ months: Record<string, MonthState>;
+  /** When each month that is closed now was closed. */ closedAt: Record<string, string>;
 };
 
 const base = { month };

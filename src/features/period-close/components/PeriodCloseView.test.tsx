@@ -18,18 +18,20 @@ jest.mock("@/features/backups/lib/runPolicy", () => ({ runPolicyNow: (...args: u
 const center = jest.fn();
 jest.mock("@/features/backups/lib/backupsApi", () => ({ ...jest.requireActual("@/features/backups/lib/backupsApi"), fetchRecoveryCenter: () => center() }));
 
+let tests = 0;
 let state: PeriodCloseState, sent: CloseCommand[];
 beforeEach(() => {
   jest.clearAllMocks(); sent = []; mockMonth = "2026-01";
-  state = { month: "2026-01", settings: { ...DEFAULT_SETTINGS, tasks: [newTask("t", "Check receipts", null)] }, revision: 1, done: ["t"], proofs: [{ accountId: "a", amountMinor: 5_000, actualMinor: 5_000, checkedAt: "" }], choices: {}, claims: [], reviews: {}, bills: { from: "2026-01-08", through: "2026-02-07" }, close: null, reopened: null, months: {} };
+  state = { month: "2026-01", settings: { ...DEFAULT_SETTINGS, tasks: [newTask("t", "Check receipts", null)] }, revision: 1, done: ["t"], proofs: [{ accountId: "a", amountMinor: 5_000, actualMinor: 5_000, checkedAt: "" }], choices: {}, claims: [], closedAt: {}, reviews: {}, bills: { from: "2026-01-08", through: "2026-02-07" }, close: null, reopened: null, months: {} };
   reads.readAccountBalances.mockResolvedValue({ accounts: [{ id: "a", name: "Everyday", closed: false, accountClass: "bank" }], balances: new Map([["a", 5_000]]), cleared: new Map([["a", 4_000]]), active: new Set(["a"]), statements: new Map() });
   reads.readUnreconciled.mockResolvedValue(new Map()); reads.readQuality.mockResolvedValue({ uncategorized: 0, duplicates: [], transfers: [], inReview: true }); reads.readSchedules.mockResolvedValue({ schedules: [], linked: [], loose: [], payees: new Map() });
   reads.readBudget.mockResolvedValue({ mode: "envelope", state: { categoriesById: {}, groupsById: {}, groupOrder: [], summary: { month: "2026-01", incomeAvailable: 0, lastMonthOverspent: 0, forNextMonth: 0, totalBudgeted: 0, toBudget: 0, fromLastMonth: 0, totalIncome: 0, totalSpent: 0, totalBalance: 0 } } });
   reads.readCreditCards.mockResolvedValue({ workspace: { cards: [] }, entries: [], unsupported: 0 }); reads.readLoans.mockResolvedValue([]); reads.readFigures.mockResolvedValue({ receivedMinor: 900, spentMinor: 400, netMinor: 500, netNote: null });
   center.mockResolvedValue({ policies: [rule], sources: [{ connectionFingerprint: "x", budgetSyncId: "b1" }] });
   runPolicyNow.mockResolvedValue({ stored: true, verified: true, message: null });
-  const instance = { id: "c", mode: "http-api", label: "B", baseUrl: "http://x", apiKey: "k", budgetSyncId: "b1" } as never;
-  useConnectionStore.setState({ instances: [instance], activeInstanceId: "c" });
+  // The page remembers what was chosen with a connection, so each test has its own.
+  const id = `c${(tests += 1)}`, instance = { id, mode: "http-api", label: "B", baseUrl: "http://x", apiKey: "k", budgetSyncId: "b1" } as never;
+  useConnectionStore.setState({ instances: [instance], activeInstanceId: id });
   global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
     const command = init?.body ? (JSON.parse(String(init.body)) as CloseCommand) : null;
     if (command && "action" in command) {
@@ -48,17 +50,18 @@ beforeEach(() => {
 let client: QueryClient;
 const show = () => { client = new QueryClient(); const page = () => <QueryClientProvider client={client}><PeriodCloseView /></QueryClientProvider>, { rerender } = render(page()); return { again: () => rerender(page()) }; };
 /** The line of the list, by its name alone: how it stands is in it too. */
-const line = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name} `) }), list = () => within(screen.getByRole("navigation", { name: "Monthly checklist" })), /** The section in view, by the name a screen reader gives it. */
+const line = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}( |$)`) }), list = () => within(screen.getByRole("navigation", { name: "Monthly checklist" })), /** The section in view, by the name a screen reader gives it. */
   details = () => { const title = [...document.querySelectorAll<HTMLElement>("section[aria-labelledby] > div > h2")].filter((h) => !h.closest("[hidden]")).at(-1)!.textContent!; return within(screen.getByRole("region", { name: title })); };
 const openDialog = async () => { const button = await screen.findByRole("button", { name: "Close month" }); await waitFor(() => expect(button).toBeEnabled()); await userEvent.click(button); return screen.findByRole("dialog"); };
 
-it("lists every check with how it stands, opens at the one that needs the user, and never passes a read that failed", async () => {
+it("lists every check with how it stands, opens at the overview, and never passes a read that failed", async () => {
   reads.readQuality.mockRejectedValue({ message: "Server is away" });
   show();
   expect(await screen.findByText("2 of 3 checks passed")).toBeInTheDocument(); expect(screen.getByText("1 couldn't be checked")).toBeInTheDocument();
-  expect(line("Transaction quality")).toHaveTextContent("Couldn't check"); expect(line("Transaction quality")).toHaveAttribute("aria-current", "true"); expect(details().getByText("Server is away")).toBeInTheDocument();
+  expect(line("Transaction quality")).toHaveTextContent("Couldn't check"); expect(line("Overview")).toHaveAttribute("aria-current", "true"); expect(within(details().getByRole("region", { name: "1 thing is left" })).getByText("Server is away")).toBeInTheDocument(); expect(within(details().getByRole("region", { name: "Nothing to check" })).getByText("Loans")).toBeInTheDocument();
+  await userEvent.click(details().getByRole("button", { name: "Review entries: Transaction quality" })); expect(line("Transaction quality")).toHaveAttribute("aria-current", "true"); expect(details().getByText("Server is away")).toBeInTheDocument();
   expect(line("Credit cards")).toHaveTextContent("Not set up"); expect(line("Loans")).toHaveTextContent("Not set up"); expect(line("Schedules")).toHaveTextContent("Not applicable");
-  expect(list().getAllByRole("heading").map((h) => h.textContent)).toEqual(["Is my data accurate?", "Are my obligations met?", "My tasks", "Monthly review"]);
+  expect(list().getAllByRole("heading").map((h) => h.textContent)).toEqual(["Is my data accurate?", "Are my obligations met?", "Monthly review"]);
   reads.readQuality.mockResolvedValue({ uncategorized: 0, duplicates: [], transfers: [], inReview: true });
   await userEvent.click(screen.getByRole("button", { name: "Try again: Transaction quality" }));
   expect(await screen.findByText("Ready to close")).toBeInTheDocument(); expect(reads.readSchedules).toHaveBeenCalledTimes(1);
@@ -145,7 +148,16 @@ it("closes with a reviewed check without a reason, and records it as reviewed", 
 });
 it("does not offer that for a balance that differs", async () => {
   state = { ...state, proofs: [] }; show(); await screen.findByText("2 of 3 checks passed"); await userEvent.click(line("Account balances"));
-  expect(line("Account balances")).toHaveTextContent("Needs review"); expect(screen.queryByRole("button", { name: "Mark as reviewed" })).not.toBeInTheDocument();
+  expect(line("Account balances")).toHaveTextContent("1 left"); expect(details().getByText("Needs review")).toBeInTheDocument(); expect(screen.queryByRole("button", { name: "Mark as reviewed" })).not.toBeInTheDocument();
+});
+it("shows the planned close of every month, and the day a closed one was closed", async () => {
+  state = { ...state, settings: { ...state.settings, closing: { kind: "day", day: 7 } }, months: { "2026-03": "closed" }, closedAt: { "2026-03": "2026-04-05T12:00:00Z" } }; show(); await screen.findByText(/checks passed/);
+  expect(screen.getByRole("button", { name: /^Mar.*closed 05 Apr 2026/ })).toHaveTextContent("Closed 5 Apr"); expect(screen.getByRole("button", { name: /^Jan.*target 07 Feb 2026/ })).toHaveTextContent("Target 7 Feb");
+  const line = details().getByText("Planned close").closest("p")!; expect(line).toHaveTextContent(/Saturday,? 7 February 2026/);
+  await userEvent.click(details().getByRole("button", { name: "Change the planned close" })); expect(screen.getByRole("region", { name: "General" })).toBeInTheDocument();
+});
+it("says nothing of a planned close to who chose none", async () => {
+  show(); await screen.findByText(/checks passed/); expect(screen.queryByText("Planned close")).not.toBeInTheDocument(); expect(screen.getByRole("button", { name: /^Jan/ })).not.toHaveTextContent("Target");
 });
 it("goes to a month from the strip, and not to one that has not begun", async () => {
   jest.useFakeTimers({ now: new Date("2026-03-10T12:00:00Z"), doNotFake: ["setTimeout", "setInterval", "queueMicrotask", "nextTick", "setImmediate", "requestAnimationFrame"] });
@@ -156,6 +168,7 @@ it("goes to a month from the strip, and not to one that has not begun", async ()
   } finally { jest.useRealTimers(); }
 });
 
+const everyday = () => within(screen.getByRole("row", { name: /^Everyday/ }));
 const balanceField = async () => { await screen.findByText(/checks? passed/); await userEvent.click(line("Account balances")); return screen.getByRole("textbox", { name: "Bank closing balance, Everyday" }); };
 it("puts a balance that is still being saved into the record", async () => {
   show();
@@ -177,9 +190,9 @@ it("puts a balance that is still being saved into the record", async () => {
 it("does not call a balance verified before it is kept, says when it was not, and does not close with it", async () => {
   state = { ...state, proofs: [] }; show();
   const field = await balanceField(), answer = global.fetch as jest.Mock, before = answer.getMockImplementation()!;
-  expect(screen.getByText("Not entered")).toBeInTheDocument();
+  expect(everyday().getByText("Not entered")).toBeInTheDocument();
   answer.mockImplementation(async (url: string, init?: RequestInit) => (init?.body && String(init.body).includes('"proof"') ? { ok: false, json: async () => ({ error: "Disk is full" }) } : before(url, init)));
-  await userEvent.type(field, "50.00"); expect(screen.queryByText("Verified")).not.toBeInTheDocument();
+  await userEvent.type(field, "50.00"); expect(everyday().queryByText("Verified")).not.toBeInTheDocument();
   await act(async () => { fireEvent.blur(field); });
   expect(await screen.findByText(/Disk is full/)).toBeInTheDocument(); expect(field).toHaveValue("50.00");
   const dialog = await openDialog();
@@ -204,14 +217,14 @@ it("finds an account in the settings, keeps the two choices apart, and asks befo
   reads.readAccountBalances.mockResolvedValue({ accounts: [{ id: "a", name: "Everyday", closed: false, accountClass: "bank" }, { id: "g", name: "Gold card", closed: false, accountClass: null }, { id: "o", name: "Old savings", closed: true, accountClass: "savings" }], balances: new Map([["a", 5_000]]), cleared: new Map(), active: new Set(["a"]), statements: new Map() });
   show(); await screen.findByText(/checks passed/);
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
-  const sheet = await screen.findByRole("dialog"); await userEvent.click(within(sheet).getByRole("tab", { name: "Accounts" })); const save = within(sheet).getByRole("button", { name: "Save settings" });
+  await userEvent.click(within(screen.getByRole("navigation", { name: "Settings" })).getByRole("button", { name: /^Accounts/ })); const sheet = screen.getByRole("region", { name: "Accounts" }), save = within(sheet).getByRole("button", { name: "Save settings" });
   expect(within(sheet).queryByText("Old savings")).not.toBeInTheDocument(); expect(within(sheet).getByText("Unclassified")).toBeInTheDocument(); expect(save).toBeDisabled();
   await userEvent.type(within(sheet).getByRole("textbox", { name: "Search accounts" }), "gold");
   expect(within(sheet).queryByText("Everyday")).not.toBeInTheDocument();
   await userEvent.click(within(sheet).getByRole("checkbox", { name: "Fully reconciled: Gold card" }));
   expect(within(sheet).getByRole("checkbox", { name: "Verify balance: Gold card" })).not.toBeChecked();
-  await userEvent.click(within(sheet).getByRole("button", { name: "Cancel" })); expect(within(sheet).getByText(/without saving/)).toBeInTheDocument();
-  await userEvent.click(within(sheet).getByRole("button", { name: "Keep editing" })); await userEvent.click(within(sheet).getByRole("button", { name: "Save settings" }));
+  await userEvent.click(within(sheet).getByRole("button", { name: "Cancel" })); expect(await screen.findByText("Discard unsaved changes?")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Keep editing" })); await userEvent.click(within(sheet).getByRole("button", { name: "Save settings" }));
   expect(sent).toMatchObject([{ action: "settings", revision: 1, settings: { include: [], exclude: [], reconcile: ["g"] } }]);
 });
 
@@ -224,12 +237,13 @@ it("reads a typed balance in Actual's sign", () => {
 const entry = (id: string, date: string, more: object = {}) => ({ id, date, amountMinor: -30_000, accountId: "a", accountName: "Everyday", payeeId: "p", payeeName: "Parents", categoryId: null, categoryName: null, notes: null, transferId: null, cleared: true, isParent: false, lines: [], ...more });
 const found = (...entries: object[]) => ({ entries, known: { payee: new Set(["p"]), category: new Set(), account: new Set(["a"]) }, accountOf: new Map() });
 const parents = taskSchema.parse({ ...newTask("m", "Send money home", "2026-01"), schedule: { frequency: "monthly", first: "2026-01", due: { offset: 0, day: 27 } }, completion: { kind: "transaction", match: "all", conditions: [{ field: "payee", operator: "equals", value: "p" }], other: null, direction: "out", amount: { kind: "any" }, evidence: "recorded", scope: { kind: "due", before: 7, after: 7 } } });
-const card = () => within(screen.getByRole("region", { name: "My tasks" })), openTask = async (name: string) => { await screen.findByText(/checks? passed/); await userEvent.click(line(name)); };
+const card = () => within(screen.getByRole("list", { name: "Custom tasks" })), openTasks = async () => { await screen.findByText(/checks? passed/); await userEvent.click(line("Custom tasks")); },
+  openTask = async (name: string) => { await openTasks(); const row = card().getByRole("button", { name }); if (row.getAttribute("aria-expanded") === "false") await userEvent.click(row); };
 
 it("ticks a task by the entry that is there, and leads to it", async () => {
   state = { ...state, settings: { ...state.settings, tasks: [parents] } }; reads.readTaskEntries.mockResolvedValue(found(entry("x", "2026-01-26")));
-  show();
-  expect(await screen.findByText("Matched")).toBeInTheDocument(); expect(card().getByText("1 of 1 done")).toBeInTheDocument(); expect(card().queryByRole("checkbox")).not.toBeInTheDocument();
+  show(); await openTasks();
+  expect(await card().findByText("Matched")).toBeInTheDocument(); expect(line("Custom tasks")).toHaveTextContent("1 of 1"); expect(card().getByRole("checkbox")).toBeChecked(); expect(card().getByRole("checkbox")).toBeDisabled();
   await openTask("Send money home");
   await userEvent.click(details().getByRole("button", { name: /View transaction/ }));
   expect(useTransactionsLink.getState()).toMatchObject({ link: { constraints: { namedIds: ["x"] }, origin: { back: "/period-close?month=2026-01" } } });
@@ -252,25 +266,25 @@ it("closes with a task that is still open only once it is accepted, and records 
   show(); expect(await screen.findByText(/Target was 07 Feb 2026/)).toBeInTheDocument();
   const dialog = await openDialog(); expect(await within(dialog).findByText("Not found")).toBeInTheDocument();
   await userEvent.click(within(dialog).getByRole("checkbox", { name: "Accept what is still open" })); await userEvent.type(within(dialog).getByRole("textbox"), "Paid late"); await userEvent.click(within(dialog).getByRole("button", { name: "Confirm close" }));
-  expect(await screen.findByText("Send money home (not found)")).toBeInTheDocument(); await userEvent.click(line("Send money home")); expect(details().getByText("Accepted · Not found")).toBeInTheDocument();
+  expect(await screen.findByText("Send money home (not found)")).toBeInTheDocument(); await userEvent.click(line("Custom tasks")); expect(details().getByText("Accepted · Not found")).toBeInTheDocument();
   expect(sent.at(-1)).toMatchObject({ snapshot: { target: "2026-02-07", planning: null, accepted: { tasks: ["m"], checks: [] }, tasks: [{ id: "m", done: false, state: "missing", due: "2026-01-27", evidence: null }] } });
 });
 
 it("asks again when the entry of a task is gone at the last look", async () => {
   state = { ...state, settings: { ...state.settings, tasks: [parents] } }; reads.readTaskEntries.mockResolvedValue(found(entry("x", "2026-01-26")));
-  show(); await screen.findAllByText("Matched"); reads.readTaskEntries.mockResolvedValue(found());
+  show(); await openTasks(); await screen.findAllByText("Matched"); reads.readTaskEntries.mockResolvedValue(found());
   const dialog = await openDialog(); expect(await within(dialog).findByText(/results changed since you looked/)).toBeInTheDocument(); expect(within(dialog).getByRole("button", { name: "Confirm close" })).toBeDisabled();
 });
 
 it("does not call a task done when its entries could not be read", async () => {
   state = { ...state, settings: { ...state.settings, tasks: [parents] } }; reads.readTaskEntries.mockRejectedValue(new Error("Server is away"));
-  show(); await openTask("Send money home"); expect(details().getByText("Server is away")).toBeInTheDocument(); expect(card().getByText("Couldn't check")).toBeInTheDocument(); expect(card().getByText("0 of 1 done")).toBeInTheDocument();
+  show(); await openTask("Send money home"); expect(details().getByText("Server is away")).toBeInTheDocument(); expect(card().getByText("Couldn't check")).toBeInTheDocument(); expect(details().getByText("0 of 1 task done")).toBeInTheDocument();
 });
 
 it("adds a task from the page that begins with its month, and refuses a rule that says nothing", async () => {
-  show(); await screen.findByText(/checks passed/);
+  show(); await openTasks();
   await userEvent.click(screen.getByRole("button", { name: "Add task" }));
-  const sheet = await screen.findByRole("dialog"); await userEvent.type(within(sheet).getByRole("textbox", { name: "Name" }), "Look at investments");
+  const sheet = document.body; await userEvent.type(within(sheet).getByRole("textbox", { name: "Name" }), "Look at investments");
   await userEvent.click(within(sheet).getByRole("radio", { name: /Match a transaction/ })); await userEvent.click(within(sheet).getByRole("button", { name: "Save task" }));
   expect(within(sheet).getByRole("alert")).toHaveTextContent("Say what to look for"); expect(sent).toEqual([]);
   await userEvent.click(within(sheet).getByRole("radio", { name: /I tick it/ })); await userEvent.click(within(sheet).getByRole("button", { name: "Save task" }));
@@ -289,7 +303,8 @@ it("lists what a month tag moves, and keeps it with the close", async () => {
 });
 it("still shows a month that was closed before tasks had more than a tick", async () => {
   state = { ...state, months: { "2026-01": "closed-with-exceptions" }, close: { id: "old", month: "2026-01", closedAt: "2026-02-01T00:00:00Z", backup: null, snapshot: { version: 1, month: "2026-01", periodEnd: "2026-01-31", budgetMode: "envelope", accounts: [], excluded: [], receivedMinor: 1, spentMinor: 1, netMinor: 0, netNote: null, plannedMinor: null, checks: [], tasks: [{ id: "t", name: "Check receipts", done: true }, { id: "u", name: "Call bank", done: false }], accepted: { reason: "Later", checks: [], tasks: ["u"] } } } };
-  show(); expect(await screen.findByText("Call bank (not done)")).toBeInTheDocument(); expect(line("Check receipts")).toHaveTextContent("Done"); expect(line("Call bank")).toHaveTextContent("Not done"); expect(screen.getByText(/with 1 exception/)).toBeInTheDocument(); expect(screen.getByText("1 of 2 tasks done")).toBeInTheDocument();
+  show(); expect(await screen.findByText("Call bank (not done)")).toBeInTheDocument(); expect(screen.getByText(/with 1 exception/)).toBeInTheDocument(); expect(screen.getByText("1 of 2 tasks done")).toBeInTheDocument();
+  await userEvent.click(line("Custom tasks")); expect(details().getByRole("row", { name: /^Check receipts .* Done$/ })).toBeInTheDocument(); expect(details().getByRole("row", { name: /^Call bank .* Accepted · Not done$/ })).toBeInTheDocument();
 });
 
 it("tries again to clear a balance when that could not be saved", async () => {
@@ -302,19 +317,18 @@ it("tries again to clear a balance when that could not be saved", async () => {
 });
 it("does not write an old task over one that another tab changed", async () => {
   show(); await screen.findByText(/checks passed/);
-  await openTask("Check receipts"); await userEvent.click(details().getByRole("button", { name: /^Edit/ }));
-  const sheet = await screen.findByRole("dialog"); await userEvent.type(within(sheet).getByRole("textbox", { name: "Note (optional)" }), "Paper ones too");
+  await openTask("Check receipts"); await userEvent.click(details().getByRole("button", { name: "Edit task" }));
+  const sheet = document.body; await userEvent.type(within(sheet).getByRole("textbox", { name: "Note (optional)" }), "Paper ones too");
   state = { ...state, revision: 2, settings: { ...state.settings, tasks: [{ ...state.settings.tasks[0], name: "Check all receipts" }] } };
-  await act(async () => { await client.invalidateQueries({ queryKey: ["periodClose", "state"] }); });
-  await screen.findAllByText("Check all receipts");
+  await act(async () => { await client.invalidateQueries({ queryKey: ["periodClose", "state"] }); await new Promise((r) => setTimeout(r, 20)); });
   await userEvent.click(within(sheet).getByRole("button", { name: "Save task" }));
   expect(await within(sheet).findByText(/changed in another tab/)).toBeInTheDocument(); expect(sent).toEqual([]);
 });
 it("shows nothing of a test when the rule was changed meanwhile", async () => {
   let answer: (value: unknown) => void = () => {}; state = { ...state, settings: { ...state.settings, tasks: [parents] } }; reads.readTaskEntries.mockResolvedValue(found(entry("x", "2026-01-26")));
-  show(); await screen.findByText("Matched");
-  await openTask("Send money home"); await userEvent.click(details().getByRole("button", { name: /^Edit/ }));
-  const sheet = await screen.findByRole("dialog"); reads.readTaskEntries.mockReturnValue(new Promise((r) => { answer = r; }));
+  show();
+  await openTask("Send money home"); await userEvent.click(details().getByRole("button", { name: "Edit task" }));
+  const sheet = document.body; reads.readTaskEntries.mockReturnValue(new Promise((r) => { answer = r; }));
   await userEvent.click(within(sheet).getByRole("button", { name: "Test rule" }));
   await userEvent.type(within(sheet).getByRole("textbox", { name: "Note (optional)" }), "Changed");
   await act(async () => { answer(found(entry("x", "2026-01-26"))); });
@@ -349,7 +363,7 @@ it("does not call a backup failed when only its state could not be read", async 
 it("asks again when another tab left an account out, although all checks still pass", async () => {
   const two = { accounts: [{ id: "a", name: "Everyday", closed: false, accountClass: "bank" }, { id: "b", name: "Spare", closed: false, accountClass: "bank" }], balances: new Map([["a", 5_000], ["b", 5_000]]), cleared: new Map(), active: new Set(["a", "b"]), statements: new Map() };
   reads.readAccountBalances.mockResolvedValue(two); state = { ...state, proofs: ["a", "b"].map((accountId) => ({ accountId, amountMinor: 5_000, actualMinor: 5_000, checkedAt: "" })) };
-  show(); await screen.findByText("2 of 2 accounts verified");
+  show(); await screen.findAllByText("2 of 2 accounts verified");
   state = { ...state, settings: { ...state.settings, exclude: ["b"] } };
   expect(await within(await openDialog()).findByText(/results changed since you looked/)).toBeInTheDocument();
 });
@@ -377,20 +391,32 @@ it("keeps a balance that is typed and not saved while another check is looked at
   show(); const field = await balanceField(); await userEvent.type(field, "12"); await userEvent.click(line("Budget review")); await userEvent.click(line("Account balances"));
   expect(screen.getByRole("textbox", { name: "Bank closing balance, Everyday" })).toHaveValue("12");
 });
-it("ticks a task in the list, without leaving what is shown", async () => {
-  show(); await openTask("Budget"); await userEvent.click(list().getByRole("checkbox", { name: "Done: Check receipts" }));
-  await waitFor(() => expect(sent).toMatchObject([{ action: "task", taskId: "t", done: false }])); expect(line("Budget review")).toHaveAttribute("aria-current", "true");
+it("ticks a task on the screen of the tasks", async () => {
+  show(); await openTasks(); await userEvent.click(card().getByRole("checkbox", { name: "Done: Check receipts" }));
+  await waitFor(() => expect(sent).toMatchObject([{ action: "task", taskId: "t", done: false }]));
 });
 
 it("says where a difference comes from, and leads to each way to put it right", async () => {
   state = { ...state, proofs: [{ accountId: "a", amountMinor: 4_000, actualMinor: 5_000, checkedAt: "" }] };
   show(); await screen.findByText(/checks passed/); await userEvent.click(line("Account balances"));
   const box = within(screen.getByRole("region", { name: "Resolve the difference: Everyday" }));
-  expect(box.getByText(/The bank agrees with what is cleared/)).toBeInTheDocument(); expect(box.getByText(/entries through 31 Jan 2026, by their status now/)).toBeInTheDocument();
+  expect(box.getByText(/The bank agrees with what is cleared/)).toBeInTheDocument(); expect(box.getByText(/Entries through 31 Jan 2026, by their status now/)).toBeInTheDocument();
   await userEvent.click(box.getByRole("button", { name: "Reconcile statement: Everyday" })); expect(push).toHaveBeenLastCalledWith("/reconciliation?account=a&tag=January%202026");
   await userEvent.click(box.getByRole("button", { name: "Not cleared: Everyday" })); expect(useTransactionsLink.getState().asked).toMatchObject({ filter: { bank: "uncleared", base: { date: { to: "2026-01-31" }, accounts: { ids: ["a"] } } } });
   await userEvent.click(box.getByRole("button", { name: "Earlier transactions: Everyday" })); expect(useTransactionsLink.getState().asked).toMatchObject({ filter: { base: { date: { to: "2025-12-31" } } } });
   box.getByRole("button", { name: "Correct the bank balance: Everyday" }).click(); expect(screen.getByRole("textbox", { name: "Bank closing balance, Everyday" })).toHaveFocus();
+});
+
+it("takes Actual's balance as the bank's in one step, and filters the accounts without dropping what is typed", async () => {
+  state = { ...state, proofs: [] };
+  reads.readAccountBalances.mockResolvedValue({ accounts: [{ id: "a", name: "Everyday", closed: false, accountClass: "bank" }, { id: "b", name: "Joint", closed: false, accountClass: "bank" }], balances: new Map([["a", 5_000], ["b", 700]]), cleared: new Map(), active: new Set(["a", "b"]), statements: new Map() });
+  show(); await userEvent.type(await balanceField(), "12"); const pill = (name: RegExp) => userEvent.click(details().getByRole("button", { name }));
+  await pill(/^Verified 0/); expect(screen.queryByRole("textbox", { name: "Bank closing balance, Everyday" })).not.toBeInTheDocument();
+  await pill(/^All 2/); expect(screen.getByRole("textbox", { name: "Bank closing balance, Everyday" })).toHaveValue("12");
+  // What is typed is not thrown away by the button beside it.
+  expect(screen.getByRole("button", { name: "Same as Actual: Everyday" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Same as Actual: Joint" }));
+  await waitFor(() => expect(sent).toMatchObject([{ action: "proof", accountId: "b", proof: { amountMinor: 700, actualMinor: 700 } }]));
 });
 
 const TRACKING = { mode: "tracking", state: { groupsById: {}, groupOrder: [], summary: { month: "2026-01", incomeAvailable: 0, lastMonthOverspent: 0, forNextMonth: 0, totalBudgeted: -20_000, toBudget: 0, fromLastMonth: 0, totalIncome: 50_000, totalSpent: -25_000, totalBalance: 0 },
@@ -398,17 +424,23 @@ const TRACKING = { mode: "tracking", state: { groupsById: {}, groupOrder: [], su
 it("reviews the budget as a whole, by what made the difference, and by category", async () => {
   reads.readBudget.mockResolvedValue(TRACKING); show(); await screen.findByText(/need[s]? review/); await userEvent.click(line("Budget review"));
   // The result of the month is the budget's own, and not the sum of the overruns.
-  expect(details().getByRole("row", { name: "Spending 200.00 250.00 -50.00" })).toBeInTheDocument(); expect(details().getByText(/2 categories, 45.00 together: 30.00 over a plan, 15.00 without one/)).toBeInTheDocument();
+  expect(details().getByText(/^Planned 200.00/)).toHaveTextContent("-50.00"); expect(details().getByText(/2 categories, 45.00 together: 30.00 over a plan, 15.00 without one/)).toBeInTheDocument();
+  // Each step begins where the one before it ended, and together they lead to the actual result.
+  const steps = within(details().getByRole("region", { name: "From the planned to the actual result" })).getAllByRole("listitem").map((l) => l.title), sum = (s: string) => Number(s.split(": ")[1].replace(/[+,]/g, ""));
+  expect(steps.map((s) => s.split(": ")[0])).toEqual(["Planned net", "Income", "Over plan", "Under plan", "Actual net"]); expect(sum(steps[2])).toBe(-45); expect(steps.slice(0, 4).reduce((n, s) => n + sum(s), 0)).toBeCloseTo(sum(steps[4]));
+  expect(within(details().getByRole("region", { name: "Spending by group" })).getByRole("listitem")).toHaveAttribute("title", "Living: spent 250.00, plan 250.00");
   const table = () => within(details().getByRole("region", { name: "Categories" }));
-  expect(table().getByRole("row", { name: /^Food 200.00 230.00 -30.00 Over plan/ })).toBeInTheDocument(); expect(table().queryByText("Rent")).not.toBeInTheDocument();
+  expect(table().getByRole("row", { name: /^Living 250.00 250.00 0.00 2 to review, 45.00 over/ })).toBeInTheDocument(); expect(table().getByRole("row", { name: /^Food 200.00 230.00 -30.00 Over plan/ })).toBeInTheDocument(); expect(table().queryByText("Rent")).not.toBeInTheDocument();
+  await userEvent.click(table().getByRole("button", { name: "Collapse all" })); expect(table().queryByText("Food")).not.toBeInTheDocument(); await userEvent.click(table().getByRole("button", { name: "Living" }));
   await userEvent.click(table().getByRole("button", { name: /^All 3/ })); expect(table().getByRole("row", { name: /^Rent 50.00 5.00 \+45.00 Under plan/ })).toBeInTheDocument();
+  await userEvent.click(table().getByRole("button", { name: /^View transactions: Living/ })); expect(useTransactionsLink.getState().asked).toMatchObject({ filter: { base: { categories: { ids: ["food", "fun", "rent"] } } } });
   await userEvent.click(table().getByRole("button", { name: /^View transactions: Food/ })); expect(useTransactionsLink.getState().asked).toMatchObject({ filter: { base: { date: { from: "2026-01-01", to: "2026-01-31" }, categories: { ids: ["food"] } } } });
 });
 
 it("shows what a passed check went by, and the same from the record once the month is closed", async () => {
   reads.readLoans.mockResolvedValue([{ id: "car", name: "Car loan", installments: [{ no: 7, dueDate: "2026-01-20", status: "recorded", scheduledMinor: 1_950, note: null, payment: { id: "pay", date: "2026-01-19", amountMinor: 1_950 } }] }]); state = { ...state, settings: { ...state.settings, reconcile: ["a"] } };
   show(); await screen.findByText(/checks passed/); await userEvent.click(line("Loans"));
-  const row = /^Car loan · no. 7 20 Jan 2026 19.50 19.50 19 Jan 2026 0.00 Paid/; expect(details().getByRole("row", { name: row })).toBeInTheDocument(); expect(details().getByRole("button", { name: /^View payment: Car loan/ })).toBeInTheDocument();
+  const row = /^No. 7 20 Jan 2026 19.50 19.50 19 Jan 2026 0.00 Paid/; expect(details().getByRole("row", { name: row })).toBeInTheDocument(); expect(details().getByRole("button", { name: /^View payment: Car loan/ })).toBeInTheDocument();
   await userEvent.click(line("Unreconciled entries")); expect(details().getByRole("row", { name: /^Everyday 0 - - - Reconciled/ })).toBeInTheDocument();
   const dialog = await openDialog(), confirm = within(dialog).getByRole("button", { name: "Confirm close" }); await waitFor(() => expect(confirm).toBeEnabled()); await userEvent.click(confirm); await screen.findByText(/as recorded at close/);
   const kept = (sent.at(-1) as Extract<CloseCommand, { action: "close" }>).snapshot; expect(snapshotSchema.safeParse(kept).error).toBeUndefined(); expect(kept).toMatchObject({ accounts: [{ clearedMinor: 4_000 }], evidence: { loans: [{ payment: { id: "pay" } }], quality: { uncategorized: 0 } } });
@@ -456,21 +488,21 @@ it("keeps the editor and the reason of a task as they are while they are being s
   await userEvent.click(screen.getByRole("button", { name: "Skip this month" })); const why = screen.getByRole("textbox", { name: /Reason for skipping/ }); await userEvent.type(why, "Travel"); await userEvent.click(screen.getByRole("button", { name: "Skip it" }));
   expect(why).toHaveAttribute("readonly"); expect(why).toHaveValue("Travel"); await act(async () => { go(); }); expect(await screen.findByText(/Left out this month · Travel/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Edit Check receipts" })); await userEvent.type(screen.getByRole("textbox", { name: "Name" }), " now"); await userEvent.click(screen.getByRole("button", { name: "Save task" }));
-  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }); expect(screen.getByRole("dialog")).toBeInTheDocument(); expect(screen.queryByText("Leave without saving this task?")).not.toBeInTheDocument(); await act(async () => { go(); }); await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  await userEvent.click(line("Budget review")); expect(screen.getByRole("heading", { name: "Edit task" })).toBeInTheDocument(); expect(screen.queryByText("Discard unsaved changes?")).not.toBeInTheDocument(); await act(async () => { go(); }); await waitFor(() => expect(screen.queryByRole("heading", { name: "Edit task" })).not.toBeInTheDocument());
 });
 it("tests a rule in another month by what the task took there", async () => {
   const later = { ...parents, schedule: { ...parents.schedule, first: "2026-02" } }, here = global.fetch as jest.Mock, before = here.getMockImplementation()!;
   here.mockImplementation(async (url: string, init?: RequestInit) => (String(url).includes("month=2026-02") ? { ok: true, json: async () => ({ ...state, month: "2026-02", claims: [{ taskId: parents.id, id: "x", month: "2026-01" }] }) } : before(url, init)));
-  state = { ...state, settings: { ...state.settings, tasks: [later] } }; reads.readTaskEntries.mockResolvedValue(found(entry("x", "2026-02-24"))); show(); await screen.findByText(/checks passed/);
+  state = { ...state, settings: { ...state.settings, tasks: [later] } }; reads.readTaskEntries.mockResolvedValue(found(entry("x", "2026-02-24"))); show(); await openTasks();
   await userEvent.click(screen.getByRole("button", { name: "Manage" })); await userEvent.click(await screen.findByRole("button", { name: /^Edit/ })); await userEvent.click(screen.getByRole("button", { name: "Test rule" }));
   await waitFor(() => expect(here.mock.calls.some(([url]) => String(url).includes("month=2026-02"))).toBe(true)); await waitFor(() => expect(screen.getByRole("button", { name: "Test rule" })).toBeEnabled()); expect(screen.queryByText(/Match found/)).not.toBeInTheDocument();
 });
 
 describe("settings", () => {
-  const open = async (part: string) => { show(); await screen.findByText(/checks? passed/); await userEvent.click(screen.getByRole("button", { name: "Settings" })); const sheet = within(await screen.findByRole("dialog")); if (part !== "General") await userEvent.click(sheet.getByRole("tab", { name: part })); return sheet; };
+  const open = async (part: string) => { show(); await screen.findByText(/checks? passed/); await userEvent.click(screen.getByRole("button", { name: "Settings" })); if (part !== "General") await userEvent.click(within(screen.getByRole("navigation", { name: "Settings" })).getByRole("button", { name: new RegExp(`^${part}`) })); return within(document.body); };
   const save = async (sheet: Awaited<ReturnType<typeof open>>) => { await userEvent.click(sheet.getByRole("button", { name: "Save settings" })); await waitFor(() => expect(sent.at(-1)).toMatchObject({ action: "settings" })); return (sent.at(-1) as Extract<CloseCommand, { action: "settings" }>).settings; };
   it("say the whole day of the target, and up to when card bills count", async () => {
-    const sheet = await open("General"); expect(sheet.getByText("Target for January 2026").nextSibling).toHaveTextContent("None"); expect(sheet.getByText("Card bills counted").nextSibling).toHaveTextContent("Due up to Saturday, 7 February 2026");
+    const sheet = await open("General"); expect(sheet.getByText("Target for January 2026").nextSibling).toHaveTextContent("None"); expect(sheet.getByText("Card bills and loan repayments counted").nextSibling).toHaveTextContent("Up to Saturday, 7 February 2026");
     await userEvent.click(sheet.getByRole("radio", { name: "On a specific day of the week after a date" })); expect(sheet.getByText("Target for January 2026").nextSibling).toHaveTextContent("Sunday, 8 February 2026");
   });
   it("tell chosen accounts from suggested ones, why some are left out, and change the listed ones together", async () => {
@@ -483,7 +515,7 @@ describe("settings", () => {
     expect(await save(sheet)).toMatchObject({ include: ["c"], exclude: [], reconcile: ["a", "b"] });
   });
   it("ask before a task is deleted", async () => {
-    const sheet = await open("My tasks"); await userEvent.click(sheet.getByRole("button", { name: "Delete Check receipts" })); await userEvent.click(sheet.getByRole("button", { name: "Keep it" })); expect(sheet.getByRole("button", { name: "Edit Check receipts" })).toBeInTheDocument();
+    const sheet = await open("Custom tasks"); await userEvent.click(sheet.getByRole("button", { name: "Delete Check receipts" })); await userEvent.click(sheet.getByRole("button", { name: "Keep it" })); expect(sheet.getByRole("button", { name: "Edit Check receipts" })).toBeInTheDocument();
     await userEvent.click(sheet.getByRole("button", { name: "Delete Check receipts" })); await userEvent.click(sheet.getByRole("button", { name: "Delete task" })); expect((await save(sheet)).tasks).toEqual([]);
   });
   it("warn when the backup rule is gone, and only while a backup is wanted", async () => {

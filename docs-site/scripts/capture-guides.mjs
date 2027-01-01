@@ -257,81 +257,94 @@ try {
   if (want("close") && !isLocal()) console.log("skipped  close: it closes a month, so it needs a local seed (BENCH_URL)");
   else if (want("close")) {
     await nav(page, "Period Close", 9000);
-    const line = (name) => page.getByRole("navigation", { name: "Monthly checklist" }).getByRole("button", { name: new RegExp(`^${name} `) });
+    const line = (name) => page.getByRole("navigation", { name: "Monthly checklist" }).getByRole("button", { name: new RegExp(`^${name}( |$)`) });
     // The seed ends in 2026, and the page opens with the month before today.
     const months = page.getByRole("region", { name: "Months" });
     while (Number((await months.innerText()).match(/20\d\d/)[0]) > 2026) await months.getByRole("button", { name: "Previous year" }).click();
     await months.getByRole("button", { name: /^Oct/ }).click();
     await page.waitForTimeout(9000);
+    const part = (name) => page.getByRole("region", { name, exact: true });
     await step("period-close-settings", async () => {
       await page.getByRole("button", { name: "Settings", exact: true }).click();
-      await page.waitForTimeout(2000);
-      await dialog().getByText("On a specific day of the week after a date").click();
-      await dialog().getByRole("tab", { name: "Accounts" }).click();
+      await part("General").getByText("On a specific day of the week after a date").click();
+      await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^Accounts/ }).click();
       await page.getByRole("button", { name: "Require reconciliation for all bank accounts" }).click();
-      await element(dialog(), "period-close-settings");
+      await page.mouse.move(0, 0);
+      await shoot(page, "period-close-settings", belowChrome(640));
       await page.getByRole("button", { name: "Save settings" }).click();
-      await dialog().waitFor({ state: "hidden" });
+      await line("Account balances").waitFor();
       await page.waitForTimeout(5000);
     });
-    await step("period-close", async () => {
+    await step("period-close-tasks", async () => {
+      const editor = part("Add task");
       const pick = async (label, option) => {
-        await dialog().getByLabel(label, { exact: true }).click();
+        await editor.getByLabel(label, { exact: true }).click();
         await page.getByRole("option", { name: option, exact: true }).click();
       };
       const add = async (name, fill) => {
         await page.getByRole("button", { name: "Add task" }).click();
         await fill?.();
-        await dialog().getByLabel("Name", { exact: true }).fill(name);
+        await editor.getByLabel("Name", { exact: true }).fill(name);
       };
       const save = async () => {
-        await dialog().getByRole("button", { name: "Save task" }).click();
-        await dialog().waitFor({ state: "hidden" });
+        await editor.getByRole("button", { name: "Save task" }).click();
+        await editor.waitFor({ state: "hidden" });
       };
+      await line("Custom tasks").click();
       await add("Pay the rewards card", async () => {
-        await dialog().getByText("Match a transaction", { exact: true }).click();
+        await editor.getByText("Match a transaction", { exact: true }).click();
         await pick("Account at the other end of a transfer", "Everyday Rewards Card");
         await pick("Due day", "Day 25");
       });
       await save();
       await add("Pay the mortgage", async () => {
-        await dialog().getByText("Match a transaction", { exact: true }).click();
+        await editor.getByText("Match a transaction", { exact: true }).click();
         await pick("Condition value", "Oak Street Mortgage");
         await pick("Due day", "Day 3");
       });
-      await dialog().getByRole("button", { name: "Test rule" }).click();
-      await dialog().getByText(/Match found|Needs review|No match/).waitFor();
-      await element(dialog(), "period-close-task-rule");
+      await editor.getByRole("button", { name: "Test rule" }).click();
+      await editor.getByText(/Match found|Needs review|No match/).waitFor();
+      // Tall enough for the whole editor: what is stuck to an edge would cover the rest.
+      const size = page.viewportSize();
+      await page.setViewportSize({ width: size.width, height: 1400 });
+      await element(editor, "period-close-task-rule");
+      await page.setViewportSize(size);
       await save();
       await add("File the receipts");
       await save();
       await page.waitForTimeout(5000);
       await page.getByRole("checkbox", { name: "Done: File the receipts" }).click();
+      await part("Custom tasks").getByRole("button", { name: "Pay the rewards card", exact: true }).click();
+      await page.waitForTimeout(1500);
+      await page.mouse.move(0, 0);
+      await element(part("Custom tasks"), "period-close-tasks");
+    });
+    await step("period-close-balances", async () => {
       await line("Account balances").click();
       // One account that agrees with the bank, and one that does not.
       const fields = page.getByRole("textbox", { name: /^Bank closing balance/ });
       for (const [index, off] of [[0, 0], [1, 25]]) {
-        const row = page.getByRole("list", { name: "Account balances" }).getByRole("listitem").nth(index);
+        const row = page.getByRole("row").filter({ has: page.getByRole("textbox") }).nth(index);
         const actual = Number((await row.innerText()).match(/-?[\d,]+\.\d{2}/)[0].replace(/,/g, ""));
         await fields.nth(index).fill((actual - off).toFixed(2));
         await fields.nth(index).press("Enter");
         await page.waitForTimeout(1500);
       }
       await page.mouse.move(0, 0);
+      await element(part("Account balances"), "period-close-balances");
+    });
+    await step("period-close", async () => {
+      await page.getByRole("navigation", { name: "Monthly checklist" }).getByRole("button", { name: /^Overview/ }).click();
+      await page.mouse.move(0, 0);
       await shoot(page, "period-close", belowChrome(640));
     });
     await step("period-close-cards", async () => {
       await line("Credit cards").click();
-      await element(page.getByRole("region", { name: "Credit cards", exact: true }), "period-close-cards");
+      await element(part("Credit cards"), "period-close-cards");
     });
     await step("period-close-budget", async () => {
       await line("Budget review").click();
-      await shoot(page, "period-close-budget", belowChrome(640));
-    });
-    await step("period-close-tasks", async () => {
-      await line("Pay the rewards card").click();
-      await page.mouse.move(0, 0);
-      await element(page.getByRole("region", { name: "Pay the rewards card", exact: true }), "period-close-tasks");
+      await shoot(page, "period-close-budget", belowChrome(760));
     });
     await step("period-close-confirm", async () => {
       await page.getByRole("button", { name: "Close month" }).click();
