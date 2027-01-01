@@ -9,7 +9,8 @@ import { PeriodCloseView } from "./PeriodCloseView";
 
 const userEvent = { click: (on: HTMLElement) => act(async () => { fireEvent.click(on); }), type: (on: HTMLElement, value: string) => act(async () => { fireEvent.change(on, { target: { value } }); }) };
 const push = jest.fn(), replace = jest.fn(), reads = { readAccountBalances: jest.fn(), readUnreconciled: jest.fn(), readQuality: jest.fn(), readSchedules: jest.fn(), readBudget: jest.fn(), readCreditCards: jest.fn(), readLoans: jest.fn(), readFigures: jest.fn(), readTaskEntries: jest.fn(), readTagged: jest.fn() };
-jest.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: (...a: unknown[]) => replace(...a) }), useSearchParams: () => new URLSearchParams("month=2026-01") }));
+let mockMonth = "2026-01";
+jest.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: (...a: unknown[]) => replace(...a) }), useSearchParams: () => new URLSearchParams(`month=${mockMonth}`) }));
 jest.mock("../lib/reads", () => ({ ...jest.requireActual("../lib/reads"), ...Object.fromEntries(["readAccountBalances", "readUnreconciled", "readQuality", "readSchedules", "readBudget", "readCreditCards", "readLoans", "readFigures", "readTaskEntries", "readTagged"].map((name) => [name, (...args: unknown[]) => reads[name as keyof typeof reads](...args)])) }));
 jest.mock("@/features/transactions/hooks/useLedger", () => ({ useSettled: <T,>(value: T) => value, checkedEntriesQuery: jest.fn(), CHECKED_MOST: 1 }));
 const runPolicyNow = jest.fn(), rule = { id: "p", name: "Nightly", enabled: true, contents: "budget", scheduleKind: "cron", destinationIds: ["d"], sourceRef: { data: { connectionFingerprint: "x" } } };
@@ -19,7 +20,7 @@ jest.mock("@/features/backups/lib/backupsApi", () => ({ ...jest.requireActual("@
 
 let state: PeriodCloseState, sent: CloseCommand[];
 beforeEach(() => {
-  jest.clearAllMocks(); sent = [];
+  jest.clearAllMocks(); sent = []; mockMonth = "2026-01";
   state = { month: "2026-01", settings: { ...DEFAULT_SETTINGS, tasks: [newTask("t", "Check receipts", null)] }, revision: 1, done: ["t"], proofs: [{ accountId: "a", amountMinor: 5_000, actualMinor: 5_000, checkedAt: "" }], choices: {}, claims: [], reviews: {}, bills: { from: "2026-01-08", through: "2026-02-07" }, close: null, reopened: null, months: {} };
   reads.readAccountBalances.mockResolvedValue({ accounts: [{ id: "a", name: "Everyday", closed: false, accountClass: "bank" }], balances: new Map([["a", 5_000]]), active: new Set(["a"]), statements: new Map() });
   reads.readUnreconciled.mockResolvedValue(new Map()); reads.readQuality.mockResolvedValue({ uncategorized: 0, duplicates: [], transfers: [], inReview: true }); reads.readSchedules.mockResolvedValue({ schedules: [], linked: [], loose: [], payees: new Map() });
@@ -45,7 +46,7 @@ beforeEach(() => {
   }) as never;
 });
 let client: QueryClient;
-const show = () => render(<QueryClientProvider client={(client = new QueryClient())}><PeriodCloseView /></QueryClientProvider>);
+const show = () => { client = new QueryClient(); const page = () => <QueryClientProvider client={client}><PeriodCloseView /></QueryClientProvider>, { rerender } = render(page()); return { again: () => rerender(page()) }; };
 /** The line of the list, by its name alone: how it stands is in it too. */
 const line = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name} `) }), list = () => within(screen.getByRole("navigation", { name: "Monthly checklist" })), /** The section in view, by the name a screen reader gives it. */
   details = () => { const title = [...document.querySelectorAll<HTMLElement>("section[aria-labelledby] > div > h2")].filter((h) => !h.closest("[hidden]")).at(-1)!.textContent!; return within(screen.getByRole("region", { name: title })); };
@@ -387,6 +388,14 @@ it("keeps counting a balance as not saved when the one before it was saved meanw
   await userEvent.type(field, "60"); await act(async () => { fireEvent.blur(field); });
   fireEvent.change(field, { target: { value: "50.00" } }); expect(field).toHaveValue("50.00"); await act(async () => { go(); await new Promise((r) => setTimeout(r, 20)); });
   expect(field).toHaveValue("50.00"); expect(await within(await openDialog()).findByText(/not saved/i)).toBeInTheDocument();
+});
+it("does not count a balance of the month before as not saved after the user went on", async () => {
+  const page = show(), field = await balanceField(), answer = global.fetch as jest.Mock, before = answer.getMockImplementation()!;
+  let go: () => void = () => {};
+  answer.mockImplementation(async (url: string, init?: RequestInit) => { if (init?.body && String(init.body).includes('"proof"')) await new Promise<void>((r) => { go = r; }); return before(url, init); });
+  await userEvent.type(field, "60"); await act(async () => { fireEvent.blur(field); }); fireEvent.change(field, { target: { value: "50.00" } });
+  await userEvent.click(screen.getByRole("button", { name: /^Feb/ })); mockMonth = "2026-02"; page.again(); await act(async () => { go(); await new Promise((r) => setTimeout(r, 20)); });
+  const dialog = within(await openDialog()); await waitFor(() => expect(dialog.getByRole("button", { name: "Confirm close" })).toBeEnabled()); expect(dialog.queryByText(/not saved yet/i)).not.toBeInTheDocument();
 });
 it("is not ready to close while a balance is typed and not saved", async () => {
   state = { ...state, settings: { ...state.settings, tasks: [] } }; show(); await screen.findByText("Ready to close"); await userEvent.type(await balanceField(), "x"); expect(screen.queryByText("Ready to close")).not.toBeInTheDocument();
