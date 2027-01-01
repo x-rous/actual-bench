@@ -1262,7 +1262,8 @@ export function planTracking(input: TrackingInput): TrackingResult {
       const payer = installments.find((x) => x !== current && x.payment?.date === clearedOn);
       if (payer && holdsEarlierInterest(payer)) paidInLaterInstallment.add(current.no);
       if (clearedOn) settledOn.set(current.no, clearedOn);
-      const payoff = loanRows.findLast((r) => r.date === clearedOn && r.amount > 0), settledBy = payer?.payment ?? (payoff && (byId.get(paymentOfRow.get(payoff.id) ?? "") ?? { id: payoff.id, date: payoff.date, amountMinor: payoff.amount }));
+      // Entries of one day have no order, so the payoff is the largest of them, not an installment paid late on that day.
+      const payoff = loanRows.filter((r) => r.date === clearedOn && r.amount > 0).sort((a, b) => b.amount - a.amount)[0], settledBy = payoff ? byId.get(paymentOfRow.get(payoff.id) ?? "") ?? { id: payoff.id, date: payoff.date, amountMinor: payoff.amount } : payer?.payment;
       // Its own period's interest, so the installments one payoff paid count each day's interest once.
       installments[i] = { ...current, status: "recorded", interestMinor: ownInterest, calculatedInterestMinor: ownInterest, note: `Paid when the loan was paid off on ${clearedOn}.`, ...(settledBy ? { settledBy } : {}) };
     }
