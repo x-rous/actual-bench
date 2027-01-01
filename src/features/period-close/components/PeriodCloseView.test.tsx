@@ -22,7 +22,7 @@ let tests = 0;
 let state: PeriodCloseState, sent: CloseCommand[];
 beforeEach(() => {
   jest.clearAllMocks(); sent = []; mockMonth = "2026-01";
-  state = { month: "2026-01", settings: { ...DEFAULT_SETTINGS, tasks: [newTask("t", "Check receipts", null)] }, revision: 1, done: ["t"], proofs: [{ accountId: "a", amountMinor: 5_000, actualMinor: 5_000, checkedAt: "" }], choices: {}, claims: [], closedAt: {}, reviews: {}, bills: { from: "2026-01-08", through: "2026-02-07" }, close: null, reopened: null, months: {} };
+  state = { month: "2026-01", settings: { ...DEFAULT_SETTINGS, tasks: [newTask("t", "Check receipts", null)] }, revision: 1, done: ["t"], proofs: [{ accountId: "a", amountMinor: 5_000, actualMinor: 5_000, checkedAt: "" }], choices: {}, claims: [], closedAt: {}, reviews: {}, recorded: [], bills: { from: "2026-01-08", through: "2026-02-07" }, close: null, reopened: null, months: {} };
   reads.readAccountBalances.mockResolvedValue({ accounts: [{ id: "a", name: "Everyday", closed: false, accountClass: "bank" }], balances: new Map([["a", 5_000]]), cleared: new Map([["a", 4_000]]), active: new Set(["a"]), statements: new Map() });
   reads.readUnreconciled.mockResolvedValue(new Map()); reads.readQuality.mockResolvedValue({ uncategorized: 0, duplicates: [], transfers: [], inReview: true }); reads.readSchedules.mockResolvedValue({ schedules: [], linked: [], loose: [], payees: new Map() });
   reads.readBudget.mockResolvedValue({ mode: "envelope", state: { categoriesById: {}, groupsById: {}, groupOrder: [], summary: { month: "2026-01", incomeAvailable: 0, lastMonthOverspent: 0, forNextMonth: 0, totalBudgeted: 0, toBudget: 0, fromLastMonth: 0, totalIncome: 0, totalSpent: 0, totalBalance: 0 } } });
@@ -511,6 +511,16 @@ describe("settings", () => {
   it("say the whole day of the target, and up to when card bills count", async () => {
     const sheet = await open("General"); expect(sheet.getByText("Target for January 2026").nextSibling).toHaveTextContent("None"); expect(sheet.getByText("Card bills and loan repayments counted").nextSibling).toHaveTextContent("Up to Saturday, 7 February 2026");
     await userEvent.click(sheet.getByRole("radio", { name: "On a specific day of the week after a date" })); expect(sheet.getByText("Target for January 2026").nextSibling).toHaveTextContent("Sunday, 8 February 2026");
+  });
+  it("keep the days a month was closed with, whatever the target", async () => {
+    state = { ...state, recorded: [{ month: "2026-01", from: "2026-01-08", through: "2026-02-07" }], settings: { ...state.settings, closing: { kind: "day", day: 20 } } };
+    const sheet = await open("General"); expect(sheet.getByText("Target for January 2026").nextSibling).toHaveTextContent("20 February 2026"); expect(sheet.getByText("Card bills and loan repayments counted").nextSibling).toHaveTextContent("Up to Saturday, 7 February 2026");
+  });
+  it("keep an account that was added by hand when the listed ones are chosen together", async () => {
+    const account = (id: string, name: string, accountClass: string | null) => ({ id, name, closed: false, accountClass });
+    reads.readAccountBalances.mockResolvedValue({ accounts: [account("a", "Everyday", "bank"), account("c", "Broker", "investment")], balances: new Map([["a", 5_000]]), cleared: new Map(), active: new Set(["a"]), statements: new Map() });
+    state = { ...state, settings: { ...state.settings, include: ["a"] } }; const sheet = await open("Accounts");
+    await userEvent.click(sheet.getByRole("button", { name: "Verify balance: select all listed" })); expect([...((await save(sheet)).include ?? [])].sort()).toEqual(["a", "c"]);
   });
   it("tell chosen accounts from suggested ones, why some are left out, and change the listed ones together", async () => {
     const account = (id: string, name: string, accountClass: string | null) => ({ id, name, closed: false, accountClass });

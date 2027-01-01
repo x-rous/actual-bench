@@ -133,6 +133,7 @@ describe("the card bills of a month", () => {
     close(); target(20, 0);
     expect(readPeriodClose(db, "b1", month).bills).toEqual({ from: "2026-12-08", through: "2027-01-07" });
     expect(readPeriodClose(db, "b1", "2027-01").bills).toEqual({ from: "2027-01-08", through: "2027-02-20" });
+    expect(readPeriodClose(db, "b1", "2027-01").recorded).toEqual([{ month, from: "2026-12-08", through: "2027-01-07" }]);
     // Opened again it keeps its days, and closes with them.
     run({ action: "reopen", id: "c1", reason: "A late receipt" });
     expect(readPeriodClose(db, "b1", month).bills).toEqual({ from: "2026-12-08", through: "2027-01-07" }); expect(close("c2").close?.id).toBe("c2");

@@ -204,7 +204,7 @@ export type PeriodCloseState = {
   month: string; settings: CloseSettings; revision: number;
   /** Ids of the tasks done in this month. */ done: string[]; proofs: CloseProof[]; /** What the user said about a task in this month. */ choices: Record<string, TaskChoice>;
   /** Checks the user looked at and is content with. */ reviews: Partial<Record<ReviewableId, CheckReview>>;
-  /** The due days of the card bills that belong to this month. */ bills: BillDays;
+  /** The due days of the card bills that belong to this month. */ bills: BillDays; /** Those each month was closed with, also one that was reopened. They do not move with the target. */ recorded: (BillDays & { month: string })[];
   /** Entries that stand for a task in another month already: chosen there, or in its record. */ claims: { month: string; taskId: string; id: string }[];
   close: CloseRecord | null; /** The last time this month was opened again. */ reopened: { at: string; reason: string } | null;
   /** Months with something kept. One that is not here was not started. */ months: Record<string, MonthState>;
