@@ -1,5 +1,6 @@
 import { lastDayOf } from "@/lib/financial-insights/period";
-import { BACKUP_SILENT_MS, backupSchema, choiceSchema, commandSchema, DEFAULT_SETTINGS, monthSchema, settingsSchema, snapshotSchema, type CloseBackup, type CloseProof, type CloseRecord, type CloseSettings, type MonthState, type PeriodCloseState, type TaskChoice } from "@/lib/period-close/model";
+import { BACKUP_SILENT_MS, backupSchema, choiceSchema, commandSchema, DEFAULT_SETTINGS, monthSchema, settingsSchema, snapshotSchema, upgradeSettings, type CheckReview, type CloseBackup, type CloseProof, type CloseRecord, type CloseSettings, type MonthState, type PeriodCloseState, type ReviewableId, type TaskChoice } from "@/lib/period-close/model";
+import { billDays, type BillDays } from "@/lib/period-close/days";
 import { AppDbConflictError, AppDbValidationError } from "./errors";
 import type { SqliteDatabase } from "./types";
 
@@ -19,7 +20,7 @@ function toRecord(row: CloseRow): CloseRecord {
 function settingsOf(db: SqliteDatabase, budget: string): { settings: CloseSettings; revision: number } {
   const row = db.prepare("SELECT body, revision FROM period_close_settings WHERE budget_sync_id = ?").get<{ body: string; revision: number }>(budget);
   if (!row) return { settings: DEFAULT_SETTINGS, revision: 0 };
-  const settings = settingsSchema.safeParse(parsed(row.body));
+  const settings = settingsSchema.safeParse(upgradeSettings(parsed(row.body)));
   if (!settings.success) throw new Error("The settings of Period Close cannot be read by this version of Bench.");
   return { settings: settings.data, revision: row.revision };
 }
@@ -32,17 +33,23 @@ const choicesIn = (db: SqliteDatabase, budget: string, month: string): Record<st
   if (!choice.success) throw new Error("What was decided about a task cannot be read by this version of Bench.");
   return [r.id, choice.data];
 }));
+/** The card bills each month was closed with, by its last close. Before they were kept, a close went from the first to the last day of its month. */
+const recordedBills = (db: SqliteDatabase, budget: string): (BillDays & { month: string })[] => [...new Map(db.prepare("SELECT month, json_extract(snapshot, '$.bills.from') AS \"from\", json_extract(snapshot, '$.bills.through') AS through FROM period_closes WHERE budget_sync_id = ? ORDER BY closed_at, rowid").all<{ month: string; from: string | null; through: string | null }>(budget)
+  .map((r) => [r.month, { month: r.month, from: r.from ?? `${r.month}-01`, through: r.through ?? lastDayOf(r.month) }])).values()];
 const openClose = (db: SqliteDatabase, budget: string, month: string) => db.prepare("SELECT * FROM period_closes WHERE budget_sync_id = ? AND month = ? AND reopened_at IS NULL").get<CloseRow>(budget, month);
 
 export function readPeriodClose(db: SqliteDatabase, budgetSyncId: string, forMonth: string): PeriodCloseState {
   const budget = requireBudget(budgetSyncId), month = requireMonth(forMonth), close = openClose(db, budget, month);
   const months: Record<string, MonthState> = {};
-  const touched = db.prepare("SELECT month FROM period_close_tasks_done WHERE budget_sync_id = ? UNION SELECT month FROM period_close_proofs WHERE budget_sync_id = ? UNION SELECT month FROM period_close_task_choices WHERE budget_sync_id = ? UNION SELECT month FROM period_closes WHERE budget_sync_id = ?").all<{ month: string }>(budget, budget, budget, budget);
+  const touched = db.prepare("SELECT month FROM period_close_tasks_done WHERE budget_sync_id = ? UNION SELECT month FROM period_close_proofs WHERE budget_sync_id = ? UNION SELECT month FROM period_close_task_choices WHERE budget_sync_id = ? UNION SELECT month FROM period_close_reviews WHERE budget_sync_id = ? UNION SELECT month FROM period_closes WHERE budget_sync_id = ?").all<{ month: string }>(budget, budget, budget, budget, budget);
   for (const row of touched) months[row.month] = "in-progress";
   for (const row of db.prepare("SELECT month, json_type(snapshot, '$.accepted') AS accepted FROM period_closes WHERE budget_sync_id = ? AND reopened_at IS NULL").all<{ month: string; accepted: string | null }>(budget)) months[row.month] = row.accepted === "object" ? "closed-with-exceptions" : "closed";
   const reopened = db.prepare("SELECT reopened_at AS at, reopen_reason AS reason FROM period_closes WHERE budget_sync_id = ? AND month = ? AND reopened_at IS NOT NULL ORDER BY reopened_at DESC LIMIT 1").get<{ at: string; reason: string }>(budget, month);
+  const kept = settingsOf(db, budget);
   return {
-    month, ...settingsOf(db, budget), months, close: close ? toRecord(close) : null, reopened: reopened ? { at: reopened.at, reason: reopened.reason } : null,
+    month, ...kept, months, bills: billDays(month, kept.settings.closing, recordedBills(db, budget)),
+    reviews: Object.fromEntries(db.prepare("SELECT check_id AS id, sign, reviewed_at AS at FROM period_close_reviews WHERE budget_sync_id = ? AND month = ?").all<CheckReview & { id: ReviewableId }>(budget, month).map(({ id, ...review }) => [id, review])),
+    close: close ? toRecord(close) : null, reopened: reopened ? { at: reopened.at, reason: reopened.reason } : null,
     done: db.prepare("SELECT task_id AS id FROM period_close_tasks_done WHERE budget_sync_id = ? AND month = ?").all<{ id: string }>(budget, month).map((r) => r.id),
     choices: choicesIn(db, budget, month), claims: claimsOutside(db, budget, month),
     proofs: db.prepare("SELECT account_id AS accountId, amount_minor AS amountMinor, actual_minor AS actualMinor, checked_at AS checkedAt FROM period_close_proofs WHERE budget_sync_id = ? AND month = ?").all<CloseProof>(budget, month),
@@ -105,6 +112,12 @@ export function changePeriodClose(db: SqliteDatabase, budgetSyncId: string, requ
           .run(budget, month, command.accountId, command.proof.amountMinor, command.proof.actualMinor, at);
         break;
       }
+      case "review": {
+        mustBeOpen();
+        if (!command.sign) db.prepare("DELETE FROM period_close_reviews WHERE budget_sync_id = ? AND month = ? AND check_id = ?").run(budget, month, command.check);
+        else db.prepare("INSERT INTO period_close_reviews (budget_sync_id, month, check_id, sign, reviewed_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (budget_sync_id, month, check_id) DO UPDATE SET sign = excluded.sign, reviewed_at = excluded.reviewed_at").run(budget, month, command.check, command.sign, at);
+        break;
+      }
       case "close": {
         const kept = openClose(db, budget, month);
         // The same confirmation sent twice is one close.
@@ -116,6 +129,9 @@ export function changePeriodClose(db: SqliteDatabase, budgetSyncId: string, requ
         // Another month may have taken an entry since this one was looked at.
         const claims = claimsOutside(db, budget, month), twice = command.snapshot.tasks.flatMap((t) => claims.find((c) => c.taskId === t.id && c.id === t.evidence?.id) ?? [])[0];
         if (twice) throw new AppDbConflictError(`The entry for one of the tasks stands for the same task in ${twice.month} already. Look at the tasks again before you close.`);
+        // So do the card bills: no day may be missing between two months, and none may count twice.
+        const bills = billDays(month, settingsOf(db, budget).settings.closing, recordedBills(db, budget)), given = command.snapshot.bills;
+        if (given?.from !== bills.from || given.through !== bills.through) throw new AppDbConflictError("The target or another month changed meanwhile, and with it the card bills that belong to this month. Check the month again before you close.");
         const backup: CloseBackup | null = command.backup && { ...command.backup, state: "wanted", attempt: null, runId: null, startedAt: null, finishedAt: null, message: null };
         db.prepare("INSERT INTO period_closes (id, budget_sync_id, month, closed_at, snapshot, backup) VALUES (?, ?, ?, ?, ?, ?)").run(command.id, budget, month, at, JSON.stringify(command.snapshot), backup && JSON.stringify(backup));
         break;

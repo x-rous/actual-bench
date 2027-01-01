@@ -257,9 +257,9 @@ try {
   if (want("close") && !isLocal()) console.log("skipped  close: it closes a month, so it needs a local seed (BENCH_URL)");
   else if (want("close")) {
     await nav(page, "Period Close", 9000);
-    await page.getByRole("button", { name: "Previous month" }).click();
+    const line = (name) => page.getByRole("navigation", { name: "Monthly checklist" }).getByRole("button", { name: new RegExp(`^${name} `) });
+    await page.getByRole("region", { name: "Months" }).getByRole("button", { name: /^Oct/ }).click();
     await page.waitForTimeout(9000);
-    const balances = page.getByRole("button", { name: "Account balances", exact: true });
     await step("period-close-settings", async () => {
       await page.getByRole("button", { name: "Settings", exact: true }).click();
       await page.waitForTimeout(2000);
@@ -279,15 +279,15 @@ try {
       const add = async (name, fill) => {
         await page.getByRole("button", { name: "Add task" }).click();
         await fill?.();
-        if (name) await dialog().getByLabel("Task", { exact: true }).fill(name);
+        await dialog().getByLabel("Task", { exact: true }).fill(name);
       };
       const save = async () => {
         await dialog().getByRole("button", { name: "Save task" }).click();
         await dialog().waitFor({ state: "hidden" });
       };
-      await add(null, async () => {
-        await dialog().getByText("Credit card payment", { exact: true }).click();
-        await pick("Credit card", "Everyday Rewards Card");
+      await add("Pay the rewards card", async () => {
+        await dialog().getByText("Match a transaction", { exact: true }).click();
+        await pick("Account at the other end of a transfer", "Everyday Rewards Card");
         await pick("Due day", "Day 25");
       });
       await save();
@@ -303,12 +303,12 @@ try {
       await add("File the receipts");
       await save();
       await page.waitForTimeout(5000);
-      await page.getByRole("checkbox", { name: "File the receipts" }).click();
-      await balances.click();
+      await page.getByRole("checkbox", { name: "Done: File the receipts" }).click();
+      await line("Account balances").click();
       // One account that agrees with the bank, and one that does not.
       const fields = page.getByRole("textbox", { name: /^Bank closing balance/ });
       for (const [index, off] of [[0, 0], [1, 25]]) {
-        const row = page.locator("#found-balances li").nth(index);
+        const row = page.getByRole("list", { name: "Account balances" }).getByRole("listitem").nth(index);
         const actual = Number((await row.innerText()).match(/-?[\d,]+\.\d{2}/)[0].replace(/,/g, ""));
         await fields.nth(index).fill((actual - off).toFixed(2));
         await fields.nth(index).press("Enter");
@@ -316,20 +316,15 @@ try {
       }
       await page.mouse.move(0, 0);
       await shoot(page, "period-close", belowChrome(640));
-      await balances.click();
     });
     await step("period-close-cards", async () => {
-      const cards = page.getByRole("button", { name: "Credit cards", exact: true });
-      await cards.click();
-      await element(page.getByRole("region", { name: "Credit cards" }), "period-close-cards");
-      await cards.click();
+      await line("Credit cards").click();
+      await element(page.getByRole("region", { name: "Credit cards", exact: true }), "period-close-cards");
     });
     await step("period-close-tasks", async () => {
-      const tasks = page.getByRole("region", { name: "My tasks" });
-      await tasks.getByRole("button", { name: "Pay Everyday Rewards Card", exact: true }).click();
+      await line("Pay the rewards card").click();
       await page.mouse.move(0, 0);
-      await element(tasks, "period-close-tasks");
-      await tasks.getByRole("button", { name: "Pay Everyday Rewards Card", exact: true }).click();
+      await element(page.getByRole("region", { name: "Pay the rewards card", exact: true }), "period-close-tasks");
     });
     await step("period-close-confirm", async () => {
       await page.getByRole("button", { name: "Close month" }).click();
@@ -339,7 +334,7 @@ try {
       await page.waitForTimeout(500);
       await element(dialog(), "period-close-confirm");
       await page.getByRole("button", { name: "Confirm close" }).click();
-      await page.getByRole("region", { name: "Closed month" }).waitFor({ timeout: 60000 });
+      await page.getByText("as recorded at close").waitFor({ timeout: 60000 });
       await page.waitForTimeout(3000);
       await shoot(page, "period-close-closed", belowChrome(640));
     });

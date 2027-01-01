@@ -1,6 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { lastDayOf } from "@/lib/financial-insights/period";
+import { billDays } from "@/lib/period-close/days";
 import { DEFAULT_SETTINGS, newTask, type CloseSnapshot } from "@/lib/period-close/model";
 import { getAppDb, resetAppDbForTests } from "./connection";
 import { changePeriodClose, readPeriodClose } from "./periodCloseRepository";
@@ -11,7 +13,7 @@ beforeEach(() => { root = mkdtempSync(join(tmpdir(), "actual-bench-close-")); db
 afterEach(() => { resetAppDbForTests(); rmSync(root, { recursive: true, force: true }); });
 
 const now = new Date("2027-01-02T08:00:00Z"), month = "2026-12";
-const snapshot = (more: Partial<CloseSnapshot> = {}): CloseSnapshot => ({ version: 1, month, periodEnd: "2026-12-31", budgetMode: "envelope", accounts: [], excluded: [], receivedMinor: 500, spentMinor: 300, netMinor: 200, netNote: null, plannedMinor: null, checks: [], tasks: [], accepted: null, ...more });
+const snapshot = (more: Partial<CloseSnapshot> = {}): CloseSnapshot => ({ version: 1, month, periodEnd: "2026-12-31", budgetMode: "envelope", accounts: [], excluded: [], receivedMinor: 500, spentMinor: 300, netMinor: 200, netNote: null, plannedMinor: null, checks: [], tasks: [], accepted: null, bills: billDays(more.month ?? month, { kind: "manual" }, []), ...more });
 const run = (command: object, budget = "b1", at = now) => changePeriodClose(db, budget, { month, ...command }, at);
 const close = (id = "c1", more: object = {}) => run({ action: "close", id, snapshot: snapshot(), backup: null, ...more });
 const task = newTask("t1", "Check receipts", null);
@@ -112,4 +114,50 @@ it("does not close with an entry another month has taken for the same task meanw
   // Another task may go by the same entry.
   expect(close("c", { snapshot: snapshot({ tasks: [kept({ id: "t2" })] }) }).close?.id).toBe("c");
   expect(() => run({ action: "close", id: "d", month: "2026-11", backup: null, snapshot: snapshot({ month: "2026-11", periodEnd: "2026-11-30", target: "2026-99-99" }) })).toThrow(/date that exists/);
+});
+
+it("keeps what the user reviewed for one month, with what it said then, and not once it is closed", () => {
+  const sign = "abc-1";
+  expect(run({ action: "review", check: "budget", sign })).toMatchObject({ reviews: { budget: { sign, at: now.toISOString() } }, months: { [month]: "in-progress" } });
+  expect(readPeriodClose(db, "b1", "2026-11").reviews).toEqual({}); expect(readPeriodClose(db, "b2", month).reviews).toEqual({});
+  expect(() => run({ action: "review", check: "balances", sign })).toThrow(); expect(() => run({ action: "review", check: "loans", sign })).toThrow();
+  expect(run({ action: "review", check: "budget", sign: "def-2" }).reviews.budget?.sign).toBe("def-2");
+  expect(run({ action: "review", check: "budget", sign: null }).reviews).toEqual({});
+  close(); expect(() => run({ action: "review", check: "budget", sign })).toThrow(/closed/);
+});
+
+describe("the card bills of a month", () => {
+  const target = (day: number, revision: number) => run({ action: "settings", settings: { ...DEFAULT_SETTINGS, closing: { kind: "day", day } }, revision });
+  const at = (m: string, bills: CloseSnapshot["bills"]) => run({ action: "close", id: `c-${m}`, month: m, backup: null, snapshot: snapshot({ month: m, periodEnd: lastDayOf(m), bills }) });
+  it("stay as they were closed when the target changes, and the next month begins after them", () => {
+    close(); target(20, 0);
+    expect(readPeriodClose(db, "b1", month).bills).toEqual({ from: "2026-12-08", through: "2027-01-07" });
+    expect(readPeriodClose(db, "b1", "2027-01").bills).toEqual({ from: "2027-01-08", through: "2027-02-20" });
+    // Opened again it keeps its days, and closes with them.
+    run({ action: "reopen", id: "c1", reason: "A late receipt" });
+    expect(readPeriodClose(db, "b1", month).bills).toEqual({ from: "2026-12-08", through: "2027-01-07" }); expect(close("c2").close?.id).toBe("c2");
+  });
+  it("fill what is between two closed months", () => {
+    at("2026-10", { from: "2026-10-08", through: "2026-11-07" }); target(20, 0); at("2026-12", { from: "2026-12-21", through: "2027-01-20" }); target(3, 1);
+    expect(readPeriodClose(db, "b1", "2026-11").bills).toEqual({ from: "2026-11-08", through: "2026-12-20" });
+  });
+  it("are refused when they would leave a day out or count one twice", () => {
+    target(20, 0);
+    expect(() => close()).toThrow(/Check the month again/); expect(() => close("c1", { snapshot: snapshot({ bills: undefined }) })).toThrow(/Check the month again/);
+    expect(close("c1", { snapshot: snapshot({ bills: readPeriodClose(db, "b1", month).bills }) }).close?.id).toBe("c1");
+  });
+  it("of a record from before they were kept end with its month", () => {
+    close(); db.prepare("UPDATE period_closes SET snapshot = json_remove(snapshot, '$.bills')").run();
+    expect(readPeriodClose(db, "b1", "2027-01").bills.from).toBe("2027-01-01");
+  });
+});
+
+it("turns a kept card task into a transfer to the card, and still reads the month it was closed with", () => {
+  run({ action: "settings", settings: DEFAULT_SETTINGS, revision: 0 });
+  close("c1", { snapshot: snapshot({ tasks: [{ id: "t1", name: "Pay Visa", done: true, state: "matched", kind: "card", due: null, detail: "", evidence: null, reason: null }] }) });
+  db.prepare("UPDATE period_close_settings SET body = ?").run(JSON.stringify({ ...DEFAULT_SETTINGS, tasks: [{ ...task, completion: { kind: "card", cardAccountId: "visa", funding: [], amount: { kind: "any" }, evidence: "cleared", scope: { kind: "month" } } }] }));
+  const kept = readPeriodClose(db, "b1", month);
+  expect(kept.settings.tasks[0].completion).toMatchObject({ kind: "transaction", other: "visa", evidence: "cleared" }); expect(kept.close?.snapshot.tasks[0].kind).toBe("card");
+  // What was read can be saved again as it is.
+  expect(run({ action: "settings", settings: kept.settings, revision: 1 }).revision).toBe(2);
 });

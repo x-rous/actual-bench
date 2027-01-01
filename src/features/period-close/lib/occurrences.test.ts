@@ -1,5 +1,6 @@
 import { newTask, taskSchema, type TaskSchedule } from "@/lib/period-close/model";
-import { appliesTo, dueIn, neighbours, occurrenceOf, targetOf, targetWords } from "./occurrences";
+import { targetOf } from "@/lib/period-close/days";
+import { appliesTo, dueIn, neighbours, occurrenceOf, targetWords } from "./occurrences";
 
 const every = (frequency: TaskSchedule["frequency"], first: string | null): TaskSchedule => ({ frequency, first, due: null });
 

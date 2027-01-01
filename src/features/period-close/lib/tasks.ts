@@ -1,23 +1,21 @@
-import { type AccountClass } from "@/lib/account-class";
 import { addDays } from "@/lib/financial-models/calendar/dates";
 import { formatDay } from "@/lib/financial-insights/period";
 import { formatAmount } from "@/features/assets-debt/lib/money";
 import { recordsIn, type AmountRule, type CloseTask, type PeriodCloseState, type TaskCompletion, type TaskState } from "@/lib/period-close/model";
 import { ruleMatches } from "@/lib/transactions/conditions";
 import type { LedgerEntry } from "@/lib/transactions/ledger";
-import { cardPayments } from "./cardPayments";
 import { reasonOf } from "./checks";
 import { monthName } from "./months";
 import { neighbours, occurrencesIn, type Occurrence } from "./occurrences";
 import { oneSide, unitsOf, wholeOf, type Meant, type Unit } from "./planning";
-import type { CardsRead, EntriesRead, Span, TaggedRead } from "./reads";
+import type { EntriesRead, Span, TaggedRead } from "./reads";
 
 /** An entry that may stand for a task. `amountMinor` keeps Actual's sign. */
 export type Candidate = { /** One for both sides of a transfer. */ id: string; /** The entries to show for it. */ ids: string[]; date: string; amountMinor: number; cleared: boolean; text: string; /** Why it is not taken by itself. */ doubt: string | null; meant: Meant; /** What it says now: when this changes, it is not what the user chose any more. */ sign: string };
 export type TaskResult = Occurrence & { /** Null while it is being read. */ state: TaskState | null; detail: string; evidence: Candidate | null; candidates: Candidate[]; reason: string | null; /** The user said so, and can take it back. */ decided: boolean; /** Other tasks the same entry stands for. */ also: string[] };
 export type Said = Pick<PeriodCloseState, "done" | "choices" | "claims">;
 /** What the tasks go by. A part is only there when it is needed; an error stays an error. */
-export type TaskSources = { entries: Source<EntriesRead>; /** Entries with a month tag. */ tagged: Source<TaggedRead>; cards: Source<CardsRead>; classes: Source<ReadonlyMap<string, AccountClass | null>> };
+export type TaskSources = { entries: Source<EntriesRead>; /** Entries with a month tag. */ tagged: Source<TaggedRead> };
 type Source<T> = { data: T | undefined; error: unknown };
 
 export const isComplete = (state: TaskState | null) => state === "done" || state === "matched" || state === "manual";
@@ -47,23 +45,11 @@ function candidatesFor(o: Occurrence, sources: TaskSources, span: Span, tags: bo
   if (rule.kind === "manual") return { inside: [], outside: [] };
   if (rule.scope.kind === "planning" && !tags) throw new Error("It goes by month tags, and these are switched off in the settings.");
   const need = <T,>(s: Source<T>): T | null => { if (s.error) throw s.error; return s.data ?? null; };
-  let all: Candidate[];
-  if (rule.kind === "card") {
-    const cards = need(sources.cards), classes = need(sources.classes);
-    if (!cards || !classes) return null;
-    const entry = cards.entries.find((e) => e.card.accountId === rule.cardAccountId);
-    if (!entry) throw new Error("This card is not in Credit Cards any more. Choose another one in the task.");
-    const from = o.window?.from ?? span.start;
-    all = cardPayments(entry, cards.workspace, classes, rule.funding);
-    if (entry.snapshot!.from > from) throw new Error(`${entry.name} is only kept from ${formatDay(entry.snapshot!.from)} on.`);
-  } else {
-    const read = need(sources.entries), tagged = rule.scope.kind === "planning" ? need(sources.tagged) : { entries: [], accountOf: new Map() };
-    if (!read || !tagged) return null;
-    const gone = recordsIn(rule).find((r) => !read.known[r.field].has(r.id)) ?? (rule.other && !read.known.account.has(rule.other) ? { field: "account" } : undefined);
-    if (gone) throw new Error(`A ${gone.field} in its rule does not exist any more. Change the task.`);
-    all = matchingEntries(rule, [...new Map([...read.entries, ...tagged.entries].map((e) => [e.id, e])).values()], new Map([...read.accountOf, ...tagged.accountOf]));
-  }
-  all = all.filter((c) => c.date <= span.today && (rule.kind !== "card" || fits(rule.amount, c.amountMinor)));
+  const read = need(sources.entries), tagged = rule.scope.kind === "planning" ? need(sources.tagged) : { entries: [], accountOf: new Map() };
+  if (!read || !tagged) return null;
+  const gone = recordsIn(rule).find((r) => !read.known[r.field].has(r.id)) ?? (rule.other && !read.known.account.has(rule.other) ? { field: "account" } : undefined);
+  if (gone) throw new Error(`A ${gone.field} in its rule does not exist any more. Change the task.`);
+  const all = matchingEntries(rule, [...new Map([...read.entries, ...tagged.entries].map((e) => [e.id, e])).values()], new Map([...read.accountOf, ...tagged.accountOf])).filter((c) => c.date <= span.today);
   if (!o.window) return { inside: all.filter((c) => c.meant.month === o.month), outside: [] };
   const { from, to } = o.window, near = neighbours(o), inside: Candidate[] = [], outside: Candidate[] = [];
   for (const c of all) {
@@ -118,16 +104,16 @@ export function evaluateTasks(tasks: readonly CloseTask[], said: Said, sources: 
 }
 
 /** What has to be read for the tasks of a month: one range of dates for all of them. */
-export function needsOf(tasks: readonly CloseTask[], span: Span): { entries: { from: string; to: string } | null; cards: boolean } {
+export function needsOf(tasks: readonly CloseTask[], span: Span): { from: string; to: string } | null {
   const all = occurrencesIn(tasks, span.month), windows = all.filter((o) => o.task.completion.kind === "transaction").map((o) => o.window ?? { from: span.start, to: span.end });
   // And a month around them, to say so when one is there and only its date is off.
   const from = windows.map((w) => addDays(w.from, 0 - NEAR)).sort()[0], to = windows.map((w) => addDays(w.to, NEAR)).sort().at(-1);
-  return { entries: from && to ? { from, to: to < span.today ? to : span.today } : null, cards: all.some((o) => o.task.completion.kind === "card") };
+  return from && to ? { from, to: to < span.today ? to : span.today } : null;
 }
 
 // ─── Words ───────────────────────────────────────────────────────────────────
 
-export const KIND_LABEL: Record<TaskCompletion["kind"], string> = { manual: "Ticked by you", transaction: "Match a transaction", card: "Credit card payment" };
+export const KIND_LABEL: Record<TaskCompletion["kind"], string> = { manual: "Ticked by you", transaction: "Match a transaction" };
 export function scheduleWords({ schedule: { frequency, first, due } }: Pick<CloseTask, "schedule">): string {
   const often = frequency === "once" ? `Only ${monthName(first!)}` : { monthly: "Every month", quarterly: "Every 3 months", yearly: "Every year" }[frequency];
   return due ? `${often}, due on ${due.day === "last" ? "the last day" : `day ${due.day}`}${due.offset ? " of the month after" : ""}` : often;

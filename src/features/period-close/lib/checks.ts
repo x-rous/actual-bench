@@ -1,7 +1,5 @@
 import { addDays } from "@/components/transactions/transactionPickerQuery";
 import { formatAmount } from "@/features/assets-debt/lib/money";
-import { statementPayments } from "@/features/credit-cards/lib/derive/payments";
-import { hasLaterStatement, paymentStatus } from "@/features/credit-cards/lib/derive/status";
 import { computeEnvelopeFunding } from "@/features/budget-management/lib/semantics/envelopeBudgetSemantics";
 import { envelopeInputsFromState, trackingInputsFromState } from "@/features/budget-management/lib/semantics/fromLoadedState";
 import { emptyFilter } from "@/features/transactions/lib/startingViews";
@@ -10,7 +8,9 @@ import { isLiability, type AccountClass } from "@/lib/account-class";
 import { scheduleDates } from "@/lib/cashflow-planning/scheduleDates";
 import { cellOf } from "@/lib/financial-insights/budget";
 import { formatDay } from "@/lib/financial-insights/period";
-import type { CheckId, CheckStatus, CloseProof, CloseSettings } from "@/lib/period-close/model";
+import type { BillDays } from "@/lib/period-close/days";
+import { isReviewable, type CheckId, type CheckReview, type CheckStatus, type CloseProof, type CloseSettings, type ReviewableId } from "@/lib/period-close/model";
+import { fnv1aHex } from "@/lib/sync/hash";
 import type { LedgerFilter } from "@/lib/transactions/ledger";
 import { coverageOf, type CoverageState } from "./coverage";
 import type { AccountsRead, BudgetRead, CardsRead, CloseAccount, LoanRead, Pair, QualityRead, ScheduleEntry, SchedulesRead, Span, UnreconciledRead } from "./reads";
@@ -18,17 +18,18 @@ import { uncategorizedFilter } from "./reads";
 
 /** Where something is put right. Period Close itself changes nothing in Actual. */
 export type Fix = { label: string } & ({ to: "filter"; filter: Partial<LedgerFilter> } | { to: "entries"; title: string; ids: string[] } | { to: "review"; keys: string[] } | { to: "page"; href: string } | { to: "settings" });
-export type Finding = { key: string; text: string; detail?: string; amountMinor?: number; /** Nothing wrong was found: it could not be looked at. */ unknown?: true; fix?: Fix };
-export type CheckResult = { status: CheckStatus; summary: string; findings: Finding[]; fixes: Fix[]; /** Credit cards only. */ cards?: CardResult[] };
+export type Finding = { key: string; text: string; detail?: string; amountMinor?: number; /** Nothing wrong was found: it could not be looked at. */ unknown?: true; /** Still to come, or past its day; without it, something to look at. */ state?: "awaiting" | "overdue"; fix?: Fix };
+export type CheckResult = { status: CheckStatus; summary: string; findings: Finding[]; fixes: Fix[]; /** Credit cards only. */ cards?: CardResult[]; /** It does not apply because nothing was set up for it. */ notSetUp?: true };
 
-export const CHECK_LABEL: Record<CheckId, string> = { balances: "Account balances", unreconciled: "Unreconciled transactions", quality: "Transaction quality", schedules: "Schedules", budget: "Budget", cards: "Credit cards", loans: "Loans" };
-export const STATUS_LABEL: Record<CheckStatus, string> = { passed: "Passed", review: "Needs review", unavailable: "Couldn't check", "not-applicable": "Not applicable" };
+export const CHECK_LABEL: Record<CheckId, string> = { balances: "Account balances", unreconciled: "Unreconciled entries", quality: "Transaction quality", schedules: "Schedules", budget: "Budget", cards: "Credit cards", loans: "Loans" };
+export const STATUS_LABEL: Record<CheckStatus, string> = { passed: "Passed", review: "Needs review", unavailable: "Couldn't check", "not-applicable": "Not applicable", awaiting: "Awaiting", overdue: "Overdue", reviewed: "Reviewed" };
 
 const money = (minor: number) => formatAmount(minor, 2);
 export const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const none = (summary: string, fixes: Fix[] = []): CheckResult => ({ status: "not-applicable", summary, findings: [], fixes });
-/** Something found needs a look; something that could not be looked at is never a pass. */
-const statusOf = (findings: readonly Finding[]): CheckStatus => (findings.some((f) => !f.unknown) ? "review" : findings.length ? "unavailable" : "passed");
+const notSetUp = (summary: string, fix: Fix): CheckResult => ({ ...none(summary, [fix]), notSetUp: true });
+/** The most pressing of what was found. Something that could not be looked at, or is still to come, is never a pass. */
+const statusOf = (findings: readonly Finding[]): CheckStatus => (findings.some((f) => f.state === "overdue") ? "overdue" : findings.some((f) => !f.unknown && !f.state) ? "review" : findings.some((f) => f.unknown) ? "unavailable" : findings.length ? "awaiting" : "passed");
 /** The words of an error; actual-http-api gives plain objects with a message. */
 export const reasonOf = (error: unknown): string => { const message = (error as { message?: unknown } | null)?.message; return typeof message === "string" && message ? message.slice(0, 900) : "It could not be read."; };
 export const couldNotCheck = (error: unknown): CheckResult => ({ status: "unavailable", summary: reasonOf(error), findings: [], fixes: [] });
@@ -53,7 +54,7 @@ export function balanceRows(read: AccountsRead, settings: CloseSettings, proofs:
   });
 }
 export function checkBalances(rows: readonly BalanceRow[], span: Span): CheckResult {
-  if (!rows.length) return none("No account is chosen. Set the type of your accounts, or choose them here.", [{ label: "Choose accounts", to: "settings" }]);
+  if (!rows.length) return notSetUp("No account is chosen. Set the type of your accounts, or choose them here.", { label: "Choose accounts", to: "settings" });
   const verified = rows.filter((r) => r.differenceMinor === 0).length;
   const findings = rows.filter((r) => r.differenceMinor !== 0).map((r): Finding => (r.differenceMinor === null
     ? { key: `open:${r.account.id}`, text: r.account.name, detail: "No bank balance yet" }
@@ -66,7 +67,7 @@ export function checkBalances(rows: readonly BalanceRow[], span: Span): CheckRes
 const unreconciledFilter = (ids: string[], span: Span) => emptyFilter({ base: emptyFilterState({ date: { preset: "custom", to: span.cutoff }, accounts: { ids, not: false } }), bank: "unreconciled" });
 export function checkUnreconciled(read: UnreconciledRead, accounts: readonly CloseAccount[], settings: Pick<CloseSettings, "reconcile">, span: Span): CheckResult {
   const chosen = accounts.filter((a) => settings.reconcile.includes(a.id));
-  if (!chosen.length) return none("No account is set to be fully reconciled", [{ label: "Choose accounts", to: "settings" }]);
+  if (!chosen.length) return notSetUp("No account is set to be fully reconciled", { label: "Choose accounts", to: "settings" });
   const open = chosen.flatMap((account) => { const found = read.get(account.id); return found?.count ? [{ account, ...found }] : []; });
   const findings = open.map((o): Finding => ({ key: `${o.account.id}:${o.count}:${o.inMinor}:${o.outMinor}`, text: o.account.name, detail: `${count(o.count, "entry", "entries")}, ${money(o.inMinor)} in, ${money(0 - o.outMinor)} out, net`, amountMinor: o.inMinor + o.outMinor, fix: { label: "View transactions", to: "filter", filter: unreconciledFilter([o.account.id], span) } }));
   const total = open.reduce((n, o) => n + o.count, 0);
@@ -114,9 +115,9 @@ export function checkSchedules(read: SchedulesRead, span: Span): CheckResult {
     const linked = read.linked.filter((e) => e.schedule === s.id).map((e) => e.date), open = unrecorded(near, linked);
     for (const date of dates.filter((d) => open.includes(d))) {
       const alike = read.loose.find((e: ScheduleEntry) => e.payee === s.payeeId && (!s.accountId || e.account === s.accountId) && Math.abs(daysBetween(date, e.date)) <= EARLY && (amountMinor === undefined || Math.sign(e.amount) === Math.sign(amountMinor)));
-      const hint = alike ? ` An entry of the same payee on ${formatDay(alike.date)}, linked to no schedule, may be it.` : "", look: Fix = alike ? { label: "View transaction", to: "entries", title: name, ids: [alike.id] } : fix;
+      const hint = alike ? ` One of the same payee on ${formatDay(alike.date)} may be it.` : "", look: Fix = alike ? { label: "View transaction", to: "entries", title: name, ids: [alike.id] } : fix;
       // Actual has moved on from this date, which it does for one that was recorded and for one that was skipped.
-      if (s.completed || s.nextDate > date) findings.push({ key: `past:${s.id}:${date}:${alike?.id ?? ""}`, text: name, detail: `Due on ${formatDay(date)}. No entry is linked, and it may have been skipped or ${s.completed ? "completed without one" : "changed since"}.${hint}`, amountMinor, unknown: true, fix: look });
+      if (s.completed || s.nextDate > date) findings.push({ key: `past:${s.id}:${date}:${alike?.id ?? ""}`, text: name, detail: `Due on ${formatDay(date)}, no entry linked: skipped, or ${s.completed ? "completed without one" : "changed since"}.${hint}`, amountMinor, unknown: true, fix: look });
       else findings.push({ key: `missed:${s.id}:${date}:${alike?.id ?? ""}`, text: name, detail: `Due on ${formatDay(date)}, not recorded${daysBetween(date, span.today) <= 3 ? " yet" : ""}.${hint}`, amountMinor, fix: look });
     }
   }
@@ -142,74 +143,76 @@ export const plannedIn = ({ mode, state }: BudgetRead) => (mode === "tracking" ?
 
 // ─── Credit cards and loans ──────────────────────────────────────────────────
 
-export type CardLine = { key: string; text: string; detail: string; tone: "good" | "look" | "bad" | "quiet"; amountMinor?: number; fix?: Fix };
-/** One card in the check: the statements that account for the month, and the bills that were due in it. The one says nothing about the other. */
-export type CardResult = { id: string; name: string; note: string | null; statements: CardLine[]; payments: CardLine[] };
+export type CardLine = { key: string; text: string; detail: string; tone: "good" | "look" | "bad" | "quiet"; fix?: Fix };
+/** A bill with the figures and the words of the Credit Cards page; null where that page has none. */
+export type BillLine = { key: string; dueDate: string; dueMinor: number | null; paidMinor: number | null; leftMinor: number | null; label: string; detail: string; tone: CardLine["tone"] | "late"; /** Due in an earlier month, and still not paid. */ carried: boolean; fix: Fix };
+/** One card in the check: the statements that account for the month, and the bills that belong to it. The one says nothing about the other. */
+export type CardResult = { id: string; name: string; note: string | null; statements: CardLine[]; bills: BillLine[] };
 const COVERED: Record<CoverageState, CardLine["tone"]> = { matches: "good", review: "look", needed: "look", awaiting: "quiet", unknown: "bad" };
 
-export function checkCards({ workspace, entries, unsupported }: CardsRead, span: Span): CheckResult {
+export function checkCards({ workspace, entries, unsupported }: CardsRead, span: Span, days: BillDays): CheckResult {
   const findings: Finding[] = [], cards: CardResult[] = [];
-  let looked = 0, waiting = 0, needed = 0;
+  let looked = 0, waiting = 0, needed = 0, toPay = 0, overdue = 0;
   for (const entry of entries) {
-    const { card, name, view, snapshot, today } = entry, saved = view.statements.filter((s) => !s.estimate && s.closingDate <= span.cutoff);
+    const { card, name, view, snapshot } = entry, saved = view.statements.filter((s) => !s.estimate && s.closingDate <= span.cutoff);
     const link = (statement?: string | null): Fix => ({ label: statement ? "View statement" : "Open card", to: "page", href: `/credit-cards?card=${encodeURIComponent(card.id)}&tab=statements${statement ? `&statement=${encodeURIComponent(statement)}` : ""}` });
-    const { days, lines, since } = coverageOf(entry, span), statements: CardLine[] = [], payments: CardLine[] = [];
-    if (days || saved.length) {
+    const { days: followed, lines, since, stopped } = coverageOf(entry, span), statements: CardLine[] = [], bills: BillLine[] = [], issued = view.rows.filter((r) => !r.statement.estimate).sort((a, b) => a.statement.dueDate.localeCompare(b.statement.dueDate));
+    if (followed || saved.length) {
       if (!snapshot) findings.push({ key: `unread:${card.id}`, text: name, detail: "The transactions of this card could not be read", unknown: true, fix: link() });
       for (const l of lines) {
         // What an earlier review said is not a look at the month now.
         const state = snapshot || !l.statementId ? l.state : "unknown", when = `${formatDay(l.from)} to ${formatDay(l.to)}`, text = state === "awaiting" && l.text === "Awaiting statement" ? `${l.text}, expected on ${formatDay(l.to)}` : snapshot || !l.statementId ? l.text : "It could not be compared with Actual";
         statements.push({ key: `${l.from}:${l.to}`, text: when, detail: text, tone: COVERED[state], fix: link(l.statementId) });
         if (state === "awaiting") waiting += 1; else if (state === "needed") needed += 1;
-        if (state !== "matches" && (snapshot || !l.statementId)) findings.push({ key: `${state}:${card.id}:${l.statementId ?? l.from}:${l.to}:${l.statementId ? l.text : ""}`, text: name, detail: `${when}: ${text}`, ...(state === "unknown" ? { unknown: true as const } : {}), fix: link(l.statementId) });
-      }
-      // Bills as they stood at the end of the month: one that is due later is not late yet, and what was paid since was not paid by then.
-      const billsAt = (day: string) => (snapshot ? statementPayments(card, view.statementWorkspace, snapshot, day) : []), then = billsAt(span.cutoff), now = today > span.cutoff ? billsAt(today) : then;
-      // A bill due on the last day is still to come on that day, and late once it is over.
-      const judgedOn = span.today > span.cutoff ? addDays(span.cutoff, 1) : span.cutoff;
-      for (const s of snapshot ? saved.filter((x) => x.dueDate <= span.cutoff) : []) {
-        const superseded = hasLaterStatement(saved, s);
-        if (superseded && s.dueDate < span.start) continue;
-        const row = view.rows.find((r) => r.statement.id === s.id), of = (all: typeof then) => all.find((p) => p.statementId === s.id), payment = of(then), status = paymentStatus(s, payment, judgedOn, row?.startingPoint, superseded), when = `Bill due on ${formatDay(s.dueDate)}`, fix = link(s.id);
-        if (status.key === "starting-point") continue;
-        if (status.key === "unknown") {
-          findings.push({ key: `bill-unknown:${s.id}`, text: name, detail: `${when}: its payments could not be read completely`, unknown: true, fix });
-          payments.push({ key: s.id, text: when, detail: "Its payments could not be read completely", tone: "bad", fix });
-        } else if (status.overdue || status.key === "not-paid") {
-          const left = payment?.leftToPayMinor ?? undefined, since = of(now), paid = since?.leftToPayMinor === 0 ? `. Paid since${since.paidDate ? `, on ${formatDay(since.paidDate)}` : ""}` : "";
-          findings.push({ key: `bill:${s.id}:${left}:${paid}`, text: name, detail: `${when}: left to pay on ${formatDay(span.cutoff)}${paid}`, amountMinor: left, fix });
-          payments.push({ key: s.id, text: when, detail: `Left to pay on ${formatDay(span.cutoff)}${paid}`, tone: "look", amountMinor: left, fix });
-        } else payments.push({ key: s.id, text: when, detail: [status.label, status.line].filter(Boolean).join(", "), tone: status.paid ? "good" : "quiet", fix });
+        if (state !== "matches" && (snapshot || !l.statementId)) findings.push({ key: `${state}:${card.id}:${l.statementId ?? l.from}:${l.to}:${l.statementId ? l.text : ""}`, text: name, detail: `${when}: ${text}`, ...(state === "unknown" ? { unknown: true as const } : state === "awaiting" ? { state } : {}), fix: link(l.statementId) });
       }
     }
+    for (const { statement: s, payment, status, startingPoint } of snapshot ? issued : []) {
+      const carried = s.dueDate < days.from;
+      if (startingPoint || s.dueDate > days.through) continue;
+      // An older one shows only while it is open, and not where a later bill of this month has taken its debt over.
+      if (carried && (status.paid || issued.some((r) => r.statement.closingDate > s.closingDate && r.statement.dueDate <= days.through))) continue;
+      const fix = link(s.id), when = `Bill due on ${formatDay(s.dueDate)}`, late = status.overdue || status.key === "not-paid", left = payment?.leftToPayMinor ?? null, known = status.key !== "unknown", open = known && !status.paid && status.key !== "minimum-paid";
+      bills.push({ key: s.id, dueDate: s.dueDate, dueMinor: known ? payment?.amountDueMinor ?? null : null, paidMinor: known ? payment?.paidMinor ?? null : null, leftMinor: known ? left : null, label: status.label, detail: known ? status.line : "Its payments could not be read completely", tone: !known ? "bad" : late ? "late" : status.key === "minimum-paid" ? "look" : status.paid ? "good" : "quiet", carried, fix });
+      if (!known) findings.push({ key: `bill-unknown:${s.id}`, text: name, detail: `${when}: its payments could not be read completely`, unknown: true, fix });
+      // The days that are left change by themselves, and say nothing new.
+      else if (open) { findings.push({ key: `bill:${s.id}:${left}:${status.key === "pending" ? "pending" : ""}`, text: name, detail: `${when}, ${late ? "not paid" : status.key === "pending" ? "paid and not cleared yet" : "to be paid"}: left to pay`, amountMinor: left ?? undefined, state: late ? "overdue" : "awaiting", fix }); if (late) overdue += 1; else toPay += 1; }
+    }
     // A statement from before the card is followed says nothing about the month.
-    if (days || payments.length) looked += 1;
-    cards.push({ id: card.id, name, note: !days ? "No statement is saved for this month or before it" : since ? `Followed from ${formatDay(since)} on. The days before that are not known.` : null, statements, payments });
+    if (followed || bills.length) looked += 1;
+    cards.push({ id: card.id, name, note: !followed ? "No statement is saved for this month or before it" : since ? `Followed from ${formatDay(since)} on. The days before that are not known.` : stopped ? `The last statement before this month closed on ${formatDay(stopped)}.` : null, statements, bills });
   }
   if (unsupported) findings.push({ key: "unsupported", text: "Credit Cards", detail: `${count(unsupported, "saved record")} cannot be read by this version`, unknown: true, fix: { label: "Open Credit Cards", to: "page", href: "/credit-cards" } });
-  if (!workspace.cards.length && !unsupported) return none("No credit card is set up");
+  if (!workspace.cards.length && !unsupported) return notSetUp("No credit card is set up", { label: "Open Credit Cards", to: "page", href: "/credit-cards" });
   if (!looked && !findings.length && !cards.some((c) => c.statements.length)) return none("No statement is saved up to this month");
-  const found = findings.filter((f) => !f.unknown).length, other = found - waiting - needed, unread = findings.length - found;
-  const summary = [needed ? `${count(needed, "statement")} needed` : "", waiting ? `Awaiting ${count(waiting, "statement")}` : "", other ? `${count(other, "item")} to look at` : "", unread ? `${count(unread, "item")} could not be checked` : ""].filter(Boolean).join(" · ");
+  const found = findings.filter((f) => !f.unknown).length, other = found - waiting - needed - toPay - overdue, unread = findings.length - found;
+  const summary = [overdue ? `${count(overdue, "bill")} overdue` : "", needed ? `${count(needed, "statement")} needed` : "", toPay ? `${count(toPay, "bill")} to be paid` : "", waiting ? `Awaiting ${count(waiting, "statement")}` : "", other ? `${count(other, "item")} to look at` : "", unread ? `${count(unread, "item")} could not be checked` : ""].filter(Boolean).join(" · ");
   return { status: statusOf(findings), summary: summary || "Statements account for the month and match, and no bill is overdue", findings, fixes: findings.length ? [{ label: "Open Credit Cards", to: "page", href: "/credit-cards" }] : [], cards };
 }
 
 export function checkLoans(loans: readonly LoanRead[], span: Span): CheckResult {
-  if (!loans.length) return none("No loan is tracked in Actual");
+  if (!loans.length) return notSetUp("No loan is tracked in Actual", { label: "Open Loans", to: "page", href: "/loans" });
   const findings: Finding[] = [];
   for (const loan of loans) {
     const fix: Fix = { label: "Open loan", to: "page", href: `/loans/${encodeURIComponent(loan.id)}` };
     if ("problem" in loan) { findings.push({ key: `unknown:${loan.id}`, text: loan.name, detail: loan.problem, unknown: true, fix }); continue; }
     for (const i of loan.installments) {
       const what = `Installment ${i.no}, due on ${formatDay(i.dueDate)}`;
-      if (i.status === "missing" || i.status === "upcoming") findings.push({ key: `missing:${loan.id}:${i.no}`, text: loan.name, detail: `${what}: ${i.status === "missing" ? "missed" : "not paid yet"}`, amountMinor: i.scheduledMinor, fix });
+      if (i.status === "missing" || i.status === "upcoming") findings.push({ key: `missing:${loan.id}:${i.no}`, text: loan.name, detail: `${what}: ${i.status === "missing" ? "missed" : "not paid yet"}`, amountMinor: i.scheduledMinor, state: i.status === "missing" ? "overdue" : "awaiting", fix });
       // A payment that is there and needs a decision belongs to its own month; one that is short stays open until it is made up.
       else if (i.status === "check" && (i.checkKind === "short" || i.dueDate >= span.start)) findings.push({ key: `check:${loan.id}:${i.no}:${i.note}`, text: loan.name, detail: `${what}: ${i.note ?? "needs a decision"}`, fix });
     }
   }
-  const found = findings.filter((f) => !f.unknown).length;
-  return { status: statusOf(findings), summary: found ? `${count(found, "installment")} to look at` : findings.length ? `${count(findings.length, "loan")} could not be checked` : "All due repayments accounted for", findings, fixes: findings.length ? [{ label: "Open Loans", to: "page", href: "/loans" }] : [] };
+  const missed = findings.filter((f) => f.state === "overdue").length, toPay = findings.filter((f) => f.state === "awaiting").length, other = findings.filter((f) => !f.state && !f.unknown).length, said = [missed ? `${count(missed, "installment")} missed` : "", toPay ? `${count(toPay, "installment")} to be paid` : "", other ? `${count(other, "installment")} to look at` : ""].filter(Boolean).join(" · ");
+  return { status: statusOf(findings), summary: said || (findings.length ? `${count(findings.length, "loan")} could not be checked` : "All due repayments accounted for"), findings, fixes: findings.length ? [{ label: "Open Loans", to: "page", href: "/loans" }] : [] };
 }
+
+/** What a check says, in short: kept with "Mark as reviewed", so that anything new in it is asked about again. */
+export const reviewSign = (result: CheckResult) => { const said = JSON.stringify([result.summary, result.findings.map((f) => JSON.stringify([f.key, f.text, f.detail, f.amountMinor])).sort()]); return `${fnv1aHex(said)}${fnv1aHex(`${said.length}:${said}`)}-${said.length}`; };
+/** Whether there is something here the user can be content with. A read that failed shows nothing to look at. */
+export const canReview = (id: CheckId, result: CheckResult): id is ReviewableId => isReviewable(id) && result.findings.length > 0 && result.status !== "passed";
+/** The result with what the user said about it. It only holds while the check says the same. */
+export const withReview = (id: CheckId, result: CheckResult, reviews: Partial<Record<ReviewableId, CheckReview>>): CheckResult => (canReview(id, result) && reviews[id]?.sign === reviewSign(result) ? { ...result, status: "reviewed" } : result);
 
 /** What a result says, without when it was made: when this changes, the user has not seen it yet. */
 export const fingerprintOf = (results: Partial<Record<CheckId, CheckResult>>) => JSON.stringify(Object.entries(results).sort(([a], [b]) => a.localeCompare(b)).map(([id, r]) => [id, r?.status, r?.status === "passed" || r?.status === "not-applicable" ? "" : [r?.summary, r?.findings.map((f) => JSON.stringify([f.key, f.text, f.detail, f.amountMinor])).sort()]]));

@@ -1,20 +1,7 @@
-import { addDays, dateInMonth, toDayNumber } from "@/lib/financial-models/calendar/dates";
+import { addDays } from "@/lib/financial-models/calendar/dates";
 import { addMonths, formatDay, lastDayOf } from "@/lib/financial-insights/period";
+import { dayOf, targetOf } from "@/lib/period-close/days";
 import type { CloseTask, ClosingPreference, TaskSchedule } from "@/lib/period-close/model";
-
-/** Days that belong to a month without being in it: when to be done with it, and when its tasks are due. All of them are dates, never moments. */
-const dayOf = (month: string, day: number | "last") => (day === "last" ? lastDayOf(month) : dateInMonth(Number(month.slice(0, 4)), Number(month.slice(5, 7)), day));
-
-/** The day the user means to be done with a month, in the month after it. A weekday is the first one strictly after its day. */
-export function targetOf(closing: ClosingPreference, month: string): string | null {
-  if (closing.kind === "manual") return null;
-  const next = addMonths(month, 1);
-  if (closing.kind === "day") return dayOf(next, closing.day);
-  const from = addDays(dayOf(next, closing.after), 1);
-  // 1 January 1970 was a Thursday, the fourth day after Sunday.
-  const weekday = (((toDayNumber(from) + 4) % 7) + 7) % 7;
-  return addDays(from, (closing.weekday - weekday + 7) % 7);
-}
 
 /** The target as the page says it. A day that has passed is no failure: a month can always be closed. */
 export function targetWords(closing: ClosingPreference, month: string, today: string): string | null {

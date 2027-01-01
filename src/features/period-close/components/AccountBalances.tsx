@@ -19,7 +19,7 @@ export function readBalance(text: string, owed: boolean): { ok: true; value: num
 
 type Save = (accountId: string, amountMinor: number | null, actualMinor: number) => Promise<unknown>;
 type Props = { rows: readonly BalanceRow[]; findings: readonly Finding[]; /** The last day of the month, or today while it runs. */ day: string; onSave: Save; /** Whether something typed is not kept yet. */ onDraft: (accountId: string, open: boolean) => void; onFix: OnFix };
-const COLUMNS = "@3xl:grid-cols-[minmax(7rem,1fr)_8rem_9.5rem_8rem_7.5rem]";
+const COLUMNS = "@3xl:grid-cols-[minmax(7rem,1fr)_8rem_9.5rem_8rem_7.5rem] @6xl:grid-cols-[minmax(7rem,16rem)_8rem_9.5rem_8rem_7.5rem_minmax(0,1fr)]";
 
 export function AccountBalances({ rows, findings, day, ...rest }: Props) {
   return (
@@ -36,7 +36,7 @@ const Label = ({ children }: { children: string }) => <span className="text-xs t
 const cell = "flex items-baseline justify-between gap-2 @3xl:block @3xl:text-right";
 
 function Line({ row: { account, balanceMinor, proof, owed }, fix, onSave, onDraft, onFix }: { row: BalanceRow; fix?: NonNullable<Finding["fix"]> } & Pick<Props, "onSave" | "onDraft" | "onFix">) {
-  const kept = proof?.source === "manual" ? minorToMajorText(owed ? 0 - proof.amountMinor : proof.amountMinor, 2) : "", [draft, setDraft] = useState<string | null>(null), [saving, setSaving] = useState(false), [failed, setFailed] = useState<string | null>(null), noteId = useId(), typed = useRef<string | null>(null);
+  const kept = proof?.source === "manual" ? minorToMajorText(owed ? 0 - proof.amountMinor : proof.amountMinor, 2) : "", [draft, setDraft] = useState<string | null>(null), [saving, setSaving] = useState(false), [failed, setFailed] = useState<{ message: string; /** It was Clear that failed. */ clear: boolean } | null>(null), noteId = useId(), typed = useRef<string | null>(null);
   const text = draft ?? kept, read = readBalance(text, owed), open = draft !== null && draft !== kept;
   const value = read.ok ? read.value ?? (proof?.source === "reconciliation" && !open ? proof.amountMinor : null) : null, difference = value === null ? null : value - balanceMinor;
   const type = (next: string | null) => { typed.current = next; setDraft(next); setFailed(null); onDraft(account.id, next !== null && next !== kept); };
@@ -44,12 +44,12 @@ function Line({ row: { account, balanceMinor, proof, owed }, fix, onSave, onDraf
     const sent = typed.current;
     setSaving(true); setFailed(null);
     // What was typed meanwhile stays, and is not saved yet.
-    try { await onSave(account.id, amountMinor, balanceMinor); if (typed.current === sent) type(null); } catch (error) { setFailed(error instanceof Error ? error.message : "It could not be saved."); } finally { setSaving(false); }
+    try { await onSave(account.id, amountMinor, balanceMinor); if (typed.current === sent) type(null); } catch (error) { setFailed({ message: error instanceof Error ? error.message : "It could not be saved.", clear: amountMinor === null }); } finally { setSaving(false); }
   };
   // Leaving the field keeps what is in it; one that cannot be read is only marked.
   const keep = () => { if (open && read.ok && !saving) void save(read.value); };
-  // What is in the field now, which can be newer than what failed. With nothing typed it was Clear that failed.
-  const again = () => { if (open) keep(); else void save(null); };
+  // What is in the field now, which can be newer than what failed. Once it is the saved one again there is nothing to try, and only Clear clears.
+  const again = () => { if (open) keep(); else if (failed?.clear) void save(null); };
   const source = saving ? "Saving…" : open ? (read.ok ? "Not saved yet" : null) : proof?.source === "manual" ? "Entered by you" : proof ? `From the reconciliation${proof.statement ? ` of ${proof.statement}` : ""}` : null;
   // Only the type says that an account is a debt, never its name.
   const hint = owed ? (read.ok && value !== null && text ? `Kept as ${money(value)}, as Actual shows a debt` : "Enter what you owe") : !account.accountClass && balanceMinor < 0 ? <>Use Actual&apos;s sign, with a minus for what you owe, or <Link href="/accounts" className="underline underline-offset-2">set its type</Link></> : null;
@@ -64,11 +64,11 @@ function Line({ row: { account, balanceMinor, proof, owed }, fix, onSave, onDraf
       </span>
       <span className={cell}><Label>Difference</Label><span className={cn("tabular-nums", difference && cn("font-semibold", TONE.look))}>{difference === null ? "-" : money(difference)}</span></span>
       <span className="justify-self-start"><StatusBadge status={status} label={label} /></span>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 @3xl:col-span-5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden @3xl:col-span-5 @6xl:col-span-1">
         <span id={noteId} className="min-w-0 text-xs text-muted-foreground">
-          {!read.ok ? <span className="text-destructive">{read.message}</span> : failed ? <span role="alert" className="text-destructive">Not saved: {failed} <Button size="xs" variant="outline" onClick={again}>Try again</Button></span> : (source || hint) && <>{source}{source && hint && " · "}{hint}</>}
+          {!read.ok ? <span className="text-destructive">{read.message}</span> : failed && (open || failed.clear) ? <span role="alert" className="text-destructive">Not saved: {failed.message} <Button size="xs" variant="outline" onClick={again}>Try again</Button></span> : (source || hint) && <>{source}{source && hint && " · "}{hint}</>}
         </span>
-        <span className="-ml-2 flex flex-wrap items-center gap-1 empty:hidden @3xl:ml-auto">
+        <span className="-ml-2 flex flex-wrap items-center gap-1 empty:hidden @3xl:ml-auto @6xl:flex-nowrap">
           {fix && !open && <><FixButton quiet fix={fix} about={`Account balances · ${account.name}`} onFix={onFix} /><FixButton quiet fix={{ label: "Reconcile", to: "page", href: "/reconciliation" }} about={account.name} onFix={onFix} /></>}
           {proof?.source === "manual" && !open && <Button size="xs" variant="ghost" className="font-normal" disabled={saving} aria-label={`Clear the balance entered for ${account.name}`} title="Clear the balance entered" onClick={() => void save(null)}>Clear</Button>}
         </span>

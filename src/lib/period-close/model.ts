@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isIsoDate } from "@/lib/financial-models/calendar/dates";
 import { comparesRecord, ruleConditionSchema, type RuleCondition } from "@/lib/transactions/conditions";
+import type { BillDays } from "./days";
 
 /**
  * What Period Close keeps in Bench's own database, shared by the server and the page. Amounts are signed integer minor units in Actual's
@@ -31,7 +32,6 @@ const evidence = z.enum(["recorded", "cleared"]);
 export const completionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("manual") }),
   z.strictObject({ kind: z.literal("transaction"), match: z.enum(["all", "any"]), conditions: z.array(ruleConditionSchema).max(20), /** The account at the other end of a transfer. */ other: id.nullable(), direction: z.enum(["any", "in", "out"]), amount: amountRuleSchema, evidence, scope: taskScopeSchema }),
-  z.strictObject({ kind: z.literal("card"), /** The account of the card in Actual. */ cardAccountId: z.string().trim().min(1, "Choose a credit card").max(200), /** Empty: any account that can pay a card. */ funding: accountIds, amount: amountRuleSchema, evidence, scope: taskScopeSchema }),
 ]);
 export type TaskCompletion = z.infer<typeof completionSchema>;
 
@@ -46,13 +46,22 @@ export const taskSchema = z.strictObject({
   if (c.kind === "manual") return;
   if (c.scope.kind === "due" && !schedule.due) issue("Choose a due day, or look in the whole month");
   if (c.amount.kind === "range" && c.amount.minMinor > c.amount.maxMinor) issue("The first amount must not exceed the second");
-  if (c.kind !== "transaction") return;
   if (c.conditions.some((x) => x.field === "amount")) issue("The amount has a field of its own");
   // Anything in an account, of any amount, would tick the task with the first entry there is.
   const narrow = (x: RuleCondition) => says(x) && (x.field !== "account" || c.amount.kind !== "any");
   if (!c.other && !(c.conditions.length > 0 && (c.match === "all" ? c.conditions.some(narrow) : c.conditions.every(narrow)))) issue("Say what to look for: a payee, a category, a tag or text in the notes, or an account together with an amount");
 });
 export type CloseTask = z.infer<typeof taskSchema>;
+/** Settings as they are kept, in today's form: a task for a card payment was a kind of its own once, and is a transfer to the card now. */
+export function upgradeSettings(kept: unknown): unknown {
+  const tasks = (kept as { tasks?: unknown } | null)?.tasks;
+  if (!Array.isArray(tasks)) return kept;
+  return { ...(kept as object), tasks: tasks.map((task: { completion?: { kind?: unknown; cardAccountId?: unknown; funding?: unknown } } | null) => {
+    if (task?.completion?.kind !== "card") return task;
+    const { cardAccountId: other, funding, ...rest } = task.completion;
+    return { ...task, completion: { ...rest, kind: "transaction", match: "any", conditions: (Array.isArray(funding) ? funding : []).slice(0, 20).map((value: unknown) => ({ field: "account", operator: "equals", value })), other, direction: "out" } };
+  }) };
+}
 /** The records a rule names, to notice when one of them is gone. */
 export const recordsIn = (c: TaskCompletion) => (c.kind === "transaction" ? c.conditions.filter(comparesRecord).map((x) => ({ field: x.field as "payee" | "category" | "account", id: x.value })) : []);
 export const newTask = (taskId: string, name: string, first: string | null): CloseTask => ({ id: taskId, name, note: "", enabled: true, schedule: { frequency: "monthly", first, due: null }, completion: { kind: "manual" } });
@@ -90,8 +99,17 @@ export type CloseProof = { accountId: string; amountMinor: number; actualMinor: 
 
 export const CHECK_IDS = ["balances", "unreconciled", "quality", "schedules", "budget", "cards", "loans"] as const;
 export type CheckId = (typeof CHECK_IDS)[number];
-export const CHECK_STATUSES = ["passed", "review", "unavailable", "not-applicable"] as const;
+/** `awaiting`: nothing is wrong, and something is still to come. `reviewed`: the user looked at what was found and is content with it. */
+export const CHECK_STATUSES = ["passed", "review", "unavailable", "not-applicable", "awaiting", "overdue", "reviewed"] as const;
 export type CheckStatus = (typeof CHECK_STATUSES)[number];
+/** What has to be accepted to close a month. */
+export const isCheckOpen = (status: CheckStatus) => status === "review" || status === "unavailable" || status === "awaiting" || status === "overdue";
+/** Checks in which the user can say that what was found is fine. A balance that differs or a payment that was missed is not a matter of opinion. */
+export const REVIEWABLE = ["quality", "schedules", "budget"] as const satisfies readonly CheckId[];
+export type ReviewableId = (typeof REVIEWABLE)[number];
+export const isReviewable = (check: CheckId): check is ReviewableId => (REVIEWABLE as readonly CheckId[]).includes(check);
+/** What the user looked at, by what it said then: once it says something else, it was not looked at. */
+export type CheckReview = { sign: string; at: string };
 
 /** How many findings of one check are kept by name. The count is always whole. */
 export const KEPT_FINDINGS = 25;
@@ -105,7 +123,7 @@ export const TASK_STATES = ["done", "matched", "manual", "skipped", "upcoming", 
 export type TaskState = (typeof TASK_STATES)[number];
 /** The fields after `done` came later: a record without them has a plain list of what was ticked. */
 const taskSnapshot = z.strictObject({
-  id, name: z.string().max(120), done: z.boolean(), state: z.enum(TASK_STATES).optional(), kind: z.enum(["manual", "transaction", "card"]).optional(), due: date.nullable().optional(), detail: z.string().max(600).optional(),
+  id, name: z.string().max(120), done: z.boolean(), state: z.enum(TASK_STATES).optional(), /** `card` is in older records only. */ kind: z.enum(["manual", "transaction", "card"]).optional(), due: date.nullable().optional(), detail: z.string().max(600).optional(),
   /** The entry that stood for it, as it was then. */ evidence: z.strictObject({ id, date, amountMinor: minor, text: z.string().max(400) }).nullable().optional(), reason: z.string().max(500).nullable().optional(),
 });
 const planningSnapshot = z.strictObject({ in: z.number().int().nonnegative(), out: z.number().int().nonnegative(), conflicts: z.number().int().nonnegative(), details: z.array(z.string().max(600)).max(KEPT_FINDINGS), /** Why it could not be read. */ problem: z.string().max(1_000).nullable() });
@@ -120,10 +138,11 @@ export const snapshotSchema = z.strictObject({
   tasks: z.array(taskSnapshot).max(MAX_TASKS),
   /** The day the user meant to be done by, and when everything was last read. */ target: date.nullable().optional(), evidenceAt: z.string().max(40).optional(),
   /** Entries meant for another month by their tag; missing where the tags are not used. */ planning: planningSnapshot.nullable().optional(),
+  /** The due days of the card bills that were looked at. The months around it begin and end where these do. */ bills: z.strictObject({ from: date, through: date }).optional(),
   /** What was still open and was accepted. Its checks keep the status they had. */
   accepted: z.strictObject({ reason, checks: z.array(z.enum(CHECK_IDS)), tasks: z.array(id) }).nullable(),
 }).superRefine((s, ctx) => {
-  const checks = s.checks.filter((c) => c.status === "review" || c.status === "unavailable").map((c) => c.id), tasks = s.tasks.filter(isTaskOpen).map((t) => t.id);
+  const checks = s.checks.filter((c) => isCheckOpen(c.status)).map((c) => c.id), tasks = s.tasks.filter(isTaskOpen).map((t) => t.id);
   const named = (all: readonly string[], given: readonly string[] | undefined) => all.length === (given?.length ?? 0) && all.every((x) => given?.includes(x));
   if (!named(checks, s.accepted?.checks) || !named(tasks, s.accepted?.tasks)) ctx.addIssue({ code: "custom", message: "What is still open has to be accepted with a reason" });
 });
@@ -144,6 +163,8 @@ export type MonthState = "in-progress" | "closed" | "closed-with-exceptions";
 export type PeriodCloseState = {
   month: string; settings: CloseSettings; revision: number;
   /** Ids of the tasks done in this month. */ done: string[]; proofs: CloseProof[]; /** What the user said about a task in this month. */ choices: Record<string, TaskChoice>;
+  /** Checks the user looked at and is content with. */ reviews: Partial<Record<ReviewableId, CheckReview>>;
+  /** The due days of the card bills that belong to this month. */ bills: BillDays;
   /** Entries that stand for a task in another month already: chosen there, or in its record. */ claims: { month: string; taskId: string; id: string }[];
   close: CloseRecord | null; /** The last time this month was opened again. */ reopened: { at: string; reason: string } | null;
   /** Months with something kept. One that is not here was not started. */ months: Record<string, MonthState>;
@@ -155,6 +176,7 @@ export const commandSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("task"), ...base, taskId: id, done: z.boolean() }),
   z.strictObject({ action: z.literal("choice"), ...base, taskId: id, choice: choiceSchema.nullable() }),
   z.strictObject({ action: z.literal("proof"), ...base, accountId: id, proof: z.strictObject({ amountMinor: minor, actualMinor: minor }).nullable() }),
+  z.strictObject({ action: z.literal("review"), ...base, check: z.enum(REVIEWABLE), sign: z.string().min(1).max(100).nullable() }),
   z.strictObject({ action: z.literal("close"), ...base, id, snapshot: snapshotSchema, backup: z.strictObject({ policyId: id, policyName: z.string().max(300), holdsBench: z.boolean() }).nullable() }),
   z.strictObject({ action: z.literal("reopen"), ...base, id, reason }),
   z.strictObject({ action: z.literal("backup-start"), ...base, id, attempt: id }),

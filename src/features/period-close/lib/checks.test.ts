@@ -2,7 +2,7 @@ import { emptyFilterState } from "@/components/transactions/transactionPickerQue
 import type { LoadedCategory } from "@/features/budget-management/types";
 import { DEFAULT_SETTINGS } from "@/lib/period-close/model";
 import type { Schedule } from "@/types/entities";
-import { balanceRows, checkBalances, checkBudget, checkLoans, checkQuality, checkSchedules, checkUnreconciled, couldNotCheck, fingerprintOf, unrecorded } from "./checks";
+import { balanceRows, checkBalances, checkBudget, checkLoans, checkQuality, checkSchedules, checkUnreconciled, couldNotCheck, fingerprintOf, reviewSign, unrecorded, withReview } from "./checks";
 import { spanOf, type AccountsRead, type BudgetRead, type CloseAccount, type ScheduleEntry } from "./reads";
 import { statementBalance } from "./statementProof";
 
@@ -111,7 +111,17 @@ it("reports missed and short installments, and a loan that could not be read as 
   expect(checkLoans([], span).status).toBe("not-applicable");
   expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-12-01", "recorded")] }], span).status).toBe("passed");
   expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-10-01", "missing"), i(2, "2026-11-01", "check", "drift"), i(3, "2026-11-15", "check", "short")] }], span).findings.map((f) => f.key.split(":")[2])).toEqual(["1", "3"]);
+  expect(checkLoans([{ id: "l", name: "Car", installments: [i(1, "2026-10-01", "missing")] }], span)).toMatchObject({ status: "overdue", summary: "1 installment missed" });
+  expect(checkLoans([{ id: "l", name: "Car", installments: [{ ...i(1, "2026-12-30", "missing"), status: "upcoming" }] }], span)).toMatchObject({ status: "awaiting", summary: "1 installment to be paid" });
   expect(checkLoans([{ id: "l", name: "Car", problem: "No terms" }], span).status).toBe("unavailable");
+});
+
+it("is reviewed only while it says what it said then, and never where that is no matter of opinion", () => {
+  const found = (n: number) => checkQuality({ uncategorized: n, duplicates: [], transfers: [], inReview: true }, span), reviews = { quality: { sign: reviewSign(found(3)), at: "" } };
+  expect(withReview("quality", found(3), reviews)).toEqual({ ...found(3), status: "reviewed" });
+  expect(withReview("quality", found(4), reviews).status).toBe("review"); expect(withReview("quality", found(0), reviews).status).toBe("passed");
+  const failed = couldNotCheck(new Error("offline")); expect(withReview("quality", failed, { quality: { sign: reviewSign(failed), at: "" } }).status).toBe("unavailable");
+  const off = checkBalances(balanceRows(read(), DEFAULT_SETTINGS, []), span); expect(withReview("balances", off, { balances: { sign: reviewSign(off), at: "" } } as never).status).toBe("review");
 });
 
 it("never passes what could not be read, and notices when a finding changed", () => {

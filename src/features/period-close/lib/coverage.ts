@@ -9,7 +9,7 @@ import type { Span } from "./reads";
  */
 export type CoverageState = "matches" | /** Something in it is to be looked at. */ "review" | /** It could not be compared with Actual. */ "unknown" | /** Its cycle has not ended yet. */ "awaiting" | /** Its cycle is over, and it is not entered. */ "needed";
 export type CoverageLine = { state: CoverageState; from: string; to: string; statementId: string | null; text: string };
-export type Coverage = { /** The part of the month the card is followed in; null when it is not followed in it at all. */ days: { from: string; to: string } | null; lines: CoverageLine[]; /** The month begins before the card is followed, so its first days are not known. */ since: string | null };
+export type Coverage = { /** The part of the month the card is followed in; null when it is not followed in it at all. */ days: { from: string; to: string } | null; lines: CoverageLine[]; /** The month begins before the card is followed, so its first days are not known. */ since: string | null; /** The last statement there is, when whole cycles after it, from before this month, have none. */ stopped: string | null };
 
 /** A close this soon after another is the same cycle, closed a few days off its rule. */
 const SAME_CYCLE = 15;
@@ -19,13 +19,15 @@ const later = (a: string, b: string | null | undefined) => (b && b > a ? b : a);
 export function coverageOf({ card, view, today }: Pick<CardEntry, "card" | "view" | "today">, span: Pick<Span, "start" | "end">): Coverage {
   const saved = view.statements.filter((s) => !s.estimate && s.closingDate <= today).sort((a, b) => a.closingDate.localeCompare(b.closingDate));
   const begun = trackingStart(card, saved), first = saved.find((s) => s.closingDate === begun);
-  if (!begun) return { days: null, lines: [], since: null };
+  if (!begun) return { days: null, lines: [], since: null, stopped: null };
   const startsAt = first && view.rows.find((r) => r.statement.id === first.id)?.startingPoint;
   // An empty opening statement says only where the card begins to be followed.
   const known = later(startsAt ? addDays(begun, 1) : first?.periodStart ?? (hasClosingRule(card) ? cycleDates(card, begun).periodStart : begun), card.openedDate), from = later(span.start, known);
-  if (from > span.end) return { days: null, lines: [], since: null };
+  if (from > span.end) return { days: null, lines: [], since: null, stopped: null };
   const lines: CoverageLine[] = [];
-  let at = from, last = saved.filter((s) => s.closingDate < from).at(-1)?.closingDate ?? null;
+  let at = from, last = saved.filter((s) => s.closingDate < from).at(-1)?.closingDate ?? null, stopped: string | null = null;
+  // Years can lie between the last statement and this month. Only the cycle the month begins in is asked for, not one long one since then.
+  if (last && hasClosingRule(card) && nextClose(card, last) < from) { stopped = last; last = addDays(cycleDates(card, closingAfter(card, addDays(from, -1))).periodStart, -1); }
   /** The cycles up to a day that no statement was entered for. */
   const open = (until: string, /** A later one is there, so these are not still to come. */ passed: boolean) => {
     while (at <= until) {
@@ -47,5 +49,5 @@ export function coverageOf({ card, view, today }: Pick<CardEntry, "card" | "view
     last = s.closingDate; at = addDays(s.closingDate, 1);
   }
   open(span.end, false);
-  return { days: { from, to: span.end }, lines, since: from > span.start && from !== card.openedDate ? from : null };
+  return { days: { from, to: span.end }, lines, since: from > span.start && from !== card.openedDate ? from : null, stopped };
 }

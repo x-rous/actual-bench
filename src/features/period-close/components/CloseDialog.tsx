@@ -24,8 +24,9 @@ import type { Span } from "../lib/reads";
 import { targetWords } from "../lib/occurrences";
 import { buildSnapshot, isOpen, isTaskLeft, signOf, type Look } from "../lib/snapshot";
 import { isComplete, taskLabel } from "../lib/tasks";
-import { money, StatusBadge, TONE } from "./shared";
-import { taskLook } from "./TasksCard";
+import { money, StatusBadge } from "./shared";
+import { CheckCounts } from "./SummaryLine";
+import { taskLook } from "./TaskDetails";
 
 /** Older than this, the month is looked at once more before it is closed. */
 const FRESH_MS = 2 * 60_000;
@@ -70,7 +71,6 @@ export function CloseDialog({ connection, span, settings, today, seen, drafts, l
       onClose();
     } catch (error) { setProblem(reasonOf(error)); setWorking(null); }
   };
-  const applicable = checks.filter((c) => c.status !== "not-applicable").length, passed = checks.filter((c) => c.status === "passed").length, review = checks.filter((c) => c.status === "review").length, unknown = checks.filter((c) => c.status === "unavailable").length;
   const figures = found?.figures, line = "grid grid-cols-[8.5rem_minmax(0,1fr)] items-baseline gap-x-3 px-3 py-1.5";
   return (
     <Dialog open onOpenChange={(o) => { if (!o && working !== "saving") onClose(); }}>
@@ -81,7 +81,7 @@ export function CloseDialog({ connection, span, settings, today, seen, drafts, l
           <div aria-live="polite" className="space-y-4">
             {working && <p className="flex items-center gap-2 text-muted-foreground"><Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />{working === "saving" ? "Closing the month…" : "Checking everything once more…"}</p>}
             {found && changed && <p role="alert" className="rounded-md bg-amber-500/10 px-3 py-2">The results changed since you looked at them. Review the list below and confirm again.</p>}
-            {found && <p className="flex flex-wrap gap-x-4 gap-y-1 font-medium"><span>{passed} of {applicable} checks passed</span>{review > 0 && <span className={TONE.look}>{review} {review === 1 ? "needs" : "need"} review</span>}{unknown > 0 && <span className={TONE.bad}>{unknown} couldn&apos;t be checked</span>}{found.tasks.length > 0 && <span>{finished} of {count(found.tasks.length, "task")} done{ahead > 0 && `, ${ahead} not due yet`}</span>}</p>}
+            {found && <p className="flex flex-wrap gap-x-4 gap-y-1 font-medium"><CheckCounts statuses={checks.map((c) => c.status)} />{found.tasks.length > 0 && <span>{finished} of {count(found.tasks.length, "task")} done{ahead > 0 && `, ${ahead} not due yet`}</span>}</p>}
             {figures && <dl className="flex flex-wrap gap-x-10 gap-y-2">{([["Income", figures.receivedMinor], ["Spending", figures.spentMinor], ["Net", figures.netMinor]] as const).map(([label, value]) => <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="text-base font-semibold tabular-nums">{value === null ? "-" : money(value)}</dd></div>)}</dl>}
           </div>
           {found && needsReason && <section aria-label="Still open"><h3 className="pb-1 font-semibold">Still open</h3>

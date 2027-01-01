@@ -27,7 +27,7 @@ export function usePeriodClose(budget: string, month: string) {
       if (command.action === "settings" || command.action === "choice" || command.action === "close" || command.action === "reopen") void client.invalidateQueries({ queryKey: stateKey(budget, data.month).slice(0, 3), predicate: (q) => q.queryKey[3] !== data.month });
     },
     // The others say it where they are asked for.
-    onError: (error: Error, command) => { if (command.action === "task") toast.error(error.message); void client.invalidateQueries({ queryKey: stateKey(budget, command.month) }); },
+    onError: (error: Error, command) => { if (command.action === "task" || command.action === "review") toast.error(error.message); void client.invalidateQueries({ queryKey: stateKey(budget, command.month) }); },
   });
   /** What is kept, after everything that is still being saved. */
   const latest = async (): Promise<PeriodCloseState> => {

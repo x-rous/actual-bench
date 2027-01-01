@@ -12,7 +12,7 @@ const nothing = { data: undefined, error: null };
 type Rule = Extract<TaskCompletion, { kind: "transaction" }>;
 const task = (rule: Partial<Rule> = {}, more: Partial<CloseTask> = {}): CloseTask => taskSchema.parse({ ...newTask("t", "Parents", "2026-01"), schedule: { frequency: "monthly", first: "2026-01", due: { offset: 0, day: 27 } }, completion: { kind: "transaction", match: "all", conditions: [{ field: "payee", operator: "equals", value: "parents" }], other: null, direction: "out", amount: { kind: "any" }, evidence: "recorded", scope: { kind: "due", before: 7, after: 7 }, ...rule }, ...more });
 const said = (more: Partial<Said> = {}): Said => ({ done: [], choices: {}, claims: [], ...more });
-const judge = (tasks: CloseTask[], entries: LedgerEntry[], { today = "2026-12-10", say = said(), sources = {} as Partial<TaskSources>, tags = false, month = "2026-11" } = {}) => evaluateTasks(tasks, say, { entries: { data: read(entries), error: null }, tagged: { data: read(entries), error: null }, cards: nothing, classes: nothing, ...sources }, spanOf(month, today), tags);
+const judge = (tasks: CloseTask[], entries: LedgerEntry[], { today = "2026-12-10", say = said(), sources = {} as Partial<TaskSources>, tags = false, month = "2026-11" } = {}) => evaluateTasks(tasks, say, { entries: { data: read(entries), error: null }, tagged: { data: read(entries), error: null }, ...sources }, spanOf(month, today), tags);
 const paid = (id: string, date: string, amountMinor: number, more: Partial<Given> = {}) => entry({ id, date, amountMinor, payeeId: "parents", payeeName: "Parents", ...more });
 
 describe("ticked tasks", () => {
@@ -118,8 +118,8 @@ it("can go by month tags, and only while they are in use", () => {
 });
 it("reads one range for all tasks, and nothing for ticked ones", () => {
   const span = spanOf("2026-11", "2026-12-10");
-  expect(needsOf([newTask("x", "Tick", null)], span)).toEqual({ entries: null, cards: false });
-  expect(needsOf([task(), task({ scope: { kind: "month" } }, { id: "u" })], span).entries).toEqual({ from: "2026-10-01", to: "2026-12-10" });
+  expect(needsOf([newTask("x", "Tick", null)], span)).toBeNull();
+  expect(needsOf([task(), task({ scope: { kind: "month" } }, { id: "u" })], span)).toEqual({ from: "2026-10-01", to: "2026-12-10" });
   expect(DEFAULT_SETTINGS.tasks).toEqual([]);
 });
 

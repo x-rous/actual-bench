@@ -1706,3 +1706,15 @@ export const PERIOD_CLOSE_CHOICE_STATEMENTS = [
     PRIMARY KEY (budget_sync_id, month, task_id)
   )`,
 ] as const;
+
+/** Checks the user looked at and is content with, by what the check said then. */
+export const PERIOD_CLOSE_REVIEW_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS period_close_reviews (
+    budget_sync_id text NOT NULL,
+    month text NOT NULL,
+    check_id text NOT NULL,
+    sign text NOT NULL,
+    reviewed_at text NOT NULL,
+    PRIMARY KEY (budget_sync_id, month, check_id)
+  )`,
+] as const;

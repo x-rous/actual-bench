@@ -52,7 +52,11 @@ export function useCloseBackup(connection: ConnectionInstance, close: CloseRecor
       if (error instanceof RunStillGoingError || error instanceof RunReadError) { letGo(attempt); return; }
       end = { verified: false, message: error instanceof Error ? error.message : "The backup did not work." };
     }
-    await send({ action: "backup-end", month, id, attempt, ...end, message: end.message?.slice(0, 1_000) ?? null }).catch((error: Error) => toast.error(error.message));
+    await send({ action: "backup-end", month, id, attempt, ...end, message: end.message?.slice(0, 1_000) ?? null }).catch(async (error: Error) => {
+      // It may have been kept although its answer was lost: what Bench has now says so, before this page follows the run again.
+      const now = await client.fetchQuery({ queryKey: stateKey(budget, month), queryFn: () => callPeriodClose(budget, month), staleTime: 0, retry: false }).catch(() => null);
+      if (!now || now.close?.backup?.state === "running") toast.error(error.message);
+    });
     letGo(attempt);
     void client.invalidateQueries({ queryKey: ["backups"] });
   };

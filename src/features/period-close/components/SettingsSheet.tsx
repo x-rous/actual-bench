@@ -10,6 +10,7 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { accountClassLabel } from "@/lib/account-class";
+import { targetOf } from "@/lib/period-close/days";
 import { MAX_TASKS, newTask, type ClosingPreference, type CloseSettings, type CloseTask } from "@/lib/period-close/model";
 import { generateId } from "@/lib/uuid";
 import type { ConnectionInstance } from "@/store/connection";
@@ -17,22 +18,21 @@ import { useBackupRules } from "../hooks/useCloseBackup";
 import { addMonths } from "@/lib/financial-insights/period";
 import { isBankAccount, reasonOf } from "../lib/checks";
 import { dayInFull, monthName } from "../lib/months";
-import { targetOf } from "../lib/occurrences";
 import type { PlanningLook } from "../lib/snapshot";
 import { KIND_LABEL, scheduleWords, type TaskResult } from "../lib/tasks";
 import type { CloseAccount } from "../lib/reads";
 import { planningWords } from "./PlanningReview";
-import { TaskEditor, type CardChoice } from "./TaskEditor";
+import { TaskEditor } from "./TaskEditor";
 
 export type SettingsPart = "general" | "accounts" | "tasks" | "backup";
-type Props = { connection: ConnectionInstance; settings: CloseSettings; revision: number; accounts: readonly CloseAccount[] | undefined; /** Why the accounts could not be read. */ accountsProblem: string | null; /** The part to begin at. */ at: SettingsPart; /** The month on the page. */ month: string; today: string; cards: readonly CardChoice[] | undefined; onTest: (task: CloseTask, month: string, tags: boolean) => Promise<TaskResult>; onPreviewTags: () => Promise<PlanningLook>; onSave: (settings: CloseSettings, revision: number) => Promise<unknown>; onClose: () => void };
+type Props = { connection: ConnectionInstance; settings: CloseSettings; revision: number; accounts: readonly CloseAccount[] | undefined; /** Why the accounts could not be read. */ accountsProblem: string | null; /** The part to begin at. */ at: SettingsPart; /** The month on the page. */ month: string; today: string; onTest: (task: CloseTask, month: string, tags: boolean) => Promise<TaskResult>; onPreviewTags: () => Promise<PlanningLook>; onSave: (settings: CloseSettings, revision: number) => Promise<unknown>; onClose: () => void };
 const COLUMNS = "@xl:grid-cols-[minmax(0,1fr)_9rem_7rem_7rem]", hint = "text-xs text-muted-foreground";
 const without = (ids: string[], id: string) => ids.filter((x) => x !== id);
 /** The same settings, however they were reached. */
 const same = (a: CloseSettings, b: CloseSettings) => { const of = (s: CloseSettings) => JSON.stringify([[...s.include].sort(), [...s.exclude].sort(), [...s.reconcile].sort(), s.tasks, s.backup.after, s.backup.policyId, s.closing, s.planningTags]); return of(a) === of(b); };
 
 /** Which accounts are checked, the user's tasks, and what the closing dialog starts with. Nothing is kept until Save. */
-export function SettingsSheet({ connection, settings, revision, accounts, accountsProblem, at, month, today, cards, onTest, onPreviewTags, onSave, onClose }: Props) {
+export function SettingsSheet({ connection, settings, revision, accounts, accountsProblem, at, month, today, onTest, onPreviewTags, onSave, onClose }: Props) {
   // As it was when the panel was opened: what another tab saved meanwhile is not written over.
   const [from] = useState({ settings, revision }), [draft, setDraft] = useState(settings), [part, setPart] = useState(at), [leaving, setLeaving] = useState(false), [saving, setSaving] = useState(false), [problem, setProblem] = useState<string | null>(null);
   const set = (more: Partial<CloseSettings>) => { setDraft((d) => ({ ...d, ...more })); setLeaving(false); }, dirty = !same(draft, from.settings), [task, setTask] = useState<{ task: CloseTask; isNew: boolean } | null>(null), [typing, setTyping] = useState(false);
@@ -48,7 +48,7 @@ export function SettingsSheet({ connection, settings, revision, accounts, accoun
         <SheetHeader className="border-b border-border"><SheetTitle>Period Close settings</SheetTitle><SheetDescription>For this budget, in every month that is not closed.</SheetDescription></SheetHeader>
         {task ? <><div className="border-b border-border px-4 py-2 text-[13px] font-semibold">{task.isNew ? "Add task" : "Edit task"}</div>
           {leaving && <Leaving onStay={() => setLeaving(false)} onLeave={onClose} />}
-          <TaskEditor key={task.task.id} task={task.task} isNew={task.isNew} month={month} tags={draft.planningTags} cards={cards} onTest={(t, m) => onTest(t, m, draft.planningTags)} saveLabel="Keep task" saveNote="It is saved together with the settings." onSave={(next) => keep(next, task.isNew)} onCancel={back} onDirty={(on) => { setTyping(on); setLeaving(false); }} /></> : <>
+          <TaskEditor key={task.task.id} task={task.task} isNew={task.isNew} month={month} tags={draft.planningTags} onTest={(t, m) => onTest(t, m, draft.planningTags)} saveLabel="Keep task" saveNote="It is saved together with the settings." onSave={(next) => keep(next, task.isNew)} onCancel={back} onDirty={(on) => { setTyping(on); setLeaving(false); }} /></> : <>
         {/* What is changed while it is being saved would be lost when the panel closes. */}
         <Tabs inert={saving} value={part} onValueChange={(v) => setPart(v as SettingsPart)} className="min-h-0 flex-1">
           <TabsList className="px-2"><TabsTrigger value="general">General</TabsTrigger><TabsTrigger value="accounts">Accounts</TabsTrigger><TabsTrigger value="tasks">My tasks</TabsTrigger><TabsTrigger value="backup">Backup</TabsTrigger></TabsList>
