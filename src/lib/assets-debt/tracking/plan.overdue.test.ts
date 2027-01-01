@@ -340,6 +340,19 @@ describe("a tracked loan paid off in Actual", () => {
     }
   });
 
+  it("names a payoff that is smaller than another payment of the same day", () => {
+    // All but 5,000.00 of the loan is paid before, and the September installment late, on the day of the payoff.
+    const before = transfer("2026-09-15", 1_500_000_00 - 3 * 8_378_91 - 5_000_00), late = transfer("2026-11-10", 8_378_91), payout = transfer("2026-11-10", 5_000_00);
+    const { result } = plan("2026-12-05", { paid: PAID.slice(0, 2), extra: [before, late, payout], extraPrincipal: [before.loan.id, payout.loan.id], pinned: [{ id: late.loan.id, due: "2026-09-27" }] });
+    expect(result.figures.paidOffOn).toBe("2026-11-10"); expect(result.installments.find((i) => i.dueDate === "2026-10-27")).toMatchObject({ status: "recorded", payment: null, settledBy: { date: "2026-11-10", amountMinor: 5_000_00 } });
+  });
+
+  it("names no payoff when two payments of the day can be it", () => {
+    const half = Math.floor((left + 8_378_91) / 2), one = transfer("2026-11-10", half), two = transfer("2026-11-10", left + 8_378_91 - half);
+    const { result } = plan("2026-12-05", { paid: PAID.slice(0, 3), extra: [one, two], extraPrincipal: [one.loan.id, two.loan.id] });
+    expect(result.installments[3]).toMatchObject({ no: 4, status: "recorded", payment: null, note: "Paid when the loan was paid off on 2026-11-10." }); expect(result.installments[3].settledBy).toBeUndefined();
+  });
+
   it("keeps a payment matched by hand to an installment after the payoff", () => {
     const early = transfer("2026-09-20", 8_378_91);
     const payout = transfer("2026-09-22", 1_500_000_00 - 3 * 8_378_91);
