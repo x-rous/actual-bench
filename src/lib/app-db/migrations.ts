@@ -77,6 +77,9 @@ import {
   TRANSACTION_WORKSPACE_STATEMENTS,
   MCP_CALL_STATEMENTS,
   MCP_SIGN_IN_STATEMENTS,
+  PERIOD_CLOSE_STATEMENTS,
+  PERIOD_CLOSE_CHOICE_STATEMENTS,
+  PERIOD_CLOSE_REVIEW_STATEMENTS,
   MCP_CLIENT_STATEMENTS,
   CASHFLOW_PLANS_TABLE_SQL,
   RECONCILIATION_TRANSFORMS_TABLE_SQL,
@@ -88,7 +91,7 @@ import {
 import { KDF_VERSION_META_KEY, SALT_META_KEY, VERIFIER_META_KEY } from "./vaultMetaKeys";
 import { AppDbUnavailableError } from "./errors";
 
-export const LATEST_SCHEMA_VERSION = 86;
+export const LATEST_SCHEMA_VERSION = 89;
 
 type Migration = {
   version: number;
@@ -774,6 +777,12 @@ const MIGRATIONS: readonly Migration[] = [
   { version: 85, statements: ["DROP TABLE IF EXISTS transaction_history"] },
   // Loans: a payment that is all interest is a decision of its own, with its own writes in the journal. Every row is kept.
   { version: 86, apply: applyInterestPayments },
+  // Period Close: settings, what was done in each month, and the closes.
+  { version: 87, statements: PERIOD_CLOSE_STATEMENTS },
+  // Period Close: what was decided about a task in one month.
+  { version: 88, statements: PERIOD_CLOSE_CHOICE_STATEMENTS },
+  // Period Close: checks the user looked at.
+  { version: 89, statements: PERIOD_CLOSE_REVIEW_STATEMENTS },
 ];
 
 const CLOSING_DAYS_BEFORE_DUE_COLUMN =

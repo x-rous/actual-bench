@@ -3,17 +3,17 @@ import { getDebt, listDebts } from "@/features/assets-debt/lib/debtsApi";
 import { readTrackedLoan } from "@/features/assets-debt/lib/trackedLoan";
 import { bufferSpendingGroups } from "@/features/financial-insights/lib/bufferSpending";
 import { assetBookOf, heldAssets, loanRefs, tooManyEntries } from "@/features/financial-insights/lib/assetBooks";
-import { assetReviewOf, factsFromInsightsData, readFactsBetween, readInsightsData } from "@/features/financial-insights/lib/insightsData";
+import { readAccountRecords, readBench, readBudgetFacts } from "@/features/financial-insights/lib/budgetFacts";
+import { assetReviewOf, readFactsBetween } from "@/features/financial-insights/lib/insightsData";
 import { getPayeeCleanupMetadata } from "@/features/payee-cleanup/lib/payeeMetadata";
 import { getTransport } from "@/lib/actual";
-import { isAccountGroupsUnsupported } from "@/lib/api/accountGroups";
 import { fetchBudgetPreferences } from "@/lib/api/preferences";
 import { getAllTransactionCounts, runQuery } from "@/lib/api/query";
 import type { Skill } from "@/lib/ai/skills/skill";
 import type { BenchStatus } from "@/lib/ai/status";
 import type { PayeeCleanupSuppressionRecord, RuleDiagnosticsDismissalRecord } from "@/lib/app-db/types";
-import { accountFacts, type AccountFlagRecordLike, type InsightsSnapshot, type ToolSource } from "@/lib/ai/tools/source";
-import { classMapsFromRecords, type AccountClassRecordLike } from "@/lib/account-class";
+import type { ToolSource } from "@/lib/ai/tools/source";
+import { classMapsFromRecords } from "@/lib/account-class";
 import { flagMapsFromRecords } from "@/lib/account-class/flags";
 import { readBook } from "@/lib/asset-registry/ledger";
 import { lastValuedOn } from "@/lib/asset-registry/valueBridge";
@@ -28,12 +28,6 @@ import type { ConnectionInstance } from "@/store/connection";
 import { connectionFingerprint } from "@/lib/sync/connectionRef";
 import { readLoanTrial } from "@/features/assets-debt/lib/loanTrial";
 import { cardFacts, loanFacts, loanRowFacts, planReader } from "./pageReaders";
-
-async function readBench<T>(path: string, budgetSyncId: string, more: Record<string, string> = {}): Promise<T> {
-  const response = await fetch(`${path}?${new URLSearchParams({ budgetSyncId, ...more })}`);
-  if (!response.ok) throw new Error(`${path} answered ${response.status}`);
-  return (await response.json()) as T;
-}
 
 /**
  * What the assistant can read of the open budget, in either connection mode. Each thing is read once and kept, so make a new one
@@ -53,28 +47,8 @@ export function createBudgetSource(connection: ConnectionInstance, today: string
   const preferences = () => once("preferences", () => fetchBudgetPreferences(connection));
   const accounts = () => once("accounts", () => transport().getAccounts());
 
-  const records = () => once("records", async () => {
-    const [{ accountClasses }, { accountFlags }] = await Promise.all([
-      readBench<{ accountClasses: AccountClassRecordLike[] }>("/api/account-classes", connection.budgetSyncId), readBench<{ accountFlags: AccountFlagRecordLike[] }>("/api/account-flags", connection.budgetSyncId),
-    ]);
-    return { accountClasses, accountFlags };
-  });
-  const insights = () => once("insights", async () => {
-    const list = await accounts();
-    const groups = (await transport().getAccountGroups?.().catch((error: unknown) => { if (isAccountGroupsUnsupported(error)) return []; throw error; })) ?? [];
-    const { accountClasses, accountFlags } = await records();
-    const { facts, excluded, notes } = accountFacts(list, groups, accountClasses, accountFlags);
-    const excludedIds = excluded.map((a) => a.id);
-    const raw = await readInsightsData(connection, { today, excludedIds, loanAccountIds: new Set(facts.filter((a) => a.accountClass === "loan").map((a) => a.id)) });
-    const snapshot: InsightsSnapshot = {
-      facts: factsFromInsightsData(raw, facts, excludedIds), categories: new Map(raw.categories.map((c) => [c.id, c])), excluded,
-      notes: [
-        ...notes, ...(raw.registryRead ? [] : ["Bench's Assets records could not be read, so sales and value changes of assets may be counted as income or spending."]),
-        ...(raw.assetEntries === null ? ["The accounts of your assets hold too many entries to read, so their value changes may be counted as income or spending."] : []),
-      ],
-    };
-    return { raw, snapshot };
-  });
+  const records = () => once("records", () => readAccountRecords(connection.budgetSyncId));
+  const insights = () => once("insights", () => readBudgetFacts(connection, today, { accounts, records }));
   const plans = planReader(connection, queryClient, today, async () => { const { accountClasses, accountFlags } = await records(); return { classes: classMapsFromRecords(accountClasses), flags: flagMapsFromRecords(accountFlags) }; });
 
   return {

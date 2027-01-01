@@ -46,7 +46,7 @@
 - A figure that could not be read shows "-" with a note to refresh, rather than an endless "..."
 - Manual refresh button with loading state and last-refreshed status; the time also moves on when the figures are read again after a Save or bundle import, and stays put after an incomplete read
 - Snapshot values show loading placeholders while a budget is first read; a manual refresh keeps the previous figures on screen, dimmed, until the new ones arrive
-- Main navigation hub with all 23 implemented features, grouped consistently with the sidebar, and the AI Assistant under Financial Management where it is available, with descriptions and direct resource links; Actual access summaries are available from the feature information control. Charts and tables pinned from the AI Assistant stand above it, under **Pinned**
+- Main navigation hub with all 24 implemented features, grouped consistently with the sidebar, and the AI Assistant under Financial Management where it is available, with descriptions and direct resource links; Actual access summaries are available from the feature information control. Charts and tables pinned from the AI Assistant stand above it, under **Pinned**
 - Budget File Health opens a read-only exported-snapshot workspace for inspecting budget health locally in the browser
 - Data Browser opens the exported budget's raw SQLite tables, views, and rows directly (its own page, sharing the cached snapshot)
 
@@ -65,6 +65,28 @@
 - **Details panel:** the other side of a transfer, what the bank sent, usual amounts of the payee, the rules that fit and what they would do, a new rule from the entry, and its changes
 - **Open in Transactions:** on read-only transaction lists of other pages, with a way back. CSV export of the list or the selection; charts of the list
 - Not included: moving an entry to another account, posting a schedule, importing or reconciling (links to Bank Reconciliation), a running balance and pasting from a spreadsheet
+
+## Period Close
+
+**Financial Management → Period Close** (experimental) is one page to finish a month: what still needs attention, where to put it right, and a record of the month once it is closed. It only reads Actual, in Direct and HTTP mode; everything it keeps is in Bench.
+
+- **Months:** opens at the last month that is over; the month is in the address, so coming back from another page keeps it. A strip with the 12 months of a year shows Not started, In progress, Closed and closed with exceptions, and leads to each. The running month can be looked at, not closed
+- **Checklist and details:** a list grouped by what closing a month asks (Is my data accurate? Are my obligations met? My tasks, Before I close), with the details of the chosen line beside it, or under it on a small screen. It opens at the first line that needs attention. A closed month has the same layout with what was recorded
+- **Results:** Passed, Needs review, Awaiting (still to come), Overdue, Reviewed, Couldn't check, Not set up or Not applicable, with a line that counts them. Each check is read by itself, and one that could not be read never passes. They run again when the page is opened and with **Check again**
+- **Mark as reviewed:** for Transaction quality, Schedules and Budget, what was found can be accepted as it is, for one month. It is counted apart from passed, recorded with the close, and asked about again when the findings change
+- **Account balances:** Actual's balance on the last day of the month against the balance you type, or a finished bank reconciliation whose statement establishes that day's balance; equal to the last hundredth. Checking and Savings accounts in use by default, others by choice; for a debt the amount owed is typed
+- **Unreconciled entries:** for the accounts you choose, entries not reconciled up to the month end, older ones included, with money in and out
+- **Transaction quality:** uncategorized entries, possible duplicates and possible unlinked transfers of the month, with the decisions made in Review; the link opens only those pairs, and a line at the top of Transactions leads back to the month
+- **Schedules:** occurrences of the month without a linked entry. A date Actual has already moved on from may have been skipped, so it is Couldn't check; an entry of the same payee nearby is pointed at
+- **Budget:** Envelope: overspent categories that are not covered. Tracking: categories over plan and spending without a plan
+- **Preferred closing date** (optional): a day of the month after, or the first weekday after a day. Shown as a target; it never blocks or closes anything and does not move the month end. A closed month keeps the target it had
+- **Credit cards:** the statements that together account for every day of the month, also the one that closes in the next month, by the days the bank gave: matching, to review, awaited until its cycle ends, or needed. Bills are listed apart with amount due, paid, left and status as in Credit Cards: those due until the target date, or 7 days after the month, and older ones still unpaid. Every bill belongs to one month; a closed month keeps its days, and the months around it fit to them when the target changes
+- **Loans:** missed, short or still awaited installments of tracked loans as of the month end
+- **My tasks:** a list per budget, for one month, monthly, every 3 months or yearly, from the month a task is added, with an optional due day in the month or the one after. Ticked by hand, or done by an entry in Actual: conditions on payee, category, account and notes, direction, amount, the other account of a transfer, recorded or cleared, in the month, around the due day or by month tag. **Test rule** shows what it finds. Several fitting entries are asked about; an entry stands for one month of a task only; a task can be completed by hand with a reason or skipped, and taken back
+- **Month tags** (optional, off by default): entries with `#YYYY-MM` in the notes are listed with that month in a planning review. Dates, balances, budget and figures do not change
+- **Close month:** everything is read once more; results that changed are asked about again; what is still open can be accepted with a reason. Not possible before the month has ended, with unsaved changes or a typed balance not saved yet, or without its balances and figures. The record holds balances and proof, income, spending and net as in Financial Insights, results, tasks and what was accepted, and no transactions
+- **Closed months** show their figures as recorded at close. **Reopen month** asks for a reason and keeps the earlier record
+- **Backup after closing** (optional, off by default): runs one of your existing backup rules once, after the close is kept. A failed backup leaves the month closed and can be tried again
 
 ## Financial Insights
 

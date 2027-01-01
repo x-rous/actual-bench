@@ -1653,3 +1653,68 @@ export const MCP_SIGN_IN_STATEMENTS = [
   )`,
   "CREATE INDEX IF NOT EXISTS mcp_sign_ins_grant ON mcp_sign_ins (client_id, grant_id)",
 ] as const;
+
+/**
+ * Period Close: the user's own settings and tasks, what they did in each month, and a record of each close. A month has at most one close
+ * that is not reopened; the ones before it are kept. No transaction is stored, and nothing in Actual changes.
+ */
+export const PERIOD_CLOSE_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS period_close_settings (
+    budget_sync_id text PRIMARY KEY,
+    body text NOT NULL,
+    revision integer NOT NULL,
+    updated_at text NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS period_close_tasks_done (
+    budget_sync_id text NOT NULL,
+    month text NOT NULL,
+    task_id text NOT NULL,
+    done_at text NOT NULL,
+    PRIMARY KEY (budget_sync_id, month, task_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS period_close_proofs (
+    budget_sync_id text NOT NULL,
+    month text NOT NULL,
+    account_id text NOT NULL,
+    amount_minor integer NOT NULL,
+    actual_minor integer NOT NULL,
+    checked_at text NOT NULL,
+    PRIMARY KEY (budget_sync_id, month, account_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS period_closes (
+    id text PRIMARY KEY,
+    budget_sync_id text NOT NULL,
+    month text NOT NULL,
+    closed_at text NOT NULL,
+    snapshot text NOT NULL,
+    backup text,
+    reopened_at text,
+    reopen_reason text
+  )`,
+  "CREATE INDEX IF NOT EXISTS period_closes_month ON period_closes (budget_sync_id, month)",
+  "CREATE UNIQUE INDEX IF NOT EXISTS period_closes_one ON period_closes (budget_sync_id, month) WHERE reopened_at IS NULL",
+] as const;
+
+/** What the user said about one task of Period Close in one month: which entry stands for it, that it is done anyway, or that it is skipped. */
+export const PERIOD_CLOSE_CHOICE_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS period_close_task_choices (
+    budget_sync_id text NOT NULL,
+    month text NOT NULL,
+    task_id text NOT NULL,
+    body text NOT NULL,
+    decided_at text NOT NULL,
+    PRIMARY KEY (budget_sync_id, month, task_id)
+  )`,
+] as const;
+
+/** Checks the user looked at and is content with, by what the check said then. */
+export const PERIOD_CLOSE_REVIEW_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS period_close_reviews (
+    budget_sync_id text NOT NULL,
+    month text NOT NULL,
+    check_id text NOT NULL,
+    sign text NOT NULL,
+    reviewed_at text NOT NULL,
+    PRIMARY KEY (budget_sync_id, month, check_id)
+  )`,
+] as const;

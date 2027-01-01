@@ -66,7 +66,7 @@ export async function offsetHistoriesOf(connection: ConnectionInstance, detail: 
   return offsets.flatMap((o) => { const snapshot = byAccount.get(o.actualAccountId); return snapshot ? [{ ...snapshot, accountId: `offset:${o.id}` }] : []; });
 }
 
-export async function readTrackedLoan(connection: ConnectionInstance, detail: DebtDetail, today: string): Promise<TrackedLoanRead> {
+export async function readTrackedLoan(connection: ConnectionInstance, detail: DebtDetail, today: string, /** The real day, to see the loan as it stood on an earlier `today`. */ balancesOn?: string): Promise<TrackedLoanRead> {
   const debt = trackingDebtOf(detail);
   if (!debt) return { state: "untracked" };
   const transport = getTransport(connection);
@@ -75,7 +75,7 @@ export async function readTrackedLoan(connection: ConnectionInstance, detail: De
     const openAccounts = directory.accounts.filter((a) => !a.closed && !a.offBudget).map((a) => a.id);
     const saved = savedInputs(bundle, directory.accounts);
     const reads = await readTracking(transport, {
-      loanAccountId: debt.liabilityAccountId, from: readWindowStart(debt.trackingStartDueDate), today, sync: false,
+      loanAccountId: debt.liabilityAccountId, from: readWindowStart(debt.trackingStartDueDate), today, balancesOn, sync: false,
       ruleAccountIds: ruleAccounts(bundle.rules, openAccounts, debt.liabilityAccountId), interestAccountIds: saved.interestAccountIds,
     });
     if (reads.complete === false) return unavailable("The loan account did not read completely");

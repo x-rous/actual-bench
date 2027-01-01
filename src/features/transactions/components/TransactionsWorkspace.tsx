@@ -20,9 +20,9 @@ import { localToday } from "@/features/assets-debt/lib/calendarDate";
 import { useBudgetDateFormat } from "@/hooks/useBudgetDateFormat";
 import { downloadCsv } from "@/lib/csv";
 import { cn } from "@/lib/utils";
-import { findFindings, openFindings } from "@/lib/transactions/findings";
+import { findFindings, findingsFor, openFindings } from "@/lib/transactions/findings";
 import { fetchLedger, ledgerConstraints, type LedgerFilter, type LedgerRow } from "@/lib/transactions/ledger";
-import { useTransactionsLink } from "@/lib/transactions/link";
+import { useTransactionsLink, type LinkOrigin } from "@/lib/transactions/link";
 import { payeeLabel, whyNot, type Patch } from "@/lib/transactions/planEdit";
 import { COLUMNS, FIRST_COLUMNS, missingIn, sameView, type ColumnKey, type ViewDefinition } from "@/lib/transactions/views";
 import { selectActiveInstance, useConnectionStore, type ConnectionInstance } from "@/store/connection";
@@ -77,15 +77,15 @@ export function TransactionsView() {
 /** What is looked at in a budget. It stays while Bench is open, so that a look at another page does not cost the filters. */
 type Look = { def: ViewDefinition; viewId: string; active: Cell | null };
 const looks = new Map<string, Look>();
-type Starting = Look & { given: Given | null };
+type Starting = Look & { given: Given | null; origin?: LinkOrigin; /** The findings Review is opened for. */ review?: string[] };
 /** What another page, or an address with an account, asks to be shown; otherwise what was shown before. */
 function starting(connectionId: string, budget: string): Starting {
   const { columns, density } = readKept(), look = (filter: LedgerFilter): Look => ({ viewId: "all", active: null, def: plainView({ filter, ...(columns ? { columns } : {}), ...(density ? { density } : {}) }) });
   const { link, asked } = useTransactionsLink.getState();
-  if (asked?.budgetSyncId === budget) return { ...look(emptyFilter(asked.filter)), ...(asked.view ? { viewId: asked.view } : {}), given: null };
+  if (asked?.budgetSyncId === budget) return { ...look(emptyFilter(asked.filter)), ...(asked.view ? { viewId: asked.view } : {}), given: null, origin: asked.origin, review: asked.review };
   if (link?.budgetSyncId === budget) {
     const { namedIds, ...rest } = link.constraints, where = namedIds ? (rest.where ? { $and: [rest.where, idsWhere(namedIds)] } : idsWhere(namedIds)) : rest.where;
-    return { ...look(emptyFilter({ base: link.base, picks: link.picks, closed: true })), given: { title: link.title, constraints: { ...rest, ...(where ? { where } : {}) }, labels: link.labels, back: link.back } };
+    return { ...look(emptyFilter({ base: link.base, picks: link.picks, closed: true })), given: { title: link.title, constraints: { ...rest, ...(where ? { where } : {}) }, labels: link.labels, back: link.origin ? undefined : link.back }, origin: link.origin };
   }
   const account = new URLSearchParams(window.location.search).get("account");
   return { ...(account ? look(emptyFilter({ base: emptyFilterState({ accounts: { ids: [account], not: false } }) })) : looks.get(connectionId) ?? look(emptyFilter())), given: null };
@@ -95,6 +95,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   const client = useQueryClient(), budgetId = connection.budgetSyncId, [today] = useState(() => localToday()), budget = useNames(), roomy = useRoomy(), format = useBudgetDateFormat();
   const [start] = useState(() => starting(connection.id, budgetId)), [def, setDef] = useState(start.def);
   const [given, setGiven] = useState<Given | null>(start.given), [viewId, setViewId] = useState(start.viewId), /* Review has its own address, so Back and the menu leave it. */ tab: Tab = useSearchParams().get("view") === "review" ? "review" : "list", [reviewed, setReviewed] = useState(false);
+  const [origin, setOrigin] = useState(start.origin ?? null), [scope, setScope] = useState<readonly string[] | null>(start.review ?? null);
   if (tab === "review" && !reviewed) setReviewed(true);
   const [selection, setSelection] = useState<ReadonlyMap<string, LedgerRow>>(new Map()), [turned, setTurned] = useState<ReadonlySet<string>>(new Set()), [active, setActive] = useState<Cell | null>(start.active), [editing, setEditing] = useState(false);
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map()), [open, setOpen] = useState<Open | null>(null), [notice, setNotice] = useState<Notice | null>(null), [details, setDetails] = useState(() => readKept().details !== false), [sheet, setSheet] = useState(false);
@@ -103,7 +104,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   // Other pages, bank syncs and automations write entries too. What was kept from the last visit is shown at once, and read again behind it.
   useEffect(() => { for (const queryKey of [ledgerKey(connection), findingsKey(connection)]) void client.invalidateQueries({ queryKey }, { cancelRefetch: false }); }, [client, connection]);
   // A list from another page is that page's, and does not replace what was looked at here.
-  useEffect(() => { if (!given) looks.set(connection.id, { def, viewId, active }); }, [connection.id, def, viewId, active, given]);
+  useEffect(() => { if (!given && !origin) looks.set(connection.id, { def, viewId, active }); }, [connection.id, def, viewId, active, given, origin]);
   const setTab = (to: Tab) => {
     if (to === tab) return;
     const url = new URL(window.location.href); if (to === "review") url.searchParams.set("view", to); else url.searchParams.delete("view");
@@ -125,7 +126,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
   const openView = (id: string) => {
     const saved = views.views.find((v) => v.id === id), basic = BUILT_IN.find((v) => v.id === id);
     if (saved) { setDef(saved.definition); setAdvanced(!!saved.definition.filter.base.advanced); } else if (basic) { setDef((d) => ({ ...d, filter: basic.filter })); setAdvanced(false); }
-    setViewId(id); setGiven(null); setSelection(new Map()); setTab("list");
+    setViewId(id); setGiven(null); setOrigin(null); setScope(null); setSelection(new Map()); setTab("list");
   };
   // The count in the top bar opens its view here too, while the page is open.
   useEffect(() => useTransactionsLink.subscribe(({ asked }) => { if (asked?.view && asked.budgetSyncId === budgetId) { useTransactionsLink.getState().take(budgetId); openView(asked.view); } }));
@@ -371,15 +372,19 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
     </div>
   </div>;
 
-  const left = checked.data && choices.decisions ? openOnes.length : 0;
-  return <PageLayout scrollManaged title="Transactions" header={tab === "review" ? <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2"><PageButton size="sm" variant="outline" onClick={() => setTab("list")}><ArrowLeft aria-hidden />Transactions</PageButton><h1 className="text-sm font-semibold">Possible issues</h1>{left > 0 && <span role="status" className="ml-auto text-xs text-muted-foreground tabular-nums">{left.toLocaleString("en-US")} left</span>}</div> : undefined} actions={<>
+  const left = checked.data && choices.decisions ? openOnes.length : 0; const asked = scope && findingsFor(scope), here = left && asked ? openOnes.filter(asked).length : left;
+  return <PageLayout scrollManaged title="Transactions" header={tab === "review" ? <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2"><PageButton size="sm" variant="outline" onClick={() => setTab("list")}><ArrowLeft aria-hidden />Transactions</PageButton><h1 className="text-sm font-semibold">Possible issues</h1>{here > 0 && <span role="status" className="ml-auto text-xs text-muted-foreground tabular-nums">{here.toLocaleString("en-US")} left</span>}</div> : undefined} actions={<>
     <PageButton size="sm" variant="outline" title="Possible duplicates, unlinked transfers, unusual amounts and other things to check" onClick={() => setTab("review")}><ListChecks aria-hidden />Possible issues{left > 0 && <span className="text-muted-foreground tabular-nums">{left.toLocaleString("en-US")}</span>}</PageButton>
     <SyncBanksButton />
     <Link href="/reconciliation" className={cn(buttonVariants({ variant: "outline", size: "sm" }))}><ClipboardCheck aria-hidden />Import or reconcile</Link>
     <PageButton size="sm" disabled={!named} onClick={add}><Plus aria-hidden />Add Transaction</PageButton>
   </>}>
+    {(origin || (scope && tab === "review")) && <nav aria-label="Where you came from" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-muted/40 px-4 py-1.5 text-xs">
+      {origin && <><Link href={origin.back} className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline"><ArrowLeft className="size-3.5" aria-hidden />Back to {origin.to}</Link><span className="text-muted-foreground" aria-hidden>/</span><span className="min-w-0 text-muted-foreground">{origin.about}</span></>}
+      {scope && tab === "review" && <Button size="xs" variant="ghost" className="ml-auto" onClick={() => setScope(null)}>Show all possible issues</Button>}
+    </nav>}
     {/* Only hidden meanwhile, so that it is where it was left. */}{list}
-    {tab === "review" && <ReviewPanel findings={findings} open={openOnes} decisions={choices.decisions ?? []} entries={checkedById} budget={budget} today={today} more={!!checked.data?.more} most={MOST} pending={checked.isPending || (!choices.decisions && !choices.failed)} error={checked.error?.message ?? (choices.failed ? "What you decided before could not be read." : null)} onRetry={() => { if (checked.isError) void checked.refetch(); if (choices.failed) choices.retry(); }} deciding={choices.decide.isPending || choices.reopen.isPending} decideError={(choices.decide.error ?? choices.reopen.error)?.message ?? null}
+    {tab === "review" && <ReviewPanel key={scope ? "asked" : "all"} scoped={!!scope} findings={asked ? findings.filter(asked) : findings} open={asked ? openOnes.filter(asked) : openOnes} decisions={choices.decisions ?? []} entries={checkedById} budget={budget} today={today} more={!!checked.data?.more} most={MOST} pending={checked.isPending || (!choices.decisions && !choices.failed)} error={checked.error?.message ?? (choices.failed ? "What you decided before could not be read." : null)} onRetry={() => { if (checked.isError) void checked.refetch(); if (choices.failed) choices.retry(); }} deciding={choices.decide.isPending || choices.reopen.isPending} decideError={(choices.decide.error ?? choices.reopen.error)?.message ?? null}
         onDecide={(d) => choices.decide.mutate(d)} onReopen={(keys) => void (async () => { for (const key of keys) await choices.reopen.mutateAsync(key); })().catch(() => undefined)} actions={{ show: (ids, title) => showIds(ids, title, true), merge: (ids) => plan(mergeJob(context, ids), "Merge"), link: ([out, side], to) => plan(transferJob(context, [out], to, side), "Link"), clear: (ids) => { const one = ids.length === 1 && checkedById.get(ids[0]); if (one) void clearOne(one); else plan(editJob(context, ids.slice(0, MOST), { cleared: true }), "Clear"); }, split: (entry) => setOpen({ kind: "split", entry }) }} />}
     {tab !== "list" && notice && <div role="status" className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-4 py-1.5 text-xs"><NoticeLine notice={notice} onUndo={(r) => void undo(r)} onClose={() => setNotice(null)} /></div>}
     {!roomy && <Sheet open={sheet && !!at} onOpenChange={setSheet}><SheetContent showCloseButton={false} className="w-full gap-0 p-0 sm:max-w-md"><SheetTitle className="sr-only">Details of the entry</SheetTitle>{inspector}</SheetContent></Sheet>}

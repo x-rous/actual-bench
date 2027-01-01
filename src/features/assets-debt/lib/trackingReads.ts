@@ -74,6 +74,8 @@ export async function readTracking(transport: ActualBenchTransport, input: {
   /** Rows on or after this date matter for payments (the day before the first tracked installment's period). */
   from: string;
   today: string;
+  /** The real day, when `today` is a day in the past: balances are always the ones of now. Rows after `today` are then left out. */
+  balancesOn?: string;
   ruleAccountIds: readonly string[];
   /** Accounts of payments saved as interest only (`savedInputs`), read past today too: one may be dated ahead. */
   interestAccountIds?: readonly string[];
@@ -119,9 +121,10 @@ export async function readTracking(transport: ActualBenchTransport, input: {
   const whole = balances?.get(input.loanAccountId);
   if (typeof whole === "number") {
     try {
-      const sum = loanRows.filter((r) => !r.isChild && (transport.mode !== "browser-api" || r.date <= input.today)).reduce((s, r) => s + r.amount, 0);
+      const sum = loanRows.filter((r) => !r.isChild && (transport.mode !== "browser-api" || r.date <= (input.balancesOn ?? input.today))).reduce((s, r) => s + r.amount, 0);
       complete = actualUnitsToMinor(whole) === sum;
     } catch { complete = null; }
   } else if (balances && loanRows.length === 0) complete = true;
-  return { loanRows, bankRows, transferPayeeByAccount: map.byAccount, complete, readAt: new Date().toISOString() };
+  const asItWas = (rows: SyncSourceTransaction[]) => (input.balancesOn && input.balancesOn > input.today ? rows.filter((r) => r.date <= input.today) : rows);
+  return { loanRows: asItWas(loanRows), bankRows: asItWas(bankRows), transferPayeeByAccount: map.byAccount, complete, readAt: new Date().toISOString() };
 }

@@ -13,8 +13,8 @@ export const newCondition = (): RuleCondition => ({ field: "payee", operator: "e
  * "If [all|any] of these match": each condition is field → operation → value, as in Actual's rules and reconciliation
  * transforms. Used by saved link rules and by the transaction picker's Advanced filter, so both read the same.
  */
-export function ConditionsEditor({ value, onChange, excludeAccountIds, excludeTransferPayees = true, disabled }: {
-  value: ConditionSet; onChange: (next: ConditionSet) => void; excludeAccountIds?: string[]; excludeTransferPayees?: boolean; disabled?: boolean;
+export function ConditionsEditor({ value, onChange, excludeAccountIds, excludeTransferPayees = true, fields, disabled }: {
+  value: ConditionSet; onChange: (next: ConditionSet) => void; excludeAccountIds?: string[]; excludeTransferPayees?: boolean; /** Only these can be asked about; all of them by default. */ fields?: readonly RuleField[]; disabled?: boolean;
 }) {
   const ref = useTransactionReference({ excludeAccountIds, excludeTransferPayees });
   const set = (conditions: RuleCondition[]) => onChange({ ...value, conditions });
@@ -38,7 +38,7 @@ export function ConditionsEditor({ value, onChange, excludeAccountIds, excludeTr
       <Button type="button" variant="ghost" size="sm" className="h-6 text-xs" disabled={disabled} onClick={() => set([...value.conditions, newCondition()])}><Plus className="mr-1 size-3.5" aria-hidden />Add a condition</Button>
     </div>
     {value.conditions.map((c, index) => <div key={index} className="flex flex-wrap items-center gap-1.5">
-      <Select size="sm" className="w-36 shrink-0 border-indigo-200 bg-indigo-50 font-medium text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/30 dark:text-indigo-300" aria-label="Field" disabled={disabled} value={c.field} onValueChange={(v) => changeField(index, v as RuleField)} options={RULE_FIELDS.map((f) => ({ value: f.id, label: f.label }))} />
+      <Select size="sm" className="w-36 shrink-0 border-indigo-200 bg-indigo-50 font-medium text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/30 dark:text-indigo-300" aria-label="Field" disabled={disabled} value={c.field} onValueChange={(v) => changeField(index, v as RuleField)} options={RULE_FIELDS.filter((f) => !fields || fields.includes(f.id)).map((f) => ({ value: f.id, label: f.label }))} />
       <Select size="sm" className="w-44 shrink-0" aria-label="Operation" disabled={disabled} value={c.operator} onValueChange={(v) => changeOperator(index, v as RuleOperator)} options={OPERATORS_BY_FIELD[c.field].map((op) => ({ value: op, label: OPERATOR_LABELS[op] }))} />
       {valueControl(c, index)}
       <Button type="button" variant="ghost" size="icon" className="size-7 shrink-0 text-muted-foreground hover:text-destructive" aria-label="Remove this condition" disabled={disabled || value.conditions.length === 1} onClick={() => set(value.conditions.filter((_, i) => i !== index))}><Trash2 className="size-3.5" aria-hidden /></Button>
