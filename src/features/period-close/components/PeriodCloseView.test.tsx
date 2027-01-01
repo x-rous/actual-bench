@@ -419,6 +419,19 @@ it("takes Actual's balance as the bank's in one step, and filters the accounts w
   await waitFor(() => expect(sent).toMatchObject([{ action: "proof", accountId: "b", proof: { amountMinor: 700, actualMinor: 700 } }]));
 });
 
+it("says when Actual's balance could not be taken, and tries the same again", async () => {
+  state = { ...state, proofs: [] }; show(); await balanceField(); const answer = global.fetch as jest.Mock, before = answer.getMockImplementation()!;
+  answer.mockImplementation(async (...args: unknown[]) => { if ((args[1] as RequestInit | undefined)?.body) throw new Error("No connection"); return before(...args); });
+  await userEvent.click(screen.getByRole("button", { name: "Same as Actual: Everyday" })); const alert = await screen.findByText(/^Not saved:/);
+  answer.mockImplementation(before); await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(sent).toMatchObject([{ action: "proof", accountId: "a", proof: { amountMinor: 5_000, actualMinor: 5_000 } }])); await waitFor(() => expect(screen.queryByText(/^Not saved:/)).not.toBeInTheDocument());
+});
+it("does not say that the month can be closed while a balance is not saved", async () => {
+  show(); const field = await balanceField(); await userEvent.click(line("Overview")); expect(details().getByText("You can close the month.")).toBeInTheDocument();
+  await userEvent.click(line("Account balances")); await userEvent.type(field, "x"); await userEvent.click(line("Overview"));
+  expect(details().queryByText("You can close the month.")).not.toBeInTheDocument(); expect(within(details().getByRole("region", { name: "1 thing is left" })).getByText("1 balance you typed is not saved yet")).toBeInTheDocument();
+});
+
 const TRACKING = { mode: "tracking", state: { groupsById: {}, groupOrder: [], summary: { month: "2026-01", incomeAvailable: 0, lastMonthOverspent: 0, forNextMonth: 0, totalBudgeted: -20_000, toBudget: 0, fromLastMonth: 0, totalIncome: 50_000, totalSpent: -25_000, totalBalance: 0 },
   categoriesById: Object.fromEntries([["food", "Food", 20_000, -23_000], ["fun", "Fun", 0, -1_500], ["rent", "Rent", 5_000, -500]].map(([id, name, budgeted, actuals]) => [id, { id, name, groupId: "g", groupName: "Living", isIncome: false, hidden: false, budgeted, actuals, balance: 0, carryover: false }])) } };
 it("reviews the budget as a whole, by what made the difference, and by category", async () => {

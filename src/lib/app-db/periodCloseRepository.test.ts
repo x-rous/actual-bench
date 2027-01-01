@@ -42,7 +42,8 @@ it("closes a month once, and keeps the earlier record when it is reopened", () =
   expect(close().close?.id).toBe("c1");
   expect(() => close("c2")).toThrow(/another tab/);
   expect(() => run({ action: "reopen", id: "c1", reason: " " })).toThrow();
-  expect(run({ action: "reopen", id: "c1", reason: "A late receipt" })).toMatchObject({ close: null, reopened: { reason: "A late receipt" }, closedAt: {}, months: { [month]: "in-progress" } });
+  const reopened = run({ action: "reopen", id: "c1", reason: "A late receipt" }); expect(reopened.closedAt).toEqual({});
+  expect(reopened).toMatchObject({ close: null, reopened: { reason: "A late receipt" }, months: { [month]: "in-progress" } });
   expect(() => close("c1")).toThrow(/already/);
   expect(close("c2").close?.id).toBe("c2");
   expect(db.prepare("SELECT count(*) AS n FROM period_closes").get<{ n: number }>()?.n).toBe(2);

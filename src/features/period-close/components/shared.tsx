@@ -48,7 +48,7 @@ export function useFix(budgetSyncId: string, month: string, onSettings: () => vo
 }
 export type OnFix = ReturnType<typeof useFix>;
 /** The same as a button with only its icon, in a line that has many. */
-export const FixIcon = ({ fix, about, onFix, icon: Icon, disabled }: { fix: Fix; about: string; onFix: OnFix; icon: LucideIcon; disabled?: boolean }) =>
-  <Button size="icon-xs" variant="ghost" disabled={disabled} title={fix.label} aria-label={`${fix.label}: ${about}`} onClick={() => onFix(fix, about)}><Icon /></Button>;
+export const FixIcon = ({ fix, about, onFix, icon: Icon }: { fix: Fix; about: string; onFix: OnFix; icon: LucideIcon }) =>
+  <Button size="icon-xs" variant="ghost" title={fix.label} aria-label={`${fix.label}: ${about}`} onClick={() => onFix(fix, about)}><Icon /></Button>;
 export const FixButton = ({ fix, about, onFix, quiet = false, big = false, className }: { fix: Fix; /** What it is about, in words. */ about: string; onFix: OnFix; quiet?: boolean; /** Beside a title, not in a line. */ big?: boolean; className?: string }) =>
   <Button size={big ? "sm" : "xs"} variant={quiet ? "ghost" : "outline"} className={cn("font-normal", className)} aria-label={`${fix.label}: ${about}`} onClick={() => onFix(fix, about)}>{fix.label}</Button>;

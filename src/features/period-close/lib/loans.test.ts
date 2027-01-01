@@ -33,6 +33,11 @@ it("looks again after the days a late repayment is allowed", async () => {
   expect("installments" in loan! && loan.installments[0]!.status).toBe("paid");
 });
 
+it("says a repayment is missing when its own last day is the last of the month's days", async () => {
+  // Due on 2 November with five days of its own: on 7 November it can still be paid, and the day after it cannot.
+  readTrackedLoan.mockResolvedValue(ready({}, [installment(3, "2026-11-02", "upcoming")])); const at = async (today: string) => { const [loan] = await readLoans({ budgetSyncId: "b" } as never, { ...span, today }, days); return "installments" in loan! && loan.installments[0]!.status; };
+  expect(await at("2026-12-31")).toBe("missing"); expect(await at("2026-11-07")).toBe("upcoming");
+});
 it("counts a repayment until the last day of the month's days, or the installment's own last day", async () => {
   // Due on 28 October, with the month's days over on 7 November, and on 5 November with five days of its own, until 10 November.
   const at = async (paidOn: string, span_ = span) => {

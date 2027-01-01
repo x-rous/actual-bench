@@ -146,7 +146,7 @@ export async function readLoans(connection: ConnectionInstance, { cutoff, today 
       if (first.state === "unavailable") { loans.push({ id, name, problem: first.reason }); continue; }
       const due = first.loan.plan.installments.filter((i) => i.dueDate <= last), untilOf = (i: { dueDate: string }) => addDays(i.dueDate, first.loan.debt.missingGraceDays);
       // One that is open at the end and still has days left is settled by its own last day, whatever came after it.
-      const waits = (i: (typeof due)[number]) => (i.status === "missing" || i.status === "upcoming" || i.checkKind === "short") && untilOf(i) > end && today > end;
+      const waits = (i: (typeof due)[number]) => (i.status === "missing" || i.status === "upcoming" || i.checkKind === "short") && untilOf(i) >= end && today > end;
       const later = new Map<number, (typeof due)[number]>();
       let problem: string | null = null;
       for (const until of new Set(due.filter(waits).map(untilOf))) {

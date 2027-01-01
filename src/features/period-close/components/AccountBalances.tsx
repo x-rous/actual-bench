@@ -64,7 +64,7 @@ function Resolve({ row: { account, balanceMinor, clearedMinor, proof, difference
       <Figures items={[{ label: "Actual", value: money(balanceMinor) }, { label: "Bank", value: money(bankMinor) }, { label: "Difference", value: money(differenceMinor!), tone: "look" }, { label: "Cleared", value: money(clearedMinor) }, { label: "Not cleared", value: money(unclearedMinor) }]} />
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2 text-[13px]">
         <p className="w-full min-w-0 @min-[72rem]:mr-auto @min-[72rem]:w-auto">{bankMinor === clearedMinor && unclearedMinor !== 0 ? "The bank agrees with what is cleared, so the difference is in the entries that are not cleared." : "An entry can be missing, doubled or dated in another month."}</p>
-        {way(ways.reconcile)}{way(ways.month)}{unclearedMinor !== 0 && way(ways.uncleared)}{way(ways.earlier)}
+        {way(ways.reconcile)}{way(ways.month)}{way(ways.uncleared)}{way(ways.earlier)}
         <Button size="xs" variant="outline" className="font-normal" aria-label={`Correct the bank balance: ${account.name}`} onClick={onCorrect}>Correct the bank balance</Button>
       </div>
     </section>
@@ -72,37 +72,37 @@ function Resolve({ row: { account, balanceMinor, clearedMinor, proof, difference
 }
 
 function Line({ row: { account, balanceMinor, clearedMinor, proof, owed }, span, hidden, fields, onSave, onDraft, onFix }: { row: BalanceRow; hidden: boolean; fields: RefObject<Map<string, HTMLInputElement>> } & Pick<Props, "span" | "onSave" | "onDraft" | "onFix">) {
-  const kept = proof?.source === "manual" ? minorToMajorText(owed ? 0 - proof.amountMinor : proof.amountMinor, 2) : "", [draft, setDraft] = useState<string | null>(null), [saving, setSaving] = useState(false), [failed, setFailed] = useState<{ message: string; /** It was Clear that failed. */ clear: boolean } | null>(null), noteId = useId(), typed = useRef<string | null>(null);
+  const kept = proof?.source === "manual" ? minorToMajorText(owed ? 0 - proof.amountMinor : proof.amountMinor, 2) : "", [draft, setDraft] = useState<string | null>(null), [saving, setSaving] = useState(false), [failed, setFailed] = useState<{ message: string; /** The button that failed, where nothing was typed. */ button: "clear" | "same" | null } | null>(null), noteId = useId(), typed = useRef<string | null>(null);
   const text = draft ?? kept, read = readBalance(text, owed), open = draft !== null && draft !== kept;
   const value = read.ok ? read.value ?? (proof?.source === "reconciliation" && !open ? proof.amountMinor : null) : null, difference = value === null ? null : value - balanceMinor;
   const type = (next: string | null) => { typed.current = next; setDraft(next); setFailed(null); onDraft(account.id, next !== null && next !== kept); };
   // A save that ends after the user went to another month says nothing about that one.
   const shown = useRef(false);
   useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
-  const save = async (amountMinor: number | null) => {
+  const save = async (amountMinor: number | null, button: "clear" | "same" | null = null) => {
     const sent = typed.current;
     setSaving(true); setFailed(null);
     // What was typed meanwhile stays, and is not saved yet.
-    try { await onSave(account.id, amountMinor, balanceMinor); if (!shown.current) return; if (typed.current === sent) type(null); else onDraft(account.id, typed.current !== null && typed.current !== (amountMinor === null ? "" : minorToMajorText(owed ? 0 - amountMinor : amountMinor, 2))); } catch (error) { setFailed({ message: error instanceof Error ? error.message : "It could not be saved.", clear: amountMinor === null }); } finally { setSaving(false); }
+    try { await onSave(account.id, amountMinor, balanceMinor); if (!shown.current) return; if (typed.current === sent) type(null); else onDraft(account.id, typed.current !== null && typed.current !== (amountMinor === null ? "" : minorToMajorText(owed ? 0 - amountMinor : amountMinor, 2))); } catch (error) { setFailed({ message: error instanceof Error ? error.message : "It could not be saved.", button }); } finally { setSaving(false); }
   };
   // Leaving the field keeps what is in it; one that cannot be read is only marked.
   const keep = () => { if (open && read.ok && !saving) void save(read.value); };
-  // What is in the field now, which can be newer than what failed. Once it is the saved one again there is nothing to try, and only Clear clears.
-  const again = () => { if (open) keep(); else if (failed?.clear) void save(null); };
+  // What is in the field now, which can be newer than what failed. Once it is the saved one again there is nothing to try, except the button that failed.
+  const again = () => { if (open) keep(); else if (failed?.button) void save(failed.button === "clear" ? null : balanceMinor, failed.button); };
   const source = saving ? "Saving…" : open ? (read.ok ? "Not saved yet" : null) : proof ? sourceOf(proof) : null;
   // Only the type says that an account is a debt, never its name.
   const hint = owed ? (read.ok && value !== null && text ? `Kept as ${money(value)}, as Actual shows a debt` : null) : !account.accountClass && balanceMinor < 0 ? <>Use Actual&apos;s sign, with a minus for what you owe, or <Link href="/accounts" className="underline underline-offset-2">set its type</Link></> : null;
   const [status, label] = value === null ? (["not-applicable", "Not entered"] as const) : open || saving ? (["not-applicable", "Not saved yet"] as const) : difference === 0 ? (["passed", "Verified"] as const) : (["review", "Not matched"] as const);
-  const ways = waysOf(account, span), notes = !read.ok ? <span className="text-destructive">{read.message}</span> : failed && (open || failed.clear) ? <span role="alert" className="text-destructive">Not saved: {failed.message} <Button size="xs" variant="outline" onClick={again}>Try again</Button></span> : hint;
+  const ways = waysOf(account, span), notes = !read.ok ? <span className="text-destructive">{read.message}</span> : failed && (open || failed.button) ? <span role="alert" className="text-destructive">Not saved: {failed.message} <Button size="xs" variant="outline" onClick={again}>Try again</Button></span> : hint;
   return <>
     <tr hidden={hidden}>
       <td className="min-w-28">{account.name}</td><td className={number}>{money(balanceMinor)}</td><td className={cn(number, "text-muted-foreground")}>{money(balanceMinor - clearedMinor)}</td>
       <td className="text-right"><Input ref={(el) => { const all = fields.current; if (el) all.set(account.id, el); else all.delete(account.id); }} value={text} onChange={(e) => type(e.target.value)} onBlur={keep} onKeyDown={(e) => { if (e.key === "Enter") keep(); if (e.key === "Escape" && open) { e.stopPropagation(); type(null); } }} inputMode="decimal" className="ml-auto h-7 w-28 text-right text-[13px] tabular-nums"
         placeholder={proof?.source === "reconciliation" ? money(owed ? 0 - proof.amountMinor : proof.amountMinor) : owed ? "Amount owed" : "Enter balance"} aria-label={`${owed ? "Amount owed" : "Bank closing balance"}, ${account.name}`} aria-invalid={!read.ok} aria-describedby={noteId} /></td>
       <td className={cn(number, difference && cn("font-semibold", TONE.look))}>{difference === null ? "-" : money(difference)}</td><td><StatusBadge status={status} label={label} /></td><td className="text-xs text-muted-foreground">{source === "Entered by you" ? <span className="whitespace-nowrap"><span className="hidden @4xl:inline">Entered by you</span><span className="@4xl:hidden">By you</span></span> : source ?? "-"}</td>
-      <td><span className="flex justify-end"><FixIcon icon={ClipboardCheck} fix={ways.reconcile} about={account.name} onFix={onFix} /><FixIcon icon={List} fix={ways.month} about={account.name} onFix={onFix} /><FixIcon icon={CircleDashed} disabled={balanceMinor === clearedMinor} fix={ways.uncleared} about={account.name} onFix={onFix} /><FixIcon icon={History} fix={ways.earlier} about={account.name} onFix={onFix} />
-        {proof?.source === "manual" && !open ? <Button size="icon-xs" variant="ghost" disabled={saving} aria-label={`Clear the balance entered for ${account.name}`} title="Clear the balance entered" onClick={() => void save(null)}><X /></Button>
-          : <Button size="icon-xs" variant="ghost" disabled={saving || open || !!proof} aria-label={`Same as Actual: ${account.name}`} title={`Same as Actual: the bank shows ${money(balanceMinor)} too`} onClick={() => void save(balanceMinor)}><Equal /></Button>}</span></td>
+      <td><span className="flex justify-end"><FixIcon icon={ClipboardCheck} fix={ways.reconcile} about={account.name} onFix={onFix} /><FixIcon icon={List} fix={ways.month} about={account.name} onFix={onFix} /><FixIcon icon={CircleDashed} fix={ways.uncleared} about={account.name} onFix={onFix} /><FixIcon icon={History} fix={ways.earlier} about={account.name} onFix={onFix} />
+        {proof?.source === "manual" && !open ? <Button size="icon-xs" variant="ghost" disabled={saving} aria-label={`Clear the balance entered for ${account.name}`} title="Clear the balance entered" onClick={() => void save(null, "clear")}><X /></Button>
+          : <Button size="icon-xs" variant="ghost" disabled={saving || open || !!proof} aria-label={`Same as Actual: ${account.name}`} title={`Same as Actual: the bank shows ${money(balanceMinor)} too`} onClick={() => void save(balanceMinor, "same")}><Equal /></Button>}</span></td>
     </tr>
     {/* A line of its own, only where there is something to say. */}
     {notes && <tr hidden={hidden} className="border-t-0!"><td colSpan={8} className="pt-0!"><span id={noteId} className="text-xs text-muted-foreground">{notes}</span></td></tr>}
