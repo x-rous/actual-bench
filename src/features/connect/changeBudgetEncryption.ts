@@ -35,7 +35,8 @@ function passwordRefused(error: unknown): unknown {
   if ([error, (error as { cause?: unknown } | null)?.cause].some((e) => e && classifyActualError(e) === "ENCRYPTION_KEY_UNSUPPORTED")) return plainError(actualErrorMessage("ENCRYPTION_KEY_UNSUPPORTED"));
   if (!serverAnswered(error)) return error;
   // Without an HTTP status Bench's error text would say the server cannot be reached: a refusal by code is worded by its own message.
-  const own = refusalOf(error)?.message;
+  const refusal = refusalOf(error);
+  const own = refusal && !("status" in refusal) ? refusal.message : null;
   const reason = typeof own === "string" && own ? own : parseApiError(error);
   return plainError(`That password did not open the budget: ${reason}`);
 }

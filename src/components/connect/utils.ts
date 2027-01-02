@@ -1,3 +1,5 @@
+import { actualErrorMessage, classifyActualError, type ActualErrorCode } from "@/lib/actual/runtime/errors";
+
 // ─── URL helpers ──────────────────────────────────────────────────────────────
 
 export function normalizeUrl(raw: string): string {
@@ -28,6 +30,12 @@ export function getConnectionModeBadge(mode: string): string {
 
 // ─── Error parsing ────────────────────────────────────────────────────────────
 
+/** Worded for somebody typing the password now; the shared messages speak of a stored connection. */
+const KEY_MESSAGES: Partial<Record<ActualErrorCode, string>> = {
+  ENCRYPTION_KEY_WRONG: "The budget's encryption password is wrong.",
+  ENCRYPTION_KEY_REQUIRED: "This budget is end-to-end encrypted. Enter its encryption password.",
+};
+
 /**
  * Converts any thrown API error into a human-readable message.
  * Single source of truth for all error paths in ConnectForm.
@@ -44,6 +52,9 @@ export function parseApiError(err: unknown): string {
   if (err instanceof Error && (err as { userFacing?: unknown }).userFacing === true && err.message) {
     return err.message;
   }
+  // A budget that did not open because of its key: the server was reached, and its address is fine.
+  const known = [err, (err as { cause?: unknown } | null)?.cause].map((e) => (e ? classifyActualError(e) : null)).find((code) => code?.startsWith("ENCRYPTION_KEY_"));
+  if (known) return KEY_MESSAGES[known] ?? actualErrorMessage(known);
   const status =
     err && typeof err === "object" && "status" in err
       ? (err as { status: number }).status

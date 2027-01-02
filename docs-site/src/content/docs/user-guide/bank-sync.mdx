@@ -47,8 +47,9 @@ Each account syncs on its own, so one bank being down does not stop the others.
 A run where only some accounts failed is **partial**, and does not count towards auto-pause: one
 unreachable bank out of twelve is normal. A run where every account failed does count.
 
-In Direct mode the run reports how many transactions came in. Over the HTTP API, the server only
-confirms that the sync started, so the run is recorded as accepted without a count.
+The run reports how many transactions came in. Over the HTTP API this needs an API server on 27.1.0
+or later. An older one only confirms that the sync started, so the run is recorded as accepted
+without a count.
 
 Full results are in [Run history](../automations/#run-history).
 

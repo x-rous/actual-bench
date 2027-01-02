@@ -16,7 +16,7 @@ ENV NEXT_TELEMETRY_DISABLED=1 CIRCLE_NODE_TOTAL=3 \
     DEMO_SKIP_TYPECHECK=1
 RUN node demo/generate-metadata.cjs && npm run build
 
-FROM jhonderson/actual-http-api:26.12.1
+FROM jhonderson/actual-http-api:27.1.0
 USER root
 # Refresh Alpine's own packages (musl, busybox, openssl) rather than relying on the
 # snapshot the upstream image was built against. APK_REFRESH and what comes
