@@ -90,9 +90,9 @@ export function createState(transport: ActualBenchTransport, connection?: Connec
     entity: async (kind: EntityKind, id: string) => ((await READ[kind]()).find((e) => e.id === id) as (BaseEntity & Values) | undefined) ?? null,
     entities: (kind: EntityKind) => READ[kind](),
     /** Whether this connection can change dashboards, what Actual can show on them, and its custom reports. */
-    writesDashboards: !!transport.dashboards, /** Whether the Actual that people open is from before 27.1.0; null when its version is not known. */ appBefore271: connection?.serverVersion ? !since271(connection.serverVersion) : null,
-    /** Whether its rules can have the conditions that came with 27.1.0. Where the version is not known, the server itself says no. */
-    takesNewConditions: !connection || !("apiVersion" in connection && connection.apiVersion) || hasActual271(connection),
+    writesDashboards: !!transport.dashboards, /** Whether the Actual Server is from before 27.1.0, and so the app it serves; null when its version is not known. */ appBefore271: connection?.serverVersion ? !since271(connection.serverVersion) : null,
+    /** Whether its rules can have the conditions that came with 27.1.0; null when that is not known of an HTTP API server. */
+    takesNewConditions: connection?.mode === "http-api" && !connection.apiVersion ? null : !connection || hasActual271(connection),
     flags: () => once("flags", () => readFlags(query)), reports: () => once("reports", () => readReports(query)),
     /** The month of the first entry there is. */
     firstMonth: () => once("firstMonth", async () => (await query<{ date: string }>({ table: "transactions", select: ["date"], orderBy: [{ date: "asc" }], limit: 1 }))[0]?.date.slice(0, 7) ?? null),

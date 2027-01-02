@@ -59,7 +59,9 @@ async function prepare(raw: unknown): Promise<McpPrepared> {
     // Not from what was kept: what is shown before a change has to be what is there now.
     kept = null;
     const source = await sourceFor(connection, today);
-    const answer = await planChange({ today, timeZone, source, state: createState(openServerTransport(connection)), bench: createBench(connection.budgetSyncId) }, subject, input);
+    // What the server can do depends on its version. One that does not say is only warned about.
+    const apiVersion = connection.mode === "http-api" ? await import("@/lib/api/client").then(({ apiRequest }) => apiRequest<{ data?: { version?: string } }>({ ...connection, budgetSyncId: "" }, "/v1/actualhttpapiversion")).then((answer) => answer.data?.version, () => undefined) : undefined;
+    const answer = await planChange({ today, timeZone, source, state: createState(openServerTransport(connection), { ...connection, ...(apiVersion ? { apiVersion } : {}) }), bench: createBench(connection.budgetSyncId) }, subject, input);
     return answer.ok ? { ok: true, budgetSyncId: connection.budgetSyncId, plan: answer.plan } : { ok: false, text: answer.error };
   } catch (error) {
     kept = null;

@@ -208,7 +208,7 @@ describe("importRulesFromCsv", () => {
 
   it("tells a condition on the account group from a note with those words", () => {
     const head = "rule_id,stage,conditions_op,row_type,field,op,value\n";
-    expect([csvUsesAccountGroup(`${head}r1,default,and,condition,account_group,is,Daily`), csvUsesAccountGroup(`${head}r1,default,and,condition,notes,contains,account_group`)]).toEqual([true, false]);
+    expect([csvUsesAccountGroup(`\n${head}r1,default,and,condition,account_group,is,Daily`), csvUsesAccountGroup(`${head}r1,default,and,condition,notes,contains,account_group`)]).toEqual([true, false]);
   });
 
   it("imports a template action (op=set-template) with options.template set", () => {

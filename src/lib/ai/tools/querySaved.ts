@@ -159,7 +159,9 @@ async function fromFilter(source: ToolSource, { name, conditions, conditions_op 
   if (input.table && input.table !== "transactions") throw new ToolError("A filter saved in Actual is for the transactions table.");
   if (other && kept.length < all.length && conditions_op === "or") throw new ToolError("The dates of this filter are part of an either-or condition, so another period cannot take their place. Run it without a period.");
   // Asked of Actual itself: an HTTP API server runs its own version, which can be older than the one in Bench.
-  const splitNotes = !kept.some(looksAtNotes) || await source.query({ table: "transactions", filter: { notes: { $transform: SPLIT_NOTE, $eq: "-" } }, select: ["id"], limit: 1 }).then(() => true, (error: unknown) => { if (/unknown function/i.test(String((error as { message?: unknown } | null)?.message ?? error))) return false; throw error; });
+  // It may refuse with no more than a general error, so the same question without that part tells an old server from a lost connection.
+  const ask = (test: Json) => source.query({ table: "transactions", filter: { notes: { ...test, $eq: "-" } }, select: ["id"], limit: 1 });
+  const splitNotes = !kept.some(looksAtNotes) || await ask({ $transform: SPLIT_NOTE }).then(() => true, () => ask({}).then(() => false));
   const filter = kept.length ? savedFilter(kept, conditions_op, splitNotes) : undefined;
   return {
     ...input, table: "transactions", filter: filter && input.filter ? { $and: [filter, input.filter] } : filter ?? input.filter,

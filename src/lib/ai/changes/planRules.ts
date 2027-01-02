@@ -30,10 +30,10 @@ function idOf(dir: Directory, field: string, name: string, steps: Step[]): strin
 }
 
 /** `old`: the conditions the rule has already, which an older server can keep. */
-function condition(dir: Directory, when: When, steps: Step[], takesNew: boolean, old: readonly ConditionOrAction[]): ConditionOrAction {
+function condition(dir: Directory, when: When, steps: Step[], takesNew: boolean | null, old: readonly ConditionOrAction[]): ConditionOrAction {
   const field = when.field.startsWith("amount") ? "amount" : when.field, options = when.field === "amount-inflow" ? { inflow: true } : when.field === "amount-outflow" ? { outflow: true } : null;
   if (!isValidOp(field, when.op)) throw new ToolError(`${field} does not take "${when.op}". It takes ${getValidOps(field).join(", ")}.`);
-  if (!takesNew && needsActual271({ field, op: when.op }) && !old.some((c) => c.field === field && c.op === when.op)) throw new ToolError(`${field === "account_group" ? field : when.op} needs Actual 27.1.0, and the HTTP API server of this budget runs an older one. It has to be updated first.`);
+  if (takesNew === false && needsActual271({ field, op: when.op }) && !old.some((c) => c.field === field && c.op === when.op)) throw new ToolError(`${field === "account_group" ? field : when.op} needs Actual 27.1.0, and the HTTP API server of this budget runs an older one. It has to be updated first.`);
   const isEntity = ["account", "account_group", "category", "category_group", "payee"].includes(field);
   // Actual compares these with the id of the thing, not its name, so such a rule would never match.
   if (isEntity && TEXT_OPS.includes(when.op)) throw new ToolError(`${when.op} does not look at the name of a ${field.replace("_", " ")}. Use is or oneOf with exact names, or imported_payee ${when.op} for the bank's text.`);
@@ -95,6 +95,7 @@ export async function planRules(reader: ChangeReader, input: ChangeInput<"rules"
       conditions: line.when?.length ? line.when.map((w) => condition(dir, w, steps, reader.state.takesNewConditions, old?.conditions ?? [])) : old!.conditions, actions: line.then?.length ? line.then.map((t) => action(dir, t, steps)) : old!.actions,
     };
     const rule: Rule = { id: old?.id ?? dir.newRef(), ...after }, next = words(rule);
+    if (reader.state.takesNewConditions === null && line.when?.length && after.conditions.some(needsActual271)) warnings.add("This needs Actual 27.1.0 on the HTTP API server of this budget, and Bench could not read its version. An older server refuses the rule.");
     if (after.actions.some((a) => a.op === "delete-transaction")) warnings.add("This rule deletes transactions by itself, also ones that come from your bank.");
     if (old) {
       const before = valuesOf(old), was = words(old);

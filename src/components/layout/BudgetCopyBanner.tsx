@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { DAMAGED_COPY_EVENT } from "@/lib/actual/browser/runtime";
+import { DAMAGED_COPY_EVENT, REPLACED_COPY_EVENT } from "@/lib/actual/browser/runtime";
 import { selectActiveInstance, useConnectionStore } from "@/store/connection";
 
 /**
@@ -22,12 +22,19 @@ export function BudgetCopyBanner() {
   const budget = connection?.mode === "browser-api" ? connection.budgetSyncId ?? null : null;
   const [otherTab, setOtherTab] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const [damaged, setDamaged] = useState(false);
+  const [damaged, setDamaged] = useState<readonly string[]>([]);
 
   useEffect(() => {
-    const onDamaged = () => setDamaged(true);
+    // Opening another budget can fail while this one stays open, so each is remembered by its own id.
+    const budgetOf = (event: Event) => (event as CustomEvent<string>).detail;
+    const onDamaged = (event: Event) => setDamaged((all) => [...all, budgetOf(event)]);
+    const onReplaced = (event: Event) => setDamaged((all) => all.filter((id) => id !== budgetOf(event)));
     window.addEventListener(DAMAGED_COPY_EVENT, onDamaged);
-    return () => window.removeEventListener(DAMAGED_COPY_EVENT, onDamaged);
+    window.addEventListener(REPLACED_COPY_EVENT, onReplaced);
+    return () => {
+      window.removeEventListener(DAMAGED_COPY_EVENT, onDamaged);
+      window.removeEventListener(REPLACED_COPY_EVENT, onReplaced);
+    };
   }, []);
 
   useEffect(() => {
@@ -53,7 +60,7 @@ export function BudgetCopyBanner() {
     };
   }, [budget]);
 
-  if (damaged) {
+  if (budget && damaged.includes(budget)) {
     return (
       <div role="alert" className="flex items-center gap-2 border-b border-red-200 bg-red-50 px-4 py-1.5 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />

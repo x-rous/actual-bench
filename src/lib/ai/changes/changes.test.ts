@@ -221,6 +221,7 @@ it("writes schedules and rules the way Actual keeps them", async () => {
   const tagged = { items: [{ do: "create", when: [{ field: "notes", op: "hasNoneOfTags", value: ["#a", "#b"] }], then: [{ set: "category", to: "Food" }] }] };
   const on = (apiVersion: string) => planChange({ today: "2026-06-15", source: b.source, state: createState(b.transport, { mode: "http-api", apiVersion } as never) }, "rules", tagged);
   expect(await on("26.12.1")).toMatchObject({ ok: false, error: expect.stringContaining("needs Actual 27.1.0") });
+  expect(await on("")).toMatchObject({ ok: true, plan: { warnings: expect.arrayContaining([expect.stringContaining("could not read its version")]) } });
   expect(await on("27.1.0")).toMatchObject({ ok: true, plan: { items: [{ next: expect.stringContaining("#a #b") }] } });
 
   const rule = { do: "create", when: [{ field: "imported_payee", op: "contains", value: "BAKERY" }, { field: "amount-outflow", op: "lt", value: "20" }], then: [{ set: "category", to: "Food" }] };

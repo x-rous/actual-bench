@@ -38,7 +38,7 @@ export type RulesImportError = {
 
 /** Whether a file of rules has a condition on the account group, whose names need the groups of the budget. */
 export function csvUsesAccountGroup(text: string): boolean {
-  const [head, ...rows] = text.replace(/^\uFEFF/, "").split(/\r?\n/), at = parseCsvLine(head).findIndex((h) => h.trim().toLowerCase() === "field");
+  const [head = "", ...rows] = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim() !== ""), at = parseCsvLine(head).findIndex((h) => h.trim().toLowerCase() === "field");
   return rows.some((row) => row.includes("account_group") && parseCsvLine(row)[at]?.trim() === "account_group");
 }
 

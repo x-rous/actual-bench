@@ -177,8 +177,10 @@ describe("saved filters", () => {
   });
   it("leave the note of a whole split out where Actual is too old to look at it, and say so", async () => {
     await api.internal.send("filter-create", { state: { name: "Trips", conditionsOp: "and", conditions: [c("notes", "hasTags", "#trip")] }, filters: [] });
-    const count = { saved: "Trips", select: [{ n: { $count: "$id" } }] }, old = { ...source, query: async (q: Row) => { if (JSON.stringify(q).includes("$parentNotes")) throw new Error("Unknown function: $parentNotes"); return actual(q); } } as unknown as ToolSource;
+    const count = { saved: "Trips", select: [{ n: { $count: "$id" } }] }, old = { ...source, query: async (q: Row) => { if (JSON.stringify(q).includes("$parentNotes")) throw { status: 500, message: "Internal Server Error" }; return actual(q); } } as unknown as ToolSource;
     const now = await ask(count), before = await run(count, old);
+    const offline = { ...source, query: async (q: Row) => { if (q.table === "transactions") throw new Error("No connection"); return actual(q); } } as unknown as ToolSource;
+    expect(await run(count, offline)).toMatchObject({ ok: false });
     expect([now.rows, now.notes?.join() ?? ""]).toEqual([[[3]], expect.not.stringContaining("27.1.0")]);
     expect(before).toMatchObject({ ok: true, result: { rows: [[1]], notes: expect.arrayContaining([expect.stringContaining("27.1.0")]) } });
     await api.internal.send("filter-delete", ((await actual({ table: "transaction_filters", filter: { name: "Trips" }, select: ["id"] }))[0]).id as never);
