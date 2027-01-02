@@ -191,6 +191,9 @@ export const searchTransactions: Runner<"search_transactions"> = async (source, 
       ...(rows.some((r) => r.is_child) ? ["The parts of a split are listed and counted one by one."] : []),
       ...(!days ? ["No period was set, so all dates are included, also any in the future."] : []),
     ],
+    ...(!count && typeof input.notes === "string" && /\sor\s/i.test(input.notes) ? {
+      hints: ["This searched for one literal phrase. If the user gave alternatives, retry with a notes array containing each phrase exactly as written before reporting no matches."],
+    } : {}),
     ...(part ? { hints: [`${count} transactions match and ${rows.length} are listed. total_of_all_matches belongs to all ${count}: never give it as the total of the ones listed. ${count > skip + rows.length ? `For the next ones, call again with skip ${skip + rows.length}.` : "These are the last ones."}`] } : {}),
   };
 };

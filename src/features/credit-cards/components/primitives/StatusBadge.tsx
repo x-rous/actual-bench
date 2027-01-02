@@ -22,7 +22,8 @@ export function StatusBadge({ label, tone, line, stacked = false, className }: {
   const { className: toneClass, Icon } = TONES[tone];
   const badge = <span title={line || undefined} className={cn("inline-flex h-5 max-w-full items-center gap-1 rounded-sm border px-2 text-xs font-medium whitespace-nowrap", toneClass, !stacked && className)}>
     <Icon className="size-3 shrink-0" aria-hidden />
-    <span className="truncate">{label}</span>
+    {/* The padding keeps the last letter of an italic label, which leans past its box, from being cut. */}
+    <span className="truncate pr-0.5">{label}</span>
     {line && !stacked && <span className="sr-only">, {line}</span>}
   </span>;
   if (!stacked) return badge;

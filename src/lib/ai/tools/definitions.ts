@@ -167,7 +167,9 @@ export const AI_TOOLS = {
   search_transactions: {
     description: "Single transactions, such as the largest purchases (direction purchase, sort largest), with the count and total of all matches.",
     input: z.strictObject({
-      text: upTo(100).optional().describe("In payee, imported payee or notes"), ...entries, period, direction: z.enum(["in", "out", "purchase"]).optional(), transfers: z.enum(["exclude", "include", "only"]).default("exclude"),
+      text: upTo(100).optional().describe("In payee, imported payee or notes"), ...entries,
+      notes: z.union([upTo(100), z.array(upTo(100, 1)).min(1).max(50)]).optional().describe("One literal phrase, with/without, or an array to match ANY phrase. Preserve spelling and spaces."),
+      period, direction: z.enum(["in", "out", "purchase"]).optional(), transfers: z.enum(["exclude", "include", "only"]).default("exclude"),
       sort: z.enum(["newest", "oldest", "largest"]).default("newest"), limit: limit(50, 20), skip, show,
     }),
   },

@@ -24,6 +24,7 @@ export const optionKeyOf = (option: Pick<BudgetTransactionCategoryOption, "entit
   `${option.entity}:${option.id}`;
 
 export function scopeFromTarget(target: BudgetTransactionsDrilldown): VarianceScope {
+  if (target.exactCategories) return { wholeSide: false, categoryIds: [...target.categoryIds], groupIds: [] };
   if (target.id.startsWith("__")) return { wholeSide: true, categoryIds: [], groupIds: [] };
   if (target.entity === "group") {
     return { wholeSide: false, categoryIds: [...target.categoryIds], groupIds: [target.id] };

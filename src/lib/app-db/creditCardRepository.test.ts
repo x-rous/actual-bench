@@ -42,7 +42,7 @@ describe("credit-card repository", () => {
   it("stores what the store commits: the SQLite read equals the store's cache for a year of reviewed statements", () => {
     const db = tempDb();
     const { store: stored } = statementScenario("carry", createCreditCardStore(direct(db)));
-    expect(readCreditCardWorkspace(db, "scenarios")).toEqual({ workspace: stored.getState().workspaces.scenarios, unsupported: 0 });
+    expect(readCreditCardWorkspace(db, "scenarios")).toEqual({ workspace: stored.getState().workspaces.scenarios, unsupported: 0, unsupportedCards: 0 });
     expect(stored.getState().workspaces.scenarios.statements.filter((entry) => entry.reviewState !== "not_reviewed")).toHaveLength(13);
   });
 
@@ -169,10 +169,20 @@ describe("credit-card repository", () => {
     db.prepare(`INSERT INTO credit_cards (id, budget_sync_id, account_id, network, bank_time_zone, revision, created_at, updated_at)
       VALUES ('future', ?, 'account-future', 'future-network', 'UTC', 1, 'now', 'now')`).run(BUDGET);
     const read = readCreditCardWorkspace(db, BUDGET);
-    expect(read.unsupported).toBe(1);
+    expect(read).toMatchObject({ unsupported: 1, unsupportedCards: 1 });
     expect(read.workspace.cards.map((entry) => entry.id)).toEqual(["a"]);
     applyCreditCardChanges(db, { budgetSyncId: BUDGET, changes: changes({ cards: { put: [card("a", { revision: 2, creditLimitMinor: 0 })], remove: [] } }) });
     expect((db.prepare("SELECT network FROM credit_cards WHERE id = 'future'").get() as { network: string }).network).toBe("future-network");
+  });
+
+  it("keeps the card list readable when a statement is unsupported", () => {
+    const db = tempDb();
+    applyCreditCardChanges(db, { budgetSyncId: BUDGET, changes: changes({
+      cards: { put: [card("a")], remove: [] },
+      statements: { put: [statement("s1", "a", "2026-03-10")], remove: [] },
+    }) });
+    db.prepare("UPDATE credit_card_statements SET review_state = 'future' WHERE id = 's1'").run();
+    expect(readCreditCardWorkspace(db, BUDGET)).toMatchObject({ unsupported: 1, unsupportedCards: 0, workspace: { cards: [{ id: "a" }], statements: [] } });
   });
 
   it("applies an empty diff as a no-op", () => {

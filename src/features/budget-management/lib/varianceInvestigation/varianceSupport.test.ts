@@ -136,6 +136,7 @@ describe("scope", () => {
 
   it("scopes a group target by its group, so hidden members count in Envelope", () => {
     expect(scopeFromTarget(target("g1", "group", ["a"]))).toEqual({ wholeSide: false, categoryIds: ["a"], groupIds: ["g1"] });
+    expect(scopeFromTarget({ ...target("g1", "group", ["a"]), exactCategories: true })).toEqual({ wholeSide: false, categoryIds: ["a"], groupIds: [] });
     expect(scopeFromTarget(target("b", "category", ["b"]))).toEqual({ wholeSide: false, categoryIds: ["b"], groupIds: [] });
   });
 
