@@ -12,7 +12,7 @@ export function Details({ title, badge, summary, actions, checking = false, stic
   const id = useId();
   return (
     <section aria-labelledby={id} aria-busy={checking} className="@container">
-      <div className={cn("flex min-h-13 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border bg-background px-4 py-2", sticky && "sticky top-0 z-20")}>
+      <div className={cn("flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border bg-background px-4 py-2", sticky && "sticky top-0 z-20")}>
         <h2 id={id} className="text-base font-semibold break-words">{title}</h2>{badge}
         {summary && <div className={cn("min-w-0 text-[13px] text-muted-foreground", checking && "opacity-60")}>{summary}</div>}
         {checking && <Loader2 className="size-3.5 animate-spin text-muted-foreground motion-reduce:animate-none" aria-label="Checking again" />}

@@ -23,7 +23,7 @@ export function Checklist<T extends string>({ label, groups, selected, onSelect,
       {top}
       {groups.map((g) => (
         // One without a heading is as tall as the heading of the screen beside it, so the two lines meet.
-        <section key={g.id} aria-labelledby={g.title && `group-${g.id}`} className={g.title ? "py-1.5" : "h-13"}>
+        <section key={g.id} aria-labelledby={g.title && `group-${g.id}`} className={g.title ? "py-1.5" : "h-12"}>
           {g.title && <h2 id={`group-${g.id}`} className="px-4 pt-1 pb-1.5 text-xs text-muted-foreground">{g.title}</h2>}
           <ul className={cn(!g.title && "h-full")}>{g.items.map(({ id, title, look: { icon: Icon, tone, spin }, word }) => {
             const on = id === selected;
