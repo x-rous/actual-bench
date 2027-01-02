@@ -221,22 +221,22 @@ async function accountsOf(connection: ConnectionInstance, entries: readonly Ledg
   return found;
 }
 /** One read for all tasks: the days any of them looks at. */
-export async function readTaskEntries(connection: ConnectionInstance, range: { from: string; to: string }, today: string): Promise<EntriesRead> {
+export async function readTaskEntries(connection: ConnectionInstance, range: { from: string; to: string }, today: string, skipCards: boolean): Promise<EntriesRead> {
   const base = emptyFilterState({ date: { preset: "custom", ...range } }), transport = getTransport(connection);
   const read = range.from > range.to ? { entries: [], more: false } : await fetchLedger(connection, base, ledgerConstraints(emptyFilter({ base, closed: true })), { key: "date", direction: "desc" }, CHECKED_MOST, today);
   if (read.more) throw new Error("There are too many entries to look through for this task.");
   const accounts = await transport.getAccounts(), payees = await transport.getPayees(), { categories } = await transport.getCategoryGroups(), accountOf = await accountsOf(connection, read.entries);
-  return { entries: read.entries, known: { account: new Set(accounts.map((a) => a.id)), payee: new Set(payees.map((p) => p.id)), category: new Set(categories.map((c) => c.id)) }, accountOf, cards: await readCardAccounts(connection) };
+  return { entries: read.entries, known: { account: new Set(accounts.map((a) => a.id)), payee: new Set(payees.map((p) => p.id)), category: new Set(categories.map((c) => c.id)) }, accountOf, cards: skipCards ? await readCardAccounts(connection) : undefined };
 }
 
 export type TaggedRead = Pick<EntriesRead, "entries" | "accountOf" | "cards">;
 /** Entries with the tag of this month, whatever their date, and entries of the month with any tag. The query is only rough: `meantFor` reads the tags. */
-export async function readTagged(connection: ConnectionInstance, { month, start, cutoff, today }: Span): Promise<TaggedRead> {
+export async function readTagged(connection: ConnectionInstance, { month, start, cutoff, today }: Span, skipCards: boolean): Promise<TaggedRead> {
   const tagged = { $and: [{ date: { $lte: today } }, { $or: [{ notes: { $like: `%#${month}%` } }, { $and: [{ date: { $gte: start } }, { date: { $lte: cutoff } }, { notes: { $like: "%#____-__%" } }] }] }] }, base = emptyFilterState();
   const read = await fetchLedger(connection, base, { ...ledgerConstraints(emptyFilter({ base, closed: true })), where: tagged }, { key: "date", direction: "desc" }, CHECKED_MOST, today);
   // The note of a split counts for its lines, which have none of their own.
   const splits = await rowsOf<{ id: string }>(connection, { table: "transactions", options: { splits: "all" }, filter: { $and: [{ is_parent: true }, tagged] }, select: ["id"], orderBy: [{ date: "desc" }, { id: "desc" }], limit: CHECKED_MOST });
   if (read.more || splits.length >= CHECKED_MOST) throw new Error("Too many entries have a month tag to read them all.");
   const have = new Set(read.entries.map((e) => e.id)), entries = [...read.entries, ...await fetchEntries(connection, splits.map((s) => s.id).filter((id) => !have.has(id)))];
-  return { entries, accountOf: await accountsOf(connection, entries), cards: await readCardAccounts(connection) };
+  return { entries, accountOf: await accountsOf(connection, entries), cards: skipCards ? await readCardAccounts(connection) : undefined };
 }

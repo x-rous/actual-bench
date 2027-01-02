@@ -32,8 +32,8 @@ export function useChecks(connection: ConnectionInstance, span: Span, kept: Kept
   const quality = useQuery(options("quality", () => readQuality(connection, client, span))), schedules = useQuery(options("schedules", () => readSchedules(connection, span)));
   const budget = useQuery(options("budget", () => readBudget(connection, client, span))), cards = useQuery(options("cards", () => readCreditCards(connection))), loansOf = (days: BillDays) => ({ ...options("loans", () => readLoans(connection, span, days)), queryKey: ["periodClose", "check", connection.id, connection.budgetSyncId, span.month, span.today, "loans", days] }), loans = useQuery(loansOf(kept.bills));
   // One read for all tasks, and only where a task looks for an entry.
-  const entriesOf = (at: Span, range: { from: string; to: string } | null) => ({ ...options("entries", () => readTaskEntries(connection, range!, at.today)), queryKey: ["periodClose", "check", connection.id, connection.budgetSyncId, at.month, at.today, "entries", range] }), taggedOf = (at: Span) => ({ ...options("tagged", () => readTagged(connection, at)), queryKey: ["periodClose", "check", connection.id, connection.budgetSyncId, at.month, at.today, "tagged"] });
-  const entries = useQuery({ ...entriesOf(span, needs), enabled: enabled && !!needs }), tagged = useQuery({ ...taggedOf(span), enabled: enabled && settings.planningTags });
+  const entriesOf = (at: Span, range: { from: string; to: string } | null, skipCards: boolean) => ({ ...options("entries", () => readTaskEntries(connection, range!, at.today, skipCards)), queryKey: ["periodClose", "check", connection.id, connection.budgetSyncId, at.month, at.today, "entries", range, skipCards] }), taggedOf = (at: Span, skipCards: boolean) => ({ ...options("tagged", () => readTagged(connection, at, skipCards)), queryKey: ["periodClose", "check", connection.id, connection.budgetSyncId, at.month, at.today, "tagged", skipCards] });
+  const entries = useQuery({ ...entriesOf(span, needs, settings.planningTags && settings.planningSkipCards), enabled: enabled && !!needs }), tagged = useQuery({ ...taggedOf(span, settings.planningSkipCards), enabled: enabled && settings.planningTags });
 
   const all = { accounts, unreconciled, quality, schedules, budget, cards, loans };
   type Reads = { [K in keyof typeof all]: Got<NonNullable<(typeof all)[K]["data"]>> };
@@ -75,7 +75,7 @@ export function useChecks(connection: ConnectionInstance, span: Span, kept: Kept
   const look = async (again = true): Promise<Look> => {
     // The entries are read before and after the rest, and kept only if they stayed the same: the balances beside them are then of the same moment.
     const holding = () => readKeptEntries(connection, span.month).catch(() => null), held = await holding(), kept = await latest(), wanted = needsOf(kept.settings.tasks, span), nothing = { data: undefined, error: null };
-    const [reads, entries, tagged, figures, was] = await Promise.all([readAgain(kept.bills), wanted ? fresh(entriesOf(span, wanted)) : nothing, kept.settings.planningTags ? fresh(taggedOf(span)) : nothing, readFigures(connection, span).then((data) => ({ data, error: null }), (error: unknown) => ({ data: null, error })), /* Read again like the rest: what is kept must not be older than the close. */ before.refetch().then((q) => (q.error ? undefined : q.data))]);
+    const [reads, entries, tagged, figures, was] = await Promise.all([readAgain(kept.bills), wanted ? fresh(entriesOf(span, wanted, kept.settings.planningTags && kept.settings.planningSkipCards)) : nothing, kept.settings.planningTags ? fresh(taggedOf(span, kept.settings.planningSkipCards)) : nothing, readFigures(connection, span).then((data) => ({ data, error: null }), (error: unknown) => ({ data: null, error })), /* Read again like the rest: what is kept must not be older than the close. */ before.refetch().then((q) => (q.error ? undefined : q.data))]);
     const after = held && await holding(), steady = !!held && !!after && markOf(held) === markOf(after);
     if (held && after && !steady && again) return look(false);
     const read = taken(reads.accounts), results = evaluate(reads, kept), missing = couldNotCheck(null);
@@ -91,11 +91,11 @@ export function useChecks(connection: ConnectionInstance, span: Span, kept: Kept
     const at = spanOf(month, span.today), wanted = needsOf([{ ...task, enabled: true, schedule: { ...task.schedule, frequency: "once", first: month } }], at), nothing = { data: undefined, error: null };
     // What the same task took in other months, as that month sees it.
     const claims = month === span.month ? kept.claims : (await client.fetchQuery({ queryKey: stateKey(connection.budgetSyncId, month), queryFn: () => callPeriodClose(connection.budgetSyncId, month), staleTime: 0, retry: false })).claims;
-    const [entries, tagged] = await Promise.all([wanted ? fresh(entriesOf(at, wanted)) : nothing, tags && task.completion.kind !== "manual" && task.completion.scope.kind === "planning" ? fresh(taggedOf(at)) : nothing]);
+    const [entries, tagged] = await Promise.all([wanted ? fresh(entriesOf(at, wanted, tags && skipCards)) : nothing, tags && task.completion.kind !== "manual" && task.completion.scope.kind === "planning" ? fresh(taggedOf(at, skipCards)) : nothing]);
     return evaluateTask(occurrenceOf(task, month), { done: [], choices: {}, claims }, { entries, tagged }, at, tags, skipCards);
   };
   /** How the month tags would move entries, before they are switched on. */
-  const previewTags = async (skipCards: boolean) => planningFrom(await fresh(taggedOf(span)), { ...settings, planningTags: true, planningSkipCards: skipCards }, span)!;
+  const previewTags = async (skipCards: boolean) => planningFrom(await fresh(taggedOf(span, skipCards)), { ...settings, planningTags: true, planningSkipCards: skipCards }, span)!;
   const retryTasks = () => { if (needs) void entries.refetch(); if (settings.planningTags) void tagged.refetch(); };
   /** Reads one check again, such as one that could not be read. */
   const retry = (id: CheckId) => {

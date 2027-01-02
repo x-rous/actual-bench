@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArchiveRestore, ArrowDown, ArrowLeft, ArrowUp, Landmark, ListChecks, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -72,7 +72,17 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 function General({ draft: { closing, planningTags, planningSkipCards }, set, month, today, recorded, onPreviewTags }: Part & Pick<Props, "month" | "today" | "recorded" | "onPreviewTags">) {
   const [preview, setPreview] = useState<{ words: string } | "reading" | null>(null), shown = month < today.slice(0, 7) ? month : addMonths(today.slice(0, 7), -1), target = targetOf(closing, shown), bills = billDays(shown, closing, recorded).through;
   const kinds: { value: ClosingPreference["kind"]; label: string; start: ClosingPreference }[] = [{ value: "manual", label: "Whenever I'm ready", start: { kind: "manual" } }, { value: "day", label: "On a fixed day of the following month", start: { kind: "day", day: 7 } }, { value: "weekday", label: "On a specific day of the week after a date", start: { kind: "weekday", after: 7, weekday: 0 } }];
-  const look = async () => { setPreview("reading"); try { const { data, problem } = await onPreviewTags(planningSkipCards); setPreview({ words: data ? planningWords({ in: data.in.length, out: data.out.length, conflicts: data.conflicts.length }) : problem ?? "" }); } catch (error) { setPreview({ words: reasonOf(error) }); } };
+  const previewRequest = useRef(0);
+  const look = async () => {
+    const request = ++previewRequest.current;
+    setPreview("reading");
+    let words: string;
+    try {
+      const { data, problem } = await onPreviewTags(planningSkipCards);
+      words = data ? planningWords({ in: data.in.length, out: data.out.length, conflicts: data.conflicts.length }) : problem ?? "";
+    } catch (error) { words = reasonOf(error); }
+    if (request === previewRequest.current) setPreview({ words });
+  };
   return (
     <>
       <fieldset aria-labelledby="closing-day"><Band id="closing-day" title="When do you want to be done with a month?" /><div className="space-y-2 border-b border-border px-4 py-3 text-[13px]">
@@ -86,7 +96,7 @@ function General({ draft: { closing, planningTags, planningSkipCards }, set, mon
       <section aria-labelledby="month-tags">
         <Band id="month-tags" icon={<Switch checked={planningTags} onCheckedChange={(on) => set({ planningTags: on })} aria-labelledby="month-tags" />} title="Month tags in notes" />
         <Body><p className="text-muted-foreground">An entry of {formatDay(`${addMonths(shown, 1)}-02`)} with <code>#{shown} Electricity</code> in its notes is listed with {monthName(shown)}. Your tasks can look for such entries too. Dates, balances, the budget and card statements do not change.</p>
-        <label className="flex items-start gap-2"><Checkbox className="mt-0.5" checked={planningSkipCards} disabled={!planningTags} onCheckedChange={(on) => { set({ planningSkipCards: on }); setPreview(null); }} /><span>Leave out credit card accounts<span className="block text-xs text-muted-foreground">On a card, a month tag names the statement, as the Credit Cards page reads it.</span></span></label>
+        <label className="flex items-start gap-2"><Checkbox className="mt-0.5" checked={planningSkipCards} disabled={!planningTags} onCheckedChange={(on) => { previewRequest.current++; set({ planningSkipCards: on }); setPreview(null); }} /><span>Leave out credit card accounts<span className="block text-xs text-muted-foreground">On a card, a month tag names the statement, as the Credit Cards page reads it.</span></span></label>
         <div className="flex flex-wrap items-center gap-2"><Button size="sm" variant="outline" className="font-normal" disabled={preview === "reading"} onClick={() => void look()}>Preview {monthName(month)}</Button><span role="status">{preview === "reading" ? "Reading…" : preview?.words}</span></div></Body>
       </section>
     </>

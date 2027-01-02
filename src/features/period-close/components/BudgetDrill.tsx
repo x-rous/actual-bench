@@ -35,10 +35,10 @@ export function useBudgetDrill(month: string, tracking: boolean, live: boolean) 
     if ("category" in about) return { ...base, id: about.category, entity: "category", categoryIds: [about.category] };
     if ("group" in about) {
       const id = state.categoriesById[about.ids[0]]?.groupId;
-      return id ? { ...base, id, entity: "group", categoryIds: about.ids } : null;
+      return id ? { ...base, id, entity: "group", exactCategories: true, categoryIds: about.ids } : null;
     }
     // A set is no group of the budget, so the variance is told of its categories only.
-    if ("set" in about) return about.ids.length ? { ...base, id: `close:${about.set}`, entity: forVariance ? "category" : "group", categoryIds: about.ids } : null;
+    if ("set" in about) return about.ids.length ? { ...base, id: `close:${about.set}`, entity: forVariance ? "category" : "group", exactCategories: true, categoryIds: about.ids } : null;
     // Tracking leaves the hidden categories out of its totals, and Envelope counts them.
     const ids = Object.values(state.categoriesById).filter((c) => c.isIncome === (about.side === "income") && !(tracking && (c.hidden || state.groupsById[c.groupId]?.hidden))).map((c) => c.id);
     return { ...base, id: about.side === "income" ? "__month_income__" : "__month_expenses__", entity: "group", categoryIds: ids };

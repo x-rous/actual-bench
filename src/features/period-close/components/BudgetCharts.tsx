@@ -25,7 +25,7 @@ export function StepsChart({ title, note, steps }: { title: string; note: string
   const of = (key: string) => steps.find((s) => s.name === key)?.open;
   return <section aria-label={title} className="min-w-0 px-4 py-3"><h3 className="text-sm font-semibold">{title}</h3>
     <div className="flex flex-wrap gap-x-4 pb-2 text-xs text-muted-foreground">{note}<Key className="size-2.5 rounded-xs bg-[var(--fi-up)]">Raises it</Key><Key className="size-2.5 rounded-xs bg-[var(--fi-down)]">Lowers it</Key></div>
-    <TipProvider><Waterfall ariaLabel={title} height={250} opens="variance" steps={steps.map((s) => ({ key: s.name, label: s.name, kind: s.whole ? "total" as const : "delta" as const, amountMinor: s.minor }))} canSelect={(s) => !!of(s.key)} onSelect={(s) => of(s.key)?.run()} /></TipProvider>
+    <TipProvider><Waterfall ariaLabel={title} height={250} steps={steps.map((s) => ({ key: s.name, label: s.name, kind: s.whole ? "total" as const : "delta" as const, amountMinor: s.minor, opens: s.open?.shows }))} canSelect={(s) => s.amountMinor !== 0 && !!s.opens} onSelect={(s) => of(s.key)?.run()} /></TipProvider>
   </section>;
 }
 

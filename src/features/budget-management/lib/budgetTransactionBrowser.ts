@@ -29,6 +29,8 @@ export type BudgetTransactionsDrilldown = {
   entity: BudgetTransactionEntity;
   side: BudgetTransactionSide;
   categoryIds: string[];
+  /** A subtotal over specific categories, even when the figure is labelled with a group name. */
+  exactCategories?: boolean;
 };
 
 export type BudgetTransactionCategoryOption = {

@@ -456,6 +456,7 @@ it("opens the transactions or the variance behind a figure of the budget", async
   const opens = async (name: RegExp | string, dialog: "transactions" | "variance") => { await userEvent.click(details().getByRole("button", { name })); const close = await screen.findByRole("button", { name: new RegExp(`^Close ${dialog} of`) }); const target = opened[dialog].mock.lastCall![0]; await userEvent.click(close); return target; };
   expect(await opens("Food, 230.00. Show the transactions", "transactions")).toMatchObject({ entity: "category", categoryIds: ["food"], monthStart: "2026-01", monthEnd: "2026-01" });
   expect(await opens("Food, -30.00. Show the variance", "variance")).toMatchObject({ entity: "category", categoryIds: ["food"] });
+  expect(details().queryByRole("button", { name: "Living, 0.00. Show the variance" })).not.toBeInTheDocument();
   // The group's bar and its line in the table open the same thing.
   for (const region of ["Spending by group", "Categories"]) {
     await userEvent.click(within(details().getByRole("region", { name: region })).getByRole("button", { name: "Living, 250.00. Show the transactions" }));
