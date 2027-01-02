@@ -44,7 +44,13 @@ export function useBudgetDrill(month: string, tracking: boolean, live: boolean) 
     return { ...base, id: about.side === "income" ? "__month_income__" : "__month_expenses__", entity: "group", categoryIds: ids };
   };
   const spent = (about: About): Open | undefined => { const t = target(about, false); return t ? { shows: "transactions", run: () => setTransactions(t) } : undefined; };
-  const differs = (about: About): Open | undefined => { const t = target(about, true); return t ? { shows: "variance", run: () => setVariance(t) } : undefined; };
+  const differs = (about: About): Open | undefined => {
+    const t = target(about, true);
+    if (!t) return undefined;
+    // Variance Drivers uses budget magnitudes. Monthly Close keeps negative Tracking plans signed.
+    if (tracking && t.categoryIds.some((id) => (state?.categoriesById[id]?.budgeted ?? 0) < 0)) return undefined;
+    return { shows: "variance", run: () => setVariance(t) };
+  };
 
   const browserOptions = state && (transactions || variance) ? buildBudgetTransactionBrowserOptions({ months: [{ month, status: classifyMonthActualStatus(month), state }] }) : { categories: [] };
   const close = () => { setTransactions(null); setOver(false); };

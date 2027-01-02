@@ -211,7 +211,9 @@ export type EntriesRead = { entries: LedgerEntry[]; known: Record<"payee" | "cat
 /** Accounts typed as credit cards, and those registered on the Credit Cards page. */
 async function readCardAccounts(connection: ConnectionInstance): Promise<ReadonlySet<string>> {
   const typed = (await readAccounts(connection)).filter((a) => a.accountClass === "credit-card").map((a) => a.id);
-  return new Set([...typed, ...loadedWorkspace(await httpPersistence.read(connection.budgetSyncId)).workspace.cards.map((c) => c.accountId)]);
+  const { workspace, unsupported } = loadedWorkspace(await httpPersistence.read(connection.budgetSyncId));
+  if (unsupported) throw new Error("Credit card accounts could not be verified because this version cannot read all saved Credit Cards records.");
+  return new Set([...typed, ...workspace.cards.map((c) => c.accountId)]);
 }
 async function accountsOf(connection: ConnectionInstance, entries: readonly LedgerEntry[]): Promise<EntriesRead["accountOf"]> {
   const rows = entries.flatMap((e) => [e, ...e.lines]), found = new Map(rows.map((r) => [r.id, { accountId: r.accountId, accountName: r.accountName }]));

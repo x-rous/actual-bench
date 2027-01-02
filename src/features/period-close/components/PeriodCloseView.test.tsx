@@ -428,12 +428,12 @@ it("does not say that the month can be closed while a balance is not saved", asy
   expect(details().queryByText("You can close the month.")).not.toBeInTheDocument(); expect(within(details().getByRole("region", { name: "1 thing is left" })).getByText("1 balance you typed is not saved yet")).toBeInTheDocument();
 });
 
-const TRACKING = { mode: "tracking", state: { groupsById: {}, groupOrder: [], summary: { month: "2026-01", incomeAvailable: 0, lastMonthOverspent: 0, forNextMonth: 0, totalBudgeted: -20_000, toBudget: 0, fromLastMonth: 0, totalIncome: 50_000, totalSpent: -25_000, totalBalance: 0 },
+const TRACKING = { mode: "tracking", state: { groupsById: {}, groupOrder: [], summary: { month: "2026-01", incomeAvailable: 0, lastMonthOverspent: 0, forNextMonth: 0, totalBudgeted: -25_000, toBudget: 0, fromLastMonth: 0, totalIncome: 50_000, totalSpent: -25_000, totalBalance: 0 },
   categoriesById: Object.fromEntries([["food", "Food", 20_000, -23_000], ["fun", "Fun", 0, -1_500], ["rent", "Rent", 5_000, -500]].map(([id, name, budgeted, actuals]) => [id, { id, name, groupId: "g", groupName: "Living", isIncome: false, hidden: false, budgeted, actuals, balance: 0, carryover: false }])) } };
 it("reviews the budget as a whole, by what made the difference, and by category", async () => {
   reads.readBudget.mockResolvedValue(TRACKING); show(); await screen.findByText(/need[s]? review/); await userEvent.click(line("Budget review"));
   // The result of the month is the budget's own, and not the sum of the overruns.
-  expect(details().getByText(/^Planned 200.00/)).toHaveTextContent("-50.00"); expect(details().getByText(/2 categories, 45.00 together: 30.00 over a plan, 15.00 without one/)).toBeInTheDocument();
+  expect(details().getByText(/^Planned 250.00/)).toHaveTextContent("Planned 250.00, 0.00"); expect(details().getByText(/2 categories, 45.00 together: 30.00 over a plan, 15.00 without one/)).toBeInTheDocument();
   // Each step begins where the one before it ended, and together they lead to the actual result.
   const steps = [...details().getByRole("region", { name: "From the planned to the actual result" }).querySelectorAll("svg text")].map((t) => t.textContent ?? "");
   // Each column is its amount and then its name, in the order of the steps.
@@ -463,10 +463,29 @@ it("opens the transactions or the variance behind a figure of the budget", async
     const close = await screen.findByRole("button", { name: "Close transactions of Living" }); expect(opened.transactions.mock.lastCall![0]).toMatchObject({ id: "g", entity: "group", categoryIds: ["food", "fun", "rent"] }); await userEvent.click(close);
   }
   expect(await opens("Overspent: -45.00. Show the variance", "variance")).toMatchObject({ entity: "category", categoryIds: ["food", "fun"] });
-  expect(await opens("Saved: -5.00. Show the variance", "variance")).toMatchObject({ categoryIds: ["rent"] });
+  expect(await opens("Saved: +45.00. Show the variance", "variance")).toMatchObject({ categoryIds: ["rent"] });
   expect(await opens("spending, 250.00. Show the transactions", "transactions")).toMatchObject({ id: "__month_expenses__", categoryIds: ["food", "fun", "rent"] });
   // Nothing was planned to be opened: it has no transactions.
   expect(details().queryByRole("button", { name: /^Food, 200\.00/ })).not.toBeInTheDocument();
+});
+
+it("keeps signed Tracking differences visible without opening a magnitude-based variance", async () => {
+  const food = { ...TRACKING.state.categoriesById.food, budgeted: -10_000, actuals: -8_000 };
+  mockBudgetState = {
+    ...TRACKING.state,
+    categoriesById: { food },
+    groupsById: { g: { id: "g", name: "Living", isIncome: false, hidden: false } },
+    summary: { ...TRACKING.state.summary, totalBudgeted: -10_000, totalSpent: -8_000 },
+  };
+  reads.readBudget.mockResolvedValue({ mode: "tracking", state: mockBudgetState });
+  show();
+  await screen.findByText(/need[s]? review/);
+  await userEvent.click(line("Budget review"));
+  const categories = within(details().getByRole("region", { name: "Categories" }));
+  expect(categories.getAllByRole("cell", { name: "-180.00" })).toHaveLength(2);
+  expect(categories.queryByRole("button", { name: /Show the variance/ })).not.toBeInTheDocument();
+  expect(details().queryByRole("button", { name: /^Overspent:|^spending difference,/ })).not.toBeInTheDocument();
+  expect(categories.getByRole("button", { name: "Food, 80.00. Show the transactions" })).toBeInTheDocument();
 });
 
 it("shows what a passed check went by, and the same from the record once the month is closed", async () => {
