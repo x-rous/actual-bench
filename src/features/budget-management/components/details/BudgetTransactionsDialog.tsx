@@ -102,6 +102,8 @@ type Props = {
    * same set because asking for a month is what loads it.
    */
   onClose: () => void;
+  /** Monthly Close keeps negative Tracking plans signed in its review. */
+  signedTrackingPlans?: boolean;
   /**
    * Where the budget is open, a way across to Variance Drivers on whatever is
    * being looked at now. Absent where there is no budget to compare with, or
@@ -525,7 +527,7 @@ function OpenInTransactions({ target }: { target: BudgetTransactionsDrilldown })
   );
 }
 
-export function BudgetTransactionsDialog({ target, browserOptions, onClose, varianceLink }: Props) {
+export function BudgetTransactionsDialog({ target, browserOptions, onClose, varianceLink, signedTrackingPlans = false }: Props) {
   // Not compiled. The table object stays the same while its rows and sort order change, so the React Compiler would cache what is
   // read from it (the rows, the header sort state) against that unchanging object, and the table would stop following the sorting.
   "use no memo";
@@ -715,6 +717,7 @@ export function BudgetTransactionsDialog({ target, browserOptions, onClose, vari
     const groupNames = new Set<string>();
     let signedBudgetTotal = 0;
     let hasBudget = false;
+    let hasNegativePlan = false;
 
     if (effectiveTarget) {
       const wantIncome = side === "income";
@@ -750,7 +753,9 @@ export function BudgetTransactionsDialog({ target, browserOptions, onClose, vari
 
           // The plan only counts on its own side: expense categories carry the
           // expense plan, income categories the income plan.
-          if (!countsTowardBudget || category.isIncome !== wantIncome) continue;
+          if (category.isIncome !== wantIncome) continue;
+          if (category.budgeted < 0) hasNegativePlan = true;
+          if (!countsTowardBudget) continue;
           hasBudget = true;
           const budgeted = Math.abs(category.budgeted);
           budgetedByCategory.set(
@@ -770,11 +775,14 @@ export function BudgetTransactionsDialog({ target, browserOptions, onClose, vari
       groupByCategoryId,
       budgetedByCategory,
       budgetedByGroup,
+      hasNegativePlan,
       groupSpan: groupNames.size,
       totalBudgeted: hasBudget ? Math.abs(signedBudgetTotal) : null,
     };
   }, [effectiveTarget, side, rangeMonths, activeMonths, statesByMonth]);
 
+  // The variance link opens the full selected range, even when a chart filters the strip to one month.
+  const comparisonUnavailable = signedTrackingPlans && (categoryFacts.hasNegativePlan || plansLoading || !!plansError);
   const groupByCategoryId = categoryFacts.groupByCategoryId;
 
   /*
@@ -989,7 +997,7 @@ export function BudgetTransactionsDialog({ target, browserOptions, onClose, vari
   // and any overlap between them is removed.
   const selectedCategoryCount = effectiveTarget?.categoryIds.length ?? 0;
   // Opens Variance Drivers on what is on screen now, not on what this opened with.
-  const openVariance = varianceLink && effectiveTarget
+  const openVariance = varianceLink && effectiveTarget && !comparisonUnavailable
     ? () => varianceLink.onOpen(effectiveTarget)
     : undefined;
 
@@ -1181,7 +1189,7 @@ export function BudgetTransactionsDialog({ target, browserOptions, onClose, vari
    * ones. Payees are excluded: a merchant has no plan to be measured against.
    */
   const planByBucketLabel =
-    breakdownDimension === "payee"
+    comparisonUnavailable || breakdownDimension === "payee"
       ? null
       : breakdownDimension === "group"
         ? categoryFacts.budgetedByGroup
@@ -1207,7 +1215,7 @@ export function BudgetTransactionsDialog({ target, browserOptions, onClose, vari
    * is not a budget line, so there is nothing to narrow to.
    */
   const budgetValues = useMemo(() => {
-    if (!effectiveTarget) return null;
+    if (!effectiveTarget || comparisonUnavailable) return null;
     if (spendFilters.length > 0 && planByBucketLabel) {
       // Several rows selected means several plans, so they add - the strip is
       // then measuring exactly the set of budget lines on screen.
@@ -1224,7 +1232,7 @@ export function BudgetTransactionsDialog({ target, browserOptions, onClose, vari
     return categoryFacts.totalBudgeted === null
       ? null
       : { budgeted: categoryFacts.totalBudgeted };
-  }, [effectiveTarget, spendFilters, planByBucketLabel, categoryFacts.totalBudgeted]);
+  }, [effectiveTarget, comparisonUnavailable, spendFilters, planByBucketLabel, categoryFacts.totalBudgeted]);
 
   /*
    * The headline figures come from the server-side aggregate when nothing is
@@ -1364,7 +1372,9 @@ export function BudgetTransactionsDialog({ target, browserOptions, onClose, vari
                           // does not exist, and only one of those is the
                           // user's doing.
                           "Could not load the budget for this period"
-                        : "No budget set for this period"}
+                        : comparisonUnavailable
+                          ? "Comparison unavailable for a negative Tracking plan"
+                          : "No budget set for this period"}
                   </span>
                 </div>
               )}

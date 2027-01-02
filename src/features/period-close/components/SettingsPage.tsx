@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArchiveRestore, ArrowDown, ArrowLeft, ArrowUp, Landmark, ListChecks, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -28,10 +28,10 @@ import { TONE } from "./shared";
 import { TaskEditor } from "./TaskEditor";
 
 export type SettingsPart = "general" | "accounts" | "tasks" | "backup";
-type Props = { connection: ConnectionInstance; settings: CloseSettings; revision: number; accounts: readonly CloseAccount[] | undefined; /** What they held in the month, to say which are left out of it. */ used: AccountsRead | undefined; /** Why the accounts could not be read. */ accountsProblem: string | null; /** The part to begin at. */ at: SettingsPart; /** The month on the page. */ month: string; today: string; /** The days of the card bills each month was closed with. They do not move with the target. */ recorded: PeriodCloseState["recorded"]; onTest: (task: CloseTask, month: string, tags: boolean) => Promise<TaskResult>; onPreviewTags: () => Promise<PlanningLook>; onSave: (settings: CloseSettings, revision: number) => Promise<unknown>; /** Whether something is not saved yet. */ onDirty: (dirty: boolean) => void; /** Asks first where something would be lost. */ ask: (then: () => void) => void; onClose: () => void };
+type Props = { connection: ConnectionInstance; settings: CloseSettings; revision: number; accounts: readonly CloseAccount[] | undefined; /** What they held in the month, to say which are left out of it. */ used: AccountsRead | undefined; /** Why the accounts could not be read. */ accountsProblem: string | null; /** The part to begin at. */ at: SettingsPart; /** The month on the page. */ month: string; today: string; /** The days of the card bills each month was closed with. They do not move with the target. */ recorded: PeriodCloseState["recorded"]; onTest: (task: CloseTask, month: string, tags: boolean, skipCards: boolean) => Promise<TaskResult>; onPreviewTags: (skipCards: boolean) => Promise<PlanningLook>; onSave: (settings: CloseSettings, revision: number) => Promise<unknown>; /** Whether something is not saved yet. */ onDirty: (dirty: boolean) => void; /** Asks first where something would be lost. */ ask: (then: () => void) => void; onClose: () => void };
 const COLUMNS = "@xl:grid-cols-[minmax(0,1fr)_9rem_7rem_7rem]", hint = "text-xs text-muted-foreground";
 /** The same settings, however they were reached. */
-const same = (a: CloseSettings, b: CloseSettings) => { const of = (s: CloseSettings) => JSON.stringify([[...s.include].sort(), [...s.exclude].sort(), [...s.reconcile].sort(), s.tasks, s.backup.after, s.backup.policyId, s.closing, s.planningTags]); return of(a) === of(b); };
+const same = (a: CloseSettings, b: CloseSettings) => { const of = (s: CloseSettings) => JSON.stringify([[...s.include].sort(), [...s.exclude].sort(), [...s.reconcile].sort(), s.tasks, s.backup.after, s.backup.policyId, s.closing, s.planningTags, s.planningSkipCards]); return of(a) === of(b); };
 
 const ALL = [{ id: "general", title: "General", icon: SlidersHorizontal }, { id: "accounts", title: "Accounts", icon: Landmark }, { id: "tasks", title: "Custom tasks", icon: ListChecks }, { id: "backup", title: "Backup", icon: ArchiveRestore }] as const;
 /** When to be done, which accounts are checked, the user's tasks, and what the closing dialog starts with. Nothing is kept until Save. */
@@ -48,8 +48,8 @@ export function SettingsPage({ connection, settings, revision, accounts, used, a
   const go = (to: SettingsPart) => { const on = () => { back(); setPart(to); }; if (typing) ask(on); else on(); };
   return (
     <Split list={<Checklist label="Settings" selected={part} onSelect={go} groups={[{ id: "settings", title: "Settings", items: ALL.map(({ id, title, icon }): Item<SettingsPart> => ({ id, title, look: { icon, tone: TONE.quiet }, word: words[id] })) }]}
-      top={<button type="button" disabled={saving} onClick={() => ask(onClose)} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[13px] outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"><ArrowLeft className="size-4" aria-hidden />Back to {monthName(month)}</button>} />}>
-      {task ? <TaskEditor key={task.task.id} task={task.task} isNew={task.isNew} month={month} tags={draft.planningTags} onTest={(t, m) => onTest(t, m, draft.planningTags)} saveLabel="Keep task" saveNote="Kept here. Press Save settings afterwards to save it." onSave={(next) => keep(next, task.isNew)} onCancel={back} onDirty={setTyping} />
+      top={<button type="button" disabled={saving} onClick={() => ask(onClose)} className="flex h-12 w-full items-center gap-2 px-4 text-left text-[13px] outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"><ArrowLeft className="size-4" aria-hidden />Back to {monthName(month)}</button>} />}>
+      {task ? <TaskEditor key={task.task.id} task={task.task} isNew={task.isNew} month={month} tags={draft.planningTags} onTest={(t, m) => onTest(t, m, draft.planningTags, draft.planningSkipCards)} saveLabel="Keep task" saveNote="Kept here. Press Save settings afterwards to save it." onSave={(next) => keep(next, task.isNew)} onCancel={back} onDirty={setTyping} />
         : <Details sticky title={ALL.find((p) => p.id === part)!.title} summary="For this budget, in every month that is not closed" actions={<>
           {problem ? <p role="alert" className="text-[13px] text-destructive">Not saved: {problem}</p> : dirty && <p className="text-xs text-muted-foreground">Unsaved changes</p>}
           <Button size="sm" variant="outline" disabled={saving} onClick={() => ask(onClose)}>Cancel</Button><Button size="sm" disabled={saving || !dirty} onClick={() => void save()}>Save settings</Button></>}>
@@ -69,10 +69,20 @@ const Body = ({ children }: { children: ReactNode }) => <div className="space-y-
 
 type Part = { draft: CloseSettings; set: (more: Partial<CloseSettings>) => void };
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], MONTH_DAYS = Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }));
-function General({ draft: { closing, planningTags }, set, month, today, recorded, onPreviewTags }: Part & Pick<Props, "month" | "today" | "recorded" | "onPreviewTags">) {
+function General({ draft: { closing, planningTags, planningSkipCards }, set, month, today, recorded, onPreviewTags }: Part & Pick<Props, "month" | "today" | "recorded" | "onPreviewTags">) {
   const [preview, setPreview] = useState<{ words: string } | "reading" | null>(null), shown = month < today.slice(0, 7) ? month : addMonths(today.slice(0, 7), -1), target = targetOf(closing, shown), bills = billDays(shown, closing, recorded).through;
   const kinds: { value: ClosingPreference["kind"]; label: string; start: ClosingPreference }[] = [{ value: "manual", label: "Whenever I'm ready", start: { kind: "manual" } }, { value: "day", label: "On a fixed day of the following month", start: { kind: "day", day: 7 } }, { value: "weekday", label: "On a specific day of the week after a date", start: { kind: "weekday", after: 7, weekday: 0 } }];
-  const look = async () => { setPreview("reading"); try { const { data, problem } = await onPreviewTags(); setPreview({ words: data ? planningWords({ in: data.in.length, out: data.out.length, conflicts: data.conflicts.length }) : problem ?? "" }); } catch (error) { setPreview({ words: reasonOf(error) }); } };
+  const previewRequest = useRef(0);
+  const look = async () => {
+    const request = ++previewRequest.current;
+    setPreview("reading");
+    let words: string;
+    try {
+      const { data, problem } = await onPreviewTags(planningSkipCards);
+      words = data ? planningWords({ in: data.in.length, out: data.out.length, conflicts: data.conflicts.length }) : problem ?? "";
+    } catch (error) { words = reasonOf(error); }
+    if (request === previewRequest.current) setPreview({ words });
+  };
   return (
     <>
       <fieldset aria-labelledby="closing-day"><Band id="closing-day" title="When do you want to be done with a month?" /><div className="space-y-2 border-b border-border px-4 py-3 text-[13px]">
@@ -86,6 +96,7 @@ function General({ draft: { closing, planningTags }, set, month, today, recorded
       <section aria-labelledby="month-tags">
         <Band id="month-tags" icon={<Switch checked={planningTags} onCheckedChange={(on) => set({ planningTags: on })} aria-labelledby="month-tags" />} title="Month tags in notes" />
         <Body><p className="text-muted-foreground">An entry of {formatDay(`${addMonths(shown, 1)}-02`)} with <code>#{shown} Electricity</code> in its notes is listed with {monthName(shown)}. Your tasks can look for such entries too. Dates, balances, the budget and card statements do not change.</p>
+        <label className="flex items-start gap-2"><Checkbox className="mt-0.5" checked={planningSkipCards} disabled={!planningTags} onCheckedChange={(on) => { previewRequest.current++; set({ planningSkipCards: on }); setPreview(null); }} /><span>Leave out credit card accounts<span className="block text-xs text-muted-foreground">On a card, a month tag names the statement, as the Credit Cards page reads it.</span></span></label>
         <div className="flex flex-wrap items-center gap-2"><Button size="sm" variant="outline" className="font-normal" disabled={preview === "reading"} onClick={() => void look()}>Preview {monthName(month)}</Button><span role="status">{preview === "reading" ? "Reading…" : preview?.words}</span></div></Body>
       </section>
     </>
