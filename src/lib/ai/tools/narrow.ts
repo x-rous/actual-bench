@@ -12,7 +12,7 @@ import { ToolError, type EntryCondition, type ToolSource } from "./source";
  */
 
 export type Names = { category?: string; account?: string; payee?: string; tag?: string };
-export type EntryOptions = Names & { notes?: string; state?: "cleared" | "not-cleared" | "reconciled" | "not-reconciled"; min_amount?: string; max_amount?: string; without?: Names };
+export type EntryOptions = Names & { notes?: string | string[]; state?: "cleared" | "not-cleared" | "reconciled" | "not-reconciled"; min_amount?: string; max_amount?: string; without?: Names };
 
 /** Something a note says or does not say. Kept apart because the parts of a split receipt have notes of their own. */
 type Mark = { has: EntryCondition; lacks: EntryCondition; /** Whether entries with it are the ones that count. */ wanted: boolean; words: string; /** The tags asked for by name. */ tags?: string[] };
@@ -71,7 +71,16 @@ async function tagMark(source: ToolSource, text: string, wanted: boolean): Promi
   };
 }
 
-function noteMark(text: string): Mark {
+function noteMark(text: string | string[]): Mark {
+  if (Array.isArray(text)) {
+    const phrases = [...new Set(text)];
+    return {
+      has: { $or: phrases.map((phrase) => ({ notes: { $like: likeText(phrase) } })) },
+      lacks: { $or: [{ notes: null }, { $and: phrases.map((phrase) => ({ notes: { $notlike: likeText(phrase) } })) }] },
+      wanted: true,
+      words: `${phrases.map((phrase) => JSON.stringify(phrase)).join(" or ")} in its note`,
+    };
+  }
   const plain = fold(text);
   if (plain === "with" || plain === "without") return { has: { $and: [{ notes: { $ne: null } }, { notes: { $ne: "" } }] }, lacks: { $or: [{ notes: null }, { notes: "" }] }, wanted: plain === "with", words: "a note" };
   return { has: { notes: { $like: likeText(text) } }, lacks: { $or: [{ notes: null }, { notes: { $notlike: likeText(text) } }] }, wanted: true, words: `"${text}" in its note` };

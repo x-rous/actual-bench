@@ -157,6 +157,16 @@ describe("what is counted", () => {
     expect(minor(totals!.total_of_all_matches)).toBe(own.reduce((n, e) => n + e.amount, 0) + moved);
   });
 
+  it("matches any note phrase and counts a transaction matching two phrases once", async () => {
+    const result = await ask("search_transactions", { ...MAY, notes: ["went up", "dinner", "#extra"] });
+    expect(result.totals).toMatchObject({ matching_transactions: 2, total_of_all_matches: "-933.00" });
+    expect(result.rows?.map((row) => row[5])).toEqual(["dinner #trip #extra", "went up"]);
+    expect(result.title).toContain('"went up" or "dinner" or "#extra"');
+    const literal = await ask("search_transactions", { ...MAY, notes: "Spotify OR OPEN AI OR GPT OR Qulb" });
+    expect(literal.totals?.matching_transactions).toBe(0);
+    expect(literal.hints?.join(" ")).toContain("retry with a notes array");
+  });
+
   it("reads one payee by month at once", async () => {
     const byMonth = await ask("get_spending", { period: "2026-04 to 2026-05", payee: "PK Mart", group_by: "month" });
     expect(byMonth.rows).toEqual([["2026-04", "41.00", 1], ["2026-05", "96.00", 6]]);

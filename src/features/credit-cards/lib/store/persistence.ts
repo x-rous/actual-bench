@@ -7,7 +7,7 @@ import {
 import { EMPTY_WORKSPACE, type Workspace } from "../models";
 
 /** A read with the count of stored rows this build could not parse (kept, never shown). */
-export type LoadedWorkspace = { workspace: Workspace; unsupported: number };
+export type LoadedWorkspace = { workspace: Workspace; unsupported: number; unsupportedCards?: number };
 
 /** Accepts a bare workspace (memory and test persistence) or a read with its unsupported count. */
 export function loadedWorkspace(value: Workspace | LoadedWorkspace): LoadedWorkspace {
@@ -81,8 +81,8 @@ export const httpPersistence: CreditCardPersistence = {
   async read(budgetSyncId) {
     const response = await request(`/api/credit-cards?budgetSyncId=${encodeURIComponent(budgetSyncId)}`, { cache: "no-store" });
     if (!response.ok) return failure(response);
-    const body = (await response.json()) as { workspace: Workspace; unsupported?: number };
-    return { workspace: body.workspace, unsupported: body.unsupported ?? 0 };
+    const body = (await response.json()) as { workspace: Workspace; unsupported?: number; unsupportedCards?: number };
+    return { workspace: body.workspace, unsupported: body.unsupported ?? 0, unsupportedCards: body.unsupportedCards };
   },
   async commit(budgetSyncId, changes) {
     const response = await request("/api/credit-cards", {

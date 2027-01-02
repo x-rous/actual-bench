@@ -29,6 +29,8 @@ export type BudgetTransactionsDrilldown = {
   entity: BudgetTransactionEntity;
   side: BudgetTransactionSide;
   categoryIds: string[];
+  /** A subtotal over specific categories, even when the figure is labelled with a group name. */
+  exactCategories?: boolean;
 };
 
 export type BudgetTransactionCategoryOption = {
@@ -52,7 +54,7 @@ function transactionOptionKey(
 }
 
 function collectVisibleCategoryIds(
-  model: BudgetDetailsModel,
+  model: Pick<BudgetDetailsModel, "months">,
   groupId: string,
   wantIncome: boolean
 ): string[] {
@@ -193,7 +195,7 @@ export function buildRangeCategoriesDrilldown(
 }
 
 export function buildBudgetTransactionBrowserOptions(
-  model: BudgetDetailsModel
+  model: Pick<BudgetDetailsModel, "months">
 ): BudgetTransactionBrowserOptions {
   const categories: BudgetTransactionCategoryOption[] = [];
   const seen = new Set<string>();

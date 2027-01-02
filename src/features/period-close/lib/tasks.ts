@@ -7,7 +7,7 @@ import type { LedgerEntry } from "@/lib/transactions/ledger";
 import { reasonOf } from "./checks";
 import { monthName } from "./months";
 import { neighbours, occurrencesIn, type Occurrence } from "./occurrences";
-import { oneSide, unitsOf, wholeOf, type Meant, type Unit } from "./planning";
+import { oneSide, unitsOf, wholeOf, type Meant, type Unit, type Untagged } from "./planning";
 import type { EntriesRead, Span, TaggedRead } from "./reads";
 
 /** An entry that may stand for a task. `amountMinor` keeps Actual's sign. */
@@ -28,11 +28,11 @@ const fits = (rule: AmountRule, minor: number) => { const size = Math.abs(minor)
 type Rule<K extends TaskCompletion["kind"]> = Extract<TaskCompletion, { kind: K }>;
 
 /** The entries that fit a rule, each transfer and each split once. */
-export function matchingEntries(rule: Rule<"transaction">, entries: readonly LedgerEntry[], accountOf: ReadonlyMap<string, { accountId: string; accountName: string }>): Candidate[] {
+export function matchingEntries(rule: Rule<"transaction">, entries: readonly LedgerEntry[], accountOf: ReadonlyMap<string, { accountId: string; accountName: string }>, untagged?: Untagged): Candidate[] {
   const towards = (u: Unit) => (u.transferId ? accountOf.get(u.transferId) : undefined);
   const ok = (u: Unit) => fits(rule.amount, u.amountMinor) && (rule.direction === "any" || (rule.direction === "out") === u.amountMinor < 0) && (!rule.other || towards(u)?.accountId === rule.other) && (!rule.conditions.length || ruleMatches(rule, u));
   // A split stands as one payment when all of it fits, and otherwise by the lines that do.
-  const found = entries.flatMap((e) => { if (!e.isParent) return unitsOf([e]).filter(ok); const whole = wholeOf(e); return ok(whole) ? [whole] : unitsOf([e]).filter(ok); });
+  const found = entries.flatMap((e) => { if (!e.isParent) return unitsOf([e], untagged).filter(ok); const whole = wholeOf(e, untagged); return ok(whole) ? [whole] : unitsOf([e], untagged).filter(ok); });
   return oneSide(found).map((u) => {
     const peer = towards(u), sides = peer && [u.accountName, peer.accountName];
     return { id: u.id, ids: u.transferId ? [u.rowId, u.transferId] : [u.parentId ?? u.rowId], date: u.date, amountMinor: u.amountMinor, cleared: u.cleared, text: sides ? (u.amountMinor < 0 ? sides : sides.reverse()).join(" → ") : [u.payeeName ?? u.categoryName ?? "No payee", u.accountName].join(" · "), doubt: null, meant: u.meant, sign: [u.date, u.amountMinor, u.accountId, peer?.accountId ?? "", u.rowId].join("|") };
@@ -40,7 +40,7 @@ export function matchingEntries(rule: Rule<"transaction">, entries: readonly Led
 }
 
 /** Everything a rule could mean in this month, before what the user said about it. Throws when it cannot be told. */
-function candidatesFor(o: Occurrence, sources: TaskSources, span: Span, tags: boolean): { inside: Candidate[]; outside: Candidate[] } | null {
+function candidatesFor(o: Occurrence, sources: TaskSources, span: Span, tags: boolean, skipCards: boolean): { inside: Candidate[]; outside: Candidate[] } | null {
   const rule = o.task.completion;
   if (rule.kind === "manual") return { inside: [], outside: [] };
   if (rule.scope.kind === "planning" && !tags) throw new Error("It goes by month tags, and these are switched off in the settings.");
@@ -49,7 +49,7 @@ function candidatesFor(o: Occurrence, sources: TaskSources, span: Span, tags: bo
   if (!read || !tagged) return null;
   const gone = recordsIn(rule).find((r) => !read.known[r.field].has(r.id)) ?? (rule.other && !read.known.account.has(rule.other) ? { field: "account" } : undefined);
   if (gone) throw new Error(`A ${gone.field} in its rule does not exist any more. Change the task.`);
-  const all = matchingEntries(rule, [...new Map([...read.entries, ...tagged.entries].map((e) => [e.id, e])).values()], new Map([...read.accountOf, ...tagged.accountOf])).filter((c) => c.date <= span.today);
+  const all = matchingEntries(rule, [...new Map([...read.entries, ...tagged.entries].map((e) => [e.id, e])).values()], new Map([...read.accountOf, ...tagged.accountOf]), skipCards ? new Set([...(read.cards ?? []), ...("cards" in tagged ? tagged.cards ?? [] : [])]) : undefined).filter((c) => c.date <= span.today);
   if (!o.window) return { inside: all.filter((c) => c.meant.month === o.month), outside: [] };
   const { from, to } = o.window, near = neighbours(o), inside: Candidate[] = [], outside: Candidate[] = [];
   for (const c of all) {
@@ -66,7 +66,7 @@ function candidatesFor(o: Occurrence, sources: TaskSources, span: Span, tags: bo
 const money = (minor: number) => formatAmount(minor, 2);
 export const candidateLine = (c: Candidate) => `${formatDay(c.date)} · ${c.text} · ${money(c.amountMinor)}`;
 
-export function evaluateTask(o: Occurrence, said: Said, sources: TaskSources, span: Span, tags: boolean): TaskResult {
+export function evaluateTask(o: Occurrence, said: Said, sources: TaskSources, span: Span, tags: boolean, skipCards = true): TaskResult {
   const { task, due, window } = o, rule = task.completion, choice = said.choices[task.id], base = { ...o, evidence: null, candidates: [] as Candidate[], reason: null, decided: false, also: [] as string[] };
   const dueText = due ? `Due ${formatDay(due)}` : "";
   if (choice?.kind === "skip") return { ...base, state: "skipped", detail: "Left out this month", reason: choice.reason, decided: true };
@@ -76,7 +76,7 @@ export function evaluateTask(o: Occurrence, said: Said, sources: TaskSources, sp
   }
   if (choice?.kind === "manual") return { ...base, state: "manual", detail: "Marked as done, without an entry", reason: choice.reason, decided: true };
   let found: ReturnType<typeof candidatesFor>;
-  try { found = candidatesFor(o, sources, span, tags); } catch (error) { return { ...base, state: "unavailable", detail: reasonOf(error) }; }
+  try { found = candidatesFor(o, sources, span, tags, skipCards); } catch (error) { return { ...base, state: "unavailable", detail: reasonOf(error) }; }
   if (!found) return { ...base, state: null, detail: dueText };
   const taken = new Set(said.claims.filter((c) => c.taskId === task.id).map((c) => c.id)), inside = found.inside.filter((c) => !taken.has(c.id)).sort((a, b) => a.date.localeCompare(b.date));
   const match = (evidence: Candidate, decided: boolean): TaskResult => {
@@ -98,8 +98,8 @@ export function evaluateTask(o: Occurrence, said: Said, sources: TaskSources, sp
   const last = window?.to ?? due ?? span.end, state: TaskState = due && span.today < due ? "upcoming" : span.today <= last ? "due" : "missing";
   return { ...base, state, detail: [dueText, state === "due" ? "nothing found yet" : "", hint].filter(Boolean).join(" · "), candidates: near ? [{ ...near, doubt: near.doubt ?? "Outside its dates" }] : [] };
 }
-export function evaluateTasks(tasks: readonly CloseTask[], said: Said, sources: TaskSources, span: Span, tags: boolean): TaskResult[] {
-  const all = occurrencesIn(tasks, span.month).map((o) => evaluateTask(o, said, sources, span, tags));
+export function evaluateTasks(tasks: readonly CloseTask[], said: Said, sources: TaskSources, span: Span, tags: boolean, skipCards = true): TaskResult[] {
+  const all = occurrencesIn(tasks, span.month).map((o) => evaluateTask(o, said, sources, span, tags, skipCards));
   return all.map((t) => ({ ...t, also: t.evidence ? all.filter((x) => x !== t && x.evidence?.id === t.evidence!.id).map((x) => x.task.name) : [] }));
 }
 

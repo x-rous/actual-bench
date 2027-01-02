@@ -114,9 +114,10 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
     <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-4 py-2">
       <h1 className="text-base font-semibold">Monthly Close</h1>
       <div className="ml-auto flex flex-wrap items-center gap-2">
-        {kept && !close && <Button size="sm" variant="outline" disabled={checks.checking} onClick={checks.refresh}><RefreshCw className={cn(checks.checking && "animate-spin motion-reduce:animate-none")} />Check again</Button>}
-        <Button size="sm" variant="outline" disabled={!kept} aria-pressed={inSettings} onClick={() => { if (!inSettings) openSettings("general"); }}><Settings2 />Settings</Button>
-        {close ? <Button size="sm" variant="outline" onClick={() => leave(() => setDialog("reopen"))}>Reopen month</Button>
+        {kept && !close && !inSettings && <Button size="sm" variant="outline" disabled={checks.checking} onClick={checks.refresh}><RefreshCw className={cn(checks.checking && "animate-spin motion-reduce:animate-none")} />Check again</Button>}
+        {!inSettings && <Button size="sm" variant="outline" disabled={!kept} onClick={() => openSettings("general")}><Settings2 />Settings</Button>}
+        {/* What acts on a month is not offered beside the settings of the budget. */}
+        {inSettings ? null : close ? <Button size="sm" variant="outline" onClick={() => leave(() => setDialog("reopen"))}>Reopen month</Button>
           : <Button size="sm" disabled={!kept || !!why} title={why} onClick={() => leave(() => setDialog("close"))}>Close month</Button>}
       </div>
     </div>
@@ -150,7 +151,8 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
       {kept && <div className="@container/page min-h-0 flex-1">
         {/* Side by side each part scrolls by itself; on a narrow screen the details are under the list, and the page scrolls. */}
         <div className="flex h-full flex-col overflow-auto @4xl/page:overflow-hidden">
-          <MonthStrip month={month} last={running} months={kept.months} changed={changedMonths} closedAt={kept.closedAt} closing={settings.closing} onMonth={go} />
+          {/* The settings are for the budget, not for one month. */}
+          {!settingsAt && <MonthStrip month={month} last={running} months={kept.months} changed={changedMonths} closedAt={kept.closedAt} closing={settings.closing} onMonth={go} />}
           {settingsAt && <SettingsPage key={settingsAt} at={settingsAt} month={month} today={today} recorded={kept.recorded} onTest={checks.test} onPreviewTags={checks.previewTags} connection={connection} settings={settings} revision={kept.revision} accounts={checks.accounts?.accounts} used={checks.accounts} accountsProblem={read("balances")?.status === "unavailable" ? read("balances")!.summary : null} onSave={saveSettings} onDirty={setDirty} ask={confirmThen} onClose={() => { setDirty(false); setSettingsAt(null); }} />}
           {!close && checks.empty ? !settingsAt && (
             <section aria-label="Nothing to check" className="px-4 py-12 text-center text-[13px]"><p className="font-medium">Nothing to check in {monthName(month)}</p><p className="text-muted-foreground">Actual has no transactions up to {formatDay(span.cutoff)}.</p></section>
@@ -165,7 +167,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
                   <div key={month} hidden={selected !== "balances"}>{checkDetails("balances", checks.checks.balances)}</div>
                   {selected === "overview" && <Overview month={month} compared={checks.compared} unsaved={unsaved} checks={results.map((r) => ({ id: r.id, result: r.view.result }))} tasks={counted} budget={read("budget")?.evidence?.budget} running={!over} target={targetOf(settings.closing, month)} today={today} onSettings={() => openSettings("general")} onShow={choose} onFix={fix} />}
                   {check && check !== "balances" && <div key={`${month}:${check}`}>{checkDetails(check, checks.checks[check])}</div>}
-                  {selected === "tasks" && (editing ? <TaskEditor key={editing.task.id} task={editing.task} isNew={editing.isNew} month={month} tags={settings.planningTags} onTest={(task, at) => checks.test(task, at, settings.planningTags)} saveLabel="Save task" onSave={(task) => saveTask(task, editing.isNew, editing.task, kept.revision)} onCancel={() => leave(() => {})} onDirty={setDirty} />
+                  {selected === "tasks" && (editing ? <TaskEditor key={editing.task.id} task={editing.task} isNew={editing.isNew} month={month} tags={settings.planningTags} onTest={(task, at) => checks.test(task, at, settings.planningTags, settings.planningSkipCards)} saveLabel="Save task" onSave={(task) => saveTask(task, editing.isNew, editing.task, kept.revision)} onCancel={() => leave(() => {})} onDirty={setDirty} />
                     : <CustomTasks key={`${month}:${askedTask}`} tasks={tasks} done={counted.done} checking={checks.tasksChecking && tasks.some((t) => t.task.completion.kind !== "manual")} asked={askedTask} onDone={tick} onChoice={(taskId, choice) => change.mutateAsync({ action: "choice", month, taskId, choice })} onEdit={edit} onRetry={checks.retryTasks} onFix={fix} onAdd={() => setEditing({ task: newTask(generateId(), "", month), isNew: true })} onManage={() => openSettings("tasks")} />)}
                   {selected === "planning" && checks.planning && <Details title="Planning review" checking={checks.planningChecking && !!checks.planning.data} summary={checks.planning.problem ? <span className={TONE.bad}>Couldn&apos;t check: {checks.planning.problem}</span> : checks.planning.data ? planningWords({ in: checks.planning.data.in.length, out: checks.planning.data.out.length, conflicts: checks.planning.data.conflicts.length }) : "Reading the month tags…"}
                     actions={units.length > 0 && <FixButton big fix={{ label: "View transactions", to: "entries", title: `Planning review of ${monthName(month)}`, ids: [...new Set(units.map((u) => u.parentId ?? u.rowId))] }} about="Planning review" onFix={fix} />}>{units.length > 0 && <PlanningRows rows={planningRows(checks.planning.data!)} month={month} live={{ span, onFix: fix }} />}{ABOUT_PLANNING}</Details>}

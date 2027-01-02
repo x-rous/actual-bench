@@ -80,10 +80,12 @@ const Quality = ({ found, findings, live }: { found: NonNullable<Kept["quality"]
 /** Entries a month tag moves, by what it does to them. It is only a way of looking at the month. */
 export function PlanningRows({ rows, month, live }: { rows: NonNullable<Kept["planning"]>; month: string; live: Live | null }) {
   const parts = [{ kind: "in", title: `Dated in another month, planned for ${monthName(month)}` }, { kind: "out", title: `Dated in ${monthName(month)}, planned for another month` }, { kind: "conflict", title: "More than one month tag, so the date counts" }] as const;
+  const apart = rows.every((r) => r.account !== undefined), named = (words: string | undefined) => <td className="max-w-48 truncate" title={words}>{words ?? "-"}</td>;
+  const columns = apart ? [{ label: "Account" }, { label: "Payee" }, { label: "Category" }, { label: "Notes", wide: true }] : [{ label: "Payee and category", wide: true }];
   return <>{parts.map(({ kind, title }) => { const list = rows.filter((r) => r.kind === kind); return list.length > 0 && (
     <section key={kind} aria-label={title}><Band title={title} />
-      <Table caption={title} heads={[{ label: "Date" }, { label: "Planned for" }, { label: "Payee and category", wide: true }, { label: "Amount", right: true }, ...(live ? [OPEN] : [])]}>
-        {list.map((r, i) => <tr key={`${r.id}:${i}`}><td className={when}>{formatDay(r.date)}</td><td className="whitespace-nowrap">{r.month ? monthName(r.month) : <span className={TONE.look}>Not clear</span>}</td><td>{r.text}</td><td className={number}>{money(r.amountMinor)}</td>{live && <td className="text-right"><FixButton quiet fix={{ label: "View transaction", to: "entries", title: "Planning review", ids: [r.id] }} about={`${r.text}, ${formatDay(r.date)}`} onFix={live.onFix} /></td>}</tr>)}
+      <Table small caption={title} heads={[{ label: "Date" }, { label: "Planned for" }, ...columns, { label: "Amount", right: true }, ...(live ? [OPEN] : [])]}>
+        {list.map((r, i) => <tr key={`${r.id}:${i}`}><td className={when}>{formatDay(r.date)}</td><td className="whitespace-nowrap">{r.month ? monthName(r.month) : <span className={TONE.look}>Not clear</span>}</td>{apart ? <>{named(r.account)}{named(r.payee)}{named(r.category)}<td className="w-full max-w-0 truncate text-muted-foreground" title={r.notes}>{r.notes ?? "-"}</td></> : <td>{r.text}</td>}<td className={number}>{money(r.amountMinor)}</td>{live && <td className="text-right"><FixButton quiet fix={{ label: "View transaction", to: "entries", title: "Planning review", ids: [r.id] }} about={`${r.text}, ${formatDay(r.date)}`} onFix={live.onFix} /></td>}</tr>)}
       </Table></section>); })}
   </>;
 }
