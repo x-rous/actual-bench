@@ -7,7 +7,7 @@
  */
 
 import { isHttpApiConnection, type ConnectionInstance, type HttpApiConnection } from "@/store/connection";
-import type { ApiError } from "@/types/errors";
+import { budgetCodeOf, type ApiError } from "@/types/errors";
 import { getServerRequestGate } from "@/lib/http/serverRequestGate";
 
 // ─── Connection mode guard ─────────────────────────────────────────────────────
@@ -104,13 +104,15 @@ async function forwardDirectToActualHttpApi<T>(
       if (response.status === 204) return { status: 204, data: undefined as T };
       if (!response.ok) {
         let message = `HTTP ${response.status}`;
+        let code = {};
         try {
-          const json = (await response.json()) as { error?: string; message?: string };
+          const json = (await response.json()) as { error?: string; message?: string; code?: unknown };
           message = json.error ?? json.message ?? message;
+          code = budgetCodeOf(json);
         } catch {
           // ignore parse errors
         }
-        return { status: response.status, error: { kind: "api", status: response.status, message } };
+        return { status: response.status, error: { kind: "api", status: response.status, message, ...code } };
       }
       return { status: response.status, data: (await response.json()) as T };
     },
@@ -173,9 +175,11 @@ export async function apiRequest<T>(
 
   if (!response.ok) {
     let message = `HTTP ${response.status}`;
+    let code = {};
     try {
-      const json = (await response.json()) as { error?: string; message?: string };
+      const json = (await response.json()) as { error?: string; message?: string; code?: unknown };
       message = json.error ?? json.message ?? message;
+      code = budgetCodeOf(json);
     } catch {
       // ignore parse errors
     }
@@ -184,6 +188,7 @@ export async function apiRequest<T>(
       kind: "api",
       status: response.status,
       message,
+      ...code,
     };
     throw error;
   }

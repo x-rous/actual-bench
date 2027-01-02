@@ -220,9 +220,8 @@ export function createHttpApiTransport(
         accountId: input?.accountId,
         signal: input?.signal,
         trigger: (accountId) => triggerAccountBankSync(connection, accountId),
-        // The endpoint answers "Bank sync started". Until that is verified
-        // against a live server, treat it as accepted rather than finished —
-        // reporting a count read straight afterwards could be silently wrong.
+        // For an actual-http-api before 27.1.0, which does not say what it did:
+        // accepted rather than finished, and no count. A later one gives the count.
         synchronous: false,
       }),
     listTransactionsForSync: (input) => listHttpTransactionsForSync(connection, input),

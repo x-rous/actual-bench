@@ -5,7 +5,7 @@
 
 import type { Rule, ConditionOrAction, AmountRange, Schedule, RecurConfig } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
-import type { Payee, Category, Account, CategoryGroup } from "@/types/entities";
+import type { Payee, Category, Account, AccountGroup, CategoryGroup } from "@/types/entities";
 import { recurSummary } from "@/features/schedules/lib/recurSummary";
 import {
   ACTION_FIELDS,
@@ -34,6 +34,8 @@ export type EntityMaps = {
   categories: StagedMap<Category>;
   accounts: StagedMap<Account>;
   categoryGroups: StagedMap<CategoryGroup>;
+  /** Left out where the account groups were not read. */
+  accountGroups?: StagedMap<AccountGroup>;
   schedules?: StagedMap<Schedule>;
 };
 
@@ -76,6 +78,7 @@ function resolveValue(
         if (def.entity === "category")      return maps.categories[id]?.entity.name     ?? id;
         if (def.entity === "account")       return maps.accounts[id]?.entity.name       ?? id;
         if (def.entity === "categoryGroup") return maps.categoryGroups[id]?.entity.name ?? id;
+        if (def.entity === "accountGroup")  return maps.accountGroups?.[id]?.entity.name ?? id;
         return id;
       })
       .join(", ");
@@ -99,6 +102,7 @@ function resolveValue(
     const cg = maps.categoryGroups[val];
     return cg ? cg.entity.name : val;
   }
+  if (def?.entity === "accountGroup") return maps.accountGroups?.[val]?.entity.name ?? val;
   return val;
 }
 

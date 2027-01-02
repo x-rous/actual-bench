@@ -143,6 +143,18 @@ describe("the tab's one Direct runtime", () => {
     expect(events.filter((event) => event.startsWith("download"))).toEqual(["download sync-A", "download sync-A"]);
   });
 
+  it("says that the copy is damaged when it could not be deleted", async () => {
+    actual.sync.mockRejectedValueOnce(Object.assign(new Error("x"), { code: "out-of-sync" }));
+    const answer = send.getMockImplementation()!, damaged = jest.fn();
+    send.mockImplementation((async (...args: Parameters<typeof answer>) => ((args as unknown[])[0] === "delete-budget" ? "fail" : answer(...args))) as typeof answer);
+    window.addEventListener(DAMAGED_COPY_EVENT, damaged);
+    activate(A);
+    await expect(ensureBrowserApiBudgetOpen(A)).rejects.toThrow(/couldn't be deleted/);
+    window.removeEventListener(DAMAGED_COPY_EVENT, damaged);
+    send.mockImplementation(answer);
+    expect(damaged).toHaveBeenCalledTimes(1);
+  });
+
   it("explains a copy that stays out of sync after one fresh download", async () => {
     const outOfSync = new Error('The local copy of budget "local-A" is out of sync with the server.');
     actual.sync.mockRejectedValueOnce(outOfSync).mockRejectedValueOnce(outOfSync);

@@ -18,9 +18,10 @@
  *     account. Per-account calls are therefore a requirement, not a preference.
  *   * An account with no bank link is skipped silently by Actual. It is neither
  *     synced nor failed, and must not be reported as either.
- *   * HTTP answers `200 {"message":"Bank sync started"}`. Whether that means
- *     *finished* is unverified against a live server, so this module treats it
- *     as **accepted** and never claims to know what was imported.
+ *   * HTTP answers `200 {"message":"Bank sync started"}`. Since actual-http-api
+ *     27.1.0 it also lists what the sync added, so that answer is **synced**
+ *     with a count. Without the list it is only **accepted**, and nothing is
+ *     claimed about what was imported.
  */
 
 export type BankSyncAccountStatus = "synced" | "failed" | "not-linked" | "accepted";
@@ -43,6 +44,8 @@ export type BankSyncAccountResult = {
    * disclosed rather than hidden behind a confident total.
    */
   observedNewTransactions?: number | null;
+  /** The count came from the sync itself, so the window does not apply to it. */
+  countIsComplete?: boolean;
 };
 
 export type BankSyncOutcome = {
@@ -92,7 +95,9 @@ export function summarizeBankSync(
  * is stripped before it travels.
  */
 export function sanitizeBankSyncError(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error);
+  // An error from the HTTP API is a plain object with a message.
+  const message = (error as { message?: unknown } | null)?.message;
+  const raw = typeof message === "string" ? message : String(error);
   return raw
     .replace(/((?:api[_-]?key|password|token|secret)["']?\s*[:=]\s*["']?)([^\s"',;}]+)/gi, "$1[redacted]")
     .replace(/(Bearer\s+)([A-Za-z0-9._~+/=-]{8,})/gi, "$1[redacted]")

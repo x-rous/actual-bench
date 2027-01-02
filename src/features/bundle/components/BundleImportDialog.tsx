@@ -21,12 +21,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { useStagedStore } from "@/store/staged";
 import { generateId } from "@/lib/uuid";
+import { GROUPS_NOT_READ, useAccountGroups } from "@/features/accounts/hooks/useAccountGroups";
 import { importAccountsFromCsv } from "@/features/accounts/csv/accountsCsvImport";
 import { importPayeesFromCsv } from "@/features/payees/csv/payeesCsvImport";
 import { importCategoriesFromCsv } from "@/features/categories/csv/categoriesCsvImport";
 import { importTagsFromCsv } from "@/features/tags/csv/tagsCsvImport";
 import { importSchedulesFromCsv } from "@/features/schedules/csv/schedulesCsvImport";
-import { importRulesFromCsv } from "@/features/rules/csv/rulesCsvImport";
+import { csvUsesAccountGroup, importRulesFromCsv } from "@/features/rules/csv/rulesCsvImport";
 import { BUNDLE_ENTITY_LABELS } from "../lib/bundleExport";
 import { readBundleZip } from "../lib/bundleImport";
 import type { BundleEntityKey } from "../lib/bundleExport";
@@ -70,6 +71,7 @@ export function BundleImportDialog({ open, onOpenChange }: Props) {
 
   const stageNew = useStagedStore((s) => s.stageNew);
   const pushUndo = useStagedStore((s) => s.pushUndo);
+  const { data: readGroups, refetch: readGroupsAgain } = useAccountGroups({ enabled: open });
 
   function closeAndReset() {
     onOpenChange(false);
@@ -99,6 +101,11 @@ export function BundleImportDialog({ open, onOpenChange }: Props) {
   }
 
   function handleImportAll(files: BundleFileEntry[]) {
+    if (readGroups === undefined && files.some((f) => f.key === "rules" && csvUsesAccountGroup(f.csvText))) {
+      void readGroupsAgain();
+      toast.error(GROUPS_NOT_READ);
+      return;
+    }
     const results: EntityResult[] = [];
     pushUndo();
 
@@ -194,6 +201,7 @@ export function BundleImportDialog({ open, onOpenChange }: Props) {
               categories: fresh.categories,
               accounts: fresh.accounts,
               categoryGroups: fresh.categoryGroups,
+              accountGroups: fresh.accountGroups,
             });
             if ("error" in r) {
               results.push({ key, staged: 0, skipped: 0, error: r.error });

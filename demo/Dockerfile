@@ -16,7 +16,7 @@ ENV NEXT_TELEMETRY_DISABLED=1 CIRCLE_NODE_TOTAL=3 \
     DEMO_SKIP_TYPECHECK=1
 RUN node demo/generate-metadata.cjs && npm run build
 
-FROM jhonderson/actual-http-api:26.12.1
+FROM jhonderson/actual-http-api:27.1.0
 USER root
 # Refresh Alpine's own packages (musl, busybox, openssl) rather than relying on the
 # snapshot the upstream image was built against. APK_REFRESH and what comes
@@ -31,7 +31,7 @@ RUN echo "apk refresh: ${APK_REFRESH:-local}" \
       'musl>=1.2.6-r6' 'musl-utils>=1.2.6-r6' 'musl-dev>=1.2.6-r6' \
       'busybox>=1.38.0-r12' 'busybox-binsh>=1.38.0-r12' 'ssl_client>=1.38.0-r12' \
  && apk add --no-cache python3 make g++ \
- && npm install -g @actual-app/sync-server@26.12.0
+ && npm install -g @actual-app/sync-server@27.1.0
 # The API image uses Node 22. Bench and its native modules are built with Node
 # 24, so keep the two runtimes separate rather than mixing their ABIs.
 COPY --from=bench-build /usr/local/bin/node /opt/bench-node/node

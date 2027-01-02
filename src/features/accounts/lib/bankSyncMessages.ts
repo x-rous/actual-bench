@@ -72,13 +72,14 @@ export function bankSyncMessage(outcome: BankSyncOutcome): BankSyncMessage {
   //   * counted        — quote the number, with the window it was measured over
   //   * finished, uncounted — the import completed but the measurement did not
   //   * accepted       — the server took the request and has not said it finished
+  const window = measured.every((result) => result.countIsComplete) ? "" : ` in the last ${BANK_SYNC_COUNT_WINDOW_DAYS} days`;
   const onlyAccepted = succeeded.every((result) => result.status === "accepted");
 
   const succeededText =
     observed !== null
       ? observed === 0
-        ? `No new transactions in the last ${BANK_SYNC_COUNT_WINDOW_DAYS} days in ${plural(succeeded.length, "account")}.`
-        : `${plural(observed, "new transaction")} in the last ${BANK_SYNC_COUNT_WINDOW_DAYS} days in ${plural(succeeded.length, "account")}.`
+        ? `No new transactions${window} in ${plural(succeeded.length, "account")}.`
+        : `${plural(observed, "new transaction")}${window} in ${plural(succeeded.length, "account")}.`
       : onlyAccepted
         ? `Bank sync started for ${plural(succeeded.length, "account")}. Actual imports in the background, so new transactions may take a moment to appear.`
         : `Bank sync finished for ${plural(succeeded.length, "account")}, but Actual Bench could not count what arrived.`;

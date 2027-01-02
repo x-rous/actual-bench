@@ -1,6 +1,7 @@
 import type { StagedMap } from "@/types/staged";
 import type {
   Account,
+  AccountGroup,
   Payee,
   Category,
   CategoryGroup,
@@ -15,6 +16,7 @@ export type SearchSlices = {
   accounts: StagedMap<Account>;
   payees: StagedMap<Payee>;
   categoryGroups: StagedMap<CategoryGroup>;
+  accountGroups?: StagedMap<AccountGroup>;
   categories: StagedMap<Category>;
   rules: StagedMap<Rule>;
   schedules: StagedMap<Schedule>;
@@ -146,6 +148,7 @@ function searchRules(
     categories: slices.categories,
     accounts: slices.accounts,
     categoryGroups: slices.categoryGroups,
+    accountGroups: slices.accountGroups,
     schedules: slices.schedules,
   };
 

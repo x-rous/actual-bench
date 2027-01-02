@@ -91,8 +91,10 @@ export function clearBrowserApiRuntimeCache(): void {
   if (runtime) void shutdownRuntime(runtime).catch(() => undefined);
 }
 
-/** The browser event Bench raises when Actual reports its local copy of the budget damaged. */
+/** The browser event Bench raises when Actual reports its local copy of a budget damaged; its `detail` is the budget's sync id. */
 export const DAMAGED_COPY_EVENT = "actual-bench:damaged-copy";
+/** Raised in the same way once a fresh copy has taken its place. */
+export const REPLACED_COPY_EVENT = "actual-bench:replaced-copy";
 
 /**
  * Every runtime call reports "database disk image is malformed" (this browser's copy of the budget
@@ -100,14 +102,14 @@ export const DAMAGED_COPY_EVENT = "actual-bench:damaged-copy";
  * app can offer to reload the budget from the server (the open then replaces an out-of-sync copy);
  * the error itself still reaches the caller.
  */
-function reportIfDamaged(error: unknown): void {
+function reportIfDamaged(error: unknown, budget: string): void {
   if (typeof window === "undefined") return;
   if (needsFreshCopy(error) || /database disk image is malformed/i.test(error instanceof Error ? error.message : String(error))) {
-    window.dispatchEvent(new CustomEvent(DAMAGED_COPY_EVENT));
+    window.dispatchEvent(new CustomEvent(DAMAGED_COPY_EVENT, { detail: budget }));
   }
 }
 
-function reportingDamagedCopy<T extends object>(runtime: T): T {
+function reportingDamagedCopy<T extends object>(runtime: T, budget: string): T {
   const out: Record<string, unknown> = { ...(runtime as Record<string, unknown>) };
   for (const [name, value] of Object.entries(runtime)) {
     if (typeof value !== "function") continue;
@@ -115,10 +117,10 @@ function reportingDamagedCopy<T extends object>(runtime: T): T {
     out[name] = (...args: unknown[]) => {
       try {
         const result = (value as (...a: unknown[]) => unknown).apply(runtime, args);
-        if (result instanceof Promise) return result.catch((error: unknown) => { reportIfDamaged(error); throw error; });
+        if (result instanceof Promise) return result.catch((error: unknown) => { reportIfDamaged(error, budget); throw error; });
         return result;
       } catch (error) {
-        reportIfDamaged(error);
+        reportIfDamaged(error, budget);
         throw error;
       }
     };
@@ -219,7 +221,7 @@ export async function getBrowserApiRuntime(
       }).catch((error: unknown) => { throw translateEngineError(error); });
       timing.step("initialize worker");
       stillWanted();
-      const runtime: ActualApiRuntime = reportingDamagedCopy({ ...actual, send: initResult.send });
+      const runtime: ActualApiRuntime = reportingDamagedCopy({ ...actual, send: initResult.send }, connection.budgetSyncId);
       // The open goes through the unwatched API: an out-of-sync copy is replaced below, so it is reported as
       // damaged only if that fails too.
       const openBudget = async () => {
@@ -234,7 +236,7 @@ export async function getBrowserApiRuntime(
         timing.step("initial sync");
       };
       const failed = (error: unknown): Error => {
-        reportIfDamaged(error);
+        reportIfDamaged(error, connection.budgetSyncId);
         return translateEngineError(error);
       };
       try {
@@ -245,10 +247,15 @@ export async function getBrowserApiRuntime(
         // other step; a failure stops here, and the next open still waits for this runtime to shut down.
         stillWanted();
         await withTimeout(discardLocalCopy(initResult.send, connection.budgetSyncId), "Replacing this browser's copy of the budget")
-          .catch((discardError: unknown) => { throw failed(discardError); });
+          .catch((discardError: unknown) => {
+            // The copy is still there and still damaged, whatever kept it from being replaced.
+            reportIfDamaged(error, connection.budgetSyncId);
+            throw translateEngineError(discardError);
+          });
         timing.step("discard out-of-sync copy");
         stillWanted();
         await openBudget().catch((retryError: unknown) => { throw failed(retryError); });
+        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(REPLACED_COPY_EVENT, { detail: connection.budgetSyncId }));
       }
       return runtime;
     } finally { timing.end(); }

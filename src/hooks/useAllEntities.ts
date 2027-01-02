@@ -1,6 +1,7 @@
 "use client";
 
 import { useAccounts } from "@/features/accounts/hooks/useAccounts";
+import { useAccountGroups } from "@/features/accounts/hooks/useAccountGroups";
 import { usePayees } from "@/features/payees/hooks/usePayees";
 import { useCategoryGroups } from "@/features/categories/hooks/useCategoryGroups";
 import { useRules } from "@/features/rules/hooks/useRules";
@@ -17,6 +18,7 @@ import { useTags } from "@/features/tags/hooks/useTags";
  */
 export function usePreloadEntities(enabled = true) {
   useAccounts({ enabled });
+  useAccountGroups({ enabled });
   usePayees({ enabled });
   useCategoryGroups({ enabled });
   useRules({ enabled });

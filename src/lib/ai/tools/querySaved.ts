@@ -1,6 +1,7 @@
 import { conditionsPreview } from "@/features/rules/utils/rulePreview";
 import { parseQuery } from "@/features/query/lib/queryValidation";
 import type { ActualQLExpression } from "@/features/query/types";
+import { escapeLike } from "@/lib/actual/like";
 import { lastDayOf } from "@/lib/financial-insights/period";
 import { shiftDate } from "@/lib/reconciliation/match/matcher";
 import type { ConditionOrAction } from "@/types/entities";
@@ -16,18 +17,31 @@ import type { Expression } from "./querySafety";
 
 type Json = Record<string, unknown>;
 type Condition = Pick<ConditionOrAction, "field" | "op"> & { value?: unknown; options?: ConditionOrAction["options"] };
-const IDS = ["payee", "category", "account", "category_group"], TEXTS = ["notes", "imported_payee"], COMPARE: Record<string, string> = { gt: "$gt", gte: "$gte", lt: "$lt", lte: "$lte" };
+const IDS = ["payee", "category", "account", "category_group", "account_group"], TEXTS = ["notes", "imported_payee"], COMPARE: Record<string, string> = { gt: "$gt", gte: "$gte", lt: "$lt", lte: "$lte" };
 const NOTHING: Json = { id: null };
 
 const firstDay = (date: string) => (date.length === 4 ? `${date}-01-01` : date.length === 7 ? `${date}-01` : date);
 const lastDay = (date: string) => (date.length === 4 ? `${date}-12-31` : date.length === 7 ? lastDayOf(date) : date);
-const tagPatterns = (value: string) => [...new Set([...value.matchAll(/#*([^#\s]+)/g)].map((m) => m[1]))].map((tag) => `(^|[^#])#${tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\$/g, "[$]")}([\\s#]|$)`);
+const tagPatterns = (value: string) => [...new Set([...value.matchAll(/#*([^#\s]+)/g)].map((m) => m[1]))].map((tag) => `(^|[^#])#${tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\$/g, "[$]").replace(/:/g, "[:]")}([\\s#]|$)`);
+
+/** The note of the whole split an entry is a line of. Actual knows it since 27.1.0. */
+const SPLIT_NOTE: Json = { $parentNotes: "$" };
+/**
+ * A condition on the note, which a line of a split also meets with the note of the whole split. What is to be left out may be in
+ * neither of the two. An older Actual cannot look at the other note, so there only the line's own counts.
+ */
+function onNotes(test: Json, splitNotes: boolean, leavesOut = false): Json {
+  const { $transform, ...compared } = test, own = { notes: test };
+  if (!splitNotes) return own;
+  const whole = { notes: { $transform: $transform ? { [$transform as string]: SPLIT_NOTE } : SPLIT_NOTE, ...compared } };
+  return leavesOut ? { $and: [own, whole] } : { $or: [own, { $and: [{ parent_id: { $ne: null } }, whole] }] };
+}
 
 /** One condition of a saved filter as Actual's own filter reads it (`conditionsToAQL`; `querySaved.test.ts` compares the two). */
-function conditionFilter(condition: Condition): Json {
+function conditionFilter(condition: Condition, splitNotes: boolean): Json {
   const { op, value, options } = condition, field = STORED_NAMES[condition.field ?? ""] ?? condition.field ?? "";
   const unknown = () => new ToolError(`This filter has a condition that only Actual can use (${field || "?"} ${op}). Open it in Actual, or write the filter yourself.`);
-  const path = field === "category_group" ? "category.group" : field;
+  const path = field === "category_group" ? "category.group" : field === "account_group" ? "account.account_group_id" : field;
   if (op === "onBudget" || op === "offBudget") return { "account.offbudget": op === "offBudget" };
   if (field === "transfer" && op === "is") return { transfer_id: value ? { $ne: null } : { $eq: null } };
   if (field === "parent" && op === "is") return { is_parent: !!value };
@@ -69,28 +83,36 @@ function conditionFilter(condition: Condition): Json {
     const parts = all.map((v) => ({ [path]: { ...(isText ? { $transform: "$lower" } : {}), [op === "oneOf" ? "$eq" : "$ne"]: v } }));
     return op === "oneOf" ? { $or: parts } : { $and: parts };
   }
-  if (op === "hasTags" || op === "hasAnyTag") {
-    if (typeof value !== "string" || field !== "notes") throw unknown();
-    const parts = tagPatterns(value).map((pattern) => ({ notes: { $regexp: pattern } }));
+  const isNotes = field === "notes";
+  if (op === "hasTags" || op === "hasAnyTag" || op === "hasNoneOfTags") {
+    if (typeof value !== "string" || !isNotes) throw unknown();
+    const without = op === "hasNoneOfTags", parts = tagPatterns(value).map((pattern) => onNotes({ [without ? "$notregexp" : "$regexp"]: pattern }, splitNotes, without));
+    // Of a split the lines are looked at: its own note can be without a tag that all of them have.
+    if (without && parts.length) return { $and: [{ is_parent: false }, ...parts] };
     return !parts.length ? NOTHING : op === "hasTags" ? { $and: parts } : { $or: parts };
   }
   if (op === "contains" || op === "doesNotContain" || op === "matches") {
     if (typeof value !== "string" || !value) throw unknown();
-    const text = isText ? value.toLowerCase() : value, to = isText ? path : `${path}.name`, lower = isText ? { $transform: "$lower" } : {};
-    return { [to]: { ...lower, ...(op === "matches" ? { $regexp: text } : { [op === "contains" ? "$like" : "$notlike"]: `%${text}%` }) } };
+    const text = isText ? value.toLowerCase() : value, to = isText || field === "account_group" ? path : `${path}.name`, lower = isText ? { $transform: "$lower" } : {};
+    const test = { ...lower, ...(op === "matches" ? { $regexp: text } : { [op === "contains" ? "$like" : "$notlike"]: `%${escapeLike(text)}%` }) };
+    return isNotes ? onNotes(test, splitNotes, op === "doesNotContain") : { [to]: test };
   }
   if (op !== "is" && op !== "isNot") throw unknown();
   const equals = op === "is" ? "$eq" : "$ne";
   if (isText) {
     if (typeof value !== "string") throw unknown();
-    return op === "is" && value === "" ? { $or: [{ [path]: null }, { [path]: "" }] } : { [path]: { $transform: "$lower", [equals]: value.toLowerCase() } };
+    if (op === "is" && value === "") return { $or: [{ [path]: null }, { [path]: "" }] };
+    const test = { $transform: "$lower", [equals]: value.toLowerCase() };
+    return isNotes && op === "is" ? onNotes(test, splitNotes) : { [path]: test };
   }
   // Without a category: a transfer has none for a good reason, and neither has a split.
   if (field === "category" && value === null) return { $and: [{ category: { [equals]: null } }, ...(op === "is" ? [{ transfer_id: null }] : []), { is_parent: false }] };
   return { [path]: { [equals]: value ?? null } };
 }
 
-export const savedFilter = (conditions: readonly Condition[], op: string): Json => ({ [op === "or" ? "$or" : "$and"]: conditions.map(conditionFilter) });
+/** `splitNotes`: whether the Actual that runs it can look at the note of a whole split. */
+export const savedFilter = (conditions: readonly Condition[], op: string, splitNotes = true): Json => ({ [op === "or" ? "$or" : "$and"]: conditions.map((c) => conditionFilter(c, splitNotes)) });
+const looksAtNotes = ({ field, op }: Condition) => field === "notes" && op !== "isNot";
 
 type QueryInput = AiToolInput<"run_query">;
 /** What a saved filter or query stands for, ready to run. `limit`: how many rows the query itself is for. */
@@ -132,17 +154,21 @@ function fromQuery(name: string, text: string, input: QueryInput): SavedAsked {
 
 const COLUMNS = ["date", "payee.name", "amount", "category.name", "account.name", "notes"];
 type Filter = { name: string; conditions: Condition[] | null; conditions_op: string };
-function fromFilter({ name, conditions, conditions_op }: Filter, input: QueryInput): SavedAsked {
+async function fromFilter(source: ToolSource, { name, conditions, conditions_op }: Filter, input: QueryInput): Promise<SavedAsked> {
   const all = conditions ?? [], other = !!input.period?.trim(), kept = other ? all.filter((c) => c.field !== "date") : all;
   if (input.table && input.table !== "transactions") throw new ToolError("A filter saved in Actual is for the transactions table.");
   if (other && kept.length < all.length && conditions_op === "or") throw new ToolError("The dates of this filter are part of an either-or condition, so another period cannot take their place. Run it without a period.");
-  const filter = kept.length ? savedFilter(kept, conditions_op) : undefined;
+  // Asked of Actual itself: an HTTP API server runs its own version, which can be older than the one in Bench.
+  // It may refuse with no more than a general error, so the same question without that part tells an old server from a lost connection.
+  const ask = (test: Json) => source.query({ table: "transactions", filter: { notes: { ...test, $eq: "-" } }, select: ["id"], limit: 1 });
+  const splitNotes = !kept.some(looksAtNotes) || await ask({ $transform: SPLIT_NOTE }).then(() => true, () => ask({}).then(() => false));
+  const filter = kept.length ? savedFilter(kept, conditions_op, splitNotes) : undefined;
   return {
     ...input, table: "transactions", filter: filter && input.filter ? { $and: [filter, input.filter] } : filter ?? input.filter,
     ...(input.select?.length ? {} : { select: COLUMNS, order_by: input.order_by ?? [{ date: "desc" }] }), title: `Saved filter "${name}"`,
     said: [
       ...(kept.length < all.length ? ["The dates saved with it were replaced by the period asked for."] : []),
-      ...(!input.whole_splits && kept.some((c) => c.field === "notes") ? ["A note on a whole split is not on its parts, so it is not looked at here."] : []),
+      ...(!input.whole_splits && !splitNotes ? ["The note of a whole split is not looked at here, only those of its parts: that needs Actual 27.1.0 on the server Bench is connected to."] : []),
     ],
   };
 }
@@ -151,7 +177,7 @@ function fromFilter({ name, conditions, conditions_op }: Filter, input: QueryInp
 export async function openSaved(source: ToolSource, input: QueryInput): Promise<ToolResult | SavedAsked> {
   const wanted = input.saved!.trim();
   const [filters, queries] = await Promise.all([source.query<Filter>({ table: "transaction_filters", select: ["name", "conditions", "conditions_op"] }), source.savedQueries?.() ?? []]);
-  const all = [...filters.map((f) => ({ name: f.name, what: "a filter in Actual", open: () => fromFilter(f, input) })), ...queries.map((q) => ({ name: q.name, what: "a query in Bench", open: () => {
+  const all = [...filters.map((f) => ({ name: f.name, what: "a filter in Actual", open: () => fromFilter(source, f, input) })), ...queries.map((q) => ({ name: q.name, what: "a query in Bench", open: () => {
     if (input.table || input.filter || input.select?.length || input.group_by?.length || input.order_by?.length || input.whole_splits) throw new ToolError(`"${q.name}" is a whole query: beside its name only period, account_types, limit and skip can be given.`);
     return fromQuery(q.name, q.query, input);
   } }))];

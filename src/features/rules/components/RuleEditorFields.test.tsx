@@ -13,7 +13,7 @@ const entityOptions: RuleEntityOptionsMap = {
   payee: [{ id: "p1", name: "Costco" }],
   category: [{ id: "c1", name: "Groceries" }],
   account: [],
-  categoryGroup: [],
+  categoryGroup: [], accountGroup: [],
 };
 
 const noErrors: RuleDraftValidation = {

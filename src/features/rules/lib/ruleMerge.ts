@@ -65,6 +65,7 @@ const OP_SCORES: Record<string, number> = {
   matches: 0,
   hasTags: 0,
   hasAnyTag: 0,
+  hasNoneOfTags: 0,
   onBudget: 0,
   offBudget: 0,
 };
@@ -110,6 +111,7 @@ function isRepeatSafe(action: ConditionOrAction): boolean {
 /** Condition fields that also change when an action writes a field. */
 const DERIVED_FIELDS: Record<string, string[]> = {
   category: ["category_group"],
+  account: ["account_group"],
   payee: ["payee_name"],
   // Setting the payee by name also sets the payee id.
   payee_name: ["payee"],

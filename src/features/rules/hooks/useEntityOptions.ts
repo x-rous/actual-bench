@@ -23,6 +23,7 @@ export function useEntityOptionsMap(): RuleEntityOptionsMap {
   return useMemo(
     () => ({
       account: buildAccountOptions(accounts, accountGroups),
+      accountGroup: accountGroups.map(({ id, name }) => ({ id, name })),
       category: buildCategoryOptions(categories, categoryGroups),
       categoryGroup: buildCategoryGroupOptions(categoryGroups),
       payee: buildPayeeOptions(payees),

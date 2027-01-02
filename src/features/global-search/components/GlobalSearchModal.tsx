@@ -46,6 +46,7 @@ function GlobalSearchModalContent() {
       accounts: s.accounts,
       payees: s.payees,
       categoryGroups: s.categoryGroups,
+      accountGroups: s.accountGroups,
       categories: s.categories,
       rules: s.rules,
       schedules: s.schedules,

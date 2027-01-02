@@ -1,6 +1,7 @@
 "use client";
 
 import type { ActualApiSend } from "../runtime/types";
+import { actualErrorMessage, classifyActualError } from "../runtime/errors";
 import { isPlainHttpPage } from "./environment";
 
 /**
@@ -55,6 +56,11 @@ function benchMessage(error: unknown): string | null {
   if (code === "storage-migration-failed" || /to the new browser storage failed/i.test(message)) {
     return "Moving this browser's copy of the budget to the browser's new storage failed. Nothing was deleted; try again.";
   }
+  // Since 27.1.0 told apart from the one below: the browser refuses its private file system, so a reload changes nothing.
+  if (code === "opfs-unavailable" || /is not letting Actual use its private file system/i.test(message)) {
+    return "This browser isn't letting Actual Bench use its private storage, where its copy of the budget is kept. Nothing was deleted. Close the browser completely, open it again and connect.";
+  }
+  if (classifyActualError(error) === "ENCRYPTION_KEY_UNSUPPORTED") return actualErrorMessage("ENCRYPTION_KEY_UNSUPPORTED");
   if (code === "storage-unavailable" || /is in storage this browser cannot reach right now/i.test(message)) {
     return "This browser can't reach its stored copy of the budget right now. Nothing was deleted; reload the page and try again.";
   }
@@ -102,7 +108,10 @@ export async function discardLocalCopy(send: ActualApiSend, syncId: string): Pro
   const budgets = await send<Array<{ id?: unknown; groupId?: unknown }>>("get-budgets");
   for (const budget of Array.isArray(budgets) ? budgets : []) {
     if (budget.groupId === syncId && typeof budget.id === "string") {
-      await send("delete-budget", { id: budget.id });
+      // It answers with what went wrong instead of failing: going on would open the same copy again.
+      const answer = await send<unknown>("delete-budget", { id: budget.id });
+      if (answer === "opfs-unavailable") throw Object.assign(new Error("This browser's copy of the budget is out of reach"), { code: answer });
+      if (answer === "fail") throw Object.assign(new Error("This browser's copy of the budget couldn't be deleted. Close other Actual Bench tabs on this budget, reload the page and connect again."), { userFacing: true });
     }
   }
 }

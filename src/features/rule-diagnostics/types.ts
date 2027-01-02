@@ -17,6 +17,7 @@ export type FindingCode =
   | "RULE_MISSING_CATEGORY"
   | "RULE_MISSING_ACCOUNT"
   | "RULE_MISSING_CATEGORY_GROUP"
+  | "RULE_MISSING_ACCOUNT_GROUP"
   | "RULE_EMPTY_ACTIONS"
   | "RULE_NOOP_ACTIONS"
   | "RULE_IMPOSSIBLE_CONDITIONS"
@@ -84,6 +85,8 @@ export type WorkingSet = {
     categories: Set<string>;
     accounts: Set<string>;
     categoryGroups: Set<string>;
+    /** Left out where the account groups were not read. */
+    accountGroups?: Set<string>;
   };
 };
 

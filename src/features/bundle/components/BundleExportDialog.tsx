@@ -17,11 +17,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useStagedStore } from "@/store/staged";
 import { useConnectionStore, selectActiveInstance } from "@/store/connection";
 import { useAccounts } from "@/features/accounts/hooks/useAccounts";
+import { GROUPS_NOT_READ, useAccountGroups } from "@/features/accounts/hooks/useAccountGroups";
 import { usePayees } from "@/features/payees/hooks/usePayees";
 import { useCategoryGroups } from "@/features/categories/hooks/useCategoryGroups";
 import { useTags } from "@/features/tags/hooks/useTags";
 import { useSchedules } from "@/features/schedules/hooks/useSchedules";
 import { useRules } from "@/features/rules/hooks/useRules";
+import { usesAccountGroup } from "@/features/rules/utils/ruleFields";
 import {
   exportBundle,
   ALL_BUNDLE_ENTITY_KEYS,
@@ -40,6 +42,7 @@ function ExportDialogBody({
   // Because base-ui's Dialog.Popup is unmounted when closed, these only run
   // when the dialog is actually open.
   const { isLoading: accountsLoading } = useAccounts();
+  const { data: readGroups, refetch: readGroupsAgain } = useAccountGroups();
   const { isLoading: payeesLoading } = usePayees();
   const { isLoading: categoriesLoading } = useCategoryGroups();
   const { isLoading: tagsLoading } = useTags();
@@ -57,6 +60,7 @@ function ExportDialogBody({
   const accounts = useStagedStore((s) => s.accounts);
   const payees = useStagedStore((s) => s.payees);
   const categoryGroups = useStagedStore((s) => s.categoryGroups);
+  const accountGroups = useStagedStore((s) => s.accountGroups);
   const categories = useStagedStore((s) => s.categories);
   const tags = useStagedStore((s) => s.tags);
   const schedules = useStagedStore((s) => s.schedules);
@@ -97,9 +101,14 @@ function ExportDialogBody({
   }
 
   function handleDownload() {
+    if (selected.has("rules") && readGroups === undefined && Object.values(rules).some((s) => !s.isDeleted && usesAccountGroup(s.entity))) {
+      void readGroupsAgain();
+      toast.error(GROUPS_NOT_READ);
+      return;
+    }
     try {
       const blob = exportBundle(
-        { accounts, payees, categoryGroups, categories, tags, schedules, rules },
+        { accounts, accountGroups, payees, categoryGroups, categories, tags, schedules, rules },
         selected
       );
       const safeLabel = (connection?.label ?? "bundle").replace(/[^a-z0-9_-]/gi, "-");

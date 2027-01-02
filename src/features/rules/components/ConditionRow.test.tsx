@@ -14,7 +14,7 @@ const entityOptions: RuleEntityOptionsMap = {
   payee: [{ id: "p1", name: "Costco" }],
   category: [{ id: "c1", name: "Groceries" }],
   account: [{ id: "a1", name: "Checking" }],
-  categoryGroup: [],
+  categoryGroup: [], accountGroup: [],
 };
 
 function renderRow(condition: ConditionOrAction) {

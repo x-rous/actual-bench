@@ -1,4 +1,5 @@
 import { buildSearchFilter, dateMatch, fetchAllRows, needsExactRows, parseSearchTerm, rowMatchesState, UNCATEGORIZED, withPicks, type InsightPicks, type PickedTransaction, type PickerConstraints, type PickerFilterState } from "@/components/transactions/transactionPickerQuery";
+import { escapeLike } from "@/lib/actual/like";
 import { runQuery } from "@/lib/api/query";
 import type { ConnectionInstance } from "@/store/connection";
 import type { BANK_STATES, SORT_KEYS } from "./views";
@@ -73,9 +74,9 @@ const today = () => new Date().toISOString().slice(0, 10);
 export async function splitsWithText(connection: ConnectionInstance, search: string): Promise<string[]> {
   const term = search.trim();
   if (!term) return [];
-  const like = `%${term}%`, { amountMinor, signed, datePrefix } = parseSearchTerm(term);
+  const like = `%${escapeLike(term)}%`, { amountMinor, signed, datePrefix } = parseSearchTerm(term);
   const amounts = amountMinor === null ? [] : signed ? [{ amount: term.startsWith("-") ? -amountMinor : amountMinor }] : [{ amount: amountMinor }, { amount: -amountMinor }];
-  // The query takes % and _ for any text, so a search with one is tested again as it was typed.
+  // A search with % or _ is tested again as it was typed.
   const found: string[] = [], wild = /[%_]/.test(term), wanted = term.toLocaleLowerCase();
   for (let offset = 0; ; offset += LARGE_PAGE) {
     const { data } = await query(connection, { table: "transactions", options: { splits: "all" }, filter: { $and: [{ is_parent: true }, { $or: [{ "payee.name": { $like: like } }, { notes: { $like: like } }, ...amounts, ...(datePrefix ? [dateMatch(datePrefix)] : [])] }] }, select: ["id", "notes", "payee.name"], orderBy: [{ date: "desc" }, { id: "desc" }], limit: LARGE_PAGE, ...(offset ? { offset } : {}) });

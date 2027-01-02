@@ -18,6 +18,13 @@ it("reads every kind of condition as Actual does", () => {
   expect(CASES.map(([field, op, value, , options]) => [field, op, value, holds({ field, op, value, options }, entry, context)])).toEqual(CASES.map((c) => c.slice(0, 4)));
 });
 
+it("reads the conditions of Actual 27.1.0: none of some tags, and the group of an account", () => {
+  const none = (value: string, notes: string | null = entry.notes) => holds({ field: "notes", op: "hasNoneOfTags", value }, { ...entry, notes }, context);
+  expect([none("#home"), none("#home #work"), none("#home", null), none("")]).toEqual([true, false, true, false]);
+  const group = (op: string, value: string, more: object = { accountGroupOf: (id: string) => (id === "bank" ? "daily" : null) }) => holds({ field: "account_group", op, value }, entry, { ...context, ...more });
+  expect([group("is", "daily"), group("is", "cards"), group("isNot", "cards"), group("is", "daily", {}), group("isNot", "daily", { accountGroupOf: () => undefined })]).toEqual([true, false, true, null, null]);
+});
+
 it("does not guess at a date that Actual would not take", () => {
   expect(["isapprox", "gte"].map((op) => holds({ field: "date", op, value: "2026-06" }, entry, context))).toEqual([null, null]);
 });

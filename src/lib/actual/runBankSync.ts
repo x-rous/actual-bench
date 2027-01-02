@@ -11,7 +11,8 @@ import type { BankLinkedAccount } from "./bankSyncAccounts";
  * isolation and the honesty rules live here once.
  */
 
-export type TriggerAccountSync = (accountId: string) => Promise<void>;
+/** May say how many transactions it added, which is then the count that is reported. */
+export type TriggerAccountSync = (accountId: string) => Promise<number | null | void>;
 
 export type RunBankSyncOptions = {
   /**
@@ -26,9 +27,9 @@ export type RunBankSyncOptions = {
    * Whether the trigger returning means the import has *finished*.
    *
    * Direct is synchronous — `api/bank-sync` awaits the pull — so a post-run read
-   * sees the imported rows. The HTTP endpoint answers `"Bank sync started"` and
-   * has not been verified against a live server, so it is treated as accepted
-   * and Bench does not claim to know what arrived.
+   * sees the imported rows. An actual-http-api before 27.1.0 only answers
+   * `"Bank sync started"`, so there it is treated as accepted and Bench does not
+   * claim to know what arrived. A trigger that gives a count has finished.
    */
   synchronous: boolean;
   /** Count transactions in an account, when the transport can. */
@@ -80,10 +81,11 @@ export async function runBankSyncForAccounts(
       before = await options.countTransactions(account.id).catch(() => null);
     }
 
+    let imported: number | null | void;
     try {
       // One call per account. The all-accounts endpoint throws on the first
       // failure and cannot attribute it, so isolation depends on this loop.
-      await options.trigger(account.id);
+      imported = await options.trigger(account.id);
     } catch (error) {
       results.push(
         accountResult(account, "failed", {
@@ -91,6 +93,11 @@ export async function runBankSyncForAccounts(
           observedNewTransactions: null,
         })
       );
+      continue;
+    }
+
+    if (typeof imported === "number") {
+      results.push(accountResult(account, "synced", { observedNewTransactions: imported, countIsComplete: true }));
       continue;
     }
 

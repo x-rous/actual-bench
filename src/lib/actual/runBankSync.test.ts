@@ -122,6 +122,23 @@ describe("running a bank sync", () => {
     expect(outcome.results[0].observedNewTransactions).toBeNull();
   });
 
+  it("takes the count the sync itself gives, and an HTTP API error's own words", async () => {
+    const outcome = await runBankSyncForAccounts({
+      loadAccounts: withAccounts([account({ id: "a" }), account({ id: "b" })]),
+      synchronous: false,
+      trigger: async (id) => {
+        if (id === "b") throw { kind: "api", status: 500, message: "consent expired" };
+        return 2;
+      },
+    });
+
+    expect(outcome.countsObserved).toBe(true);
+    expect(outcome.results).toMatchObject([
+      { status: "synced", observedNewTransactions: 2, countIsComplete: true },
+      { status: "failed", message: "consent expired" },
+    ]);
+  });
+
   it("reports every account failing as a failure, not a partial success", async () => {
     const loadAccounts = withAccounts([account({ id: "a" }), account({ id: "b" })]);
 

@@ -156,6 +156,13 @@ describe("upstream responses", () => {
     await expect(response.json()).resolves.toEqual({ error: "validation failed" });
   });
 
+  it("passes on a code about the budget, but not one about the API server's own sign-in to Actual", async () => {
+    upstream = { status: 400, json: { error: "wrong", code: "decrypt-failure" } };
+    await expect((await POST(request({ connection, path: "/accounts" }))).json()).resolves.toEqual({ error: "wrong", code: "decrypt-failure" });
+    upstream = { status: 500, json: { error: "check Actual Server password", code: "invalid-password" } };
+    await expect((await POST(request({ connection, path: "/accounts" }))).json()).resolves.toEqual({ error: "check Actual Server password" });
+  });
+
   it("falls back to the status code when the error body is unreadable", async () => {
     upstream = { status: 502, json: undefined };
     const response = await POST(request({ connection, path: "/accounts" }));

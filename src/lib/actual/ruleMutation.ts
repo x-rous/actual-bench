@@ -5,6 +5,7 @@ import type { AmountRange, ConditionOrAction, Rule } from "@/types/entities";
 const ENTITY_REF_FIELDS = new Set([
   "payee",
   "account",
+  "account_group",
   "category",
   "category_group",
   "categoryGroup",

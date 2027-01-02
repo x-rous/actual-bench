@@ -190,10 +190,10 @@ export async function readShifts(connection: ConnectionInstance, today: string, 
 }
 
 /**
- * How many budget months ahead are looked for: as far as Actual lets you budget (five years since 26.12.0). Only the months
+ * How many budget months are looked for: the current one and as far ahead as Actual lets you budget (five years, the last month included since 27.1.0). Only the months
  * the budget actually has are read, usually a year ahead, so a budget that isn't planned further costs nothing more.
  */
-export const BUDGET_MONTHS_AHEAD = 60;
+export const BUDGET_MONTHS_AHEAD = 61;
 
 /** Budget months read at once on a cold cache. */
 const BUDGET_MONTH_READS_AT_ONCE = 6;

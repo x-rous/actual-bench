@@ -33,7 +33,7 @@ export async function prepareChange(connection: ConnectionInstance, queryClient:
   }
   const subject = subjectOfTool(tool);
   if (!subject) return { ok: false, error: `There is no tool called ${tool}` };
-  const answer = await planChange({ today, source, state: createState(getTransport(connection)), bench: createBench(connection.budgetSyncId) }, subject, input);
+  const answer = await planChange({ today, source, state: createState(getTransport(connection), connection), bench: createBench(connection.budgetSyncId) }, subject, input);
   if (!answer.ok) return answer;
   try {
     const { change } = await aiApi.saveChange(connection.budgetSyncId, answer.plan, earlier);

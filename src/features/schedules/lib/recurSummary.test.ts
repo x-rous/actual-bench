@@ -60,6 +60,10 @@ describe("recurSummary", () => {
     expect(recurSummary(cfg)).toBe("Monthly on the last day");
   });
 
+  it("names the day, not the last day, for a start on the 30th of a 30-day month", () => {
+    expect(recurSummary({ frequency: "monthly", interval: 1, start: "2027-04-30", endMode: "never" })).toBe("Monthly on the 30th");
+  });
+
   // ── Monthly — specific day pattern ────────────────────────────────────────
 
   it("formats monthly on a specific numbered day", () => {

@@ -7,7 +7,7 @@ import { CONDITION_FIELDS, ACTION_FIELDS } from "@/features/rules/utils/ruleFiel
 import { rulePreview, valueToString } from "@/features/rules/utils/rulePreview";
 import type { BaseEntity, Rule, ConditionOrAction, Schedule } from "@/types/entities";
 import type { StagedEntity, StagedMap } from "@/types/staged";
-import type { Payee, Category, Account, CategoryGroup } from "@/types/entities";
+import type { Payee, Category, Account, AccountGroup, CategoryGroup } from "@/types/entities";
 import { PendingPanelFrame } from "./PendingPanelFrame";
 import { cn } from "@/lib/utils";
 
@@ -30,6 +30,7 @@ type EntityMaps = {
   categories: StagedMap<Category>;
   accounts: StagedMap<Account>;
   categoryGroups: StagedMap<CategoryGroup>;
+  accountGroups: StagedMap<AccountGroup>;
   schedules?: StagedMap<Schedule>;
 };
 
@@ -86,6 +87,7 @@ function resolvePartValue(
       def.entity === "category"      ? (maps.categories[scalar]?.entity.name     ?? scalar) :
       def.entity === "account"       ? (maps.accounts[scalar]?.entity.name       ?? scalar) :
       def.entity === "categoryGroup" ? (maps.categoryGroups[scalar]?.entity.name ?? scalar) :
+      def.entity === "accountGroup"  ? (maps.accountGroups?.[scalar]?.entity.name ?? scalar) :
       scalar;
   }
 
@@ -290,8 +292,8 @@ export function DraftPanel() {
   };
 
   const entityMaps: EntityMaps = useMemo(
-    () => ({ payees, categories, accounts, categoryGroups, schedules }),
-    [payees, categories, accounts, categoryGroups, schedules]
+    () => ({ payees, categories, accounts, categoryGroups, accountGroups, schedules }),
+    [payees, categories, accounts, categoryGroups, accountGroups, schedules]
   );
 
   const ruleMergeDepIds = useMemo(() => ({

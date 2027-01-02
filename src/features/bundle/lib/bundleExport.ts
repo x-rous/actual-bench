@@ -6,7 +6,7 @@ import { exportTagsToCsv } from "@/features/tags/csv/tagsCsvExport";
 import { exportSchedulesToCsv } from "@/features/schedules/csv/schedulesCsvExport";
 import { exportRulesToCsv } from "@/features/rules/csv/rulesCsvExport";
 import type { StagedMap } from "@/types/staged";
-import type { Account, Payee, CategoryGroup, Category, Tag, Schedule, Rule } from "@/types/entities";
+import type { Account, AccountGroup, Payee, CategoryGroup, Category, Tag, Schedule, Rule } from "@/types/entities";
 
 const BOM = "﻿";
 
@@ -40,6 +40,7 @@ type BundleExportInput = {
   accounts: StagedMap<Account>;
   payees: StagedMap<Payee>;
   categoryGroups: StagedMap<CategoryGroup>;
+  accountGroups?: StagedMap<AccountGroup>;
   categories: StagedMap<Category>;
   tags: StagedMap<Tag>;
   schedules: StagedMap<Schedule>;
@@ -74,7 +75,7 @@ export function exportBundle(
   }
   if (selected.has("rules")) {
     files["rules.csv"] = strToU8(
-      BOM + exportRulesToCsv(rules, { payees, categories, accounts, categoryGroups })
+      BOM + exportRulesToCsv(rules, { payees, categories, accounts, categoryGroups, accountGroups: staged.accountGroups })
     );
   }
 

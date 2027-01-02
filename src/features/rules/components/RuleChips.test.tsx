@@ -183,6 +183,11 @@ describe("ActionChip — allocations", () => {
 });
 
 describe("ConditionChip — inflow/outflow and operator labels", () => {
+  it("shows the text of contains as it is, not as a deleted group", () => {
+    render(<ConditionChip condition={{ field: "account_group", op: "contains", value: "abc", type: "id" }} maps={{ ...emptyMaps, accountGroups: {} }} />);
+    expect(screen.getByText("abc")).toBeInTheDocument();
+  });
+
   it("names an amount condition with inflow options as its own field", () => {
     const condition: ConditionOrAction = {
       field: "amount",

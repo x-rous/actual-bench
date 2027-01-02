@@ -17,6 +17,7 @@ export type LookupMaps = {
   categories: NamedEntityMap;
   accounts: NamedEntityMap;
   categoryGroups: NamedEntityMap;
+  accountGroups?: NamedEntityMap;
 };
 
 export type SkipReason = {
@@ -34,6 +35,12 @@ export type RulesImportResult = {
 export type RulesImportError = {
   error: string;
 };
+
+/** Whether a file of rules has a condition on the account group, whose names need the groups of the budget. */
+export function csvUsesAccountGroup(text: string): boolean {
+  const [head = "", ...rows] = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim() !== ""), at = parseCsvLine(head).findIndex((h) => h.trim().toLowerCase() === "field");
+  return rows.some((row) => row.includes("account_group") && parseCsvLine(row)[at]?.trim() === "account_group");
+}
 
 // ─── Name resolution ──────────────────────────────────────────────────────────
 
@@ -94,6 +101,12 @@ function resolveScalarValue(
     return { value: existing ?? rawValue, type: existing ? "id" : "string" };
   }
 
+  if (def.entity === "accountGroup") {
+    const existing = findIdByName(maps.accountGroups ?? {}, rawValue);
+    if (!existing && rawValue.trim()) badRefs.push(`account group "${rawValue.trim()}"`);
+    return { value: existing ?? rawValue, type: existing ? "id" : "string" };
+  }
+
   return { value: rawValue, type: "id" };
 }
 
@@ -107,6 +120,8 @@ function resolveValue(
   newPayees: Payee[],
   badRefs: string[]
 ): { value: ConditionOrAction["value"]; type: string } {
+  // These compare the id itself, so what is written is not a name to look up.
+  if (fieldDefs[field]?.type === "id" && ["contains", "doesNotContain", "matches"].includes(op)) return { value: rawValue, type: "id" };
   const isMulti = op === "oneOf" || op === "notOneOf";
   if (isMulti && rawValue.includes("|")) {
     const parts = rawValue.split("|").map((p) => p.trim()).filter(Boolean);
@@ -115,7 +130,9 @@ function resolveValue(
     );
     return { value: resolved, type: "id" };
   }
-  return resolveScalarValue(field, rawValue, maps, fieldDefs, createdPayees, newPayees, badRefs);
+  const one = resolveScalarValue(field, rawValue, maps, fieldDefs, createdPayees, newPayees, badRefs);
+  // A list of one has no separator, and Actual still takes only a list.
+  return isMulti ? { value: rawValue.trim() ? [one.value as string] : [], type: one.type } : one;
 }
 
 // ─── Formula guard ────────────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { parseApiError } from "@/components/connect/utils";
-import { needsFreshCopy, translateEngineError } from "./engineErrors";
+import { discardLocalCopy, needsFreshCopy, translateEngineError } from "./engineErrors";
 
 describe("Actual engine errors in Bench's words", () => {
   const setSecure = (value: boolean) => Object.defineProperty(window, "isSecureContext", { value, configurable: true });
@@ -30,6 +30,18 @@ describe("Actual engine errors in Bench's words", () => {
     const inUse = { type: "ServerError", message: "Cannot destructure property 'id' of 'wk(...)' as it is null.", name: "ServerError" };
     expect(translateEngineError(inUse).message).toMatch(/most likely open in another Actual Bench or Actual tab/);
     expect(translateEngineError({ type: "ServerError", message: "Something else" }).message).toBe("Something else");
+  });
+
+  it("tells a newer encryption key from a wrong password, and a browser that refuses its storage from one to reload", () => {
+    expect(translateEngineError({ type: "APIError", message: "x", code: "unsupported-key" }).message).toMatch(/newer encryption key.*Update Actual Bench/);
+    expect(translateEngineError({ type: "APIError", message: "x", code: "opfs-unavailable" }).message).toMatch(/Close the browser completely/);
+  });
+
+  it("does not go on as if the local copy were deleted when Actual says that it was not", async () => {
+    const answer = (result: unknown) => jest.fn(async (name: string) => (name === "get-budgets" ? [{ id: "local", groupId: "sync" }] : name === "delete-budget" ? result : undefined)) as never;
+    await expect(discardLocalCopy(answer("opfs-unavailable"), "sync")).rejects.toThrow();
+    await expect(discardLocalCopy(answer("fail"), "sync")).rejects.toThrow();
+    await expect(discardLocalCopy(answer("ok"), "sync")).resolves.toBeUndefined();
   });
 
   it("keeps the original error as the cause", () => {

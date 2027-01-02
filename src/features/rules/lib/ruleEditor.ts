@@ -20,7 +20,7 @@ import {
   splitIndexOf,
 } from "./splitActions";
 
-export type RuleEntityType = "payee" | "category" | "account" | "categoryGroup";
+export type RuleEntityType = "payee" | "category" | "account" | "categoryGroup" | "accountGroup";
 
 export type RuleEntityOptionsMap = Record<RuleEntityType, ComboboxOption[]>;
 

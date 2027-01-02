@@ -28,6 +28,7 @@ import {
   type HttpProxyConnection,
 } from "@/lib/http/serverQueue";
 import { OutboundBlockedError, guardedFetch, unfollowedRedirectMessage } from "@/lib/security/outboundGuard";
+import { budgetCodeOf } from "@/types/errors";
 
 type ProxyRequestBody = {
   connection: HttpProxyConnection;
@@ -88,19 +89,22 @@ async function upstreamFetch(
   // For error responses, try to extract a message from the upstream body
   if (!upstreamResponse.ok) {
     let message = `HTTP ${upstreamResponse.status}`;
+    let code = {};
     try {
       const json = (await upstreamResponse.json()) as {
         message?: string;
         error?: string;
+        code?: unknown;
       };
       message = json.message ?? json.error ?? message;
+      code = budgetCodeOf(json);
     } catch {
       // ignore — use status string
     }
     const ms = Date.now() - start;
     logger.warn(`${method} ${upstreamResponse.status} ${path} (${ms}ms) [${reqId}] - ${message}`);
     return NextResponse.json(
-      { error: message },
+      { error: message, ...code },
       { status: upstreamResponse.status }
     );
   }

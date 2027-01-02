@@ -53,7 +53,7 @@ const BudgetFileSyncIcon = jobTypeIcon("budget-file-sync");
  * footnote, because it is the question a user is most likely to get wrong.
  *
  * Deliberately named "Automations" for Bench's own scheduled jobs. Actual
- * Budget's experimental Budget Automations (RD-047) are a different thing that
+ * Budget's own Budget Automations (RD-047) are a different thing that
  * Bench does not drive; nothing here should read as that feature.
  */
 

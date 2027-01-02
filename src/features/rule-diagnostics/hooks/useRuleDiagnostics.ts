@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { useStagedStore } from "@/store/staged";
+import { useKnownAccountGroups } from "@/features/accounts/hooks/useAccountGroups";
 import { useConnectionStore } from "@/store/connection";
 import type { Rule, Payee, Category, Account, CategoryGroup, Schedule } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
@@ -51,6 +52,8 @@ export function useRuleDiagnostics(): UseRuleDiagnosticsResult {
   useStagedStore((s) => s.categories);
   useStagedStore((s) => s.accounts);
   useStagedStore((s) => s.categoryGroups);
+  const accountGroups = useKnownAccountGroups();
+  const groupsKnown = accountGroups !== undefined;
   useStagedStore((s) => s.schedules);
   const activeConnectionId = useConnectionStore((s) => s.activeInstanceId);
   // Number of in-flight queries for the entity types the engine consumes.
@@ -65,6 +68,7 @@ export function useRuleDiagnostics(): UseRuleDiagnosticsResult {
         key === "categories" ||
         key === "accounts" ||
         key === "categoryGroups" ||
+        key === "accountGroups" ||
         key === "schedules"
       );
     },
@@ -150,7 +154,7 @@ export function useRuleDiagnostics(): UseRuleDiagnosticsResult {
     // that happened between runToken bump and now (e.g. a deferred refresh
     // after a connection switch).
     const state = useStagedStore.getState();
-    const ws = buildWorkingSet(state.rules, selectEntityMaps(state));
+    const ws = buildWorkingSet(state.rules, { ...selectEntityMaps(state), ...(groupsKnown ? { accountGroups: state.accountGroups } : {}) });
     runDiagnostics(ws)
       .then((r) => {
         if (cancelled || cancelledRef.current) return;
@@ -172,8 +176,9 @@ export function useRuleDiagnostics(): UseRuleDiagnosticsResult {
     // deferred refresh after a connection switch via Effect 2) — not on
     // every staged-store change. Staleness is surfaced via the `stale`
     // flag so the UI can prompt the user instead of silently recomputing
-    // (Clarification 2).
-  }, [runToken]);
+    // (Clarification 2). Account groups that arrive later are the exception:
+    // until then rules on a deleted group could not be found.
+  }, [runToken, groupsKnown]);
 
   useEffect(() => {
     return () => {

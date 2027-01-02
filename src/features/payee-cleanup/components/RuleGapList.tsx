@@ -48,10 +48,11 @@ function useEntityMaps(): EntityMaps {
   const categories = useStagedStore((s) => s.categories);
   const accounts = useStagedStore((s) => s.accounts);
   const categoryGroups = useStagedStore((s) => s.categoryGroups);
+  const accountGroups = useStagedStore((s) => s.accountGroups);
   const schedules = useStagedStore((s) => s.schedules);
   return useMemo(
-    () => ({ payees, categories, accounts, categoryGroups, schedules }),
-    [payees, categories, accounts, categoryGroups, schedules]
+    () => ({ payees, categories, accounts, categoryGroups, accountGroups, schedules }),
+    [payees, categories, accounts, categoryGroups, accountGroups, schedules]
   );
 }
 

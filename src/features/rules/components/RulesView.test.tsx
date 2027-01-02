@@ -13,6 +13,7 @@ jest.mock("sonner", () => ({ toast: { error: jest.fn(), success: jest.fn() } }))
 // What the query read: the rules the staged store is expected to hold once it has been filled from it.
 let readRules: { id: string }[] = [{ id: "r1" }, { id: "r2" }];
 jest.mock("../hooks/useRules", () => ({ useRules: () => ({ data: loading ? undefined : readRules, isLoading: loading, isError: false, error: null, refetch: jest.fn() }) }));
+jest.mock("@/features/accounts/hooks/useAccountGroups", () => ({ useAccountGroups: () => ({ data: [], refetch: jest.fn() }) }));
 jest.mock("@/components/layout/PageLayout", () => ({ PageLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 jest.mock("./RulesTable", () => ({ RulesTable: ({ onMerge }: { onMerge: (ids: string[]) => void }) => <button onClick={() => onMerge(["r1", "r2"])}>merge from table</button> }));
 // Every `open` the drawer was rendered with, in order, so the first one can be told from the one after a re-render.

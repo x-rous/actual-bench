@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { escapeLike } from "@/lib/actual/like";
 import { parseMajorToMinor } from "@/features/assets-debt/lib/money";
 
 /**
@@ -97,10 +98,11 @@ function clauseOf(c: RuleCondition): object | null {
   // "is not" is judged on the rows that come back: a row with no payee or category satisfies it, but SQL "!=" would drop it.
   if (comparesRecord(c)) return c.operator === "equals" ? { [c.field]: c.value } : null;
   const field = c.field === "payee" ? "payee.name" : c.field === "category" ? "category.name" : "notes";
-  if (c.field === "notes" && c.operator === "hasTag") return like("notes", `%#${c.value.replace(/^#/, "")}%`);
+  if (c.field === "notes" && c.operator === "hasTag") return like("notes", `%#${escapeLike(c.value.replace(/^#/, ""))}%`);
+  const written = escapeLike(c.value);
   switch (c.operator) {
-    case "contains": return like(field, `%${c.value}%`); case "equals": return like(field, c.value);
-    case "startsWith": return like(field, `${c.value}%`); case "endsWith": return like(field, `%${c.value}`);
+    case "contains": return like(field, `%${written}%`); case "equals": return like(field, written);
+    case "startsWith": return like(field, `${written}%`); case "endsWith": return like(field, `%${written}`);
     default: return null; // negations are checked on the rows that come back
   }
 }

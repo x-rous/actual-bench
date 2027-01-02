@@ -6,6 +6,7 @@ import {
   ALLOCATION_METHODS,
   CONDITION_FIELDS,
   conditionDisplayField,
+  conditionValueKind,
   friendlyOp,
   isAllocationMethod,
 } from "../utils/ruleFields";
@@ -25,25 +26,29 @@ function isEntityField(field: string, fieldDefs: typeof CONDITION_FIELDS | typeo
 
 // ─── Entity resolution ────────────────────────────────────────────────────────
 
-const DELETED_LABELS: Record<"payee" | "category" | "account" | "categoryGroup", string> = {
+const DELETED_LABELS: Record<"payee" | "category" | "account" | "categoryGroup" | "accountGroup", string> = {
   payee:         "[deleted payee]",
   category:      "[deleted category]",
   account:       "[deleted account]",
   categoryGroup: "[deleted group]",
+  accountGroup:  "[deleted group]",
 };
 
 type ResolvedValue = { label: string; missing: boolean };
 
 function resolveEntityName(
   id: string,
-  entity: "payee" | "category" | "account" | "categoryGroup",
+  entity: "payee" | "category" | "account" | "categoryGroup" | "accountGroup",
   maps: EntityMaps
 ): ResolvedValue {
   let staged: { entity: { name: string }; isDeleted: boolean } | undefined;
   if (entity === "payee")         staged = maps.payees[id];
   else if (entity === "category") staged = maps.categories[id];
   else if (entity === "account")  staged = maps.accounts[id];
-  else                            staged = maps.categoryGroups[id];
+  else if (entity === "categoryGroup") staged = maps.categoryGroups[id];
+  // Not read, as on a server without account groups: nothing can be said of it.
+  else if (!maps.accountGroups)   return { label: id, missing: false };
+  else                            staged = maps.accountGroups[id];
 
   if (!staged || staged.isDeleted) {
     return { label: DELETED_LABELS[entity], missing: true };
@@ -100,8 +105,9 @@ export function ConditionChip({
   const fieldDef = CONDITION_FIELDS[displayField];
   const fieldLabel = fieldDef?.label ?? field;
   const opLabel = friendlyOp(condition.op, fieldDef?.type);
-  const resolvedValues = resolveValues(field, condition.value, maps, CONDITION_FIELDS);
-  const isEntity = isEntityField(field, CONDITION_FIELDS);
+  // "contains" and "matches" compare the id itself, so their text is shown as it is.
+  const isEntity = isEntityField(field, CONDITION_FIELDS) && conditionValueKind(field, condition.op) !== "text";
+  const resolvedValues = isEntity || !isEntityField(field, CONDITION_FIELDS) ? resolveValues(field, condition.value, maps, CONDITION_FIELDS) : [{ label: valueToString(condition.value), missing: false }];
 
   return (
     <div className="flex items-center gap-1 flex-wrap">

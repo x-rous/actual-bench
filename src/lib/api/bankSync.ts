@@ -9,16 +9,18 @@ import type { ConnectionInstance } from "@/store/connection";
  * single opaque message and cannot say which account failed.
  */
 
-type BankSyncResponse = { message?: string };
+/** `data` since actual-http-api 27.1.0, which answers once the sync is done; an older one only says that it started. */
+type BankSyncResponse = { message?: string; data?: { newTransactions?: unknown[] } };
 
-/** Trigger a sync for one account. Rejects with the server's error. */
+/** Sync one account. Resolves to how many transactions it added, or null when the server does not say. Rejects with the server's error. */
 export async function triggerAccountBankSync(
   connection: ConnectionInstance,
   accountId: string
-): Promise<void> {
-  await apiRequest<BankSyncResponse>(connection, `/accounts/${accountId}/banksync`, {
+): Promise<number | null> {
+  const answer = await apiRequest<BankSyncResponse | undefined>(connection, `/accounts/${accountId}/banksync`, {
     method: "POST",
   });
+  return Array.isArray(answer?.data?.newTransactions) ? answer.data.newTransactions.length : null;
 }
 
 /**

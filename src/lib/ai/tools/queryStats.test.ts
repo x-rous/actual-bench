@@ -156,7 +156,7 @@ describe("saved filters", () => {
     ...["is", "isNot"].flatMap((op) => [c("payee", op, "Market"), c("category", op, "Food"), c("category", op, null), c("account", op, "Bank"), c("category_group", op, "Living"), c("notes", op, "Refund"), c("imported_payee", op, "lender ltd")]),
     ...["oneOf", "notOneOf"].flatMap((op) => [c("payee", op, ["Market", "Cinema"]), c("category", op, ["Fun"]), c("payee", op, []), c("imported_payee", op, ["Lender LTD", ""])]),
     ...["contains", "doesNotContain"].flatMap((op) => [c("payee", op, "joe's"), c("payee", op, "MARK"), c("notes", op, "TRIP"), c("notes", op, "50%"), c("category", op, "f")]),
-    c("payee", "matches", "^(Market|Joe)"), c("notes", "matches", "^with"), c("notes", "is", ""), c("notes", "hasTags", "#trip #sun"), c("notes", "hasTags", "#trip"), c("notes", "hasAnyTag", "sun #Trip"),
+    c("payee", "matches", "^(Market|Joe)"), c("notes", "matches", "^with"), c("notes", "is", ""), c("notes", "hasTags", "#trip #sun"), c("notes", "hasTags", "#trip"), c("notes", "hasAnyTag", "sun #Trip"), ...["#trip", "#trip #sun", "#", "a:b"].map((tags) => c("notes", "hasNoneOfTags", tags)), c("notes", "contains", "%"), c("notes", "contains", "5?%"), c("payee", "contains", "M%t"), c("notes", "matches", "^#trip$"), c("notes", "is", "#trip"), c("account_group", "is", null), c("account_group", "isNot", "gone"),
     ...["is", "isapprox", "gt", "gte", "lt", "lte"].flatMap((op) => [c("amount", op, -1_000), c("amount", op, 1_000, { outflow: true }), c("amount", op, 250, { inflow: true }), c("date", op, "2026-04-05")]),
     ...[undefined, { outflow: true }, { inflow: true }].map((options) => c("amount", "isbetween", { num1: 1_600, num2: 100 }, options)), c("amount", "isbetween", { num1: -500, num2: -2_001 }), c("date", "isbetween", { num1: "2026-04-05", num2: "2026-02-20" }),
     c("date", "is", "2026-04", { month: true }), c("date", "is", "2026", { year: true }), c("cleared", "is", true), c("cleared", "is", false), c("reconciled", "is", false), c("transfer", "is", true), c("transfer", "is", false), c("account", "onBudget"), c("account", "offBudget"),
@@ -174,6 +174,16 @@ describe("saved filters", () => {
     const wider = await ask({ saved: "Joe's food", period: "2026", select: [{ t: { $sum: "$amount" } }] }); expect(wider.rows).toEqual([["-14.30"]]); expect(wider.notes?.join()).toContain("were replaced");
     expect((await ask({ saved: "Either", filter: { "category.name": "Fun" }, select: [{ n: { $count: "$id" } }] })).rows).toEqual([[2]]);
     expect(await refusal({ saved: "Either", period: "2026" })).toContain("either-or");
+  });
+  it("leave the note of a whole split out where Actual is too old to look at it, and say so", async () => {
+    await api.internal.send("filter-create", { state: { name: "Trips", conditionsOp: "and", conditions: [c("notes", "hasTags", "#trip")] }, filters: [] });
+    const count = { saved: "Trips", select: [{ n: { $count: "$id" } }] }, old = { ...source, query: async (q: Row) => { if (JSON.stringify(q).includes("$parentNotes")) throw { status: 500, message: "Internal Server Error" }; return actual(q); } } as unknown as ToolSource;
+    const now = await ask(count), before = await run(count, old);
+    const offline = { ...source, query: async (q: Row) => { if (q.table === "transactions") throw new Error("No connection"); return actual(q); } } as unknown as ToolSource;
+    expect(await run(count, offline)).toMatchObject({ ok: false });
+    expect([now.rows, now.notes?.join() ?? ""]).toEqual([[[3]], expect.not.stringContaining("27.1.0")]);
+    expect(before).toMatchObject({ ok: true, result: { rows: [[1]], notes: expect.arrayContaining([expect.stringContaining("27.1.0")]) } });
+    await api.internal.send("filter-delete", ((await actual({ table: "transaction_filters", filter: { name: "Trips" }, select: ["id"] }))[0]).id as never);
   });
   it("are listed in words, with names for ids and amounts as people write them", async () => {
     saved = [{ name: "Top shops", query: "{}" }];

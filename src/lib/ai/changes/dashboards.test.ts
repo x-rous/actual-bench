@@ -10,7 +10,7 @@ import type { ChangeOutcome } from "./types";
 const card = (id: string, type: string, x: number, y: number, width: number, height: number, meta: Record<string, unknown> | null): DashboardCard => ({ id, dashboardId: "main", type, x, y, width, height, meta });
 
 /** Actual's dashboards in memory. `writes` false is what the HTTP API server can do. */
-function reports({ writes = true, flags = [] as string[] } = {}) {
+function reports({ writes = true, flags = [] as string[], serverVersion = undefined as string | undefined } = {}) {
   let n = 0;
   const db = { pages: [{ id: "main", name: "Main" }], cards: [card("c1", "net-worth-card", 0, 0, 8, 2, null), card("c2", "markdown-card", 8, 0, 4, 2, { content: "## Hello" }), card("c3", "crossover-card", 0, 2, 5, 3, { name: "Freedom" })] };
   const TABLES: Record<string, () => unknown[]> = {
@@ -31,7 +31,7 @@ function reports({ writes = true, flags = [] as string[] } = {}) {
     } } : {}),
   } as unknown as ActualBenchTransport;
   const source = { today: "2026-06-15", accounts: transport.getAccounts, payees: transport.getPayees, insights: async () => ({ facts: { accounts: [], reclassified: [] }, categories: new Map(), excluded: [], notes: [] }) } as unknown as ToolSource;
-  const prepare = (input: unknown) => planChange({ today: "2026-06-15", source, state: createState(transport) }, "dashboards", input);
+  const prepare = (input: unknown) => planChange({ today: "2026-06-15", source, state: createState(transport, { mode: "browser-api", serverVersion } as never) }, "dashboards", input);
   const planned = async (input: unknown) => { const r = await prepare(input); if (!r.ok) throw new Error(r.error); return r.plan; };
   const apply = async (input: unknown) => { const plan = await planned(input), done = await applyItems(transport, plan.items); expect(done.items.filter((i) => !i.ok)).toEqual([]); return done; };
   const undo = async (done: ChangeOutcome) => applyItems(transport, done.undo.map((u) => u));
@@ -170,6 +170,10 @@ it("says what cannot be done, and why", async () => {
   const b = reports(), refused = async (input: unknown, why: string, on = b) => expect(await on.prepare(input)).toMatchObject({ ok: false, error: expect.stringContaining(why) });
   await refused({ cards: [{ card: "X", kind: "text", text: "x" }] }, "Direct connection", reports({ writes: false }));
   await refused({ cards: [{ card: "X", kind: "forecast" }] }, "Balance Forecast Report");
+  const sankey = (more: object) => reports(more).prepare({ cards: [{ card: "X", kind: "money-flow" }] });
+  expect(await sankey({ serverVersion: "26.12.0" })).toMatchObject({ ok: false });
+  expect(await sankey({ serverVersion: "27.1.0" })).toMatchObject({ ok: true, plan: { warnings: [] } });
+  expect(await sankey({})).toMatchObject({ ok: true, plan: { warnings: [expect.stringContaining("before 27.1.0")] } });
   expect(await reports({ flags: ["balanceForecastReport"] }).prepare({ cards: [{ card: "X", kind: "forecast", period: "next-6-months" }] })).toMatchObject({ ok: true });
   await refused({ cards: [{ card: "X" }] }, "needs a kind");
   await refused({ cards: [{ card: "X", kind: "spending", period: "this-year" }] }, "always shows this month");
