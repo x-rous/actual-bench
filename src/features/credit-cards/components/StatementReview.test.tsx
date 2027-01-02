@@ -352,20 +352,3 @@ it("goes to the statements beside it with ‹ › and [ ], asks before losing an
   expect(close).not.toHaveBeenCalled();
   expect(workspace().decisions).toMatchObject([{ transactionId: "Alpha", decision: "included" }]);
 });
-
-it("stays on a statement opened while the one before it was saved", async () => {
-  const { saved, workspace } = setup([september, october]);
-  const read = snapshot([], { from: "2026-08-01", to: "2026-11-01" }), newer = jest.fn(), older = jest.fn();
-  const entry = cardEntry(workspace().cards[0], workspace(), read, { today: "2026-11-05" });
-  let finish = () => {};
-  const saving = jest.spyOn(creditCardStore.getState(), "saveReview").mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }) as never);
-  const { unmount } = render(<StatementReview budget={BUDGET} statement={saved[0]} entry={entry} workspace={workspace()} snapshot={read} available onClose={jest.fn()} older={older} newer={newer} />);
-  fireEvent.click(screen.getByRole("button", { name: "Save and next" }));
-  fireEvent.click(screen.getByRole("button", { name: "Older statement" }));
-  expect(older).not.toHaveBeenCalled();
-  unmount();
-  finish();
-  await new Promise((resolve) => setTimeout(resolve));
-  expect(newer).not.toHaveBeenCalled();
-  saving.mockRestore();
-});

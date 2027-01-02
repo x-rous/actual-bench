@@ -46,6 +46,8 @@ type Props = {
   /** Open the saved statements before and after this one; missing at either end. */
   older?: () => void;
   newer?: () => void;
+  /** Whether this statement is still the one under review, asked after a save. */
+  isShown?: () => boolean;
   /** Opens the bank figures editor for this statement (after discarding unsaved answers). */
   onEditFigures?: () => void;
   onMakePlan?: (rowId: string) => void;
@@ -107,7 +109,7 @@ function stagedTypes(workspace: Workspace, cardId: string, snapshot: ActivitySna
  * statement whose transactions add up to its balance is saved as Matches bank (D26).
  */
 export function StatementReview(props: Props) {
-  const { budget, statement, entry, workspace, snapshot, available, refreshing = false, onClose, older, newer, onEditFigures, onMakePlan, onOpenPlan, tools } = props;
+  const { budget, statement, entry, workspace, snapshot, available, refreshing = false, isShown = () => true, onClose, older, newer, onEditFigures, onMakePlan, onOpenPlan, tools } = props;
   const card = entry.card;
   const heading = useRef<HTMLHeadingElement>(null);
   const [initialRevision] = useState(statement.revision);
@@ -125,13 +127,7 @@ export function StatementReview(props: Props) {
   const [editingNote, setEditingNote] = useState<string | null>(null);
   const [moving, setMoving] = useState<string[]>([]);
   const [moveTarget, setMoveTarget] = useState("");
-  /** False once another view took the place of this review. */
-  const onScreen = useRef(false);
-  useEffect(() => {
-    onScreen.current = true;
-    heading.current?.focus();
-    return () => { onScreen.current = false; };
-  }, []);
+  useEffect(() => { heading.current?.focus(); }, []);
 
   const saved = statementReview(statement, workspace, snapshot);
   const typed = stagedTypes(workspace, card.id, snapshot, types);
@@ -212,7 +208,8 @@ export function StatementReview(props: Props) {
         return [{ transactionId: row.id, decision: membership.decision, bankPostingDate: membership.bankPostingDate, note: membership.note }];
       });
       await creditCardStore.getState().saveReview(budget, statement.id, initialRevision, snapshot, toSave, moves, Object.values(types));
-      if (onScreen.current) then();
+      // Saving raises the revision, which opens this review anew: only the address tells whether the user went elsewhere.
+      if (isShown()) then();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Couldn't save the review");
     } finally {

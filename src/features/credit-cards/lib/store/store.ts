@@ -473,7 +473,8 @@ export function createCreditCardStore(persistence: CreditCardPersistence = memor
         const near = (date: string) => closingDates.some((closing) => Math.abs(daysBetween(date, closing)) < SAME_CYCLE_DAYS);
         const others = card.noStatementDates.filter((date) => !near(date));
         if (none) {
-          if (closingDates.some((closing) => closing >= bankToday(card.bankTimeZone))) throw new Error("This billing cycle has not closed yet");
+          // The bank may have closed a saved statement some days before its predicted close.
+          if ((replaced ? [replaced.closingDate] : closingDates).some((closing) => closing >= bankToday(card.bankTimeZone))) throw new Error("This billing cycle has not closed yet");
           if (statements.some((entry) => entry.cardId === cardId && closingDates.some((closing) => sharesCycle(closing, entry)))) {
             throw new Error("A statement is saved for this billing cycle. Delete it first.");
           }

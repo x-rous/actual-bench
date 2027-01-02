@@ -61,3 +61,13 @@ it("carries the balance to a statement whose printed days hold a predicted close
   const read = snapshot([row({ id: "a", date: "2026-01-20", amount: -700 })], { from: "2025-12-01", to: "2026-04-30" });
   expect(statementReview(last, workspace(), read).carriedFrom).toBe("2026-01-10");
 });
+
+it("replaces an empty statement that the bank closed some days before the predicted close", async () => {
+  jest.useFakeTimers({ now: new Date("2027-01-09T12:00:00Z"), doNotFake: ["setTimeout", "setImmediate", "queueMicrotask", "nextTick"] });
+  const { card, cardId, store, workspace } = setup({ closingDay: 10 }, [facts("2026-12-10", 50000), facts("2027-01-08", 0, { minimumDueMinor: 0 })]);
+  const empty = workspace().statements.find((entry) => entry.closingDate === "2027-01-08")!;
+  await expect((async () => store.getState().setNoStatement("budget", cardId, card().revision, ["2027-01-10"], true))()).rejects.toThrow("has not closed yet");
+  await store.getState().setNoStatement("budget", cardId, card().revision, ["2027-01-08"], true, { id: empty.id, revision: empty.revision });
+  expect(card().noStatementDates).toEqual(["2027-01-10"]);
+  jest.useRealTimers();
+});

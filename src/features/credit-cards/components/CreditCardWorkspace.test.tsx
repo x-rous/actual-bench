@@ -458,3 +458,28 @@ it("doesn't pop up after routine saves, only after destructive ones", async () =
   await act(async () => { await creditCardStore.getState().updateCard("budget", id, revision, { ...input, creditLimitMinor: 1 }); });
   expect(screen.queryByText("Card settings saved")).not.toBeInTheDocument();
 });
+
+it("leaves the review after Save, goes on with Save and next, and stays where the user went meanwhile", async () => {
+  const card = register({ closingDay: 30 });
+  const first = record(card.id, september);
+  const second = record(card.id, { periodStart: "2026-10-01", closingDate: "2026-10-31", dueDate: "2026-11-20", balanceMinor: 0, minimumDueMinor: 0 });
+  const open = (id: string) => act(async () => { window.history.pushState(null, "", `?card=${card.id}&tab=statements&review=${id}`); });
+  const review = () => currentSearch().get("review");
+  render(<TestWorkspace />);
+  await open(first.id);
+  await saveClick(screen.getByRole("button", { name: "Save and next" }));
+  expect(review()).toBe(second.id);
+  await saveClick(screen.getByRole("button", { name: "Save" }));
+  expect(review()).toBeNull();
+
+  await open(first.id);
+  let finish = () => {};
+  const saving = jest.spyOn(creditCardStore.getState(), "saveReview").mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }) as never);
+  await saveClick(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Newer statement" }));
+  expect(review()).toBe(first.id);
+  await open(second.id);
+  await act(async () => { finish(); });
+  expect(review()).toBe(second.id);
+  saving.mockRestore();
+});

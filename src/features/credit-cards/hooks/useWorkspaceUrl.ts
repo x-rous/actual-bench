@@ -52,10 +52,12 @@ export function workspaceQuery(state: Partial<WorkspaceUrl>) {
   return query ? `?${query}` : "";
 }
 
+/** What the address says now, for code that ran on after the screen it was called from. */
+export const shownUrl = () => parseWorkspaceUrl(new URLSearchParams(window.location.search));
+
 /** Everything is on the page already, so the address changes in the browser alone: the app router would ask the server first. */
 function go(patch: Partial<WorkspaceUrl>, mode: "push" | "replace" = "push") {
-  const { pathname, search } = window.location;
-  const href = `${pathname}${workspaceQuery({ ...parseWorkspaceUrl(new URLSearchParams(search)), ...patch })}`;
+  const href = `${window.location.pathname}${workspaceQuery({ ...shownUrl(), ...patch })}`;
   if (mode === "push") window.history.pushState(null, "", href); else window.history.replaceState(null, "", href);
 }
 

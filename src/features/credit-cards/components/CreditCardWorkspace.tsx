@@ -16,7 +16,7 @@ import { creditCardStore, EMPTY_WORKSPACE } from "../lib/store/store";
 import { eligibleCardAccount } from "../lib/read/directory";
 import { useCreditCardDirectory, useCreditCardCategories } from "../hooks/useCreditCardDirectory";
 import { useCreditCardActivities, useCreditCardPlanAccounts } from "../hooks/useCreditCardActivity";
-import { parseWorkspaceUrl, useWorkspaceUrl, type WorkspaceTab } from "../hooks/useWorkspaceUrl";
+import { shownUrl, useWorkspaceUrl, type WorkspaceTab } from "../hooks/useWorkspaceUrl";
 import { cardReadSnapshot } from "../lib/readModel";
 import { bankToday, billingOn, type StatementDraft } from "../lib/cycles";
 import { formatCardDate } from "../lib/displayDates";
@@ -229,7 +229,7 @@ function ConnectedWorkspace({ connection }: { connection: ConnectionInstance }) 
         store.setNoStatement(budget, card.id, card.revision, rows.map((entry) => entry.closingDate), none, saved)
           .then(() => {
             // Another statement or card opened while this was saved stays open.
-            const shown = parseWorkspaceUrl(new URLSearchParams(window.location.search));
+            const shown = shownUrl();
             if (shown.card === url.card && shown.statement === url.statement) go({ statement: null }, "replace");
           }, (error: unknown) => store.reportFailure(budget, error));
       } catch (error: unknown) { store.reportFailure(budget, error); }
@@ -344,6 +344,7 @@ function ConnectedWorkspace({ connection }: { connection: ConnectionInstance }) 
       tools={<><span role="status" className="text-xs text-muted-foreground">{sourceText}</span>{refreshButton}{helpButton}</>}
       older={reviewStep(-1)}
       newer={reviewStep(1)}
+      isShown={() => shownUrl().review === reviewing.id}
       onClose={() => { setReviewed(reviewing.id); go({ review: null, tab: "statements", statement: null }); }}
       onEditFigures={() => setEditor({ kind: "statement", statement: reviewing, fromReview: true })}
       onMakePlan={(rowId) => setEditor({ kind: "plan", rowId })}
