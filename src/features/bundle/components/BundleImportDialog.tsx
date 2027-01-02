@@ -27,7 +27,7 @@ import { importPayeesFromCsv } from "@/features/payees/csv/payeesCsvImport";
 import { importCategoriesFromCsv } from "@/features/categories/csv/categoriesCsvImport";
 import { importTagsFromCsv } from "@/features/tags/csv/tagsCsvImport";
 import { importSchedulesFromCsv } from "@/features/schedules/csv/schedulesCsvImport";
-import { importRulesFromCsv } from "@/features/rules/csv/rulesCsvImport";
+import { csvUsesAccountGroup, importRulesFromCsv } from "@/features/rules/csv/rulesCsvImport";
 import { BUNDLE_ENTITY_LABELS } from "../lib/bundleExport";
 import { readBundleZip } from "../lib/bundleImport";
 import type { BundleEntityKey } from "../lib/bundleExport";
@@ -101,7 +101,7 @@ export function BundleImportDialog({ open, onOpenChange }: Props) {
   }
 
   function handleImportAll(files: BundleFileEntry[]) {
-    if (readGroups === undefined && files.some((f) => f.key === "rules" && f.csvText.includes("account_group"))) {
+    if (readGroups === undefined && files.some((f) => f.key === "rules" && csvUsesAccountGroup(f.csvText))) {
       void readGroupsAgain();
       toast.error(GROUPS_NOT_READ);
       return;

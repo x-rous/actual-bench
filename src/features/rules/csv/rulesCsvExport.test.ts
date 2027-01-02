@@ -100,6 +100,12 @@ describe("exportRulesToCsv", () => {
     expect(result).not.toContain("cat-1");
   });
 
+  it("writes the id of a contains condition as it is, for the import takes it so", () => {
+    const rule = { id: "r1", stage: "default", conditionsOp: "and", conditions: [{ field: "payee", op: "contains", value: "p1", type: "id" }], actions: [] };
+    const csv = exportRulesToCsv({ r1: { entity: rule, original: null, isNew: false, isUpdated: false, isDeleted: false, validationErrors: {} } } as never, { payees: { p1: { entity: { id: "p1", name: "Amazon" } } }, categories: {}, accounts: {}, categoryGroups: {} } as never);
+    expect(csv).toContain("payee,contains,p1");
+  });
+
   it("resolves oneOf array values with pipe separator", () => {
     const maps = {
       payees: {

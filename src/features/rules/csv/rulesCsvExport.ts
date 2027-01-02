@@ -17,10 +17,12 @@ function resolveIdToName(id: string, maps: EntityMaps): string {
 }
 
 function exportDisplayValue(
-  coa: { value: ConditionOrAction["value"]; type?: string },
+  coa: { value: ConditionOrAction["value"]; type?: string; op?: string },
   maps: EntityMaps
 ): string {
-  const { value, type } = coa;
+  const { value } = coa;
+  // These compare the id itself: the import takes them as they are written, so a name would not find the way back.
+  const type = ["contains", "doesNotContain", "matches"].includes(coa.op ?? "") ? "string" : coa.type;
   if (typeof value === "boolean") return value ? "true" : "false";
   if (Array.isArray(value)) {
     return value
@@ -72,7 +74,7 @@ export function encodeOptions(options: ConditionOrAction["options"]): string {
  * amount is a number in the spreadsheet and should stay one.
  */
 function exportTextValue(
-  coa: { value: ConditionOrAction["value"]; type?: string },
+  coa: { value: ConditionOrAction["value"]; type?: string; op?: string },
   maps: EntityMaps
 ): string {
   const rendered = exportDisplayValue(coa, maps);

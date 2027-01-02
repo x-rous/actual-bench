@@ -171,7 +171,9 @@ it("says what cannot be done, and why", async () => {
   await refused({ cards: [{ card: "X", kind: "text", text: "x" }] }, "Direct connection", reports({ writes: false }));
   await refused({ cards: [{ card: "X", kind: "forecast" }] }, "Balance Forecast Report");
   const sankey = (more: object) => reports(more).prepare({ cards: [{ card: "X", kind: "money-flow" }] });
-  expect([await sankey({ serverVersion: "26.12.0" }), await sankey({ serverVersion: "27.1.0" }), await sankey({})].map((a) => a.ok)).toEqual([false, true, true]);
+  expect(await sankey({ serverVersion: "26.12.0" })).toMatchObject({ ok: false });
+  expect(await sankey({ serverVersion: "27.1.0" })).toMatchObject({ ok: true, plan: { warnings: [] } });
+  expect(await sankey({})).toMatchObject({ ok: true, plan: { warnings: [expect.stringContaining("before 27.1.0")] } });
   expect(await reports({ flags: ["balanceForecastReport"] }).prepare({ cards: [{ card: "X", kind: "forecast", period: "next-6-months" }] })).toMatchObject({ ok: true });
   await refused({ cards: [{ card: "X" }] }, "needs a kind");
   await refused({ cards: [{ card: "X", kind: "spending", period: "this-year" }] }, "always shows this month");

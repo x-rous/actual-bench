@@ -11,7 +11,7 @@ import { useStagedStore } from "@/store/staged";
 import { GROUPS_NOT_READ, useAccountGroups } from "@/features/accounts/hooks/useAccountGroups";
 import { useRules } from "../hooks/useRules";
 import { exportRulesToCsv } from "../csv/rulesCsvExport";
-import { importRulesFromCsv } from "../csv/rulesCsvImport";
+import { csvUsesAccountGroup, importRulesFromCsv } from "../csv/rulesCsvImport";
 import type { SkipReason } from "../csv/rulesCsvImport";
 import { usesAccountGroup } from "../utils/ruleFields";
 import { RulesTable } from "./RulesTable";
@@ -236,7 +236,7 @@ export function RulesView() {
       const text = event.target?.result;
       if (typeof text !== "string") return;
 
-      if (groupsMissing(text.includes("account_group"))) return;
+      if (groupsMissing(csvUsesAccountGroup(text))) return;
       // Read fresh state at callback time for accurate name resolution
       const store = useStagedStore.getState();
       const result = importRulesFromCsv(text, {

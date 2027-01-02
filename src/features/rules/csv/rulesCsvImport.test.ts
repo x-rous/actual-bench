@@ -1,4 +1,4 @@
-import { importRulesFromCsv } from "./rulesCsvImport";
+import { csvUsesAccountGroup, importRulesFromCsv } from "./rulesCsvImport";
 import type { LookupMaps } from "./rulesCsvImport";
 
 const emptyMaps: LookupMaps = { payees: {}, categories: {}, accounts: {}, categoryGroups: {} };
@@ -204,6 +204,11 @@ describe("importRulesFromCsv", () => {
     if ("error" in result) throw new Error(result.error);
     expect(result.rules[0].conditions.map((c) => c.value)).toEqual([["p1"], "abc"]);
     expect([result.newPayees, result.skipReasons]).toEqual([[], []]);
+  });
+
+  it("tells a condition on the account group from a note with those words", () => {
+    const head = "rule_id,stage,conditions_op,row_type,field,op,value\n";
+    expect([csvUsesAccountGroup(`${head}r1,default,and,condition,account_group,is,Daily`), csvUsesAccountGroup(`${head}r1,default,and,condition,notes,contains,account_group`)]).toEqual([true, false]);
   });
 
   it("imports a template action (op=set-template) with options.template set", () => {

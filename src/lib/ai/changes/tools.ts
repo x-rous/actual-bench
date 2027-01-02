@@ -210,7 +210,7 @@ export const CHANGE_TOOLS = {
       })).max(24).optional().describe("In the order they should stand"),
       arrange: z.boolean().optional().describe("Lay all cards out again without gaps"),
     }),
-    guidance: "Bench places the cards: rows are filled from left to right. A good dashboard answers a few questions: a row of 3 or 4 totals first, then charts two in a row, a short text card as a heading only where it helps, 6 to 12 cards in all. total is one figure; spending is this month day by day beside another; calendar shows each day. Look up the user's own accounts and categories first and use those that matter. budget, money-flow and forecast need an experimental feature of Actual. get_details with kind dashboard shows the cards there are.",
+    guidance: "Bench places the cards: rows are filled from left to right. A good dashboard answers a few questions: a row of 3 or 4 totals first, then charts two in a row, a short text card as a heading only where it helps, 6 to 12 cards in all. total is one figure; spending is this month day by day beside another; calendar shows each day. Look up the user's own accounts and categories first and use those that matter. budget and forecast need an experimental feature of Actual, and money-flow only before Actual 27.1. get_details with kind dashboard shows the cards there are.",
   },
   tidy: {
     name: "change_tidy",

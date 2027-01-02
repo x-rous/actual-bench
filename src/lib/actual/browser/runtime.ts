@@ -245,7 +245,11 @@ export async function getBrowserApiRuntime(
         // other step; a failure stops here, and the next open still waits for this runtime to shut down.
         stillWanted();
         await withTimeout(discardLocalCopy(initResult.send, connection.budgetSyncId), "Replacing this browser's copy of the budget")
-          .catch((discardError: unknown) => { throw failed(discardError); });
+          .catch((discardError: unknown) => {
+            // The copy is still there and still damaged, whatever kept it from being replaced.
+            reportIfDamaged(error);
+            throw translateEngineError(discardError);
+          });
         timing.step("discard out-of-sync copy");
         stillWanted();
         await openBudget().catch((retryError: unknown) => { throw failed(retryError); });

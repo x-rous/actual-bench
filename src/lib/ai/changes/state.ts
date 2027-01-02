@@ -90,7 +90,7 @@ export function createState(transport: ActualBenchTransport, connection?: Connec
     entity: async (kind: EntityKind, id: string) => ((await READ[kind]()).find((e) => e.id === id) as (BaseEntity & Values) | undefined) ?? null,
     entities: (kind: EntityKind) => READ[kind](),
     /** Whether this connection can change dashboards, what Actual can show on them, and its custom reports. */
-    writesDashboards: !!transport.dashboards, /** Whether the Actual that people open is known to be from before 27.1.0. */ appBefore271: !!connection?.serverVersion && !since271(connection.serverVersion),
+    writesDashboards: !!transport.dashboards, /** Whether the Actual that people open is from before 27.1.0; null when its version is not known. */ appBefore271: connection?.serverVersion ? !since271(connection.serverVersion) : null,
     /** Whether its rules can have the conditions that came with 27.1.0. Where the version is not known, the server itself says no. */
     takesNewConditions: !connection || !("apiVersion" in connection && connection.apiVersion) || hasActual271(connection),
     flags: () => once("flags", () => readFlags(query)), reports: () => once("reports", () => readReports(query)),

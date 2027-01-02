@@ -108,7 +108,7 @@ export async function planDashboards(reader: ChangeReader, input: ChangeInput<"d
   const dir = await readDirectory(reader), reports = new Map((await state.reports()).map((r) => [r.id, r.name]));
   const names = new Map([...dir.accounts, ...dir.groups, ...dir.categories, ...dir.payees].map((e) => [e.id, e.name]));
   const called = (card: Pick<DashboardCard, "type" | "meta">) => cardName(card, reports), wide = (box: { width: number }) => (box.width === COLUMNS ? "full width" : `${box.width} of ${COLUMNS} columns wide`);
-  const items: ChangeItem[] = [], added: { line: Line; kind: CardKind; meta: CardMeta; size: { width: number; height: number } }[] = [], gone = new Set<string>(), resized = new Map<string, { width: number; height: number }>(), changed = new Map<string, { meta: CardMeta; was: DashboardCard }>();
+  const notes = new Set<string>(), items: ChangeItem[] = [], added: { line: Line; kind: CardKind; meta: CardMeta; size: { width: number; height: number } }[] = [], gone = new Set<string>(), resized = new Map<string, { width: number; height: number }>(), changed = new Map<string, { meta: CardMeta; was: DashboardCard }>();
   /** What a card is called by now: a line before this one can have renamed it. */
   const nowCalled = (c: DashboardCard) => called({ ...c, meta: changed.get(c.id)?.meta ?? c.meta });
   const card = (line: Line): DashboardCard => {
@@ -125,7 +125,9 @@ export async function planDashboards(reader: ChangeReader, input: ChangeInput<"d
       const kind = line.kind;
       if (!kind) throw new ToolError(`"${line.card}" needs a kind.`);
       const flag = kindOf(CARD_KINDS[kind].type)?.flag;
-      if (flag && (!flag[2] || state.appBefore271) && !(await state.flags()).has(flag[0])) throw new ToolError(`A card of the kind ${kind} stays empty in Actual until its experimental feature "${flag[1]}" is on, under Settings, Experimental features. Leave it out, or ask the user to switch that on first.`);
+      const off = flag && !(await state.flags()).has(flag[0]);
+      if (off && flag[2] && state.appBefore271 === null) notes.add(`In an Actual from ${flag[2]} a ${CARD_KINDS[kind].title} card stays empty until its experimental feature "${flag[1]}" is on, under Settings, Experimental features. Newer ones need nothing.`);
+      else if (off && (!flag[2] || state.appBefore271)) throw new ToolError(`A card of the kind ${kind} stays empty in Actual until its experimental feature "${flag[1]}" is on, under Settings, Experimental features. Leave it out, or ask the user to switch that on first.`);
       added.push({ line, kind, meta: await metaOf(reader, dir, kind, line, line.card.trim(), null), size: sizeOf(kind, line) });
       continue;
     }
@@ -166,6 +168,6 @@ export async function planDashboards(reader: ChangeReader, input: ChangeInput<"d
   const figures = added.some((a) => a.kind === "total" || a.kind === "spending" || a.kind === "cash-flow") || changed.size > 0;
   return {
     title: input.create ? `New dashboard ${name}` : `Dashboard ${name}`, items,
-    warnings: figures ? ["Actual works out the figures on its cards itself. Refunds, loan payments and starting balances can make them differ from Bench's.", ...(running ? ["An average there counts the month that is not over yet, so it is a little low until then."] : [])] : [],
+    warnings: [...notes, ...(figures ? ["Actual works out the figures on its cards itself. Refunds, loan payments and starting balances can make them differ from Bench's.", ...(running ? ["An average there counts the month that is not over yet, so it is a little low until then."] : [])] : [])],
   };
 }

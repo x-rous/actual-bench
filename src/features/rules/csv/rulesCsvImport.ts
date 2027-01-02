@@ -36,6 +36,12 @@ export type RulesImportError = {
   error: string;
 };
 
+/** Whether a file of rules has a condition on the account group, whose names need the groups of the budget. */
+export function csvUsesAccountGroup(text: string): boolean {
+  const [head, ...rows] = text.replace(/^\uFEFF/, "").split(/\r?\n/), at = parseCsvLine(head).findIndex((h) => h.trim().toLowerCase() === "field");
+  return rows.some((row) => row.includes("account_group") && parseCsvLine(row)[at]?.trim() === "account_group");
+}
+
 // ─── Name resolution ──────────────────────────────────────────────────────────
 
 function findIdByName(map: NamedEntityMap, name: string): string | undefined {
