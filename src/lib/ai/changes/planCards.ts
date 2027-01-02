@@ -1,5 +1,5 @@
 import type { ActivitySnapshot } from "@/features/credit-cards/lib/activity";
-import { billingOn, hasNoStatement, SAME_CYCLE_DAYS } from "@/features/credit-cards/lib/cycles";
+import { billingOn, hasNoStatement, nearestClosing, SAME_CYCLE_DAYS } from "@/features/credit-cards/lib/cycles";
 import { discoverPlans } from "@/features/credit-cards/lib/derive/planDiscovery";
 import { NEW_CARD_DEFAULTS, type BillingChange, type Card, type RepaymentPlan, type Statement, type Workspace } from "@/features/credit-cards/lib/models";
 import { statementReview } from "@/features/credit-cards/lib/statements";
@@ -147,18 +147,18 @@ export async function planCards(reader: ChangeReader, input: ChangeInput<"cards"
         if (found?.excessMinor) warnings.add(`${found.name}: ${money(found.excessMinor)} more came back to the card than was booked. A booking is missing, or a transfer has the wrong tag.`);
       } else if (line.do === "no-statement") {
         if (!line.closing_date) throw new ToolError("no-statement needs the closing_date of the cycle.");
-        const marked = hasNoStatement(card, line.closing_date), none = !line.expect_again;
+        const closing = nearestClosing(card, line.closing_date), marked = hasNoStatement(card, closing), none = !line.expect_again;
         if (marked === none) continue;
-        const saved = now().statements.find((s) => s.cardId === card.id && s.closingDate === line.closing_date);
+        const saved = now().statements.find((s) => s.cardId === card.id && (s.closingDate === line.closing_date || s.closingDate === closing));
         if (none && saved) {
           const activity = await reader.source.cardActivity?.(account.id), review = activity && statementReview(saved, now(), activity);
-          if (!review?.complete) throw new ToolError(`It could not be checked that the saved statement closed ${line.closing_date} is empty: its transactions are not all read or decided. Try again later, or look at it on the Credit Cards page.`);
-          if (review.memberships.some((m) => m.decision === "included")) throw new ToolError(`The statement closed ${line.closing_date} has transactions on it, so the bank did issue one.`);
+          if (!review?.complete) throw new ToolError(`It could not be checked that the saved statement closed ${saved.closingDate} is empty: its transactions are not all read or decided. Try again later, or look at it on the Credit Cards page.`);
+          if (review.memberships.some((m) => m.decision === "included")) throw new ToolError(`The statement closed ${saved.closingDate} has transactions on it, so the bank did issue one.`);
         }
-        await copy.getState().setNoStatement(budget, card.id, card.revision, [line.closing_date], none, none && saved ? { id: saved.id, revision: saved.revision } : undefined);
+        await copy.getState().setNoStatement(budget, card.id, card.revision, [closing], none, none && saved ? { id: saved.id, revision: saved.revision } : undefined);
         const [not, expected] = ["no statement issued", "statement expected"];
-        shown = [`Cycle of ${account.name} closing ${line.closing_date}`, saved ? figures(saved, false) : none ? expected : not, none ? not : expected];
-        if (saved) warnings.add(`The saved statement closed ${line.closing_date} is replaced, and its review goes with it.`);
+        shown = [`Cycle of ${account.name} closing ${closing}`, saved ? figures(saved, false) : none ? expected : not, none ? not : expected];
+        if (saved) warnings.add(`The saved statement closed ${saved.closingDate} is replaced, and its review goes with it.`);
       } else if (now().statements.some((s) => s.cardId === card.id && s.closingDate === line.closing_date)) {
         const { id, revision, ...old } = now().statements.find((s) => s.cardId === card.id && s.closingDate === line.closing_date)!;
         const next = {

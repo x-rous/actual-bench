@@ -136,3 +136,40 @@ it("keeps every field of a saved plan when it is saved again, also one without a
   expect(saved.mock.calls[0][3]).toEqual(plan);
   saved.mockRestore();
 });
+
+it("keeps a monthly amount that was typed or saved, also one equal to the even split", () => {
+  const { card, row: purchase, snapshot: read, workspace } = setup();
+  const { unmount } = render(<PlanEditor budget={BUDGET} card={card} row={purchase} workspace={workspace()} snapshot={read} available onClose={jest.fn()} />);
+  const month = () => screen.getByLabelText("Each month"), setMonths = (value: string) => fireEvent.change(screen.getByLabelText("Number of months"), { target: { value } });
+  fireEvent.change(month(), { target: { value: "" } });
+  setMonths("3");
+  expect(month()).toHaveValue("400.00");
+  fireEvent.change(month(), { target: { value: "400" } });
+  fireEvent.change(month(), { target: { value: "400.00" } });
+  setMonths("12");
+  expect(month()).toHaveValue("400.00");
+  unmount();
+  const plan = planSchema.parse({ id: "p1", cardId: card.id, revision: 1, name: "Laptop", recordedAs: "card-instalments", originalAmountMinor: 120000, startDate: "2026-09-01",
+    scheduleKind: "fixed", firstDueDate: "2026-10-03", instalmentCount: 6, instalmentMinor: 20000 });
+  render(<PlanEditor budget={BUDGET} card={card} plan={plan} workspace={workspace()} snapshot={read} available onClose={jest.fn()} />);
+  setMonths("12");
+  expect(month()).toHaveValue("200.00");
+});
+
+it("counts a small fee as a cost, not as rounding", () => {
+  const { card, row: purchase, snapshot: read, workspace } = setup();
+  render(<PlanEditor budget={BUDGET} card={card} row={purchase} workspace={workspace()} snapshot={read} available onClose={jest.fn()} />);
+  fireEvent.click(screen.getByRole("radio", { name: "As monthly charges" }));
+  fireEvent.change(screen.getByLabelText("Fee each month"), { target: { value: "0.01" } });
+  expect(screen.getByText("Costs 0.06 on top of 1,200.00")).toBeVisible();
+});
+
+it("picks options with the arrow keys from one tab stop, each with its meaning", () => {
+  const { card, workspace } = setup();
+  render(<PlanEditor budget={BUDGET} card={card} workspace={workspace()} snapshot={snapshot([])} available onClose={jest.fn()} />);
+  fireEvent.keyDown(screen.getByRole("radio", { name: "Active" }), { key: "ArrowRight" });
+  expect(screen.getByRole("radio", { name: "Finished" })).toBeChecked();
+  expect(screen.getByRole("radio", { name: "Finished" })).toHaveFocus();
+  expect(screen.getByRole("radio", { name: "Active" })).toHaveAttribute("tabindex", "-1");
+  expect(screen.getByRole("radio", { name: "Same amount monthly" })).toHaveAccessibleDescription("A set number of equal instalments.");
+});

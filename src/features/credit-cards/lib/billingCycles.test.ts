@@ -1,6 +1,6 @@
 import { closingAfter, cycleDates, hasNoStatement } from "./cycles";
 import { deriveCardView } from "./derive/cardView";
-import { statementDrafts } from "./statements";
+import { statementDrafts, statementReview } from "./statements";
 import { facts, row, setup, snapshot } from "./fixtures/testKit";
 
 const change = { effectiveDate: "2026-06-01", closingDay: 25, dueRule: { kind: "day-of-month" as const, value: 18 }, closingDaysBeforeDue: null };
@@ -43,4 +43,21 @@ it("tells apart a missing statement, a carried balance, no activity and one the 
   expect([hasNoStatement(quiet.card(), "2026-03-10"), hasNoStatement(quiet.card(), "2026-04-10")]).toEqual([true, false]);
   await quiet.store.getState().undo("budget");
   expect(hasNoStatement(quiet.card(), "2026-04-10")).toBe(true);
+});
+
+it("puts a mark on one cycle, also when two closes are near the date given", async () => {
+  const rule = { dueRule: { kind: "day-of-month" as const, value: 5 }, closingDaysBeforeDue: null };
+  const { card, cardId, store } = setup({ closingDay: 16, billingChanges: [{ effectiveDate: "2026-01-17", closingDay: 31, ...rule }] });
+  await store.getState().setNoStatement("budget", cardId, card().revision, ["2026-01-18"], true);
+  expect(card().noStatementDates).toEqual(["2026-01-16"]);
+  expect([hasNoStatement(card(), "2026-01-16"), hasNoStatement(card(), "2026-01-31")]).toEqual([true, false]);
+});
+
+it("carries the balance to a statement whose printed days hold a predicted close", () => {
+  const { workspace } = setup({ closingDay: 10, noStatementDates: ["2026-02-10"] }, [
+    facts("2026-01-10", 50000, { previousBalanceMinor: 0 }), facts("2026-03-31", 50700, { periodStart: "2026-03-01", previousBalanceMinor: null }),
+  ]);
+  const last = workspace().statements.find((entry) => entry.closingDate === "2026-03-31")!;
+  const read = snapshot([row({ id: "a", date: "2026-01-20", amount: -700 })], { from: "2025-12-01", to: "2026-04-30" });
+  expect(statementReview(last, workspace(), read).carriedFrom).toBe("2026-01-10");
 });

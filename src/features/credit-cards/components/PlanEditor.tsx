@@ -1,5 +1,5 @@
 "use client";
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,6 +44,17 @@ function evenMonthly(amount: string, months: string, fee: string, includesCosts:
   return minorToMajorText(Math.floor(principal.value / count) + (includesCosts && monthlyFee.ok ? monthlyFee.value ?? 0 : 0), 2);
 }
 
+/** The arrow keys pick the next or previous option; a group is one tab stop, on the picked one. */
+function radioKeys(event: KeyboardEvent<HTMLElement>) {
+  const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+  if (!by) return;
+  event.preventDefault();
+  const radios = [...event.currentTarget.querySelectorAll<HTMLElement>("[role=radio]")];
+  const next = radios[(radios.indexOf(event.target as HTMLElement) + by + radios.length) % radios.length];
+  next.focus();
+  next.click();
+}
+
 type Props = {
   budget: string;
   card: Card;
@@ -79,6 +90,8 @@ export function PlanEditor({ budget, card, row, plan, candidate, workspace, snap
   const [scheduleKind, setScheduleKind] = useState<RepaymentPlan["scheduleKind"]>(plan ? plan.scheduleKind : row ? "fixed" : null);
   const [months, setMonths] = useState(String(plan?.instalmentCount ?? (row ? 6 : "")));
   const [monthly, setMonthly] = useState(minorToMajorText(plan?.instalmentMinor ?? (row ? Math.floor(-row.amountMinor / 6) : null), 2));
+  /** Typed by hand or saved before: the other terms leave it alone. Emptied, it is worked out again. */
+  const [monthlyTyped, setMonthlyTyped] = useState(plan?.instalmentMinor != null);
   const dueRule = billingOn(card, bankToday(card.bankTimeZone)).dueRule;
   const dueDay = dueRule?.kind === "day-of-month" ? dueRule.value : 3;
   const [firstDue, setFirstDue] = useState(plan?.firstDueDate ?? (start ? addMonths(start, 1, dueDay) : ""));
@@ -194,8 +207,7 @@ export function PlanEditor({ budget, card, row, plan, candidate, workspace, snap
 
   // The monthly amount follows the other terms until it is typed: a hand-typed one is never replaced.
   const followTerms = (next: { amount?: string; months?: string; fee?: string; includesCosts?: boolean }) => {
-    const before = evenMonthly(amount, months, fee, includesCosts);
-    if (monthly.trim() && monthly !== before) return;
+    if (monthlyTyped) return;
     setMonthly(evenMonthly(next.amount ?? amount, next.months ?? months, next.fee ?? fee, next.includesCosts ?? includesCosts));
   };
   const chooseAccount = (id: string) => {
@@ -231,21 +243,24 @@ export function PlanEditor({ budget, card, row, plan, candidate, workspace, snap
     <Input id={`${prefix}-${label}`} value={text} placeholder={placeholder} onChange={(event) => update(event.target.value)} />);
   const date = (label: string, text: string, update: (value: string) => void) => field(label,
     <DateInput id={`${prefix}-${label}`} value={text} onValueChange={update} dateFormat={CARD_DATE_FORMAT} />);
+  // An id can hold no spaces: a list of ids is split on them.
+  const meaningId = (label: string, index: number) => `${prefix}-${label.replace(/\W+/g, "-")}-${index}`;
   // Every option says what it means before it is picked.
   const choice = <T extends string | null>(label: string, current: T, options: [T, string, string][], update: (value: T) => void) => <div
-    role="radiogroup" aria-label={label} className={cn("grid gap-2", options.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
-    {options.map(([option, title, meaning]) => <button
+    role="radiogroup" aria-label={label} onKeyDown={radioKeys} className={cn("grid gap-2", options.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
+    {options.map(([option, title, meaning], index) => <button
       key={String(option)}
       type="button"
       role="radio"
       aria-checked={current === option}
+      tabIndex={current === option ? 0 : -1}
       aria-label={title}
-      aria-describedby={`${prefix}-${label}-${option}`}
+      aria-describedby={meaningId(label, index)}
       onClick={() => update(option)}
       className={cn("flex flex-col gap-0.5 rounded-md border px-3 py-2 text-left text-xs", current === option ? "border-foreground ring-1 ring-foreground ring-inset" : "hover:bg-muted/50")}
     >
       <span className="text-sm font-medium">{title}</span>
-      <span id={`${prefix}-${label}-${option}`} className="text-muted-foreground">{meaning}</span>
+      <span id={meaningId(label, index)} className="text-muted-foreground">{meaning}</span>
     </button>)}
   </div>;
   const section = (title: string, children: ReactNode, aside?: ReactNode) => <section aria-label={title} className="space-y-3 border-b px-5 py-3.5 last:border-b-0">
@@ -291,8 +306,8 @@ export function PlanEditor({ budget, card, row, plan, candidate, workspace, snap
       };
   const left = transfers?.read && transfers.count ? Math.max(0, transfers.left) : value ? planTermsRemaining(value, card, today) : null;
   const extra = projection?.calculated ? projection.totalMinor - projection.principalMinor : 0;
-  // An even split rounded to the cent comes to less than one cent a month more: not a cost.
-  const costly = projection?.calculated ? extra > projection.rows.length : false;
+  // Without fees or a rate, an even split rounded to the cent comes to at most one cent a month more: not a cost.
+  const costly = projection?.calculated ? extra > projection.rows.length || (extra > 0 && (projection.upfrontFeeMinor + projection.monthlyFeesMinor > 0 || Boolean(value?.aprBps))) : false;
   const stateOf = (index: number, dueDate: string) => {
     if (!progress) return "";
     const at = index - 1 - progress.earlier;
@@ -310,9 +325,9 @@ export function PlanEditor({ budget, card, row, plan, candidate, workspace, snap
             <DialogTitle className="truncate">{plan ? `Edit instalment plan ${plan.name}` : "Add instalment plan"}</DialogTitle>
             <DialogDescription>Describe the plan and how Actual shows it. Bench never creates a transaction or extra debt.</DialogDescription>
           </div>
-          <div role="radiogroup" aria-label="Plan status" className="inline-flex shrink-0 overflow-hidden rounded-md border text-xs">
+          <div role="radiogroup" aria-label="Plan status" onKeyDown={radioKeys} className="inline-flex shrink-0 overflow-hidden rounded-md border text-xs">
             {([["active", "Active"], ["completed", "Finished"], ["cancelled", "Cancelled"]] as const).map(([option, text]) => <button
-              key={option} type="button" role="radio" aria-checked={status === option} onClick={() => setStatus(option)}
+              key={option} type="button" role="radio" aria-checked={status === option} tabIndex={status === option ? 0 : -1} onClick={() => setStatus(option)}
               className={cn("h-7 px-3 font-medium", status === option ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}
             >{text}</button>)}
           </div>
@@ -392,7 +407,7 @@ export function PlanEditor({ budget, card, row, plan, candidate, workspace, snap
               ], (next) => { setScheduleKind(next); if (next === "fixed") followTerms({}); })}
               {scheduled && <div className="grid grid-cols-3 gap-3">
                 {input("Number of months", months, (next) => { setMonths(next); followTerms({ months: next }); })}
-                {scheduleKind === "fixed" && input("Each month", monthly, setMonthly, "Worked out")}
+                {scheduleKind === "fixed" && input("Each month", monthly, (next) => { setMonthly(next); setMonthlyTyped(Boolean(next.trim())); }, "Worked out")}
                 {date("First one due", firstDue, setFirstDue)}
                 {scheduleKind === "minimum-deadline" && <div className="grid grid-cols-2 gap-3">
                   {input("Minimum %", minimumPercent, setMinimumPercent)}

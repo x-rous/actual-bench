@@ -125,7 +125,13 @@ export function StatementReview(props: Props) {
   const [editingNote, setEditingNote] = useState<string | null>(null);
   const [moving, setMoving] = useState<string[]>([]);
   const [moveTarget, setMoveTarget] = useState("");
-  useEffect(() => { heading.current?.focus(); }, []);
+  /** False once another view took the place of this review. */
+  const onScreen = useRef(false);
+  useEffect(() => {
+    onScreen.current = true;
+    heading.current?.focus();
+    return () => { onScreen.current = false; };
+  }, []);
 
   const saved = statementReview(statement, workspace, snapshot);
   const typed = stagedTypes(workspace, card.id, snapshot, types);
@@ -148,7 +154,9 @@ export function StatementReview(props: Props) {
   const breakdown = statementBreakdown(card, statement, draft, snapshot);
   const unsaved = Object.keys(drafts).length + Object.keys(types).length + moves.length;
   const { requestClose, confirmThen, discardDialog } = useDiscardChanges(unsaved > 0, onClose);
-  const steps = { older: older && (() => confirmThen(older)), newer: newer && (() => confirmThen(newer)) };
+  // Not while saving: what follows the save would leave the statement opened meanwhile, with its answers.
+  const step = (to: (() => void) | undefined) => (to && !saving ? () => confirmThen(to) : undefined);
+  const steps = { older: step(older), newer: step(newer) };
   // An explicit Unsure overrides the suggestion on screen; it is saved as no answer.
   const items = review.rows.map((row, index) => {
     const membership = review.memberships[index], type = transactionType(row, card, typed, snapshot);
@@ -204,7 +212,7 @@ export function StatementReview(props: Props) {
         return [{ transactionId: row.id, decision: membership.decision, bankPostingDate: membership.bankPostingDate, note: membership.note }];
       });
       await creditCardStore.getState().saveReview(budget, statement.id, initialRevision, snapshot, toSave, moves, Object.values(types));
-      then();
+      if (onScreen.current) then();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Couldn't save the review");
     } finally {

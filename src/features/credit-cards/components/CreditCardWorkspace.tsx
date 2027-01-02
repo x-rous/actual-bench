@@ -16,7 +16,7 @@ import { creditCardStore, EMPTY_WORKSPACE } from "../lib/store/store";
 import { eligibleCardAccount } from "../lib/read/directory";
 import { useCreditCardDirectory, useCreditCardCategories } from "../hooks/useCreditCardDirectory";
 import { useCreditCardActivities, useCreditCardPlanAccounts } from "../hooks/useCreditCardActivity";
-import { useWorkspaceUrl, type WorkspaceTab } from "../hooks/useWorkspaceUrl";
+import { parseWorkspaceUrl, useWorkspaceUrl, type WorkspaceTab } from "../hooks/useWorkspaceUrl";
 import { cardReadSnapshot } from "../lib/readModel";
 import { bankToday, billingOn, type StatementDraft } from "../lib/cycles";
 import { formatCardDate } from "../lib/displayDates";
@@ -227,7 +227,11 @@ function ConnectedWorkspace({ connection }: { connection: ConnectionInstance }) 
     const run = () => {
       try {
         store.setNoStatement(budget, card.id, card.revision, rows.map((entry) => entry.closingDate), none, saved)
-          .then(() => go({ statement: null }, "replace"), (error: unknown) => store.reportFailure(budget, error));
+          .then(() => {
+            // Another statement or card opened while this was saved stays open.
+            const shown = parseWorkspaceUrl(new URLSearchParams(window.location.search));
+            if (shown.card === url.card && shown.statement === url.statement) go({ statement: null }, "replace");
+          }, (error: unknown) => store.reportFailure(budget, error));
       } catch (error: unknown) { store.reportFailure(budget, error); }
     };
     if (!saved) { run(); return; }

@@ -2,7 +2,7 @@ import { createStore } from "zustand/vanilla";
 import { daysBetween } from "@/lib/financial-models/calendar/dates";
 import { generateId } from "@/lib/uuid";
 import type { ActivityRow, ActivitySnapshot } from "../activity";
-import { bankToday, billingDaysFrom, SAME_CYCLE_DAYS, trackingStart } from "../cycles";
+import { bankToday, billingDaysFrom, nearestClosing, SAME_CYCLE_DAYS, trackingStart } from "../cycles";
 import { formatCardDate } from "../displayDates";
 import { PLAN_ELIGIBLE_KINDS } from "../derive/families";
 import { currentPlanEntry } from "../derive/indexes";
@@ -459,7 +459,7 @@ export function createCreditCardStore(persistence: CreditCardPersistence = memor
         }, "Bank figures corrected");
       },
 
-      setNoStatement(budget, cardId, expected, closingDates, none, instead) {
+      setNoStatement(budget, cardId, expected, dates, none, instead) {
         const workspace = read(budget);
         const card = workspace.cards.find((entry) => entry.id === cardId);
         requireRevision(card, expected);
@@ -469,6 +469,7 @@ export function createCreditCardStore(persistence: CreditCardPersistence = memor
           if (replaced.cardId !== cardId || replaced.balanceMinor !== 0 || replaced.minimumDueMinor !== 0) throw new Error("Only a statement with nothing owed can be replaced");
         }
         const statements = workspace.statements.filter((entry) => entry.id !== instead?.id);
+        const closingDates = [...new Set(dates.map((date) => nearestClosing(card, date)))];
         const near = (date: string) => closingDates.some((closing) => Math.abs(daysBetween(date, closing)) < SAME_CYCLE_DAYS);
         const others = card.noStatementDates.filter((date) => !near(date));
         if (none) {

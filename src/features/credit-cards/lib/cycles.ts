@@ -115,6 +115,17 @@ export function closingAfter(card: BillingDays, date: string) {
   throw new Error("The last billing days of a card have no end");
 }
 
+/**
+ * The predicted close of the cycle a date stands for, so a mark on it is never read as another cycle's too.
+ * The date itself when no close is near it, or the card has no rule.
+ */
+export function nearestClosing(card: BillingDays, date: string) {
+  if (!hasClosingRule(card)) return date;
+  const after = closingAfter(card, addDays(date, -1)), before = shiftClosing(card, after, -1);
+  const close = daysBetween(before, date) <= daysBetween(date, after) ? before : after;
+  return Math.abs(daysBetween(close, date)) < SAME_CYCLE_DAYS ? close : date;
+}
+
 /** Calendar rules are predictions, with short months clamped by the shared calendar. */
 export function cycleDates(card: BillingDays, closingDate: string) {
   const periodStart = addDays(shiftClosing(card, closingDate, -1), 1);

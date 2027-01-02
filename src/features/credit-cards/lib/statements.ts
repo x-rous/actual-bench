@@ -1,11 +1,11 @@
 import { evidenceHash } from "./evidence";
-import { addDays, daysBetween, parseIsoDate } from "@/lib/financial-models/calendar/dates";
+import { addDays, parseIsoDate } from "@/lib/financial-models/calendar/dates";
 import type { ActivityRow, ActivitySnapshot } from "./activity";
 import type { Card, Decision, Statement, Workspace } from "./models";
-import { minorAmountSchema } from "./models";
+import { minorAmountSchema, sharesCycle } from "./models";
 import { safeIntegerSum } from "./minor";
 import { formatCardDate } from "./displayDates";
-import { cycleDates, hasClosingRule, hasNoStatement, isOpeningStatement, minimumEstimate, recentClosings, SAME_CYCLE_DAYS, shiftClosing, trackingStart, type StatementDraft } from "./cycles";
+import { cycleDates, hasClosingRule, hasNoStatement, isOpeningStatement, minimumEstimate, recentClosings, shiftClosing, trackingStart, type StatementDraft } from "./cycles";
 import { decisionsFor } from "./derive/indexes";
 import { planBalanceAt } from "./derive/planAccounts";
 
@@ -248,6 +248,7 @@ export const hasActivity = (snapshot: ActivitySnapshot, from: string, to: string
 /**
  * Whether the days between two saved statements are accounted for without one: nothing was posted in them, or the
  * user said of every cycle in them that the bank issued no statement. The balance then carries over to the later one.
+ * A predicted close in the later statement's own cycle can't be marked, so it isn't asked for.
  */
 function gapExplained(card: Card, prior: Statement, statement: Statement, snapshot: ActivitySnapshot) {
   const from = addDays(prior.closingDate, 1), to = addDays(statement.periodStart, -1);
@@ -255,7 +256,7 @@ function gapExplained(card: Card, prior: Statement, statement: Statement, snapsh
   if (!hasActivity(snapshot, from, to)) return true;
   if (!hasClosingRule(card)) return false;
   let cycles = 0;
-  for (let close = shiftClosing(card, prior.closingDate, 1); daysBetween(close, statement.closingDate) >= SAME_CYCLE_DAYS; close = shiftClosing(card, close, 1)) {
+  for (let close = shiftClosing(card, prior.closingDate, 1); close < statement.closingDate && !sharesCycle(close, statement); close = shiftClosing(card, close, 1)) {
     if (!hasNoStatement(card, close)) return false;
     cycles += 1;
   }
