@@ -42,6 +42,8 @@ export type CreditCardRead = {
   workspace: Workspace;
   /** Rows this build cannot read (for example a newer type value); kept, never coerced or deleted. */
   unsupported: number;
+  /** Unreadable card profiles within the total above. */
+  unsupportedCards: number;
 };
 
 const bool = (value: unknown) => value === 1;
@@ -176,7 +178,7 @@ export function readCreditCardWorkspace(db: SqliteDatabase, budgetSyncId: string
     limitChanges: byCard(limits.parsed),
   };
   const unsupported = cards.skipped + statements.skipped + decisions.skipped + types.skipped + plans.skipped + entries.skipped + limits.skipped;
-  return { workspace, unsupported };
+  return { workspace, unsupported, unsupportedCards: cards.skipped };
 }
 
 const requestSchema = z.strictObject({

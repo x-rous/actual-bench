@@ -57,7 +57,7 @@ export function useBudgetDrill(month: string, tracking: boolean, live: boolean) 
   const dialogs = (transactions || variance) && (
     <BudgetDisplayProvider value={{ showDecimals: true }}>
       {variance && <TopVarianceDriversDialog key={`${variance.entity}:${variance.id}`} target={variance} browserOptions={browserOptions} budgetMode={tracking ? "tracking" : "envelope"} onClose={() => setVariance(null)} onOpenSpendingAnalysis={(next) => { setOver(true); setTransactions(next); }} />}
-      {transactions && <BudgetTransactionsDialog key={`${transactions.entity}:${transactions.id}`} target={transactions} browserOptions={browserOptions} onClose={close}
+      {transactions && <BudgetTransactionsDialog key={`${transactions.entity}:${transactions.id}`} target={transactions} signedTrackingPlans={tracking} browserOptions={browserOptions} onClose={close}
         // Not from the variance, where the way back is to close it. Envelope has no balances to show for income.
         varianceLink={over || (!tracking && transactions.side !== "expense") ? undefined : { label: tracking ? "View variance →" : "View balance impact →", onOpen: (next) => { close(); setVariance(next); } }} />}
     </BudgetDisplayProvider>
