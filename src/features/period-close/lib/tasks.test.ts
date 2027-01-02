@@ -127,7 +127,11 @@ it("reads one range for all tasks, and nothing for ticked ones", () => {
 });
 
 describe("month tags", () => {
-  const span = spanOf("2026-11", "2026-12-10"), of = (entries: LedgerEntry[]) => { const p = planningOf(entries, span); return { in: p.in.map((u) => u.id), out: p.out.map((u) => u.id), conflicts: p.conflicts.map((u) => u.id) }; };
+  const span = spanOf("2026-11", "2026-12-10"), card = (entries: LedgerEntry[], cards?: ReadonlySet<string>) => planningOf(entries, span, cards).in.map((u) => u.id);
+  const bought = [entry({ id: "c", date: "2026-10-07", amountMinor: -500, accountId: "card", notes: "#2026-11" }), entry({ id: "b", date: "2026-10-07", amountMinor: -500, accountId: "bank", notes: "#2026-11" })];
+  // On a card the tag names the statement, so it plans nothing there.
+  expect(card(bought)).toEqual(["b", "c"]); expect(card(bought, new Set(["card"]))).toEqual(["b"]);
+  const of = (entries: LedgerEntry[]) => { const p = planningOf(entries, span); return { in: p.in.map((u) => u.id), out: p.out.map((u) => u.id), conflicts: p.conflicts.map((u) => u.id) }; };
   const noted = (id: string, date: string, notes: string | null) => entry({ id, date, amountMinor: -100, notes });
   it("move an entry in and out of the month by an exact tag only", () => {
     expect(of([noted("in", "2026-12-02", "#2026-11 Electricity"), noted("late", "2026-12-09", "Electricity #2026-11"), noted("out", "2026-11-28", "#2026-12 Holiday"), noted("none", "2026-12-03", "Internet"), noted("suffix", "2026-12-03", "#2026-11-extra"), noted("bad", "2026-12-03", "#2026-13"), noted("own", "2026-11-03", "#2026-11"), noted("twice", "2026-12-04", "#2026-11 #2026-11")])).toEqual({ in: ["in", "twice", "late"], out: ["out"], conflicts: [] });

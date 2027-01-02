@@ -34,7 +34,7 @@ describe("/api/credit-cards", () => {
   it("returns an empty workspace, then what a change set committed", async () => {
     const empty = await GET(new Request("http://bench/api/credit-cards?budgetSyncId=budget"));
     expect(empty.status).toBe(200);
-    expect(await empty.json()).toEqual({ workspace: expect.objectContaining({ cards: [], statements: [] }), unsupported: 0 });
+    expect(await empty.json()).toEqual({ workspace: expect.objectContaining({ cards: [], statements: [] }), unsupported: 0, unsupportedCards: 0 });
 
     const created = await putCard(card());
     expect(created.status).toBe(200);
