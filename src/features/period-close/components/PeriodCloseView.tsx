@@ -115,7 +115,7 @@ function Workspace({ connection }: { connection: ConnectionInstance }) {
       <h1 className="text-base font-semibold">Monthly Close</h1>
       <div className="ml-auto flex flex-wrap items-center gap-2">
         {kept && !close && !inSettings && <Button size="sm" variant="outline" disabled={checks.checking} onClick={checks.refresh}><RefreshCw className={cn(checks.checking && "animate-spin motion-reduce:animate-none")} />Check again</Button>}
-        <Button size="sm" variant="outline" disabled={!kept} aria-pressed={inSettings} onClick={() => { if (!inSettings) openSettings("general"); }}><Settings2 />Settings</Button>
+        {!inSettings && <Button size="sm" variant="outline" disabled={!kept} onClick={() => openSettings("general")}><Settings2 />Settings</Button>}
         {/* What acts on a month is not offered beside the settings of the budget. */}
         {inSettings ? null : close ? <Button size="sm" variant="outline" onClick={() => leave(() => setDialog("reopen"))}>Reopen month</Button>
           : <Button size="sm" disabled={!kept || !!why} title={why} onClick={() => leave(() => setDialog("close"))}>Close month</Button>}
