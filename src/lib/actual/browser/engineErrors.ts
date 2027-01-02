@@ -111,7 +111,7 @@ export async function discardLocalCopy(send: ActualApiSend, syncId: string): Pro
       // It answers with what went wrong instead of failing: going on would open the same copy again.
       const answer = await send<unknown>("delete-budget", { id: budget.id });
       if (answer === "opfs-unavailable") throw Object.assign(new Error("This browser's copy of the budget is out of reach"), { code: answer });
-      if (answer === "fail") throw new Error("This browser's copy of the budget couldn't be deleted. Close other Actual Bench tabs on this budget, reload the page and connect again.");
+      if (answer === "fail") throw Object.assign(new Error("This browser's copy of the budget couldn't be deleted. Close other Actual Bench tabs on this budget, reload the page and connect again."), { userFacing: true });
     }
   }
 }

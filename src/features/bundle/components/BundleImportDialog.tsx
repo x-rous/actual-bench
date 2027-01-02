@@ -21,6 +21,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useStagedStore } from "@/store/staged";
 import { generateId } from "@/lib/uuid";
+import { GROUPS_NOT_READ, useAccountGroups } from "@/features/accounts/hooks/useAccountGroups";
 import { importAccountsFromCsv } from "@/features/accounts/csv/accountsCsvImport";
 import { importPayeesFromCsv } from "@/features/payees/csv/payeesCsvImport";
 import { importCategoriesFromCsv } from "@/features/categories/csv/categoriesCsvImport";
@@ -70,6 +71,7 @@ export function BundleImportDialog({ open, onOpenChange }: Props) {
 
   const stageNew = useStagedStore((s) => s.stageNew);
   const pushUndo = useStagedStore((s) => s.pushUndo);
+  const { data: readGroups, refetch: readGroupsAgain } = useAccountGroups({ enabled: open });
 
   function closeAndReset() {
     onOpenChange(false);
@@ -99,6 +101,11 @@ export function BundleImportDialog({ open, onOpenChange }: Props) {
   }
 
   function handleImportAll(files: BundleFileEntry[]) {
+    if (readGroups === undefined && files.some((f) => f.key === "rules" && f.csvText.includes("account_group"))) {
+      void readGroupsAgain();
+      toast.error(GROUPS_NOT_READ);
+      return;
+    }
     const results: EntityResult[] = [];
     pushUndo();
 

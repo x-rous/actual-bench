@@ -6,6 +6,7 @@ import {
   ALLOCATION_METHODS,
   CONDITION_FIELDS,
   conditionDisplayField,
+  conditionValueKind,
   friendlyOp,
   isAllocationMethod,
 } from "../utils/ruleFields";
@@ -104,8 +105,9 @@ export function ConditionChip({
   const fieldDef = CONDITION_FIELDS[displayField];
   const fieldLabel = fieldDef?.label ?? field;
   const opLabel = friendlyOp(condition.op, fieldDef?.type);
-  const resolvedValues = resolveValues(field, condition.value, maps, CONDITION_FIELDS);
-  const isEntity = isEntityField(field, CONDITION_FIELDS);
+  // "contains" and "matches" compare the id itself, so their text is shown as it is.
+  const isEntity = isEntityField(field, CONDITION_FIELDS) && conditionValueKind(field, condition.op) !== "text";
+  const resolvedValues = isEntity || !isEntityField(field, CONDITION_FIELDS) ? resolveValues(field, condition.value, maps, CONDITION_FIELDS) : [{ label: valueToString(condition.value), missing: false }];
 
   return (
     <div className="flex items-center gap-1 flex-wrap">

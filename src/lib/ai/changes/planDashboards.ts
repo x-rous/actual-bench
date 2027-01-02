@@ -125,7 +125,7 @@ export async function planDashboards(reader: ChangeReader, input: ChangeInput<"d
       const kind = line.kind;
       if (!kind) throw new ToolError(`"${line.card}" needs a kind.`);
       const flag = kindOf(CARD_KINDS[kind].type)?.flag;
-      if (flag && !(await state.flags()).has(flag[0])) throw new ToolError(`A card of the kind ${kind} stays empty in Actual until its experimental feature "${flag[1]}" is on, under Settings, Experimental features. Leave it out, or ask the user to switch that on first.`);
+      if (flag && (!flag[2] || state.appBefore271) && !(await state.flags()).has(flag[0])) throw new ToolError(`A card of the kind ${kind} stays empty in Actual until its experimental feature "${flag[1]}" is on, under Settings, Experimental features. Leave it out, or ask the user to switch that on first.`);
       added.push({ line, kind, meta: await metaOf(reader, dir, kind, line, line.card.trim(), null), size: sizeOf(kind, line) });
       continue;
     }

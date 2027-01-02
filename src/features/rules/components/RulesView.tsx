@@ -8,10 +8,12 @@ import { Button } from "@/components/ui/button";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { CSV_MAX_BYTES } from "@/lib/csv";
 import { useStagedStore } from "@/store/staged";
+import { GROUPS_NOT_READ, useAccountGroups } from "@/features/accounts/hooks/useAccountGroups";
 import { useRules } from "../hooks/useRules";
 import { exportRulesToCsv } from "../csv/rulesCsvExport";
 import { importRulesFromCsv } from "../csv/rulesCsvImport";
 import type { SkipReason } from "../csv/rulesCsvImport";
+import { usesAccountGroup } from "../utils/ruleFields";
 import { RulesTable } from "./RulesTable";
 import { RuleDrawer } from "./RuleDrawer";
 import { MergeRulesDialog } from "./MergeRulesDialog";
@@ -37,6 +39,7 @@ export function RulesView() {
   const stagedAccounts       = useStagedStore((s) => s.accounts);
   const stagedCategoryGroups = useStagedStore((s) => s.categoryGroups);
   const stagedAccountGroups  = useStagedStore((s) => s.accountGroups);
+  const { data: readGroups, refetch: readGroupsAgain } = useAccountGroups();
   const pushUndo             = useStagedStore((s) => s.pushUndo);
   const stageNew             = useStagedStore((s) => s.stageNew);
 
@@ -187,7 +190,16 @@ export function RulesView() {
 
   // ── Export ────────────────────────────────────────────────────────────────────
 
+  /** Names of account groups can only be written and read once the groups are here. */
+  function groupsMissing(needed: boolean): boolean {
+    if (!needed || readGroups !== undefined) return false;
+    void readGroupsAgain();
+    toast.error(GROUPS_NOT_READ);
+    return true;
+  }
+
   function handleExportCsv() {
+    if (groupsMissing(Object.values(stagedRules).some((s) => !s.isDeleted && usesAccountGroup(s.entity)))) return;
     const csv = exportRulesToCsv(stagedRules, {
       payees:         stagedPayees,
       categories:     stagedCategories,
@@ -224,6 +236,7 @@ export function RulesView() {
       const text = event.target?.result;
       if (typeof text !== "string") return;
 
+      if (groupsMissing(text.includes("account_group"))) return;
       // Read fresh state at callback time for accurate name resolution
       const store = useStagedStore.getState();
       const result = importRulesFromCsv(text, {

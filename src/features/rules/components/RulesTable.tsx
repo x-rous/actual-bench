@@ -13,6 +13,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { ConfirmState } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { useStagedStore } from "@/store/staged";
+import { useKnownAccountGroups } from "@/features/accounts/hooks/useAccountGroups";
 import { generateId } from "@/lib/uuid";
 import { buildRuleDeleteWarning, buildRuleBulkDeleteWarning } from "@/lib/usageWarnings";
 import { rulePreview } from "../utils/rulePreview";
@@ -68,7 +69,7 @@ export function RulesTable({ onEdit, onMerge, payeeId, categoryId, accountId }: 
   const categories = useStagedStore((s) => s.categories);
   const accounts = useStagedStore((s) => s.accounts);
   const categoryGroups = useStagedStore((s) => s.categoryGroups);
-  const accountGroups = useStagedStore((s) => s.accountGroups);
+  const accountGroups = useKnownAccountGroups();
   const schedules = useStagedStore((s) => s.schedules);
   const stageDelete = useStagedStore((s) => s.stageDelete);
   const stageNew = useStagedStore((s) => s.stageNew);

@@ -10,6 +10,7 @@ import { rulePreview, type EntityMaps } from "@/features/rules/utils/rulePreview
 import type { BaseEntity } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
 import type { ToolResult } from "./definitions";
+import { readAccountGroups } from "./detailTools";
 import { money } from "@/features/financial-insights/format";
 import { monthLabel, monthOf } from "@/lib/financial-insights/period";
 import { shiftDate } from "@/lib/reconciliation/match/matcher";
@@ -26,8 +27,8 @@ const SEVERITY = { error: "broken", warning: "look at it", info: "could be bette
 
 /** The findings of Rule Diagnostics that were not dismissed there. */
 export async function diagnoseRules(source: ToolSource) {
-  const list = await source.rules(), payees = await source.payees(), accounts = await source.accounts(), schedules = await source.schedules(), { categories, groups, dismissals } = await source.upkeep();
-  const maps: EntityMaps = { payees: asSaved(payees), categories: asSaved(categories), accounts: asSaved(accounts), categoryGroups: asSaved(groups), schedules: asSaved(schedules) }, byId = new Map(list.map((r) => [r.id, r]));
+  const list = await source.rules(), payees = await source.payees(), accounts = await source.accounts(), schedules = await source.schedules(), accountGroups = await readAccountGroups(source), { categories, groups, dismissals } = await source.upkeep();
+  const maps: EntityMaps = { payees: asSaved(payees), categories: asSaved(categories), accounts: asSaved(accounts), categoryGroups: asSaved(groups), ...(accountGroups ? { accountGroups: asSaved(accountGroups) } : {}), schedules: asSaved(schedules) }, byId = new Map(list.map((r) => [r.id, r]));
   const report = await runDiagnostics(buildWorkingSet(asSaved(list), maps)), { visible, dismissed } = applyDismissals(report.findings, dismissals, byId);
   const words = (id: string) => { const rule = byId.get(id); return rule ? shorten(rulePreview(rule, maps), 220)! : "a rule"; };
   return { list, visible, dismissed, words };

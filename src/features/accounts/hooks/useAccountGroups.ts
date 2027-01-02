@@ -7,6 +7,7 @@ import { isAccountGroupsUnsupported } from "@/lib/api/accountGroups";
 import { useConnectionStore, selectActiveInstance } from "@/store/connection";
 import { useStagedStore } from "@/store/staged";
 import type { AccountGroup } from "@/types/entities";
+import type { StagedMap } from "@/types/staged";
 
 /**
  * Fetches account groups into the staged store.
@@ -46,4 +47,17 @@ export function useAccountGroups(options: { enabled?: boolean } = {}) {
     /** True once the server has answered and it has account groups. */
     supported: Array.isArray(query.data),
   };
+}
+
+/** Said when rules that use account groups are imported or exported before the groups were read. */
+export const GROUPS_NOT_READ = "These rules use account groups, which could not be read yet. Try again in a moment.";
+
+/**
+ * The staged account groups once the server has given them; undefined before that, after a failed read and on a server without
+ * them. An empty map means that the budget has none, so a group a rule names is only called deleted when that is known.
+ */
+export function useKnownAccountGroups(): StagedMap<AccountGroup> | undefined {
+  const { data } = useAccountGroups(), staged = useStagedStore((s) => s.accountGroups);
+  // Read is not yet staged: the copy follows a moment later.
+  return data?.every((group) => Object.hasOwn(staged, group.id)) ? staged : undefined;
 }

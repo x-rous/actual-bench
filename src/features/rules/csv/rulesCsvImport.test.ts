@@ -192,6 +192,20 @@ describe("importRulesFromCsv", () => {
     expect(result.rules[0].conditions[0].value).toEqual(["p1", "p2"]);
   });
 
+  it("keeps a list of one as a list, and text compared with an id as it is", () => {
+    const csv = [
+      "rule_id,stage,conditions_op,row_type,field,op,value",
+      "r1,default,and,condition,payee,oneOf,Amazon",
+      "r1,,,condition,account_group,contains,abc",
+    ].join("\n");
+
+    const result = importRulesFromCsv(csv, makeMaps([{ id: "p1", name: "Amazon" }]));
+
+    if ("error" in result) throw new Error(result.error);
+    expect(result.rules[0].conditions.map((c) => c.value)).toEqual([["p1"], "abc"]);
+    expect([result.newPayees, result.skipReasons]).toEqual([[], []]);
+  });
+
   it("imports a template action (op=set-template) with options.template set", () => {
     const csv = [
       "rule_id,stage,conditions_op,row_type,field,op,value",

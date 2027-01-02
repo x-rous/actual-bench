@@ -1,4 +1,4 @@
-import { getValidOps, isValidOp } from "@/features/rules/utils/ruleFields";
+import { getValidOps, isValidOp, needsActual271 } from "@/features/rules/utils/ruleFields";
 import { rulePreview, type EntityMaps } from "@/features/rules/utils/rulePreview";
 import { fold } from "@/lib/ai/tools/shared";
 import { ToolError } from "@/lib/ai/tools/source";
@@ -19,7 +19,7 @@ const mapsOf = (dir: Directory): EntityMaps => ({ payees: asMap(dir.payees), cat
 const number = (value: unknown, field: string): number => { const n = typeof value === "string" ? Number(value.replace(/,/g, "")) : value; if (typeof n !== "number" || !Number.isFinite(n)) throw new ToolError(`${field} needs a plain number, such as 12.50.`); return n; };
 const yes = (value: unknown, field: string): boolean => { if (value === true || value === "true") return true; if (value === false || value === "false") return false; throw new ToolError(`${field} is true or false.`); };
 const text = (value: unknown, field: string): string => { if (typeof value !== "string" || !value.trim()) throw new ToolError(`${field} needs a value.`); return value.trim(); };
-const TEXT_OPS = ["contains", "doesNotContain", "matches", "hasTags", "hasAnyTag", "hasNoneOfTags"];
+const TAG_OPS = ["hasTags", "hasAnyTag", "hasNoneOfTags"], TEXT_OPS = ["contains", "doesNotContain", "matches", ...TAG_OPS];
 
 function idOf(dir: Directory, field: string, name: string, steps: Step[]): string {
   if (field === "account") return dir.account(name).id;
@@ -29,9 +29,11 @@ function idOf(dir: Directory, field: string, name: string, steps: Step[]): strin
   const payee = payeeOrNew(dir, name); steps.push(...payee.steps); return payee.id;
 }
 
-function condition(dir: Directory, when: When, steps: Step[]): ConditionOrAction {
+/** `old`: the conditions the rule has already, which an older server can keep. */
+function condition(dir: Directory, when: When, steps: Step[], takesNew: boolean, old: readonly ConditionOrAction[]): ConditionOrAction {
   const field = when.field.startsWith("amount") ? "amount" : when.field, options = when.field === "amount-inflow" ? { inflow: true } : when.field === "amount-outflow" ? { outflow: true } : null;
   if (!isValidOp(field, when.op)) throw new ToolError(`${field} does not take "${when.op}". It takes ${getValidOps(field).join(", ")}.`);
+  if (!takesNew && needsActual271({ field, op: when.op }) && !old.some((c) => c.field === field && c.op === when.op)) throw new ToolError(`${field === "account_group" ? field : when.op} needs Actual 27.1.0, and the HTTP API server of this budget runs an older one. It has to be updated first.`);
   const isEntity = ["account", "account_group", "category", "category_group", "payee"].includes(field);
   // Actual compares these with the id of the thing, not its name, so such a rule would never match.
   if (isEntity && TEXT_OPS.includes(when.op)) throw new ToolError(`${when.op} does not look at the name of a ${field.replace("_", " ")}. Use is or oneOf with exact names, or imported_payee ${when.op} for the bank's text.`);
@@ -48,7 +50,7 @@ function condition(dir: Directory, when: When, steps: Step[]): ConditionOrAction
   const type = isEntity ? "id" : "string";
   const one = (value: unknown) => (isEntity ? idOf(dir, field, text(value, of), steps) : text(value, of));
   if (when.op === "oneOf" || when.op === "notOneOf") return made((Array.isArray(when.value) ? when.value : [when.value]).map(one), type);
-  const value = one(Array.isArray(when.value) ? when.value[0] : when.value);
+  const value = one(Array.isArray(when.value) ? (TAG_OPS.includes(when.op) ? when.value.join(" ") : when.value[0]) : when.value);
   if (when.op === "matches") { try { new RegExp(value); } catch { throw new ToolError(`"${value}" is not a valid regular expression.`); } }
   return made(value, type);
 }
@@ -90,7 +92,7 @@ export async function planRules(reader: ChangeReader, input: ChangeInput<"rules"
     if (old && old.actions.some((a) => a.options?.splitIndex) && line.then) throw new ToolError("This rule makes splits. Change what it does on the Rules page.");
     const steps: Step[] = [], after: RuleValues = {
       stage: line.stage ?? old?.stage ?? "default", conditionsOp: line.match ? (line.match === "any" ? "or" : "and") : old?.conditionsOp ?? "and",
-      conditions: line.when?.length ? line.when.map((w) => condition(dir, w, steps)) : old!.conditions, actions: line.then?.length ? line.then.map((t) => action(dir, t, steps)) : old!.actions,
+      conditions: line.when?.length ? line.when.map((w) => condition(dir, w, steps, reader.state.takesNewConditions, old?.conditions ?? [])) : old!.conditions, actions: line.then?.length ? line.then.map((t) => action(dir, t, steps)) : old!.actions,
     };
     const rule: Rule = { id: old?.id ?? dir.newRef(), ...after }, next = words(rule);
     if (after.actions.some((a) => a.op === "delete-transaction")) warnings.add("This rule deletes transactions by itself, also ones that come from your bank.");

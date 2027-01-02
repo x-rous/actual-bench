@@ -1,6 +1,8 @@
 import { safeFilter } from "@/lib/ai/tools/querySafety";
 import type { RowState, TransactionPreflight } from "@/lib/actual/transactionStructure";
 import type { ActualBenchTransport, SyncSourceTransaction, TransportBudgetMonth, TransportBudgetMonthCategory } from "@/lib/actual/transport";
+import { hasActual271, since271 } from "@/lib/actual/version";
+import type { ConnectionInstance } from "@/store/connection";
 import { readDashboards, readFlags, readReports } from "@/lib/ai/dashboard";
 import { toAccountNoteId, toBudgetNoteId } from "@/lib/api/noteIds";
 import type { BaseEntity } from "@/types/entities";
@@ -46,7 +48,7 @@ function indexed(found: readonly SyncSourceTransaction[]): Map<string, EntryNow>
 
 const USED_BY: Partial<Record<EntityKind, string>> = { account: "account", category: "category", payee: "payee" };
 
-export function createState(transport: ActualBenchTransport) {
+export function createState(transport: ActualBenchTransport, connection?: ConnectionInstance) {
   const kept = new Map<string, Promise<unknown>>();
   const once = <T>(key: string, read: () => Promise<T>): Promise<T> => {
     const known = kept.get(key) as Promise<T> | undefined;
@@ -88,7 +90,10 @@ export function createState(transport: ActualBenchTransport) {
     entity: async (kind: EntityKind, id: string) => ((await READ[kind]()).find((e) => e.id === id) as (BaseEntity & Values) | undefined) ?? null,
     entities: (kind: EntityKind) => READ[kind](),
     /** Whether this connection can change dashboards, what Actual can show on them, and its custom reports. */
-    writesDashboards: !!transport.dashboards, flags: () => once("flags", () => readFlags(query)), reports: () => once("reports", () => readReports(query)),
+    writesDashboards: !!transport.dashboards, /** Whether the Actual that people open is known to be from before 27.1.0. */ appBefore271: !!connection?.serverVersion && !since271(connection.serverVersion),
+    /** Whether its rules can have the conditions that came with 27.1.0. Where the version is not known, the server itself says no. */
+    takesNewConditions: !connection || !("apiVersion" in connection && connection.apiVersion) || hasActual271(connection),
+    flags: () => once("flags", () => readFlags(query)), reports: () => once("reports", () => readReports(query)),
     /** The month of the first entry there is. */
     firstMonth: () => once("firstMonth", async () => (await query<{ date: string }>({ table: "transactions", select: ["date"], orderBy: [{ date: "asc" }], limit: 1 }))[0]?.date.slice(0, 7) ?? null),
     /** Hundredths, as Actual adds them up. */

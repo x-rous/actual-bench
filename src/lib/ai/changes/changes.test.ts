@@ -218,6 +218,11 @@ it("writes schedules and rules the way Actual keeps them", async () => {
   await b.apply(done.undo);
   expect(b.db.schedules).toMatchObject([{ id: "s1", amount: -100000 }]);
 
+  const tagged = { items: [{ do: "create", when: [{ field: "notes", op: "hasNoneOfTags", value: ["#a", "#b"] }], then: [{ set: "category", to: "Food" }] }] };
+  const on = (apiVersion: string) => planChange({ today: "2026-06-15", source: b.source, state: createState(b.transport, { mode: "http-api", apiVersion } as never) }, "rules", tagged);
+  expect(await on("26.12.1")).toMatchObject({ ok: false, error: expect.stringContaining("needs Actual 27.1.0") });
+  expect(await on("27.1.0")).toMatchObject({ ok: true, plan: { items: [{ next: expect.stringContaining("#a #b") }] } });
+
   const rule = { do: "create", when: [{ field: "imported_payee", op: "contains", value: "BAKERY" }, { field: "amount-outflow", op: "lt", value: "20" }], then: [{ set: "category", to: "Food" }] };
   const rules = await b.planned("rules", { items: [rule] }); await b.apply(rules.items);
   expect(b.db.rules[0]).toMatchObject({ stage: "default", conditionsOp: "and", conditions: [{ field: "imported_payee", op: "contains", value: "BAKERY" }, { field: "amount", op: "lt", value: 20, options: { outflow: true } }], actions: [{ op: "set", field: "category", value: "food" }] });

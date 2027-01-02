@@ -7,6 +7,11 @@ import { isBrowserApiConnection, type ConnectionInstance } from "@/store/connect
 export function hasActual271(connection: ConnectionInstance | null | undefined): boolean {
   if (!connection) return false;
   if (isBrowserApiConnection(connection)) return true;
-  const [year, month] = (connection.apiVersion ?? "").replace(/^v/, "").split(".").map(Number);
+  return since271(connection.apiVersion);
+}
+
+/** Whether a version of Actual, such as 27.1.0, is 27.1.0 or later. */
+export function since271(version: string | undefined): boolean {
+  const [year, month] = (version ?? "").replace(/^v/, "").split(".").map(Number);
   return year > 27 || (year === 27 && month >= 1);
 }

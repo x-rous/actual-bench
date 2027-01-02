@@ -7,8 +7,8 @@ import type { ConditionOrAction, Rule, RuleStage } from "@/types/entities";
  */
 
 export type RuleEntry = { accountId: string; date: string; amount: number; payeeId: string | null; categoryId: string | null; notes: string | null; importedPayee: string | null; cleared: boolean; reconciled: boolean };
-/** `groupOf`: the group of a category. `accountGroupOf`: that of an account, left out where the groups were not read. `offBudget`: the accounts that are off budget. */
-export type RuleContext = { groupOf: (categoryId: string) => string | undefined; accountGroupOf?: (accountId: string) => string | null; offBudget: ReadonlySet<string> };
+/** `groupOf`: the group of a category. `accountGroupOf`: that of an account, null without one and undefined for an account that is not known; left out where the groups were not read. `offBudget`: the accounts that are off budget. */
+export type RuleContext = { groupOf: (categoryId: string) => string | undefined; accountGroupOf?: (accountId: string) => string | null | undefined; offBudget: ReadonlySet<string> };
 export type RuleRun = { after: RuleEntry; /** The rules that fitted, in the order they ran. */ by: Rule[]; /** Why the result is not certain: a rule that fits does something that only Actual can do. */ stuck: string | null };
 
 const SCORE: Record<string, number> = { is: 10, isNot: 10, oneOf: 9, notOneOf: 9, isapprox: 5, isbetween: 5 };
@@ -38,7 +38,7 @@ export function holds(c: ConditionOrAction, e: RuleEntry, context: RuleContext):
   if (!read || (c.field === "account_group" && !context.accountGroupOf)) return null;
   if (c.op === "onBudget" || c.op === "offBudget") return context.offBudget.has(e.accountId) === (c.op === "offBudget");
   let now = read(e, context);
-  if (now === undefined) return false;
+  if (now === undefined) return c.field === "account_group" ? null : false;
   const isText = TEXT.includes(c.field!), isAmount = c.field === "amount", text = (v: unknown) => (isText ? String(v ?? "").toLowerCase() : v);
   // Actual lower-cases what the entry has, ids too, but not the id in the rule: one with capitals, as its first Income group has, never fits.
   if (typeof now === "string") now = now.toLowerCase();

@@ -377,3 +377,6 @@ export const STAGE_LABELS: Record<string, string> = table({
 
 export const STAGE_OPTIONS = ["pre", "default", "post"] as const;
 export const CONDITIONS_OP_OPTIONS = ["and", "or"] as const;
+
+/** Whether a rule looks at the account group, which needs the groups of the budget to be read. */
+export const usesAccountGroup = (rule: { conditions: readonly { field?: string }[] }): boolean => rule.conditions.some((c) => c.field === "account_group");

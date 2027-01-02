@@ -114,6 +114,8 @@ function resolveValue(
   newPayees: Payee[],
   badRefs: string[]
 ): { value: ConditionOrAction["value"]; type: string } {
+  // These compare the id itself, so what is written is not a name to look up.
+  if (fieldDefs[field]?.type === "id" && ["contains", "doesNotContain", "matches"].includes(op)) return { value: rawValue, type: "id" };
   const isMulti = op === "oneOf" || op === "notOneOf";
   if (isMulti && rawValue.includes("|")) {
     const parts = rawValue.split("|").map((p) => p.trim()).filter(Boolean);
@@ -122,7 +124,9 @@ function resolveValue(
     );
     return { value: resolved, type: "id" };
   }
-  return resolveScalarValue(field, rawValue, maps, fieldDefs, createdPayees, newPayees, badRefs);
+  const one = resolveScalarValue(field, rawValue, maps, fieldDefs, createdPayees, newPayees, badRefs);
+  // A list of one has no separator, and Actual still takes only a list.
+  return isMulti ? { value: rawValue.trim() ? [one.value as string] : [], type: one.type } : one;
 }
 
 // ─── Formula guard ────────────────────────────────────────────────────────────

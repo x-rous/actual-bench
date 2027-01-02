@@ -22,7 +22,7 @@ it("reads the conditions of Actual 27.1.0: none of some tags, and the group of a
   const none = (value: string, notes: string | null = entry.notes) => holds({ field: "notes", op: "hasNoneOfTags", value }, { ...entry, notes }, context);
   expect([none("#home"), none("#home #work"), none("#home", null), none("")]).toEqual([true, false, true, false]);
   const group = (op: string, value: string, more: object = { accountGroupOf: (id: string) => (id === "bank" ? "daily" : null) }) => holds({ field: "account_group", op, value }, entry, { ...context, ...more });
-  expect([group("is", "daily"), group("is", "cards"), group("isNot", "cards"), group("is", "daily", {})]).toEqual([true, false, true, null]);
+  expect([group("is", "daily"), group("is", "cards"), group("isNot", "cards"), group("is", "daily", {}), group("isNot", "daily", { accountGroupOf: () => undefined })]).toEqual([true, false, true, null, null]);
 });
 
 it("does not guess at a date that Actual would not take", () => {

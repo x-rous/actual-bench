@@ -38,7 +38,7 @@ type Kind = {
   /** It can be narrowed to accounts, categories or payees. */
   narrows: boolean;
   /** An experimental feature of Actual, by its key and the name in its settings. Without it the place of the card stays empty. */
-  flag?: [key: string, name: string];
+  flag?: [key: string, name: string, only?: "before 27.1.0"];
 };
 export const CARD_KINDS = {
   total: { type: "summary-card", title: "Summary", shows: "one figure", width: 3, height: 2, least: [2, 2], period: "this-month", narrows: true },
@@ -48,7 +48,7 @@ export const CARD_KINDS = {
   calendar: { type: "calendar-card", title: "Calendar", shows: "income and spending on each day", width: 6, height: 4, least: [3, 2], period: "this-month", narrows: true },
   "age-of-money": { type: "age-of-money-card", title: "Age of Money", shows: "how old the money is when it is spent", width: 6, height: 3, least: [3, 2], period: "last-12-months", narrows: true },
   budget: { type: "budget-analysis-card", title: "Budget Analysis", shows: "budgeted, spent and balance by month", width: 6, height: 3, least: [3, 2], period: "last-6-months", narrows: true, flag: ["budgetAnalysisReport", "Budget Analysis Report"] },
-  "money-flow": { type: "sankey-card", title: "Sankey", shows: "where the money goes, as a flow", width: 12, height: 4, least: [3, 3], period: "this-month", narrows: true },
+  "money-flow": { type: "sankey-card", title: "Sankey", shows: "where the money goes, as a flow", width: 12, height: 4, least: [3, 3], period: "this-month", narrows: true, flag: ["sankeyReport", "Sankey report", "before 27.1.0"] },
   forecast: { type: "balance-forecast-card", title: "Balance Forecast", shows: "balances ahead, from the schedules", width: 6, height: 3, least: [3, 2], period: "next-12-months", narrows: true, flag: ["balanceForecastReport", "Balance Forecast Report"] },
   text: { type: "markdown-card", title: "Text", shows: "text", width: 12, height: 1, least: [2, 1], period: null, narrows: false },
   report: { type: "custom-report", title: "Custom report", shows: "a custom report", width: 6, height: 3, least: [2, 1], period: null, narrows: false },
