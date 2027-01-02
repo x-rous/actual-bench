@@ -37,8 +37,8 @@ export const title = "min-w-32 @min-[50rem]:whitespace-nowrap";
 export const number = "text-right whitespace-nowrap tabular-nums", when = "whitespace-nowrap tabular-nums";
 export const OPEN: Head = { label: "Open", quiet: true };
 /** One table for every screen: figures on the right, a line for each thing. */
-export const Table = ({ caption, heads, children }: { caption: string; heads: readonly Head[]; children: ReactNode }) => (
-  <div className="overflow-x-auto border-b border-border"><table className="w-full text-[13px] [&_td]:px-1.5 [&_td]:py-1.5 2xl:[&_td]:px-3 [&_td:first-child]:pl-4 [&_td:last-child]:pr-4 [&_tbody>tr]:border-t [&_tbody>tr]:border-border/60"><caption className="sr-only">{caption}</caption>
+export const Table = ({ caption, heads, small = false, children }: { caption: string; heads: readonly Head[]; /** For lines with many columns. */ small?: boolean; children: ReactNode }) => (
+  <div className="overflow-x-auto border-b border-border"><table className={cn("w-full", small ? "text-xs" : "text-[13px]", "[&_td]:px-1.5 [&_td]:py-1.5 2xl:[&_td]:px-3 [&_td:first-child]:pl-4 [&_td:last-child]:pr-4 [&_tbody>tr]:border-t [&_tbody>tr]:border-border/60")}><caption className="sr-only">{caption}</caption>
     <thead className="bg-muted/40 text-xs text-muted-foreground"><tr>{heads.map((h) => <th key={h.label} scope="col" className={cn("px-1.5 py-1.5 font-medium whitespace-nowrap first:pl-4 last:pr-4 2xl:px-3", h.right ? "text-right" : "text-left", h.wide && "w-full")}>{h.quiet ? <span className="sr-only">{h.label}</span> : h.label}</th>)}</tr></thead>
     <tbody>{children}</tbody></table></div>
 );

@@ -435,8 +435,10 @@ it("reviews the budget as a whole, by what made the difference, and by category"
   // The result of the month is the budget's own, and not the sum of the overruns.
   expect(details().getByText(/^Planned 200.00/)).toHaveTextContent("-50.00"); expect(details().getByText(/2 categories, 45.00 together: 30.00 over a plan, 15.00 without one/)).toBeInTheDocument();
   // Each step begins where the one before it ended, and together they lead to the actual result.
-  const steps = within(details().getByRole("region", { name: "From the planned to the actual result" })).getAllByRole("listitem").map((l) => l.title), sum = (s: string) => Number(s.split(": ")[1].replace(/[+,]/g, ""));
-  expect(steps.map((s) => s.split(": ")[0])).toEqual(["Planned net", "Income", "Over plan", "Under plan", "Actual net"]); expect(sum(steps[2])).toBe(-45); expect(steps.slice(0, 4).reduce((n, s) => n + sum(s), 0)).toBeCloseTo(sum(steps[4]));
+  const steps = [...details().getByRole("region", { name: "From the planned to the actual result" }).querySelectorAll("svg text")].map((t) => t.textContent ?? "");
+  // Each column is its amount and then its name, in the order of the steps.
+  const amounts = steps.filter((t) => /^[+-]?[\d,]+\.\d\d$/.test(t)).map((t) => Number(t.replace(/[+,]/g, "")));
+  expect(steps.join(" ")).toMatch(/Planned net.*Extra income.*Overspent.*Saved.*Actual net/); expect(amounts).toHaveLength(5); expect(amounts[2]).toBe(-45); expect(amounts.slice(0, 4).reduce((n, v) => n + v, 0)).toBeCloseTo(amounts[4]);
   expect(within(details().getByRole("region", { name: "Spending by group" })).getByRole("listitem")).toHaveAttribute("title", "Living: spent 250.00, plan 250.00");
   const table = () => within(details().getByRole("region", { name: "Categories" }));
   // A figure that can be opened is named for a screen reader, so a line is found by what it shows.
@@ -459,8 +461,8 @@ it("opens the transactions or the variance behind a figure of the budget", async
     await userEvent.click(within(details().getByRole("region", { name: region })).getByRole("button", { name: "Living, 250.00. Show the transactions" }));
     const close = await screen.findByRole("button", { name: "Close transactions of Living" }); expect(opened.transactions.mock.lastCall![0]).toMatchObject({ id: "g", entity: "group", categoryIds: ["food", "fun", "rent"] }); await userEvent.click(close);
   }
-  expect(await opens(/^Over plan, -45\.00\. Show the variance/, "variance")).toMatchObject({ entity: "category", categoryIds: ["food", "fun"] });
-  expect(await opens(/^Under plan, -5\.00\. Show the variance/, "variance")).toMatchObject({ categoryIds: ["rent"] });
+  expect(await opens("Overspent: -45.00. Show the variance", "variance")).toMatchObject({ entity: "category", categoryIds: ["food", "fun"] });
+  expect(await opens("Saved: -5.00. Show the variance", "variance")).toMatchObject({ categoryIds: ["rent"] });
   expect(await opens("spending, 250.00. Show the transactions", "transactions")).toMatchObject({ id: "__month_expenses__", categoryIds: ["food", "fun", "rent"] });
   // Nothing was planned to be opened: it has no transactions.
   expect(details().queryByRole("button", { name: /^Food, 200\.00/ })).not.toBeInTheDocument();

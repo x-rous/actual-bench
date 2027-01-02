@@ -165,7 +165,7 @@ export const evidenceSchema = z.strictObject({
     bills: z.array(z.strictObject({ key: text(300), dueDate: date, dueMinor: minor.nullable(), paidMinor: minor.nullable(), leftMinor: minor.nullable(), label: text(300), detail: text(600), tone: z.enum(TONES), /** Due in an earlier month, and still not paid. */ carried: z.boolean(), statement: id.nullable() })).max(KEPT_OF_CARD),
   })),
   loans: rows(z.strictObject({ key: text(300), loan: id, name: text(300), no: z.number().int().nullable(), due: date.nullable(), expectedMinor: minor.nullable(), payment: entryRef.nullable(), leftMinor: minor.nullable(), state: z.enum(["paid", "short", "check", "missing", "upcoming", "unknown"]), /** From a month before, and still open. */ earlier: z.boolean(), note: text(1_000).nullable() })),
-  planning: rows(z.strictObject({ id, kind: z.enum(["in", "out", "conflict"]), date, month: month.nullable(), text: text(600), amountMinor: minor })),
+  planning: rows(z.strictObject({ id, kind: z.enum(["in", "out", "conflict"]), date, month: month.nullable(), text: text(600), amountMinor: minor, /* A column each. Records closed before they were kept have only the words. */ account: text(300).optional(), payee: text(300).optional(), category: text(300).optional(), notes: text(300).optional() })),
   /** Of these there were more lines than are kept, so what is counted from them is not the whole. */ cut: z.array(z.enum([...CHECK_IDS, "planning"])).max(CHECK_IDS.length + 1),
 }).partial();
 export type Evidence = z.infer<typeof evidenceSchema>;

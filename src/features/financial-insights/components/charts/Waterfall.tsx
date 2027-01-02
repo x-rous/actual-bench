@@ -20,7 +20,7 @@ export type WaterfallStep = {
  * A waterfall: balances as dark bars, increases and decreases as blue and red steps joined by a dotted line, and an unexplained
  * difference as a dashed amber step. A step that can show its transactions is underlined and selectable.
  */
-export function Waterfall({ steps, height = 240, startAtZero = true, floorMinor, onSelect, canSelect, ariaLabel }: {
+export function Waterfall({ steps, height = 240, startAtZero = true, floorMinor, onSelect, canSelect, opens, ariaLabel }: {
   steps: WaterfallStep[];
   height?: number;
   startAtZero?: boolean;
@@ -28,6 +28,8 @@ export function Waterfall({ steps, height = 240, startAtZero = true, floorMinor,
   floorMinor?: number;
   onSelect?: (step: WaterfallStep) => void;
   canSelect?: (step: WaterfallStep) => boolean;
+  /** What selecting a step shows, where it is not its transactions. The amount of such a step is underlined too. */
+  opens?: string;
   ariaLabel: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -68,7 +70,7 @@ export function Waterfall({ steps, height = 240, startAtZero = true, floorMinor,
               <TipRow name={s.kind === "total" ? "Balance" : "Amount"} value={s.kind === "total" ? money(s.amountMinor) : signedMoney(s.amountMinor)} strong={s.kind === "total"} />
               {s.kind !== "total" && <TipRow name="Running total" value={money(b)} />}
               {s.note && <p className="mt-1 border-t border-border pt-1 text-muted-foreground">{s.note}</p>}
-              {selectable && <p className="mt-1 text-muted-foreground">Select to see the transactions</p>}
+              {selectable && <p className="mt-1 text-muted-foreground">Select to see the {opens ?? "transactions"}</p>}
             </>
           );
           const label = s.kind === "total" ? money(s.amountMinor) : signedMoney(s.amountMinor);
@@ -77,11 +79,11 @@ export function Waterfall({ steps, height = 240, startAtZero = true, floorMinor,
             <g key={s.key}>
               <rect x={x0 + pad} y={top} width={Math.max(1, slot - pad * 2)} height={h} rx={3} fill={colour} fillOpacity={s.kind === "total" ? 0.88 : s.kind === "gap" ? 0.5 : 1} stroke={s.kind === "gap" ? colour : "none"} strokeDasharray={s.kind === "gap" ? "4 3" : undefined} strokeWidth={1.5} />
               {i < steps.length - 1 && <line x1={x0 + slot - pad} x2={x0 + slot + pad} y1={y(b)} y2={y(b)} stroke="var(--muted-foreground)" strokeDasharray="2 2" />}
-              <text x={x0 + slot / 2} y={up ? top - 5 : top + h + 12} textAnchor="middle" className="fill-foreground text-[10.5px] font-semibold">{label}</text>
+              <text x={x0 + slot / 2} y={up ? top - 5 : top + h + 12} textAnchor="middle" className={`fill-foreground text-[10.5px] font-semibold ${selectable && opens ? "underline" : ""}`}>{label}</text>
               {wrap(s.label).map((t, k) => <text key={k} x={x0 + slot / 2} y={height - M.b + 15 + k * 11.5} textAnchor="middle" className={`fill-muted-foreground text-[10.5px] ${selectable ? "underline" : ""}`}>{t}</text>)}
               <rect x={x0} y={M.t} width={slot} height={height - M.t} fill="transparent" className={selectable ? "cursor-pointer" : undefined}
                 onMouseMove={(e) => show(content, e)} onMouseLeave={hide} onClick={selectable ? () => onSelect!(s) : undefined}
-                role={selectable ? "button" : undefined} tabIndex={selectable ? 0 : undefined} aria-label={selectable ? `${s.label}: ${label}. Show the transactions` : undefined}
+                role={selectable ? "button" : undefined} tabIndex={selectable ? 0 : undefined} aria-label={selectable ? `${s.label}: ${label}. Show the ${opens ?? "transactions"}` : undefined}
                 onKeyDown={selectable ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect!(s); } } : undefined} />
             </g>
           );
