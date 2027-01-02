@@ -60,8 +60,8 @@ export function useChecks(connection: ConnectionInstance, span: Span, kept: Kept
   }), enabled: enabled && Object.values(all).every((q) => !q.isFetching) });
   const summaryFrom = (data: typeof before.data, budget: CheckResult | null | undefined, due: typeof schedules.data) => (data ? summaryOf({ month: span.month, today: span.today, before: data.was, rows: budget?.evidence?.budget?.rows ?? null, rowsBefore: data.rows, schedules: due?.schedules }) : null);
 
-  const planningFrom = (r: TaskSources["tagged"], { planningTags }: CloseSettings, at: Span): PlanningLook | null => (!planningTags ? null : r.error ? { data: null, problem: reasonOf(r.error).slice(0, 1_000) } : { data: r.data ? planningOf(r.data.entries, at) : null, problem: null });
-  const tasks = evaluateTasks(settings.tasks, kept, { entries, tagged }, span, settings.planningTags);
+  const planningFrom = (r: TaskSources["tagged"], { planningTags, planningSkipCards }: CloseSettings, at: Span): PlanningLook | null => (!planningTags ? null : r.error ? { data: null, problem: reasonOf(r.error).slice(0, 1_000) } : { data: r.data ? planningOf(r.data.entries, at, planningSkipCards ? r.data.cards : undefined) : null, problem: null });
+  const tasks = evaluateTasks(settings.tasks, kept, { entries, tagged }, span, settings.planningTags, settings.planningSkipCards);
   /** Reads something for the tasks once more; a failure is a result like any other. */
   const fresh = async <T,>(query: { queryKey: unknown[]; queryFn: () => Promise<T> }): Promise<Got<T>> => { try { return { data: await client.fetchQuery({ ...query, staleTime: 0, retry: false }), error: null }; } catch (error) { return { data: undefined, error }; } };
 
@@ -82,20 +82,20 @@ export function useChecks(connection: ConnectionInstance, span: Span, kept: Kept
     return {
       results: Object.fromEntries(Object.entries(results).map(([id, r]) => [id, r ?? missing])) as Look["results"], at: new Date().toISOString(), kept, balances: read ? { read, rows: balanceRows(read, kept.settings, kept.proofs) } : null,
       figures: figures.data, figuresError: figures.error ? couldNotCheck(figures.error).summary : null, budget: taken(reads.budget) ?? null,
-      tasks: evaluateTasks(kept.settings.tasks, kept, { entries, tagged }, span, kept.settings.planningTags).map((t) => (t.state ? t : { ...t, state: "unavailable" as const, detail: missing.summary })),
+      tasks: evaluateTasks(kept.settings.tasks, kept, { entries, tagged }, span, kept.settings.planningTags, kept.settings.planningSkipCards).map((t) => (t.state ? t : { ...t, state: "unavailable" as const, detail: missing.summary })),
       planning: planningFrom(tagged, kept.settings, span), /* Not needed to close. */ entries: steady ? held : null, summary: summaryFrom(was, results.budget, taken(reads.schedules)),
     };
   };
   /** What a rule finds in a month, with the same reading and judging as the page. Nothing is kept. */
-  const test = async (task: CloseTask, month: string, tags: boolean): Promise<TaskResult> => {
+  const test = async (task: CloseTask, month: string, tags: boolean, skipCards: boolean): Promise<TaskResult> => {
     const at = spanOf(month, span.today), wanted = needsOf([{ ...task, enabled: true, schedule: { ...task.schedule, frequency: "once", first: month } }], at), nothing = { data: undefined, error: null };
     // What the same task took in other months, as that month sees it.
     const claims = month === span.month ? kept.claims : (await client.fetchQuery({ queryKey: stateKey(connection.budgetSyncId, month), queryFn: () => callPeriodClose(connection.budgetSyncId, month), staleTime: 0, retry: false })).claims;
     const [entries, tagged] = await Promise.all([wanted ? fresh(entriesOf(at, wanted)) : nothing, tags && task.completion.kind !== "manual" && task.completion.scope.kind === "planning" ? fresh(taggedOf(at)) : nothing]);
-    return evaluateTask(occurrenceOf(task, month), { done: [], choices: {}, claims }, { entries, tagged }, at, tags);
+    return evaluateTask(occurrenceOf(task, month), { done: [], choices: {}, claims }, { entries, tagged }, at, tags, skipCards);
   };
   /** How the month tags would move entries, before they are switched on. */
-  const previewTags = async () => planningFrom(await fresh(taggedOf(span)), { ...settings, planningTags: true }, span)!;
+  const previewTags = async (skipCards: boolean) => planningFrom(await fresh(taggedOf(span)), { ...settings, planningTags: true, planningSkipCards: skipCards }, span)!;
   const retryTasks = () => { if (needs) void entries.refetch(); if (settings.planningTags) void tagged.refetch(); };
   /** Reads one check again, such as one that could not be read. */
   const retry = (id: CheckId) => {

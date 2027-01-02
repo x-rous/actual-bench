@@ -137,7 +137,7 @@ export function checkSchedules(read: SchedulesRead, span: Span): CheckResult {
 
 /** The budget's own figures, added up as Budget Cockpit does, and every category that had something planned, spent or left. */
 function budgetEvidence({ mode, state }: BudgetRead): NonNullable<Evidence["budget"]> {
-  const rows = Object.values(state.categoriesById).flatMap((c) => { const cell = c.isIncome ? null : cellOf(mode, c); return cell ? [{ id: c.id, name: c.name.slice(0, 300), group: c.groupName.slice(0, 300), hidden: c.hidden, plannedMinor: cell.planMinor, spentMinor: cell.spentMinor, balanceMinor: cell.balanceMinor, state: cell.state }] : []; });
+  const rows = Object.values(state.categoriesById).flatMap((c) => { const cell = c.isIncome ? null : cellOf(mode, c); return cell ? [{ id: c.id, name: c.name.slice(0, 300), group: c.groupName.slice(0, 300), /* Actual leaves out what is in a hidden group as well. */ hidden: c.hidden || !!state.groupsById[c.groupId]?.hidden, plannedMinor: cell.planMinor, spentMinor: cell.spentMinor, balanceMinor: cell.balanceMinor, state: cell.state }] : []; });
   if (mode === "tracking") {
     const t = computeTrackingMonth(trackingInputsFromState(state));
     return { mode, amounts: [], rows, plan: [{ name: "income", plannedMinor: t.budgetedIncome, actualMinor: t.actualIncome, differenceMinor: t.incomeVariance }, { name: "spending", plannedMinor: t.budgetedExpenseAllocation, actualMinor: 0 - t.signedExpenseActivity, differenceMinor: t.expenseVariance }, { name: "net", plannedMinor: t.projectedSavings, actualMinor: t.actualSavings, differenceMinor: t.actualSavings - t.projectedSavings }] };

@@ -17,12 +17,18 @@ jest.mock("@/features/transactions/hooks/useLedger", () => ({ useSettled: <T,>(v
 const runPolicyNow = jest.fn(), rule = { id: "p", name: "Nightly", enabled: true, contents: "budget", scheduleKind: "cron", destinationIds: ["d"], sourceRef: { data: { connectionFingerprint: "x" } } };
 jest.mock("@/features/backups/lib/runPolicy", () => ({ runPolicyNow: (...args: unknown[]) => runPolicyNow(...args) }));
 const center = jest.fn();
+// The two dialogs are Budget Cockpit's own. Here it is only what they are opened on that matters.
+let mockBudgetState: unknown;
+const opened = { transactions: jest.fn(), variance: jest.fn() };
+jest.mock("@/features/budget-management/hooks/useMonthData", () => ({ useMonthData: (month: string | null) => ({ data: month ? mockBudgetState : undefined }) }));
+jest.mock("@/features/budget-management/components/details/BudgetTransactionsDialog", () => ({ BudgetTransactionsDialog: (props: { target: { title: string }; onClose: () => void; varianceLink?: unknown }) => { opened.transactions(props.target, props.varianceLink); return <button type="button" onClick={props.onClose}>Close transactions of {props.target.title}</button>; } }));
+jest.mock("@/features/budget-management/components/details/TopVarianceDriversDialog", () => ({ TopVarianceDriversDialog: (props: { target: { title: string }; onClose: () => void }) => { opened.variance(props.target); return <button type="button" onClick={props.onClose}>Close variance of {props.target.title}</button>; } }));
 jest.mock("@/features/backups/lib/backupsApi", () => ({ ...jest.requireActual("@/features/backups/lib/backupsApi"), fetchRecoveryCenter: () => center() }));
 
 let tests = 0;
 let state: PeriodCloseState, sent: CloseCommand[];
 beforeEach(() => {
-  jest.clearAllMocks(); sent = []; mockMonth = "2026-01";
+  jest.clearAllMocks(); sent = []; mockMonth = "2026-01"; mockBudgetState = undefined;
   state = { month: "2026-01", settings: { ...DEFAULT_SETTINGS, tasks: [newTask("t", "Check receipts", null)] }, revision: 1, done: ["t"], proofs: [{ accountId: "a", amountMinor: 5_000, actualMinor: 5_000, checkedAt: "" }], choices: {}, claims: [], closedAt: {}, reviews: {}, recorded: [], bills: { from: "2026-01-08", through: "2026-02-07" }, close: null, reopened: null, months: {} };
   reads.readAccountBalances.mockResolvedValue({ accounts: [{ id: "a", name: "Everyday", closed: false, accountClass: "bank" }], balances: new Map([["a", 5_000]]), cleared: new Map([["a", 4_000]]), active: new Set(["a"]), statements: new Map() });
   reads.readUnreconciled.mockResolvedValue(new Map()); reads.readQuality.mockResolvedValue({ uncategorized: 0, duplicates: [], transfers: [], inReview: true }); reads.readSchedules.mockResolvedValue({ schedules: [], linked: [], loose: [], payees: new Map() });
@@ -433,11 +439,31 @@ it("reviews the budget as a whole, by what made the difference, and by category"
   expect(steps.map((s) => s.split(": ")[0])).toEqual(["Planned net", "Income", "Over plan", "Under plan", "Actual net"]); expect(sum(steps[2])).toBe(-45); expect(steps.slice(0, 4).reduce((n, s) => n + sum(s), 0)).toBeCloseTo(sum(steps[4]));
   expect(within(details().getByRole("region", { name: "Spending by group" })).getByRole("listitem")).toHaveAttribute("title", "Living: spent 250.00, plan 250.00");
   const table = () => within(details().getByRole("region", { name: "Categories" }));
-  expect(table().getByRole("row", { name: /^Living 250.00 250.00 0.00 2 to review, 45.00 over/ })).toBeInTheDocument(); expect(table().getByRole("row", { name: /^Food 200.00 230.00 -30.00 Over plan/ })).toBeInTheDocument(); expect(table().queryByText("Rent")).not.toBeInTheDocument();
+  // A figure that can be opened is named for a screen reader, so a line is found by what it shows.
+  const lines = () => table().getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent).join(" | ")), shows = (start: string) => expect(lines().some((l) => l.startsWith(start))).toBe(true);
+  shows("Living | 250.00 | 250.00 | 0.00 | 2 to review, 45.00 over"); shows("Food | 200.00 | 230.00 | -30.00 | Over plan"); expect(table().queryByText("Rent")).not.toBeInTheDocument();
   await userEvent.click(table().getByRole("button", { name: "Collapse all" })); expect(table().queryByText("Food")).not.toBeInTheDocument(); await userEvent.click(table().getByRole("button", { name: "Living" }));
-  await userEvent.click(table().getByRole("button", { name: /^All 3/ })); expect(table().getByRole("row", { name: /^Rent 50.00 5.00 \+45.00 Under plan/ })).toBeInTheDocument();
-  await userEvent.click(table().getByRole("button", { name: /^View transactions: Living/ })); expect(useTransactionsLink.getState().asked).toMatchObject({ filter: { base: { categories: { ids: ["food", "fun", "rent"] } } } });
-  await userEvent.click(table().getByRole("button", { name: /^View transactions: Food/ })); expect(useTransactionsLink.getState().asked).toMatchObject({ filter: { base: { date: { from: "2026-01-01", to: "2026-01-31" }, categories: { ids: ["food"] } } } });
+  await userEvent.click(table().getByRole("button", { name: /^All 3/ })); shows("Rent | 50.00 | 5.00 | +45.00 | Under plan");
+  // The categories come as the budget has them, until the most over is asked for first.
+  const names = () => lines().map((l) => l.split(" | ")[0]);
+  expect(names()).toEqual(["Living", "Food", "Fun", "Rent"]); await userEvent.click(table().getByRole("button", { name: "Largest first" })); expect(names()).toEqual(["Living", "Food", "Fun", "Rent"]);
+});
+it("opens the transactions or the variance behind a figure of the budget", async () => {
+  reads.readBudget.mockResolvedValue(TRACKING); mockBudgetState = { ...TRACKING.state, groupsById: { g: { id: "g", name: "Living", isIncome: false, hidden: false } } };
+  show(); await screen.findByText(/need[s]? review/); await userEvent.click(line("Budget review"));
+  const opens = async (name: RegExp | string, dialog: "transactions" | "variance") => { await userEvent.click(details().getByRole("button", { name })); const close = await screen.findByRole("button", { name: new RegExp(`^Close ${dialog} of`) }); const target = opened[dialog].mock.lastCall![0]; await userEvent.click(close); return target; };
+  expect(await opens("Food, 230.00. Show the transactions", "transactions")).toMatchObject({ entity: "category", categoryIds: ["food"], monthStart: "2026-01", monthEnd: "2026-01" });
+  expect(await opens("Food, -30.00. Show the variance", "variance")).toMatchObject({ entity: "category", categoryIds: ["food"] });
+  // The group's bar and its line in the table open the same thing.
+  for (const region of ["Spending by group", "Categories"]) {
+    await userEvent.click(within(details().getByRole("region", { name: region })).getByRole("button", { name: "Living, 250.00. Show the transactions" }));
+    const close = await screen.findByRole("button", { name: "Close transactions of Living" }); expect(opened.transactions.mock.lastCall![0]).toMatchObject({ id: "g", entity: "group", categoryIds: ["food", "fun", "rent"] }); await userEvent.click(close);
+  }
+  expect(await opens(/^Over plan, -45\.00\. Show the variance/, "variance")).toMatchObject({ entity: "category", categoryIds: ["food", "fun"] });
+  expect(await opens(/^Under plan, -5\.00\. Show the variance/, "variance")).toMatchObject({ categoryIds: ["rent"] });
+  expect(await opens("spending, 250.00. Show the transactions", "transactions")).toMatchObject({ id: "__month_expenses__", categoryIds: ["food", "fun", "rent"] });
+  // Nothing was planned to be opened: it has no transactions.
+  expect(details().queryByRole("button", { name: /^Food, 200\.00/ })).not.toBeInTheDocument();
 });
 
 it("shows what a passed check went by, and the same from the record once the month is closed", async () => {

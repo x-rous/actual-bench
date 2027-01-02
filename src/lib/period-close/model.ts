@@ -92,9 +92,11 @@ export const settingsSchema = z.strictObject({
   closing: closingSchema.default({ kind: "manual" }),
   /** Whether a month tag in the notes, such as #2026-11, says which month an entry is meant for. */
   planningTags: z.boolean().default(false),
+  /** On a card account a month tag names the statement, as the Credit Cards page reads it, so it plans nothing. */
+  planningSkipCards: z.boolean().default(true),
 });
 export type CloseSettings = z.infer<typeof settingsSchema>;
-export const DEFAULT_SETTINGS: CloseSettings = { include: [], exclude: [], reconcile: [], tasks: [], backup: { after: false, policyId: null }, closing: { kind: "manual" }, planningTags: false };
+export const DEFAULT_SETTINGS: CloseSettings = { include: [], exclude: [], reconcile: [], tasks: [], backup: { after: false, policyId: null }, closing: { kind: "manual" }, planningTags: false, planningSkipCards: true };
 
 /** A closing balance the user typed. `actualMinor` is what Actual had then; the check always compares with what it has now. */
 export type CloseProof = { accountId: string; amountMinor: number; actualMinor: number; checkedAt: string };

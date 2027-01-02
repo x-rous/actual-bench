@@ -175,12 +175,12 @@ export function StatementsScreen(props: Props) {
       cell: (row) => money2(row, known2(row)?.interestAndFeesMinor),
     },
     {
-      key: "balance", header: "Statement balance", group: "On the bank statement", width: 120, align: "right",
+      key: "balance", header: "Statement balance", group: "On the bank statement", width: 128, align: "right",
       description: "The closing balance printed on the statement.",
       cell: (row) => <span className={row.statement.estimate ? undefined : "font-semibold"}>{row.cycle === "not-issued" ? MISSING : money(row.statement.balanceMinor)}</span>,
     },
     {
-      key: "due", header: "Amount due", group: "This bill", width: 96, align: "right", description: "What the bank asks you to pay by the due date.",
+      key: "due", header: "Amount due", group: "This bill", width: 108, align: "right", description: "What the bank asks you to pay by the due date.",
       cell: (row) => money2(row, row.payment?.amountDueMinor),
     },
     {
@@ -200,7 +200,7 @@ export function StatementsScreen(props: Props) {
       },
     },
     {
-      key: "left", header: "Left to pay", group: "This bill", width: 96, align: "right", description: "Amount due minus Paid.",
+      key: "left", header: "Left to pay", group: "This bill", width: 108, align: "right", description: "Amount due minus Paid.",
       cell: (row) => <span className="font-medium">{money2(row, row.payment?.leftToPayMinor)}</span>,
     },
     {

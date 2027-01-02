@@ -52,7 +52,7 @@ function transactionOptionKey(
 }
 
 function collectVisibleCategoryIds(
-  model: BudgetDetailsModel,
+  model: Pick<BudgetDetailsModel, "months">,
   groupId: string,
   wantIncome: boolean
 ): string[] {
@@ -193,7 +193,7 @@ export function buildRangeCategoriesDrilldown(
 }
 
 export function buildBudgetTransactionBrowserOptions(
-  model: BudgetDetailsModel
+  model: Pick<BudgetDetailsModel, "months">
 ): BudgetTransactionBrowserOptions {
   const categories: BudgetTransactionCategoryOption[] = [];
   const seen = new Set<string>();

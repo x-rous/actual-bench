@@ -4,6 +4,7 @@ import { getDebt, listDebts } from "@/features/assets-debt/lib/debtsApi";
 import { readTrackedLoan } from "@/features/assets-debt/lib/trackedLoan";
 import { budgetMonthDataQueryOptions, isMissingBudgetMonthError } from "@/features/budget-management/lib/monthDataQuery";
 import { readCards } from "@/features/credit-cards/lib/readCards";
+import { httpPersistence, loadedWorkspace } from "@/features/credit-cards/lib/store/persistence";
 import { readAccountGroups, readAccountRecords, readBench, readBudgetFacts } from "@/features/financial-insights/lib/budgetFacts";
 import { assetReviewOf } from "@/features/financial-insights/lib/insightsData";
 import { getSession, listSessions } from "@/features/reconciliation/lib/reconciliationApi";
@@ -206,7 +207,12 @@ export async function readFigures(connection: ConnectionInstance, span: Span): P
 }
 
 /** Entries for the tasks that look for one. `known` are the records there are, so a rule about one that is gone is noticed. */
-export type EntriesRead = { entries: LedgerEntry[]; known: Record<"payee" | "category" | "account", ReadonlySet<string>>; /** Where the other side of a transfer is, by its id. */ accountOf: ReadonlyMap<string, { accountId: string; accountName: string }> };
+export type EntriesRead = { entries: LedgerEntry[]; known: Record<"payee" | "category" | "account", ReadonlySet<string>>; /** Where the other side of a transfer is, by its id. */ accountOf: ReadonlyMap<string, { accountId: string; accountName: string }>; /** The credit card accounts. */ cards?: ReadonlySet<string> };
+/** Accounts typed as credit cards, and those registered on the Credit Cards page. */
+async function readCardAccounts(connection: ConnectionInstance): Promise<ReadonlySet<string>> {
+  const typed = (await readAccounts(connection)).filter((a) => a.accountClass === "credit-card").map((a) => a.id);
+  return new Set([...typed, ...loadedWorkspace(await httpPersistence.read(connection.budgetSyncId)).workspace.cards.map((c) => c.accountId)]);
+}
 async function accountsOf(connection: ConnectionInstance, entries: readonly LedgerEntry[]): Promise<EntriesRead["accountOf"]> {
   const rows = entries.flatMap((e) => [e, ...e.lines]), found = new Map(rows.map((r) => [r.id, { accountId: r.accountId, accountName: r.accountName }]));
   // The other side can have a date of its own, outside the days that were read.
@@ -220,10 +226,10 @@ export async function readTaskEntries(connection: ConnectionInstance, range: { f
   const read = range.from > range.to ? { entries: [], more: false } : await fetchLedger(connection, base, ledgerConstraints(emptyFilter({ base, closed: true })), { key: "date", direction: "desc" }, CHECKED_MOST, today);
   if (read.more) throw new Error("There are too many entries to look through for this task.");
   const accounts = await transport.getAccounts(), payees = await transport.getPayees(), { categories } = await transport.getCategoryGroups(), accountOf = await accountsOf(connection, read.entries);
-  return { entries: read.entries, known: { account: new Set(accounts.map((a) => a.id)), payee: new Set(payees.map((p) => p.id)), category: new Set(categories.map((c) => c.id)) }, accountOf };
+  return { entries: read.entries, known: { account: new Set(accounts.map((a) => a.id)), payee: new Set(payees.map((p) => p.id)), category: new Set(categories.map((c) => c.id)) }, accountOf, cards: await readCardAccounts(connection) };
 }
 
-export type TaggedRead = Pick<EntriesRead, "entries" | "accountOf">;
+export type TaggedRead = Pick<EntriesRead, "entries" | "accountOf" | "cards">;
 /** Entries with the tag of this month, whatever their date, and entries of the month with any tag. The query is only rough: `meantFor` reads the tags. */
 export async function readTagged(connection: ConnectionInstance, { month, start, cutoff, today }: Span): Promise<TaggedRead> {
   const tagged = { $and: [{ date: { $lte: today } }, { $or: [{ notes: { $like: `%#${month}%` } }, { $and: [{ date: { $gte: start } }, { date: { $lte: cutoff } }, { notes: { $like: "%#____-__%" } }] }] }] }, base = emptyFilterState();
@@ -232,5 +238,5 @@ export async function readTagged(connection: ConnectionInstance, { month, start,
   const splits = await rowsOf<{ id: string }>(connection, { table: "transactions", options: { splits: "all" }, filter: { $and: [{ is_parent: true }, tagged] }, select: ["id"], orderBy: [{ date: "desc" }, { id: "desc" }], limit: CHECKED_MOST });
   if (read.more || splits.length >= CHECKED_MOST) throw new Error("Too many entries have a month tag to read them all.");
   const have = new Set(read.entries.map((e) => e.id)), entries = [...read.entries, ...await fetchEntries(connection, splits.map((s) => s.id).filter((id) => !have.has(id)))];
-  return { entries, accountOf: await accountsOf(connection, entries) };
+  return { entries, accountOf: await accountsOf(connection, entries), cards: await readCardAccounts(connection) };
 }
