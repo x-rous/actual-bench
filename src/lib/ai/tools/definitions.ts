@@ -133,7 +133,7 @@ export const AI_TOOLS = {
   },
   get_credit_cards: {
     description: "Cards on the Credit Cards page: owed, limit, last statement, left to pay, due date, instalment plans.",
-    input: z.strictObject({ card: z.string().optional().describe("Only this card, with its statements"), period: period.describe("Interest and fees in it"), show }),
+    input: z.strictObject({ card: z.string().optional().describe("Only this card, with its statements"), list: z.enum(["statements", "plans", "history"]).optional().describe("With card: every statement with all bank figures; every plan, also those found and not added; or limits and billing days over time"), period: period.describe("Interest and fees in it"), show }),
   },
   get_assets: {
     description: "Things owned on the Assets page (home, car, gold): value, linked debt, equity, and what changed the value in a period.",

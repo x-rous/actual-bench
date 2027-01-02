@@ -65,9 +65,11 @@ it("reopens a statement decision on a date or amount change, pre-filled with the
 it("needs a previous balance when the previous statement is missing, and is not attention (D3, CA-13)", () => {
   const context = setup({}, [facts("2026-01-10", 0, { periodStart: "2025-12-11" }), facts("2026-03-10", 50000)]);
   const later = context.saved[1];
-  const source = snapshot([row(base)]);
+  // Something was posted in the cycle that has no statement; a gap with nothing in it carries the balance over.
+  const source = snapshot([row(base), row({ id: "gap", date: "2026-01-20", amount: -700 })]);
   const statement = () => context.workspace().statements.find((entry) => entry.id === later.id)!;
   expect(bankMatch(statement(), context.workspace(), source)).toMatchObject({ key: "needs-previous-balance", attention: false });
+  expect(bankMatch(statement(), context.workspace(), snapshot([row(base)])).key).toBe("matches");
   context.store.getState().correctStatement("budget", later.id, 1, facts("2026-03-10", 50000, { previousBalanceMinor: 0 }));
   expect(bankMatch(statement(), context.workspace(), source).key).toBe("matches");
 });

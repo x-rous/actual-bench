@@ -7,6 +7,9 @@ import { closingAfter, cycleDates, floatingClose, hasClosingRule, shiftClosing }
 import { sumMinor } from "./statements";
 import { addMonths, parseIsoDate } from "@/lib/financial-models/calendar/dates";
 
+/** The closing day is not the same every month: it follows the due day, or the billing days change from a date. */
+const closeMoves = (card: Card) => floatingClose(card) !== null || card.billingChanges.length > 0;
+
 /** Live Actual signed balance (whole display units) → debt and credit in minor units. */
 export function cardBalance(balanceWhole: number) {
   const signedBalanceMinor = actualUnitsToMinor(balanceWhole);
@@ -36,9 +39,9 @@ export function calculateCardDebt(request: SimulationRequest) {
 /** A user-selected simple-interest illustration, never an inferred bank convention. */
 export function cardModel(card: Card, date: string, principalMinor: number): LoanModelSnapshot {
   const currentClose = addMonths(date, 0, card.closingDay ?? 1);
-  const firstInterestChargeDate = floatingClose(card) ? closingAfter(card, date)
+  const firstInterestChargeDate = closeMoves(card) ? closingAfter(card, date)
     : currentClose > date ? currentClose : addMonths(date, 1, card.closingDay ?? 1);
-  const chargeDay = floatingClose(card) ? parseIsoDate(firstInterestChargeDate).day : card.closingDay ?? 1;
+  const chargeDay = closeMoves(card) ? parseIsoDate(firstInterestChargeDate).day : card.closingDay ?? 1;
   return {
     debtId: card.id, revision: card.revision, currency: { code: "", minorDigits: 2 }, behaviorClass: "revolving-credit", lenderPattern: "separate-interest",
     terms: {
@@ -72,7 +75,7 @@ export function projectedCycleDates(card: Card, date: string, to: string) {
   const firstClose = cardModel(card, date, 0).terms.firstInterestChargeDate!;
   const cycles = [];
   for (let month = 0; month <= 360; month++) {
-    const close = floatingClose(card) ? shiftClosing(card, firstClose, month) : addMonths(firstClose, month, card.closingDay ?? 1);
+    const close = closeMoves(card) ? shiftClosing(card, firstClose, month) : addMonths(firstClose, month, card.closingDay ?? 1);
     if (close > to) break;
     cycles.push(cycleDates(card, close));
   }
@@ -114,8 +117,8 @@ export function projectCardMinimums(card: Card, date: string, principalMinor: nu
     if (payoffDate) break;
     const nextDue = dueDates.find((due) => due > anchor.date);
     model.terms.firstPaymentDate = nextDue ?? null;
-    // A floating close has no fixed charge day: each segment charges on its own cycle's close.
-    if (floatingClose(card)) {
+    // A moving close has no fixed charge day: each segment charges on its own cycle's close.
+    if (closeMoves(card)) {
       const close = closingAfter(card, anchor.date);
       model.terms.firstInterestChargeDate = close;
       model.profile.chargeDay = parseIsoDate(close).day;

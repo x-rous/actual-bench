@@ -1,5 +1,5 @@
 import { addDays } from "@/components/transactions/transactionPickerQuery";
-import { closingAfter, cycleDates, hasClosingRule, trackingStart } from "@/features/credit-cards/lib/cycles";
+import { closingAfter, cycleDates, hasClosingRule, hasNoStatement, trackingStart } from "@/features/credit-cards/lib/cycles";
 import { formatAmount } from "@/features/assets-debt/lib/money";
 import { computeTrackingMonth } from "@/features/budget-management/lib/semantics/trackingBudgetSemantics";
 import { computeEnvelopeFunding } from "@/features/budget-management/lib/semantics/envelopeBudgetSemantics";
@@ -170,7 +170,7 @@ export const cardFix = (cardId: string, statement: string | null = null): Fix =>
 const PRESSING: readonly Tone[] = ["late", "bad", "look", "quiet", "good"];
 /** The most pressing thing about a card. */
 export const toneOf = (card: CardResult): Tone => PRESSING.find((t) => [...card.statements, ...card.bills].some((l) => l.tone === t)) ?? "quiet";
-const COVERED: Record<CoverageState, Tone> = { matches: "good", review: "look", needed: "look", awaiting: "quiet", unknown: "bad" };
+const COVERED: Record<CoverageState, Tone> = { matches: "good", review: "look", needed: "look", awaiting: "quiet", unknown: "bad", none: "good" };
 
 /** Cycles that closed and were not entered, whose bill would fall due in these days, as far as the card's billing days tell. */
 function unentered({ card, view, today }: CardsRead["entries"][number], days: BillDays): string[] {
@@ -178,7 +178,7 @@ function unentered({ card, view, today }: CardsRead["entries"][number], days: Bi
   if (!card.dueRule || !hasClosingRule(card) || !begun) return found;
   for (let close = closingAfter(card, addDays(days.from, -1 - MAX_DUE_DAYS)); close < today && close <= days.through; close = closingAfter(card, close)) {
     const { dueDate } = cycleDates(card, close);
-    if (close >= begun && dueDate >= days.from && dueDate <= days.through && !saved.some((s) => Math.abs(daysBetween(s.closingDate, close)) < 15)) found.push(close);
+    if (close >= begun && dueDate >= days.from && dueDate <= days.through && !hasNoStatement(card, close) && !saved.some((s) => Math.abs(daysBetween(s.closingDate, close)) < 15)) found.push(close);
   }
   return found;
 }
@@ -196,7 +196,7 @@ export function checkCards({ workspace, entries, unsupported }: CardsRead, span:
         const state = snapshot || !l.statementId ? l.state : "unknown", when = `${formatDay(l.from)} to ${formatDay(l.to)}`, text = state === "awaiting" && l.text === "Awaiting statement" ? `${l.text}, expected on ${formatDay(l.to)}` : snapshot || !l.statementId ? l.text : "It could not be compared with Actual";
         statements.push({ key: `${l.from}:${l.to}`, text: when, detail: text, tone: COVERED[state], statement: l.statementId });
         if (state === "awaiting") waiting += 1; else if (state === "needed") needed += 1;
-        if (state !== "matches" && (snapshot || !l.statementId)) findings.push({ key: `${state}:${card.id}:${l.statementId ?? l.from}:${l.to}:${l.statementId ? l.text : ""}`, text: name, detail: `${when}: ${text}`, ...(state === "unknown" ? { unknown: true as const } : state === "awaiting" ? { state } : {}), fix: link(l.statementId) });
+        if (state !== "matches" && state !== "none" && (snapshot || !l.statementId)) findings.push({ key: `${state}:${card.id}:${l.statementId ?? l.from}:${l.to}:${l.statementId ? l.text : ""}`, text: name, detail: `${when}: ${text}`, ...(state === "unknown" ? { unknown: true as const } : state === "awaiting" ? { state } : {}), fix: link(l.statementId) });
       }
     }
     for (const { statement: s, payment, status, startingPoint } of issued) {

@@ -128,10 +128,25 @@ function Monthly() {
     ]} />
     <Heading>Statements you have not entered</Heading>
     <Para>
-      Between statements, Bench estimates the next one from the card&apos;s billing days, shown as <StatusBadge label="Estimate" tone="muted" />.
+      Between statements, Bench works out the next one from the card&apos;s billing days and says what each cycle without bank figures is.
       Use Verify to enter the bank&apos;s figures once the statement is out.
     </Para>
+    <CycleStates />
+    <Para>
+      If the bank changes your billing days, open the card&apos;s Settings and use <b>Change billing days from a date</b>. Earlier statements keep the days they had.
+    </Para>
   </>;
+}
+
+function CycleStates() {
+  return <Example caption="Cycles without bank figures" head={["Badge", "Meaning"]} rows={[
+    [<StatusBadge key="e" label="Statement expected" tone="muted" />, "The cycle closed in the last few days; the statement should be out soon."],
+    [<StatusBadge key="m" label="Statement missing" tone="attention" />, "The cycle has transactions, and its statement is not entered yet."],
+    [<StatusBadge key="c" label="Carried forward" tone="muted" />, "Nothing was posted, but money was still owed, so the bank normally prints a statement."],
+    [<StatusBadge key="n" label="No activity" tone="muted" />, "Nothing was posted and nothing is owed. It never asks for attention."],
+    [<StatusBadge key="i" label="No statement issued" tone="muted" />, "You said the bank issued none, from the row's menu. What was owed carries over to the next statement."],
+    [<StatusBadge key="o" label="Open cycle" tone="muted" />, "The cycle that is running now, with the day it should close."],
+  ]} />;
 }
 
 function Statements() {
@@ -164,7 +179,6 @@ function Statements() {
       [<StatusBadge key="r" label="To review" tone="attention" />, "Some transactions are not answered yet."],
       [<StatusBadge key="d" label="Difference" tone="attention" />, "Everything is answered but the total is off."],
       [<StatusBadge key="c" label="Changed since review" tone="attention" />, "A reviewed transaction changed in Actual afterwards."],
-      [<StatusBadge key="e" label="Estimate" tone="muted" />, "Bench expects this statement; enter the bank's figures with Verify."],
       [<StatusBadge key="s" label="Starting point" tone="muted" />, "The first tracked statement, where history begins."],
     ]} />
   </>;
@@ -266,7 +280,7 @@ function Plans() {
         <Example caption="A 6,000.00 laptop over 12 months" head={["Account", "Date", "Notes", "Amount"]} rows={[
           ["Card", "10 Aug", "Laptop store", "−6,000.00"],
         ]} />
-        <Para>In the plan editor choose <b>Stays in card balance</b> and enter the terms; Bench estimates what remains from them.</Para>
+        <Para>In the plan editor choose <b>Only the purchase</b> and enter the terms; Bench estimates what remains from them.</Para>
       </>}
       {scenario === "billed" && <>
         <Para>The bank converts the purchase into a plan and bills one instalment on each statement. Every step is a card transaction in Actual.</Para>
@@ -278,7 +292,7 @@ function Plans() {
           ["Card", "20 Oct", "Plan settlement", "Plan instalment", "−5,000.00"],
         ]} />
         <Para>
-          Start the plan from the purchase: open its Type menu and tick <b>Make this a plan</b>, then choose <b>Bank bills instalments</b>.
+          Start the plan from the purchase: open its Type menu and tick <b>Make this a plan</b>, then choose <b>As monthly charges</b>.
           The plan view suggests each instalment as it arrives; Link confirms it. For anything else, use <b>Add transaction</b> in the plan view.
         </Para>
       </>}
@@ -321,7 +335,7 @@ function Plans() {
         <Para>
           In the card&apos;s Settings, answer Yes to <b>Separate plan account in Actual</b> and choose the account. Most banks print unbilled plan
           balances inside the statement balance; if yours does, tick <b>Statement balance includes plan balances</b> so statements still match.
-          Bench then lists the plans it finds in the account{scenario === "shared" ? ", one per tag," : ""} on the Instalment Plans tab: Add plan fills
+          Bench then lists the plans it finds in the account{scenario === "shared" ? ", one per tag," : ""} on the Instalment Plans tab: Show transactions lists the transfers behind each, and Add plan fills
           in the details from Actual, and plans already paid off are saved as Finished.
         </Para>
       </>}

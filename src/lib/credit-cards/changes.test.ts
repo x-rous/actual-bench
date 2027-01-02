@@ -1,4 +1,4 @@
-import { applyChangeSet, CreditCardConflictError, CreditCardRuleError, diffWorkspaces, EMPTY_CHANGES, inverseChanges, isEmptyChangeSet } from "./changes";
+import { applyChangeSet, checkWorkspace, CreditCardConflictError, CreditCardRuleError, diffWorkspaces, EMPTY_CHANGES, inverseChanges, isEmptyChangeSet } from "./changes";
 import { EMPTY_WORKSPACE } from "./schema";
 import { BUDGET, CARD_INPUT, laptopPlanScenario, setup, facts } from "@/features/credit-cards/lib/fixtures/testKit";
 
@@ -51,4 +51,11 @@ it("moves child rows only with their parent and keeps used plan accounts", () =>
   expect(() => applyChangeSet(current, { ...EMPTY_CHANGES, planAccounts: { expected: current.planAccounts, next: [] } }, BUDGET))
     .toThrow("A plan still uses this plan account");
   expect(() => applyChangeSet(current, { ...EMPTY_CHANGES, planAccounts: { expected: [], next: [] } }, BUDGET)).toThrow(CreditCardConflictError);
+});
+
+it("refuses a statement and a no-statement mark for one cycle, saved in two tabs", () => {
+  const { workspace } = setup({}, [facts("2026-03-10", 0)]);
+  const saved = workspace(), marked = (date: string) => ({ ...saved, cards: saved.cards.map((card) => ({ ...card, noStatementDates: [date] })) });
+  expect(() => checkWorkspace(marked("2026-03-12"))).toThrow(CreditCardConflictError);
+  expect(() => checkWorkspace(marked("2026-04-10"))).not.toThrow();
 });

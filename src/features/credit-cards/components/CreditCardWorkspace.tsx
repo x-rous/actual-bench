@@ -16,9 +16,9 @@ import { creditCardStore, EMPTY_WORKSPACE } from "../lib/store/store";
 import { eligibleCardAccount } from "../lib/read/directory";
 import { useCreditCardDirectory, useCreditCardCategories } from "../hooks/useCreditCardDirectory";
 import { useCreditCardActivities, useCreditCardPlanAccounts } from "../hooks/useCreditCardActivity";
-import { useWorkspaceUrl, type WorkspaceTab } from "../hooks/useWorkspaceUrl";
+import { shownUrl, useWorkspaceUrl, type WorkspaceTab } from "../hooks/useWorkspaceUrl";
 import { cardReadSnapshot } from "../lib/readModel";
-import { bankToday, type StatementDraft } from "../lib/cycles";
+import { bankToday, billingOn, type StatementDraft } from "../lib/cycles";
 import { formatCardDate } from "../lib/displayDates";
 import { formatPercentBps } from "../lib/percent";
 import { deriveCardView } from "../lib/derive/cardView";
@@ -33,14 +33,16 @@ import type { PlanCandidate } from "../lib/derive/planDiscovery";
 import { preloadBalanceChart } from "./BalanceHistory";
 import { preloadHistoryCharts } from "./HistoryChart";
 import { preloadWhenIdle } from "./charts/lazyChart";
+import { billingWords } from "../lib/billingWords";
 import { CardMark } from "./CardIdentity";
+import { CardSwitcher } from "./CardSwitcher";
 import { cardNetworkLabel } from "./CardNetwork";
 import { StatementReview } from "./StatementReview";
 import { GuideProvider, useGuide } from "./guide/CreditCardGuide";
 import type { GuideSection } from "../lib/vocabulary";
 import { SaveToast } from "./SaveToast";
 import { useCreditCardSync } from "../hooks/useCreditCardSync";
-import { money, ordinal, readTime } from "./primitives/format";
+import { money, readTime } from "./primitives/format";
 import { StatementsScreen, type StatementAction, type StatementFilter } from "./screens/StatementsScreen";
 import { OverviewScreen } from "./screens/OverviewScreen";
 import { PaymentsScreen } from "./screens/PaymentsScreen";
@@ -59,16 +61,12 @@ type Editor =
 
 
 /** The card's terms in one line under its name; it replaces the Card terms panel (UI-7). */
-export function termsLine(card: Card, limitMinor: number | null = card.creditLimitMinor) {
-  const due = card.dueRule?.kind === "day-of-month" ? `due on the ${ordinal(card.dueRule.value)}`
-    : card.dueRule ? `due ${card.dueRule.value} days after close` : null;
+export function termsLine(card: Card, limitMinor: number | null = card.creditLimitMinor, today = bankToday(card.bankTimeZone)) {
   return [
     card.network !== "unknown" ? cardNetworkLabel(card.network) : null,
     limitMinor != null ? `Limit ${money(limitMinor)}` : null,
     card.purchaseAprBps != null ? `${formatPercentBps(card.purchaseAprBps)}% APR` : null,
-    card.closingDaysBeforeDue !== null ? `closes ${card.closingDaysBeforeDue} days before due`
-      : card.closingDay ? `closes on the ${ordinal(card.closingDay)}` : null,
-    due,
+    billingWords(billingOn(card, today)),
   ].filter(Boolean).join(" · ");
 }
 
@@ -152,6 +150,12 @@ function ConnectedWorkspace({ connection }: { connection: ConnectionInstance }) 
   useAssistantRecord(current?.name);
   const view = current?.view;
   const reviewing = card ? workspace.statements.find((entry) => entry.id === url.review && entry.cardId === card.id) : undefined;
+  // Saved statements in time order, for ‹ › in the review. A step replaces the address, so Back still leaves the review.
+  const reviewable = reviewing ? workspace.statements.filter((entry) => entry.cardId === reviewing.cardId && !entry.estimate).sort((a, b) => a.closingDate.localeCompare(b.closingDate)) : [];
+  const reviewStep = (offset: number) => {
+    const next = reviewable[reviewable.findIndex((entry) => entry.id === reviewing?.id) + offset];
+    return next ? () => go({ review: next.id }, "replace") : undefined;
+  };
   const reading = refreshing || directory.isFetching || activityQueries.some((entry) => entry.isFetching);
   const readAt = directory.data?.fetchedAt;
   const sourceText = reading ? "Refreshing…" : readAt ? `Read from Actual ${readTime(readAt)}` : "Reading Actual…";
@@ -215,6 +219,28 @@ function ConnectedWorkspace({ connection }: { connection: ConnectionInstance }) 
       },
     });
   }
+  function noStatement(rows: readonly Statement[], none: boolean) {
+    if (!card || !rows.length) return;
+    const store = creditCardStore.getState();
+    // A saved statement of nothing owed only stood for a cycle without one: it goes in the same change.
+    const saved = rows.length === 1 && !rows[0].estimate ? { id: rows[0].id, revision: rows[0].revision } : undefined;
+    const run = () => {
+      try {
+        store.setNoStatement(budget, card.id, card.revision, rows.map((entry) => entry.closingDate), none, saved)
+          .then(() => {
+            // Another statement or card opened while this was saved stays open.
+            const shown = shownUrl();
+            if (shown.card === url.card && shown.statement === url.statement) go({ statement: null }, "replace");
+          }, (error: unknown) => store.reportFailure(budget, error));
+      } catch (error: unknown) { store.reportFailure(budget, error); }
+    };
+    if (!saved) { run(); return; }
+    setConfirm({
+      title: `No statement issued for ${formatCardDate(rows[0].closingDate)}?`,
+      message: "Replaces this empty statement with a mark that the bank issued none. Its review is removed. Actual is unchanged; you can Undo.",
+      destructiveLabel: "Replace statement", onConfirm: run,
+    });
+  }
   const enterStatement = (statement?: Statement) => {
     const drafts = view?.drafts ?? [];
     const draft = statement ? drafts.find((entry) => entry.closingDate === statement.closingDate) : drafts[0];
@@ -254,13 +280,14 @@ function ConnectedWorkspace({ connection }: { connection: ConnectionInstance }) 
   </Button>;
   // While reviewing, the review's own title row carries these tools, so the screen keeps three header lines.
   const header = reviewing ? <></> : <header aria-label="Credit card workspace" className="shrink-0 border-b border-border">
-    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-1.5 min-h-12">
       <div className="flex min-w-0 items-center gap-3">
         {card && <Button variant="outline" size="xs" onClick={() => selectCard(null)}><ArrowLeft className="size-3.5" aria-hidden />All cards</Button>}
         {card && <CardMark card={card} />}
         <div className="min-w-0">
           <h1 ref={headingRef} tabIndex={-1} className="truncate text-base font-semibold outline-none">
-            {current?.name ?? "Credit cards"}
+            {current ? <CardSwitcher entries={entries} workspace={workspace} selected={current}
+              onSelect={(id) => go({ card: id, statement: null, review: null, payment: null, view: null, in: null, plan: null })} /> : "Credit cards"}
             {card && card.status !== "active" && <span className="ml-2 text-xs font-normal text-muted-foreground">Inactive</span>}
           </h1>
           {card && <p className="truncate text-xs text-muted-foreground">{termsLine(card, current?.limitMinor ?? null) || "Set the card's terms in Settings"}</p>}
@@ -315,6 +342,9 @@ function ConnectedWorkspace({ connection }: { connection: ConnectionInstance }) 
       available={activityAvailable}
       refreshing={reading}
       tools={<><span role="status" className="text-xs text-muted-foreground">{sourceText}</span>{refreshButton}{helpButton}</>}
+      older={reviewStep(-1)}
+      newer={reviewStep(1)}
+      isShown={() => shownUrl().review === reviewing.id}
       onClose={() => { setReviewed(reviewing.id); go({ review: null, tab: "statements", statement: null }); }}
       onEditFigures={() => setEditor({ kind: "statement", statement: reviewing, fromReview: true })}
       onMakePlan={(rowId) => setEditor({ kind: "plan", rowId })}
@@ -353,6 +383,8 @@ function ConnectedWorkspace({ connection }: { connection: ConnectionInstance }) 
         onEdit={(statement) => setEditor({ kind: "statement", statement })}
         onReview={(statement) => go({ review: statement.id })}
         onAction={statementAction}
+        onNoStatement={noStatement}
+        onActivity={(id) => setTab("activity", { in: id })}
         onPayment={(id) => setTab("payments", { payment: id })}
       />}
       {url.tab === "payments" && <PaymentsScreen

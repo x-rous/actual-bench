@@ -1,7 +1,8 @@
 import { createStore } from "zustand/vanilla";
+import { daysBetween } from "@/lib/financial-models/calendar/dates";
 import { generateId } from "@/lib/uuid";
 import type { ActivityRow, ActivitySnapshot } from "../activity";
-import { billingDaysFrom, trackingStart } from "../cycles";
+import { bankToday, billingDaysFrom, nearestClosing, SAME_CYCLE_DAYS, trackingStart } from "../cycles";
 import { formatCardDate } from "../displayDates";
 import { PLAN_ELIGIBLE_KINDS } from "../derive/families";
 import { currentPlanEntry } from "../derive/indexes";
@@ -15,6 +16,7 @@ import {
   EMPTY_WORKSPACE,
   planEntrySchema,
   planSchema,
+  sharesCycle,
   statementFactsSchema,
   statementSchema,
   TRANSACTION_TYPES,
@@ -87,6 +89,11 @@ export type CreditCardState = {
   deleteCard: (budget: string, cardId: string, expectedRevision: number) => Promise<void>;
   recordStatement: (budget: string, cardId: string, input: unknown) => Promise<Statement>;
   correctStatement: (budget: string, statementId: string, expectedRevision: number, input: unknown) => Promise<void>;
+  /**
+   * Says that the bank issued no statement for the cycles that close on or near these dates, or takes that back.
+   * `instead` names a saved statement of nothing owed that only stood for such a cycle; it is deleted in the same change.
+   */
+  setNoStatement: (budget: string, cardId: string, expectedRevision: number, closingDates: readonly string[], none: boolean, instead?: { id: string; revision: number }) => Promise<void>;
   deleteStatement: (budget: string, statementId: string, expectedRevision: number) => Promise<void>;
   resetReview: (budget: string, statementId: string, expectedRevision: number) => Promise<void>;
   /** Decisions, moves and the review's staged type changes, saved as one change (D29). */
@@ -109,6 +116,10 @@ function requireRevision(record: { revision: number } | undefined, expected: num
   }
   if (!Number.isSafeInteger(expected + 1)) throw new Error("Record revision exceeds the supported range");
 }
+
+/** The cycles without a statement, once there is a statement with these days. */
+const noneBut = (card: Card, { periodStart, closingDate }: Pick<Statement, "periodStart" | "closingDate">) =>
+  card.noStatementDates.filter((date) => !sharesCycle(date, { periodStart, closingDate }));
 
 const bump = <T extends { revision: number }>(record: T): T => ({ ...record, revision: record.revision + 1 });
 
@@ -329,7 +340,8 @@ export function createCreditCardStore(persistence: CreditCardPersistence = memor
         const workspace = read(budget);
         const current = workspace.cards.find((card) => card.id === cardId);
         requireRevision(current, expected);
-        const input = cardInputSchema.parse(raw);
+        // A caller that does not know of these lists keeps them.
+        const input = cardInputSchema.parse({ billingChanges: current.billingChanges, noStatementDates: current.noStatementDates, ...(raw as object) });
         if (input.budgetSyncId !== budget || input.accountId !== current.accountId) {
           throw new Error("A registered card cannot move to another budget or account");
         }
@@ -340,7 +352,8 @@ export function createCreditCardStore(persistence: CreditCardPersistence = memor
         }
         const billingChanged = input.closingDay !== current.closingDay
           || JSON.stringify(input.dueRule) !== JSON.stringify(current.dueRule)
-          || input.closingDaysBeforeDue !== current.closingDaysBeforeDue;
+          || input.closingDaysBeforeDue !== current.closingDaysBeforeDue
+          || JSON.stringify(input.billingChanges) !== JSON.stringify(current.billingChanges);
         const updated = cardSchema.parse({
           ...input,
           id: cardId,
@@ -395,9 +408,11 @@ export function createCreditCardStore(persistence: CreditCardPersistence = memor
         const keepsRule = isDefault && card.closingDaysBeforeDue !== null;
         const billing = isDefault && !keepsRule ? billingDaysFrom(facts) : null;
         const tracking = card.firstTrackedStatementDate ?? (saved.length ? null : facts.closingDate);
-        const changed = billing || keepsRule || tracking !== card.firstTrackedStatementDate;
+        const none = noneBut(card, facts);
+        const changed = none.length !== card.noStatementDates.length || billing || keepsRule || tracking !== card.firstTrackedStatementDate;
         const updated: Card = changed ? bump({
           ...card,
+          noStatementDates: none,
           ...(billing ? { ...billing, billingDaysSource: "statement" as const } : {}),
           ...(keepsRule ? { billingDaysSource: "user" as const } : {}),
           firstTrackedStatementDate: tracking ?? card.firstTrackedStatementDate,
@@ -433,13 +448,44 @@ export function createCreditCardStore(persistence: CreditCardPersistence = memor
           reviewState: "not_reviewed", reviewHash: null, reviewedAt: null, scopeAcceptedDifferenceMinor: null,
         });
         const moveStart = opening && card.firstTrackedStatementDate === current.closingDate;
+        const none = noneBut(card, facts);
         return write(budget, {
           ...workspace,
-          cards: moveStart
-            ? workspace.cards.map((entry) => (entry.id === card.id ? bump({ ...entry, firstTrackedStatementDate: facts.closingDate }) : entry))
+          cards: moveStart || none.length !== card.noStatementDates.length
+            ? workspace.cards.map((entry) => (entry.id === card.id
+              ? bump({ ...entry, noStatementDates: none, ...(moveStart ? { firstTrackedStatementDate: facts.closingDate } : {}) }) : entry))
             : workspace.cards,
           statements: workspace.statements.map((entry) => (entry.id === statementId ? updated : entry)),
         }, "Bank figures corrected");
+      },
+
+      setNoStatement(budget, cardId, expected, dates, none, instead) {
+        const workspace = read(budget);
+        const card = workspace.cards.find((entry) => entry.id === cardId);
+        requireRevision(card, expected);
+        const replaced = workspace.statements.find((entry) => entry.id === instead?.id);
+        if (instead) {
+          requireRevision(replaced, instead.revision);
+          if (replaced.cardId !== cardId || replaced.balanceMinor !== 0 || replaced.minimumDueMinor !== 0) throw new Error("Only a statement with nothing owed can be replaced");
+        }
+        const statements = workspace.statements.filter((entry) => entry.id !== instead?.id);
+        const closingDates = [...new Set(dates.map((date) => nearestClosing(card, date)))];
+        const near = (date: string) => closingDates.some((closing) => Math.abs(daysBetween(date, closing)) < SAME_CYCLE_DAYS);
+        const others = card.noStatementDates.filter((date) => !near(date));
+        if (none) {
+          // The bank may have closed a saved statement some days before its predicted close.
+          if ((replaced ? [replaced.closingDate] : closingDates).some((closing) => closing >= bankToday(card.bankTimeZone))) throw new Error("This billing cycle has not closed yet");
+          if (statements.some((entry) => entry.cardId === cardId && closingDates.some((closing) => sharesCycle(closing, entry)))) {
+            throw new Error("A statement is saved for this billing cycle. Delete it first.");
+          }
+        } else if (others.length === card.noStatementDates.length) return Promise.resolve();
+        const updated = cardSchema.parse({ ...bump(card), noStatementDates: none ? [...others, ...closingDates].sort() : others });
+        return write(budget, {
+          ...workspace,
+          cards: workspace.cards.map((entry) => (entry.id === cardId ? updated : entry)),
+          statements,
+          decisions: instead ? workspace.decisions.filter((entry) => entry.statementId !== instead.id) : workspace.decisions,
+        }, none ? closingDates.length > 1 ? `Marked: no statement issued for ${closingDates.length} cycles` : "Marked: no statement issued" : "The statement is expected again");
       },
 
       deleteStatement(budget, statementId, expected) {
@@ -565,7 +611,7 @@ export function createCreditCardStore(persistence: CreditCardPersistence = memor
         if (!card) throw new Error("This card is no longer available in the active budget");
         if (snapshot.issues.length || snapshot.accountId !== card.accountId) throw new Error("Refresh this card's Actual activity before saving");
         if (plan.endedOn && plan.endedOn > snapshot.to) throw new Error("The end date cannot be in the future");
-        checkPlanAccount(plan, workspace, snapshot);
+        checkPlanAccount(plan, existing, workspace, snapshot);
         const entries = rawEntries.map((entry) => planEntrySchema.parse(entry));
         checkEntries(plan, entries, card, workspace, snapshot);
         const saved: RepaymentPlan = { ...plan, revision: existing ? existing.revision + 1 : 1 };
@@ -609,19 +655,20 @@ function checkedPlanAccounts(workspace: Workspace, accountIds: string[]) {
 }
 
 /** §12.3: own-account and shared-tag plans never mix in one account; tags are unique. */
-function checkPlanAccount(plan: RepaymentPlan, workspace: Workspace, snapshot: ActivitySnapshot) {
+function checkPlanAccount(plan: RepaymentPlan, existing: RepaymentPlan | undefined, workspace: Workspace, snapshot: ActivitySnapshot) {
   if (!plan.planAccountId) return;
   const card = workspace.cards.find((entry) => entry.id === plan.cardId);
   if (card && plan.planAccountId === card.accountId) throw new Error("A card cannot be its own plan account");
   const account = snapshot.accounts?.find((entry) => entry.id === plan.planAccountId);
   if (snapshot.accounts && !account) throw new Error("This plan account is not in your budget");
-  if (account && (!account.offBudget || account.closed)) throw new Error("Choose an open off-budget plan account");
+  // A plan keeps the account it had, also once that was closed in Actual: it can still be corrected and finished.
+  if (account && existing?.planAccountId !== plan.planAccountId && (!account.offBudget || account.closed)) throw new Error("Choose an open off-budget plan account");
   const others = workspace.plans.filter((entry) => entry.id !== plan.id && entry.planAccountId === plan.planAccountId);
   if (plan.planAccountTag === null && others.length) {
     throw new Error("This account already holds other plans. Give this plan a #tag, or use its own account.");
   }
   if (others.some((entry) => entry.planAccountTag === null)) {
-    throw new Error("This account belongs to another plan. Use a different account.");
+    throw new Error("This account belongs to another plan. Give that plan a #tag first, or use a different account.");
   }
   if (others.some((entry) => entry.planAccountTag === plan.planAccountTag)) {
     throw new Error("Each plan tag must be unique within its plan account");

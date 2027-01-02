@@ -1,5 +1,5 @@
 import type { CardEntry } from "@/features/credit-cards/components/cardEntry";
-import { closingAfter, cycleDates, hasClosingRule, trackingStart } from "@/features/credit-cards/lib/cycles";
+import { closingAfter, cycleDates, hasClosingRule, hasNoStatement, trackingStart } from "@/features/credit-cards/lib/cycles";
 import { addDays, daysBetween } from "@/lib/financial-models/calendar/dates";
 import type { Span } from "./reads";
 
@@ -7,7 +7,7 @@ import type { Span } from "./reads";
  * Which days of a month the statements of a card account for. A statement that closes on the 7th says little about its month, so the one
  * of the month after is needed as well. The days are the bank's own, as entered; only a cycle nobody has entered yet is worked out from the billing days.
  */
-export type CoverageState = "matches" | /** Something in it is to be looked at. */ "review" | /** It could not be compared with Actual. */ "unknown" | /** Its cycle has not ended yet. */ "awaiting" | /** Its cycle is over, and it is not entered. */ "needed";
+export type CoverageState = "matches" | /** Something in it is to be looked at. */ "review" | /** It could not be compared with Actual. */ "unknown" | /** Its cycle has not ended yet. */ "awaiting" | /** Its cycle is over, and it is not entered. */ "needed" | /** The bank issued none, as the user said. */ "none";
 export type CoverageLine = { state: CoverageState; from: string; to: string; statementId: string | null; text: string };
 export type Coverage = { /** The part of the month the card is followed in; null when it is not followed in it at all. */ days: { from: string; to: string } | null; lines: CoverageLine[]; /** The month begins before the card is followed, so its first days are not known. */ since: string | null; /** The last statement there is, when whole cycles after it, from before this month, have none. */ stopped: string | null };
 
@@ -37,7 +37,9 @@ export function coverageOf({ card, view, today }: Pick<CardEntry, "card" | "view
         return;
       }
       const close = last ? nextClose(card, last) : closingAfter(card, addDays(at, -1)), to = passed && close > until ? until : close < at ? until : close, waiting = !passed && to >= today;
-      lines.push({ state: waiting ? "awaiting" : "needed", from: last && !passed ? addDays(last, 1) : at, to, statementId: null, text: waiting ? "Awaiting statement" : "Statement needed" });
+      // A mark in these days counts also before the day the cycle was expected to close.
+      if (hasNoStatement(card, close) && (!waiting || card.noStatementDates.some((date) => date >= at && date <= to))) lines.push({ state: "none", from: last && !passed ? addDays(last, 1) : at, to, statementId: null, text: "No statement issued" });
+      else lines.push({ state: waiting ? "awaiting" : "needed", from: last && !passed ? addDays(last, 1) : at, to, statementId: null, text: waiting ? "Awaiting statement" : "Statement needed" });
       last = to; at = addDays(to, 1);
     }
   };

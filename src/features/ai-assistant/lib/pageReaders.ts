@@ -5,7 +5,12 @@ import { listPlans } from "@/features/cashflow-planning/api";
 import { readBudget, readLedger, readLoanForecasts, readShifts, scheduleSnapshots, snapAccounts } from "@/features/cashflow-planning/lib/reads";
 import { minimumEstimate } from "@/features/credit-cards/lib/cycles";
 import { planStatus, planTermsRemaining } from "@/features/credit-cards/lib/plans";
-import { readCards } from "@/features/credit-cards/lib/readCards";
+import { formatAmount } from "@/features/assets-debt/lib/money";
+import type { Card, Workspace } from "@/features/credit-cards/lib/models";
+import type { CardEntry } from "@/features/credit-cards/components/cardEntry";
+import type { readCards } from "@/features/credit-cards/lib/readCards";
+import { billingWords } from "@/features/credit-cards/lib/billingWords";
+import { discoverPlans } from "@/features/credit-cards/lib/derive/planDiscovery";
 import { capacityOf } from "@/features/credit-cards/lib/derive/limits";
 import { planAccountIds } from "@/features/credit-cards/lib/derive/planAccounts";
 import { statementReview } from "@/features/credit-cards/lib/statements";
@@ -47,9 +52,38 @@ export async function loanRowFacts(connection: ConnectionInstance, id: string, t
   return { tracked, openedOn, rows: rows.map((r) => ({ ...r, paidMinor: cents(r.paidMinor), interestMinor: cents(r.interestMinor), feesMinor: cents(r.feesMinor), principalMinor: cents(r.principalMinor), balanceMinor: cents(r.balanceMinor) })) };
 }
 
-export async function cardFacts(connection: ConnectionInstance): Promise<Awaited<ReturnType<ToolSource["cards"]>>> {
-  const { workspace, entries, unsupported } = await readCards(connection);
-  const cards = entries.map(({ card, name, owed, balance, limitMinor, view, snapshot, today }): CardFact => {
+/** A card's limit and billing days over time; the first of each held before any change. */
+function historyOf(card: Card, workspace: Workspace): CardFact["history"] {
+  const limits = workspace.limitChanges.filter((l) => l.cardId === card.id).sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate));
+  return [
+    { from: null, what: "limit", value: card.creditLimitMinor === null ? "not set" : formatAmount(card.creditLimitMinor, 2) }, ...limits.map((l) => ({ from: l.effectiveDate, what: "limit" as const, value: formatAmount(l.limitMinor, 2) })),
+    { from: null, what: "billing days", value: billingWords(card) || "not set" }, ...card.billingChanges.map((b) => ({ from: b.effectiveDate, what: "billing days" as const, value: billingWords(b) })),
+  ];
+}
+
+/** Every plan of a card, and what was found in its plan accounts that no plan owns yet. */
+function planListOf({ card, snapshot, today }: CardEntry, workspace: Workspace): CardFact["planList"] {
+  const account = (id: string | null) => snapshot?.accounts?.find((a) => a.id === id)?.name ?? "a plan account";
+  const found = snapshot ? discoverPlans(card, workspace, snapshot).candidates : [];
+  return [
+    ...workspace.plans.filter((p) => p.cardId === card.id).map((p) => {
+      const status = planStatus(p, card, workspace, snapshot, today);
+      return {
+        name: p.name, state: status.label, where: p.recordedAs === "plan-account" ? `${account(p.planAccountId)}${p.planAccountTag ? ` ${p.planAccountTag}` : ""}` : p.recordedAs === "card-balance" ? "card balance" : "billed on the card",
+        originalMinor: p.originalAmountMinor, leftMinor: status.principalMinor, start: p.startDate, end: p.endedOn,
+        terms: [p.scheduleKind ?? "no schedule", p.instalmentCount && `${p.instalmentCount} instalments`, p.instalmentMinor && `${formatAmount(p.instalmentMinor, 2)} each`, p.minimumPercentBps !== null && `minimum ${p.minimumPercentBps / 100}%${p.minimumFloorMinor === null ? "" : ` at least ${formatAmount(p.minimumFloorMinor, 2)}`}`, p.firstDueDate && `first due ${p.firstDueDate}`, p.aprBps && `${p.aprBps / 100}% a year`, p.upfrontFeeMinor && `fee ${formatAmount(p.upfrontFeeMinor, 2)}`, p.monthlyFeeMinor && `monthly fee ${formatAmount(p.monthlyFeeMinor, 2)}`, p.expiryDate && `until ${p.expiryDate}`].filter(Boolean).join(", "), problem: status.check ? status.detail || status.label : null,
+      };
+    }),
+    ...found.map((c) => ({
+      name: c.name, state: "found, not added yet", where: `${c.accountName}${c.tag ? ` ${c.tag}` : ""}`, originalMinor: c.originalMinor || null, leftMinor: c.remainingMinor, start: c.startDate, end: c.finished ? c.lastDate : null, terms: `${c.transfers} transfers`,
+      problem: !c.bookings ? "no booking found" : c.excessMinor ? `${formatAmount(c.excessMinor, 2)} more came back than was booked` : null,
+    })),
+  ];
+}
+
+export async function cardFacts({ workspace, entries, unsupported }: Awaited<ReturnType<typeof readCards>>): Promise<Awaited<ReturnType<ToolSource["cards"]>>> {
+  const cards = entries.map((entry): CardFact => {
+    const { card, name, owed, balance, limitMinor, view, snapshot, today } = entry;
     // A plan kept in the balance of the card is repaid on its own terms, as on the payoff plan of Credit Cards.
     const inBalancePlansMinor = workspace.plans.filter((p) => p.cardId === card.id && p.status === "active" && p.recordedAs === "card-balance").reduce((sum, p) => sum + (planTermsRemaining(p, card, today) ?? 0), 0);
     const bill = view.rows.find((r) => r.statement.id === view.bank?.id), review = bill && snapshot ? statementReview(bill.statement, view.statementWorkspace, snapshot) : null;
@@ -65,7 +99,12 @@ export async function cardFacts(connection: ConnectionInstance): Promise<Awaited
       statements: view.rows.map((r) => ({
         closingDate: r.statement.closingDate, dueDate: r.statement.dueDate, balanceMinor: r.statement.balanceMinor, paidMinor: r.payment?.known ? r.payment.paidMinor : null, leftToPayMinor: r.payment?.known ? r.payment.leftToPayMinor : null,
         status: r.status.label, estimate: !!r.statement.estimate,
+        more: {
+          periodStart: r.statement.periodStart, minimumMinor: r.statement.estimate ? null : r.statement.minimumDueMinor, amountDueMinor: r.statement.amountDueMinor, previousMinor: r.statement.previousBalanceMinor,
+          calculatedMinor: snapshot && !r.statement.estimate ? statementReview(r.statement, view.statementWorkspace, snapshot).calculatedMinor : null, match: [r.match.label, r.match.line].filter(Boolean).join(", "),
+        },
       })),
+      noStatement: card.noStatementDates, history: historyOf(card, workspace), planList: planListOf(entry, workspace),
       plans: workspace.plans.filter((p) => p.cardId === card.id && p.status === "active").map((p) => { const status = planStatus(p, card, workspace, snapshot, today); return { name: p.name, status: status.label, leftMinor: status.principalMinor }; }),
       problem: owed?.known ? null : "What is owed on this card could not be worked out from Actual.",
     };

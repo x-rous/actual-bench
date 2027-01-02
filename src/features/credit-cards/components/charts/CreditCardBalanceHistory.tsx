@@ -212,7 +212,7 @@ export default function BalanceHistoryPlot({ history, limitAt, onStatement }: Pr
     const lift = raised.has(event.id) ? 24 : 0;
     const below = cy - 30 - lift < 4;
     const y = below ? cy + 16 : cy - 20 - lift;
-    const anchor = cx < 50 ? "start" : "middle";
+    const width = box.current?.clientWidth ?? 900, anchor = cx < Y_AXIS_WIDTH + 30 ? "start" : cx > width - 40 ? "end" : "middle";
     return <g {...interaction(marker, cx, cy)}>
       <circle cx={cx} cy={cy} r="4" fill="var(--foreground)" stroke="var(--background)" strokeWidth="2" />
       <text x={cx} y={y} textAnchor={anchor} fontSize="10" fontWeight="600" fill="var(--foreground)" stroke="var(--background)" strokeWidth="3"
@@ -269,7 +269,7 @@ export default function BalanceHistoryPlot({ history, limitAt, onStatement }: Pr
         {projection && <Line dataKey="projectedMinor" name="If you pay Left to pay" type="stepAfter" stroke="var(--chart-1)" strokeWidth={1.5}
           strokeDasharray="4 3" dot={false} activeDot={{ r: 3, fill: "var(--chart-1)" }} connectNulls isAnimationActive={false} />}
         <ReferenceLine x={timestamp(history.today)} stroke="var(--foreground)" strokeOpacity={0.6} strokeDasharray="3 3"
-          label={{ value: "Today", position: "insideTopLeft", fill: "var(--muted-foreground)", fontSize: 10 }} />
+          label={{ value: "Today", position: projection ? "insideTopLeft" : "insideTopRight", fill: "var(--muted-foreground)", fontSize: 10 }} />
         {statements.map((event) => <ReferenceDot key={event.id} x={timestamp(event.date)} y={event.amountMinor!} shape={statementDot(event)} />)}
         <Tooltip filterNull={false} active={popover ? false : undefined} isAnimationActive={false}
           cursor={{ stroke: "var(--muted-foreground)", strokeDasharray: "3 3" }}

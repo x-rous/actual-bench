@@ -211,6 +211,7 @@ describe("get_credit_cards: plans, old statements, interest and fees", () => {
     expect(r.totals).toEqual({ interest: "27.00", fees: "30.00", interest_and_fees: "57.00" }); expect(r.rows).toEqual([["Visa", "27.00", "30.00", "57.00"]]); expect(r.said).toContain("Not known for Gold");
     expect((await cards({ card: "Visa", period: "2026-05" }, list, charges)).rows).toEqual([["2026-05", "12.00", "50.00"]]);
     expect((await cards({ card: "Gold", period: "2026-05" }, list, charges)).totals).toEqual({ interest_and_fees: null });
+    await expect(cards({ card: "Visa", list: "history", period: "2026-05" }, list, charges)).rejects.toThrow("one of the two");
   });
 });
 

@@ -92,7 +92,7 @@ import {
 import { KDF_VERSION_META_KEY, SALT_META_KEY, VERIFIER_META_KEY } from "./vaultMetaKeys";
 import { AppDbUnavailableError } from "./errors";
 
-export const LATEST_SCHEMA_VERSION = 90;
+export const LATEST_SCHEMA_VERSION = 91;
 
 type Migration = {
   version: number;
@@ -786,7 +786,11 @@ const MIGRATIONS: readonly Migration[] = [
   { version: 89, statements: PERIOD_CLOSE_REVIEW_STATEMENTS },
   // Monthly Close: changes to a closed month that were accepted.
   { version: 90, statements: PERIOD_CLOSE_ACCEPT_STATEMENTS },
+  // Credit cards: billing days that changed from a date, and cycles the bank issued no statement for. Additive; the cards there are have neither.
+  { version: 91, apply: (db) => { if (tableExists(db, "credit_cards")) { addColumnIfMissing(db, "credit_cards", "billing_changes", CARD_LIST_COLUMN); addColumnIfMissing(db, "credit_cards", "no_statement_dates", CARD_LIST_COLUMN); } } },
 ];
+
+const CARD_LIST_COLUMN = "text NOT NULL DEFAULT '[]'";
 
 const CLOSING_DAYS_BEFORE_DUE_COLUMN =
   "integer CHECK (closing_days_before_due IS NULL OR (typeof(closing_days_before_due) = 'integer' AND closing_days_before_due BETWEEN 1 AND 28))";

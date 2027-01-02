@@ -16,6 +16,7 @@ import type { Tone } from "../../lib/derive/status";
 import type { CardEntry } from "../cardEntry";
 import { HEADER_ROW_HEIGHT, DataTable, Text, type Column, type TableController } from "../primitives/DataTable";
 import { PanelRow, PanelSection, SidePanel } from "../primitives/SidePanel";
+import { Stepper, stepKeys } from "../primitives/Stepper";
 import { StatusBadge } from "../primitives/StatusBadge";
 import { MISSING, money, plural, shortDate } from "../primitives/format";
 
@@ -85,6 +86,8 @@ export function PaymentsScreen({ entry, accounts, filter, onFilter, panelId, onP
       return <StatusBadge label={timing.label} tone={timing.tone} />;
     } },
   ];
+  const at = panelId ? visible.findIndex((payment) => payment.row.id === panelId) : -1;
+  const to = (payment: Payment | undefined) => (at >= 0 && payment ? () => onPanel(payment.row.id) : undefined);
   const selected = payments.find((payment) => payment.row.id === panelId);
   return <div className="flex min-h-0 flex-1 flex-col">
     <div className="flex shrink-0 flex-wrap items-center gap-3 border-b px-4 py-2">
@@ -126,7 +129,8 @@ export function PaymentsScreen({ entry, accounts, filter, onFilter, panelId, onP
         empty={snapshot ? (payments.length ? "No payments match this filter." : "No payments in the loaded history.") : "Refresh Actual to read payments."}
       />
       {selected && <PaymentPanel
-        key={selected.row.id}
+        older={to(visible[at + 1])}
+        newer={to(visible[at - 1])}
         payment={selected}
         entry={entry}
         peer={selected.row.transferId ? peers.get(selected.row.transferId) : undefined}
@@ -159,10 +163,12 @@ type PanelProps = {
   onClose: () => void;
   returnFocus: () => void;
   onStatement: (id: string) => void;
+  older?: () => void;
+  newer?: () => void;
 };
 
 /** Both transfer legs, notes, and the bill this payment pays with what is left after it. */
-function PaymentPanel({ payment, entry, peer, accountName, onClose, returnFocus, onStatement }: PanelProps) {
+function PaymentPanel({ payment, entry, peer, accountName, onClose, returnFocus, onStatement, older, newer }: PanelProps) {
   const { row, statement } = payment;
   const bill = statement ? entry.view.payments.find((item) => item.statementId === statement.id) : undefined;
   const through = bill?.rows.filter((item) => item.row.cleared === true && (item.date < payment.date || (item.date === payment.date && item.row.id <= row.id)));
@@ -173,15 +179,16 @@ function PaymentPanel({ payment, entry, peer, accountName, onClose, returnFocus,
   const timing = paymentTiming(payment, entry.card.firstTrackedStatementDate);
   return <SidePanel
     title={`Payment ${shortDate(payment.date, entry.today)} · ${money(row.amountMinor)}`}
-    description={<StatusBadge label={timing.label} tone={timing.tone} />}
     headerHeight={HEADER_ROW_HEIGHT}
+    actions={<Stepper noun="payment" older={older} newer={newer} />}
+    onKeys={(event) => stepKeys(event, { older, newer })}
     onClose={onClose}
     returnFocus={returnFocus}
     footer={statement && <Button size="sm" variant="outline" onClick={() => onStatement(statement.id)}>
       Open statement {shortDate(statement.closingDate, entry.today)}
     </Button>}
   >
-    <PanelSection title="Pays statement">
+    <PanelSection title="Pays statement" action={<StatusBadge label={timing.label} tone={timing.tone} />}>
       {statement && bill ? <dl>
         <PanelRow label="Statement" value={formatCardDate(statement.closingDate)} />
         <PanelRow label="Due" value={formatCardDate(statement.dueDate)} />

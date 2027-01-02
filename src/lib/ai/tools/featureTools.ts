@@ -134,12 +134,31 @@ async function cardCostsOver(source: ToolSource, all: readonly CardFact[], text:
   };
 }
 
+/** One list of a card, in full. */
+function cardList(c: CardFact, list: "statements" | "plans" | "history", unread: readonly string[]): ToolResult {
+  const notes = [...(c.problem ? [c.problem] : []), ...unread];
+  if (list === "history") return { title: `Limits and billing days: ${c.name}`, columns: ["from", "what", "value"], rows: (c.history ?? []).map((h) => [h.from ?? "start", h.what, h.value]), notes };
+  if (list === "plans") return {
+    title: `Instalment plans: ${c.name}`, columns: ["plan", "state", "kept in", "original", "left", "start", "ended", "terms", "to check"],
+    rows: (c.planList ?? []).map((p) => [p.name, p.state, p.where, moneyOrNull(p.originalMinor), moneyOrNull(p.leftMinor), p.start, p.end, p.terms, p.problem]),
+    notes: [...notes, ...(c.planList?.length ? [] : ["No plans are added or found for this card."])],
+  };
+  return {
+    title: `Statements: ${c.name}`, columns: ["period from", "closed", "due", "balance", "amount due", "minimum", "previous balance", "calculated", "paid", "left to pay", "status", "bank match"],
+    rows: [...c.statements].sort((a, b) => b.closingDate.localeCompare(a.closingDate)).map((s) => [s.more?.periodStart ?? null, s.closingDate, s.dueDate, money(s.balanceMinor), moneyOrNull(s.more?.amountDueMinor ?? null), moneyOrNull(s.more?.minimumMinor ?? null), moneyOrNull(s.more?.previousMinor ?? null), moneyOrNull(s.more?.calculatedMinor ?? null), moneyOrNull(s.paidMinor), moneyOrNull(s.leftToPayMinor), s.estimate ? `${s.status}, not entered yet` : s.status, s.more?.match || null]),
+    notes: [...notes, "Figures of a statement that is not entered yet are worked out from Actual. An empty amount due means the whole balance; an empty previous balance is carried over from the statement before.", ...(c.noStatement?.length ? [`The bank issued no statement for the cycles closing ${c.noStatement.join(", ")}.`] : [])],
+  };
+}
+
 export const getCreditCards: Runner<"get_credit_cards"> = async (source, input): Promise<ToolResult> => {
   const { cards: all, unreadable } = await source.cards();
+  if (input.list && !input.card) throw new ToolError("Give the card whose list is wanted.");
+  if (input.list && input.period?.trim()) throw new ToolError("list gives all there is, without a period. period is for interest and fees: ask for one of the two.");
   const unread = unreadable ? [`${unreadable} saved credit card ${unreadable === 1 ? "record" : "records"} could not be read, so a card, statement or plan may be missing here.`] : [];
   if (input.period?.trim()) return cardCostsOver(source, all, input.period, input.card, unread);
   if (input.card && all.length) {
     const c = pick(all, input.card, (x) => x.name, "card");
+    if (input.list) return cardList(c, input.list, unread);
     return {
       title: `Credit card: ${c.name}`,
       totals: {
@@ -147,10 +166,10 @@ export const getCreditCards: Runner<"get_credit_cards"> = async (source, input):
         ...(c.bill ? { last_statement: `${money(c.bill.balanceMinor)}, closed ${formatDay(c.bill.closingDate)}`, left_to_pay: moneyOrNull(c.bill.leftToPayMinor), minimum_left_to_pay: moneyOrNull(c.bill.minimumLeftMinor), due_date: c.bill.dueDate, payment_status: c.bill.status } : {}),
       },
       columns: ["statement closed", "due", "balance", "paid", "left to pay", "status"],
-      rows: [...c.statements].sort((a, b) => b.closingDate.localeCompare(a.closingDate)).slice(0, 12).map((s) => [s.closingDate, s.dueDate, money(s.balanceMinor), moneyOrNull(s.paidMinor), moneyOrNull(s.leftToPayMinor), s.estimate ? "estimate, not entered yet" : s.status]),
+      rows: [...c.statements].sort((a, b) => b.closingDate.localeCompare(a.closingDate)).slice(0, 12).map((s) => [s.closingDate, s.dueDate, money(s.balanceMinor), moneyOrNull(s.paidMinor), moneyOrNull(s.leftToPayMinor), s.estimate ? `${s.status}, not entered yet` : s.status]),
       notes: [
         ...(c.problem ? [c.problem] : []), ...oldStatements([c], source.today), ...unread, ...(c.inPlansMinor ? [`${money(c.inPlansMinor)} of what is owed is in accounts of its instalment plans, so the balance of the card itself in Actual is smaller by that.`] : []), ...(c.plans.length ? [`Instalment plans: ${c.plans.map((p) => `${p.name}${p.leftMinor === null ? "" : `, ${money(p.leftMinor)} left`} (${p.status})`).join("; ")}.`] : []),
-        ...(c.statements.length > 12 ? ["The last 12 statements are listed."] : []),
+        ...(c.statements.length > 12 ? ["The last 12 statements are listed. list statements gives all of them."] : []),
       ],
       hints: ["Bench cannot pay a card. If the user asked to pay it, say that first, then what is due."],
     };

@@ -1,3 +1,4 @@
+import { deriveCardView } from "./derive/cardView";
 import { planLedger, totalOwed, trackedDebtPoints } from "./derive/planAccounts";
 import { activityKind } from "./derive/types";
 import { planProgress, planStatus } from "./plans";
@@ -42,6 +43,16 @@ it("owns every row in a single-plan account with no tags or links (D4, PL-9)", (
   expect(test.owed()).toMatchObject({ known: true, owedMinor: 3000000, onCardMinor: 1500000, inPlanAccountsMinor: 1500000 });
   expect(planProgress(test.plan(), test.card(), test.workspace(), test.source).billedCount).toBe(3);
   expect(planStatus(test.plan(), test.card(), test.workspace(), test.source, TODAY).key).toBe("on-track");
+});
+
+it("asks for a statement while plans are owed, if the bank counts them in its statements", () => {
+  const { purchase, conversion } = laptop();
+  const test = context({}, [conversion], [purchase]);
+  const quiet = (statementsIncludePlanBalances: boolean) => {
+    const view = deriveCardView({ card: { ...test.card(), statementsIncludePlanBalances }, workspace: test.workspace(), snapshot: test.source, rawSignedBalanceMinor: 0, today: TODAY });
+    return [...view.rows, ...view.otherCycles].find((entry) => entry.statement.closingDate === "2026-05-10")?.cycle;
+  };
+  expect([quiet(false), quiet(true)]).toEqual(["no-activity", "carried"]);
 });
 
 it("never counts the conversion as a payment (PL-2)", () => {

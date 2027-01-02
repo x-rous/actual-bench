@@ -27,7 +27,9 @@ import { SidePanel } from "../primitives/SidePanel";
 import { PayoffPanel } from "./PayoffPanel";
 import type { PayoffDebt } from "../../lib/payoff";
 import { StatusBadge } from "../primitives/StatusBadge";
-import { MISSING, money, ordinal, plural, shortDate } from "../primitives/format";
+import { closesWords } from "../../lib/billingWords";
+import { billingOn } from "../../lib/cycles";
+import { MISSING, money, plural, shortDate } from "../primitives/format";
 
 /** Total owed for a card: plan accounts included; unknown while a plan account is unread. */
 function owedOf(entry: CardEntry) {
@@ -158,21 +160,20 @@ export function PortfolioScreen({ entries, workspace, focusCardId, sort, onSort,
   const termsOf = (entry: CardEntry) => [
     entry.limitMinor != null ? `Limit ${money(entry.limitMinor)}` : null,
     entry.card.purchaseAprBps != null ? `${formatPercentBps(entry.card.purchaseAprBps)}% APR` : null,
-    entry.card.closingDaysBeforeDue !== null ? `closes ${entry.card.closingDaysBeforeDue} days before due`
-      : entry.card.closingDay ? `closes ${ordinal(entry.card.closingDay)}` : null,
+    closesWords(billingOn(entry.card, entry.today))?.replace("on the ", ""),
   ].filter(Boolean).join(" · ") || "Set the card's terms in Settings";
   // Two-line rows (DESIGN §4.1 summary lists): line 1 is the figure to scan; line 2 is a related,
   // self-labelled figure, the same kind of fact on every row. Badges never carry text under them.
   const columns: Column<Record>[] = [
     {
-      key: "card", header: "Card", width: 320, grow: true,
+      key: "card", header: "Card", width: 300, grow: true,
       cell: ({ entry }) => <div className="flex min-w-0 items-center gap-3" title={`${entry.name} · ${termsOf(entry)}`}>
         <CardMark card={entry.card} />
         <Stack primary={<span className="font-medium">{entry.name}{entry.card.status !== "active" ? " (inactive)" : ""}</span>} secondary={termsOf(entry)} />
       </div>,
     },
     {
-      key: "next", header: "Next payment", width: 190,
+      key: "next", header: "Next payment", width: 160,
       cell: ({ row }) => (row ? <StatusBadge label={row.status.label} tone={row.status.tone} line={row.status.line} />
         : <span className="text-muted-foreground">No statement</span>),
     },
@@ -203,12 +204,13 @@ export function PortfolioScreen({ entries, workspace, focusCardId, sort, onSort,
       description: "Plan principal held in plan accounts in Actual; part of Total owed.",
       cell: ({ entry }) => {
         const count = workspace.plans.filter((plan) => plan.cardId === entry.card.id && plan.status === "active" && plan.recordedAs === "plan-account").length;
-        if (!count || !entry.owed?.hasPlanAccounts) return MISSING;
-        return <Stack primary={money(entry.owed.known ? entry.owed.inPlanAccountsMinor : null)} secondary={plural(count, "plan")} />;
+        // What no plan owns yet is in Total owed as well, so it shows here too.
+        if (!entry.owed?.hasPlanAccounts || (!count && !entry.owed.inPlanAccountsMinor)) return MISSING;
+        return <Stack primary={money(entry.owed.known ? entry.owed.inPlanAccountsMinor : null)} secondary={count ? plural(count, "plan") : "in no plan yet"} />;
       },
     },
     {
-      key: "used", header: "Credit used", width: 220,
+      key: "used", header: "Credit used", width: 200,
       cell: ({ entry }) => {
         const used = usedOf(entry);
         if (!used) return <span className="text-muted-foreground">{entry.balance ? "No limit set" : MISSING}</span>;
@@ -226,7 +228,7 @@ export function PortfolioScreen({ entries, workspace, focusCardId, sort, onSort,
       },
     },
     {
-      key: "attention", header: "Needs attention", width: 220,
+      key: "attention", header: "Needs attention", width: 300,
       description: "The same items as the card's Overview: statements to check or enter, and plan problems.",
       cell: ({ entry }) => {
         const items = cardAttention(entry, workspace);
@@ -235,7 +237,7 @@ export function PortfolioScreen({ entries, workspace, focusCardId, sort, onSort,
         const urgent = items[0].rank === 0;
         return <span title={items.map((item) => item.text).join("\n")} className={cn("flex min-w-0 items-center gap-1.5",
           urgent ? "text-red-700 dark:text-red-400" : "text-amber-800 dark:text-amber-300")}>
-          <TriangleAlert className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{text}</span>
+          <TriangleAlert className="size-3.5 shrink-0" aria-hidden /><span className="line-clamp-2 whitespace-normal">{text}</span>
         </span>;
       },
     },

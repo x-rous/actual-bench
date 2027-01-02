@@ -106,12 +106,18 @@ function rowsOf(w: Workspace, changes: ChangeSet) {
     lines: [...sorted(w.limitChanges.filter((l) => ids.has(l.cardId))), ...sorted(w.decisions.filter((d) => ids.has(d.statementId))), ...sorted(w.planEntries.filter((e) => ids.has(e.planId)))],
   };
 }
+/** Cards kept with a change before these lists were added had none of either. */
+const LATER_LISTS = { billingChanges: [], noStatementDates: [] };
+const withLaterLists = (kept: unknown) => {
+  const { rows = [], ...rest } = (kept ?? {}) as Partial<ReturnType<typeof rowsOf>>;
+  return { ...rest, rows: rows.map((text) => { const row = JSON.parse(text) as object; return "bankTimeZone" in row ? { ...LATER_LISTS, ...row } : row; }) };
+};
 /**
  * Several changes to one card are taken back one by one, and each raises its revision. So the way back looks at what the records hold:
  * the same as right after the change means it may go on from the revision they have now. Anything else is refused.
  */
 function rebased(changes: ChangeSet, expected: unknown, w: Workspace): ChangeSet {
-  if (!same(rowsOf(w, changes), expected)) throw new BenchError("It was changed since this was applied.");
+  if (!same(withLaterLists(rowsOf(w, changes)), withLaterLists(expected))) throw new BenchError("It was changed since this was applied.");
   const next = <T extends { id: string; revision: number }>({ put, remove }: { put: T[]; remove: { id: string; revision: number }[] }, rows: readonly { id: string; revision: number }[]) => {
     const now = new Map(rows.map((r) => [r.id, r.revision]));
     return { put: put.map((r) => (now.has(r.id) ? { ...r, revision: now.get(r.id)! + 1 } : r)), remove: remove.map((r) => ({ ...r, revision: now.get(r.id) ?? r.revision })) };

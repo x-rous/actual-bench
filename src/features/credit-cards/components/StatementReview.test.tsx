@@ -334,3 +334,21 @@ it("asks for Yes or No before keeping a note on an undecided row, then keeps it 
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Edit note for Zulu/ })).toHaveTextContent("Paid by work");
 });
+
+it("goes to the statements beside it with ‹ › and [ ], asks before losing answers, and Save and next opens the next one", async () => {
+  const { saved, workspace } = setup([september, october]);
+  const read = snapshot([row({ id: "Alpha", date: "2026-09-10", amount: -2000, payeeName: "Alpha" })], { from: "2026-08-01", to: "2026-11-01" });
+  const entry = cardEntry(workspace().cards[0], workspace(), read, { today: "2026-11-05" }), newer = jest.fn(), close = jest.fn();
+  render(<StatementReview budget={BUDGET} statement={saved[0]} entry={entry} workspace={workspace()} snapshot={read} available onClose={close} newer={newer} />);
+  expect(screen.getByRole("button", { name: "Older statement" })).toHaveAttribute("aria-disabled", "true");
+  fireEvent.keyDown(screen.getByRole("heading", { name: /^Review statement/ }), { key: "]" });
+  expect(newer).toHaveBeenCalledTimes(1);
+  choose("Alpha", ON);
+  fireEvent.click(screen.getByRole("button", { name: "Newer statement" }));
+  expect(newer).toHaveBeenCalledTimes(1);
+  fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save and next" }));
+  await waitFor(() => expect(newer).toHaveBeenCalledTimes(2));
+  expect(close).not.toHaveBeenCalled();
+  expect(workspace().decisions).toMatchObject([{ transactionId: "Alpha", decision: "included" }]);
+});

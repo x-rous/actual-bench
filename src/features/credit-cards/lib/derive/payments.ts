@@ -1,6 +1,6 @@
 import { addDays } from "@/lib/financial-models/calendar/dates";
 import type { ActivityRow, ActivitySnapshot } from "../activity";
-import { shiftClosing } from "../cycles";
+import { hasNoStatement, shiftClosing } from "../cycles";
 import type { Card, Statement, Workspace } from "../models";
 import { sumMinor } from "../statements";
 import { familyOf, isCreditKind } from "./families";
@@ -102,11 +102,13 @@ function events(card: Card, workspace: Workspace, snapshot: ActivitySnapshot, st
   return result.sort((a, b) => a.date.localeCompare(b.date) || a.row.id.localeCompare(b.row.id));
 }
 
-/** The next close after a statement: the next saved or estimated one, else the card's rule. */
+/** The next close after a statement: the next saved or estimated one, else the card's rule. A cycle without a statement closes nothing. */
 function nextClose(card: Card, statement: Statement, ordered: readonly Statement[]) {
   const next = ordered.find((entry) => entry.closingDate > statement.closingDate);
   if (next) return next.closingDate;
-  return shiftClosing(card, statement.closingDate, 1);
+  let close = shiftClosing(card, statement.closingDate, 1);
+  while (hasNoStatement(card, close)) close = shiftClosing(card, close, 1);
+  return close;
 }
 
 const cache = new WeakMap<Workspace, WeakMap<ActivitySnapshot, WeakMap<Card, Map<string, StatementPayment[]>>>>();

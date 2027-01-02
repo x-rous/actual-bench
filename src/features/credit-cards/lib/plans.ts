@@ -128,7 +128,7 @@ function calculateProjection(plan: RepaymentPlan, card: Card): Projection {
   }
   const rows: ExpectedInstalment[] = [];
   // PL-15: the card's day-count basis.
-  const model = cardModel({ ...card, purchaseAprBps: plan.aprBps, closingDay: dueDay, closingDaysBeforeDue: null }, startDate, principal);
+  const model = cardModel({ ...card, purchaseAprBps: plan.aprBps, closingDay: dueDay, closingDaysBeforeDue: null, billingChanges: [] }, startDate, principal);
   model.terms.creditLimitMinor = null;
   model.terms.firstInterestChargeDate = firstDueDate;
   model.profile.negativeAmortizationAllowed = true;
@@ -290,6 +290,7 @@ export type PlanStatusKey =
   | "waiting-for-conversion"
   | "instalment-not-seen"
   | "cost-moved"
+  | "too-much-moved-back"
   | "changed"
   | "finished-with-balance"
   | "finished"
@@ -317,6 +318,7 @@ export function planStatus(plan: RepaymentPlan, card: Card, workspace: Workspace
     return status("waiting-for-data", "Waiting for Actual data", "Refresh to read the plan account");
   }
   if (plan.status !== "active") {
+    if (principal !== null && principal < 0) return status("finished-with-balance", `Finished · ${formatAmount(-principal, 2)} too much moved back`, "More came back to the card than was booked. Look for a missing booking or a wrong tag.", principal);
     if (principal) return status("finished-with-balance", `Finished · ${formatAmount(principal, 2)} still in plan account`, "", principal);
     return plan.status === "completed" ? status("finished", "Finished", "", principal) : status("cancelled", "Cancelled", "", principal);
   }
@@ -327,6 +329,9 @@ export function planStatus(plan: RepaymentPlan, card: Card, workspace: Workspace
     return row && row.identity !== entry.identityHash;
   })) {
     return status("changed", "Changed in Actual", "A linked transaction changed type or account", principal);
+  }
+  if (principal !== null && principal < 0) {
+    return status("too-much-moved-back", `${formatAmount(-principal, 2)} too much moved back`, "More came back to the card than was booked. Look for a missing booking or a wrong tag.", principal);
   }
   if (plan.recordedAs === "plan-account") {
     const ledger = planLedger(card, workspace, snapshot);

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isIsoDate } from "@/lib/financial-models/calendar/dates";
+import { daysBetween, isIsoDate } from "@/lib/financial-models/calendar/dates";
 
 /**
  * The durable credit-card model (review §12.1), shared by the app-DB repository and the client.
@@ -43,6 +43,26 @@ const dueRuleSchema = z.strictObject({
 });
 export type DueRule = z.infer<typeof dueRuleSchema>;
 
+/** The most days a close can fall before the due date, when it moves with it. */
+const closingDaysBeforeDueSchema = z.number().int().min(1).max(28).nullable().default(null);
+
+/**
+ * New billing days from a date, as a bank sets them: every statement that closes on or after
+ * `effectiveDate` uses them. The card's own fields are the billing days before its first change.
+ */
+const billingChangeSchema = z.strictObject({
+  effectiveDate: date,
+  closingDay: z.number().int().min(1).max(31).nullable().default(null),
+  dueRule: dueRuleSchema,
+  closingDaysBeforeDue: closingDaysBeforeDueSchema,
+}).superRefine((value, ctx) => {
+  checkClosingRule(value, ctx);
+  if (value.closingDay === null && value.closingDaysBeforeDue === null) {
+    ctx.addIssue({ code: "custom", path: ["closingDay"], message: "Enter the new closing day" });
+  }
+});
+export type BillingChange = z.infer<typeof billingChangeSchema>;
+
 const cardObject = z.strictObject({
   id,
   budgetSyncId: id,
@@ -61,7 +81,11 @@ const cardObject = z.strictObject({
   closingDay: z.number().int().min(1).max(31).nullable().default(null),
   dueRule: dueRuleSchema.nullable().default(null),
   /** Set when the due day is fixed and the close falls this many days before it; `closingDay` is then null. */
-  closingDaysBeforeDue: z.number().int().min(1).max(28).nullable().default(null),
+  closingDaysBeforeDue: closingDaysBeforeDueSchema,
+  /** Later billing days, oldest first. */
+  billingChanges: z.array(billingChangeSchema).max(100).default([]),
+  /** Predicted closing dates of cycles for which the bank issued no statement, oldest first. */
+  noStatementDates: z.array(date).max(1000).default([]),
   billingDaysSource: z.enum(BILLING_DAYS_SOURCES).default("user"),
   minimumPercentBps: percentBps.nullable().default(null),
   minimumFloorMinor: nonnegativeMinor.nullable().default(null),
@@ -92,11 +116,25 @@ function checkClosingRule(
   }
 }
 
-export const cardSchema = cardObject.superRefine(checkClosingRule);
+function checkCard(value: Pick<z.infer<typeof cardObject>, "closingDay" | "dueRule" | "closingDaysBeforeDue" | "billingChanges">, ctx: z.RefinementCtx) {
+  checkClosingRule(value, ctx);
+  const dates = value.billingChanges.map((change) => change.effectiveDate);
+  const issue = (message: string) => ctx.addIssue({ code: "custom", path: ["billingChanges"], message });
+  if (dates.length && value.closingDay === null && value.closingDaysBeforeDue === null) issue("Set the closing day before its first change");
+  if (dates.some((day, index) => index > 0 && day <= dates[index - 1])) issue("Each change of the billing days needs its own date, oldest first");
+}
+
+/** A close this near another one is the same cycle, closed a few days off its rule. */
+export const SAME_CYCLE_DAYS = 15;
+/** Whether a date marked as closing without a statement is in the cycle of this statement. */
+export const sharesCycle = (date: string, { periodStart, closingDate }: { periodStart: string; closingDate: string }) =>
+  (date >= periodStart && date <= closingDate) || Math.abs(daysBetween(date, closingDate)) < SAME_CYCLE_DAYS;
+
+export const cardSchema = cardObject.superRefine(checkCard);
 export type Card = z.infer<typeof cardSchema>;
 
 export const cardInputSchema = cardObject.omit({ id: true, revision: true }).superRefine((value, ctx) => {
-  checkClosingRule(value, ctx);
+  checkCard(value, ctx);
   if (value.feeCategoryId && value.feeCategoryId === value.interestCategoryId) {
     ctx.addIssue({
       code: "custom",
@@ -111,6 +149,8 @@ export type CardInput = z.input<typeof cardInputSchema>;
 export const NEW_CARD_DEFAULTS = {
   closingDay: 10,
   dueRule: { kind: "day-of-month", value: 3 } satisfies DueRule,
+  billingChanges: [] as BillingChange[],
+  noStatementDates: [] as string[],
   billingDaysSource: "default",
   minimumPercentBps: 500,
   minimumFloorMinor: 10_000,

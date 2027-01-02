@@ -1,11 +1,12 @@
 "use client";
 import type { KeyboardEvent } from "react";
-import { ChevronRight, Landmark, RotateCcw, Trash2 } from "lucide-react";
+import { ChevronRight, Landmark, ListFilter, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { StatementBreakdown } from "../../lib/derive/breakdown";
 import type { StatementRow } from "../../lib/derive/cardView";
 import { formatCardDate, formatStatementPeriod } from "../../lib/displayDates";
 import type { CardEntry } from "../cardEntry";
+import { Stepper, stepKeys } from "../primitives/Stepper";
 import { PanelRow, PanelSection, SidePanel } from "../primitives/SidePanel";
 import { StatusBadge } from "../primitives/StatusBadge";
 import { money, shortDate } from "../primitives/format";
@@ -18,40 +19,46 @@ type Props = {
   onClose: () => void;
   returnFocus?: () => void;
   headerHeight?: number;
-  /** Move to the next (+1) or previous (−1) statement in the table. */
-  onStep: (offset: number) => void;
+  /** To the statements beside this one in the table; missing at either end. */
+  older?: () => void;
+  newer?: () => void;
   onReview: () => void;
   onEnter: () => void;
   onEdit: () => void;
   onAction: (kind: StatementAction) => void;
+  onNoStatement: (none: boolean) => void;
   onPayment: (id: string) => void;
+  onActivity: () => void;
 };
 
 const MARKS = { "on-time": "●", late: "◆", pending: "○", reversal: "✕" } as const;
 
 /** The statement panel (§9.4): the bank's figures, this bill and the payments toward it. */
-export function StatementPanel({ row, entry, eligible, onClose, returnFocus, headerHeight, onStep, onReview, onEnter, onEdit, onAction, onPayment }: Props) {
+export function StatementPanel({ row, entry, eligible, onClose, returnFocus, headerHeight, older, newer, onReview, onEnter, onEdit, onAction, onNoStatement, onPayment, onActivity }: Props) {
   const { statement, payment, status, match, breakdown } = row;
   const { snapshot, today } = entry;
   const met = payment?.minimumLeftMinor === 0 && statement.minimumDueMinor > 0;
   const keys = (event: KeyboardEvent<HTMLElement>) => {
+    if (stepKeys(event, { older, newer })) return true;
     if ((event.target as HTMLElement).closest("input, textarea, [role=menu]")) return false;
-    if (event.key === "ArrowDown") onStep(1);
-    else if (event.key === "ArrowUp") onStep(-1);
+    if (event.key === "ArrowDown") older?.();
+    else if (event.key === "ArrowUp") newer?.();
     else return false;
     return true;
   };
-  const title = `${statement.estimate ? "Estimated statement" : "Statement"} ${shortDate(statement.closingDate, today)}`;
+  const title = `${row.cycle === "not-issued" || row.cycle === "upcoming" ? "Cycle closing" : statement.estimate ? "Estimated statement" : "Statement"} ${shortDate(statement.closingDate, today)}`;
   return <SidePanel
     title={title}
     description={formatStatementPeriod(statement.periodStart, statement.closingDate)}
     headerHeight={headerHeight}
-    hint="↑/↓ other statements"
+    hint="[ and ] or ↑/↓ for other statements"
+    actions={<Stepper noun="statement" older={older} newer={newer} />}
     onClose={onClose}
     onKeys={keys}
     returnFocus={returnFocus}
     footer={statement.estimate ? undefined : <>
       <Button size="sm" variant="outline" onClick={onEdit}><Landmark className="size-3.5" aria-hidden />Edit figures</Button>
+      <Button size="sm" variant="outline" disabled={!snapshot} onClick={onActivity}><ListFilter className="size-3.5" aria-hidden />View in Activity</Button>
       <Button size="sm" variant="outline" onClick={() => onAction("reset")}><RotateCcw className="size-3.5" aria-hidden />Reset review</Button>
       <Button size="sm" variant="outline" className="text-destructive" aria-label="Delete statement" onClick={() => onAction("delete")}>
         <Trash2 className="size-3.5" aria-hidden />Delete
@@ -60,7 +67,7 @@ export function StatementPanel({ row, entry, eligible, onClose, returnFocus, hea
   >
     <PanelSection
       title="On the bank statement"
-      action={statement.estimate ? <StatusBadge label="Estimate" tone="muted" /> : <button
+      action={statement.estimate ? <StatusBadge label={status.label} tone={status.tone} line={status.line} /> : <button
         type="button"
         disabled={!snapshot}
         onClick={onReview}
@@ -70,9 +77,18 @@ export function StatementPanel({ row, entry, eligible, onClose, returnFocus, hea
       ><StatusBadge label={match.label} tone={match.tone} line={match.line} /><ChevronRight className="size-3.5 text-muted-foreground" aria-hidden /></button>}
     >
       {statement.estimate
-        ? <>
-          <p className="text-[13px] text-muted-foreground">Estimated from Actual: {money(statement.balanceMinor)}. Enter the bank figures to track this bill.</p>
-          <div className="mt-2 flex justify-end"><Button size="sm" disabled={!eligible} onClick={onEnter}>Verify</Button></div>
+        ? row.cycle === "not-issued" ? <>
+          <p className="text-[13px] text-muted-foreground">The bank issued no statement for this cycle. Whatever was owed or posted carries over to the next statement.</p>
+          <div className="mt-2 flex justify-end"><Button size="sm" variant="outline" onClick={() => onNoStatement(false)}>Expect a statement again</Button></div>
+        </> : row.cycle === "upcoming" ? <p className="text-[13px] text-muted-foreground">
+          This cycle is still open. {money(statement.balanceMinor)} is owed on the card so far; the statement should close on {formatCardDate(statement.closingDate)} and be due on {formatCardDate(statement.dueDate)}.
+        </p> : <>
+          <p className="text-[13px] text-muted-foreground">{row.cycle === "no-activity" ? "Nothing was posted in this cycle and nothing is owed, so the bank may not have issued a statement. "
+            : row.cycle === "carried" ? "Nothing was posted in this cycle, and the balance carries over from before. " : ""}Estimated from Actual: {money(statement.balanceMinor)}. Enter the bank figures to track this bill.</p>
+          <div className="mt-2 flex justify-end gap-2">
+            <Button size="sm" variant="outline" onClick={() => onNoStatement(true)}>No statement issued</Button>
+            <Button size="sm" disabled={!eligible} onClick={onEnter}>Verify</Button>
+          </div>
         </>
         : <>
           <dl>
