@@ -23,7 +23,7 @@ export type FieldDef = {
   label: string;
   type: FieldType;
   /** For id fields, which entity type to look up */
-  entity?: "payee" | "category" | "account" | "categoryGroup";
+  entity?: "payee" | "category" | "account" | "categoryGroup" | "accountGroup";
   /** Whether this field supports Handlebars template mode */
   supportsTemplate?: boolean;
   /** Whether this field supports Excel formula mode */
@@ -61,7 +61,7 @@ function table<T extends object>(entries: T): T {
 const TYPE_OPS: Record<FieldType, readonly string[]> = table({
   date:    ["is", "isapprox", "gt", "gte", "lt", "lte"],
   id:      ["is", "contains", "matches", "oneOf", "isNot", "doesNotContain", "notOneOf", "onBudget", "offBudget"],
-  string:  ["is", "contains", "matches", "oneOf", "isNot", "doesNotContain", "notOneOf", "hasTags", "hasAnyTag"],
+  string:  ["is", "contains", "matches", "oneOf", "isNot", "doesNotContain", "notOneOf", "hasTags", "hasAnyTag", "hasNoneOfTags"],
   number:  ["is", "isapprox", "isbetween", "gt", "gte", "lt", "lte"],
   boolean: ["is"],
 });
@@ -73,7 +73,7 @@ const TYPE_OPS: Record<FieldType, readonly string[]> = table({
 // validation and diagnostics recognise them, and listed separately for the dropdowns.
 
 const FIELD_INFO: Record<string, { type: FieldType; disallowedOps?: readonly string[] }> = table({
-  imported_payee: { type: "string", disallowedOps: ["hasTags", "hasAnyTag"] },
+  imported_payee: { type: "string", disallowedOps: ["hasTags", "hasAnyTag", "hasNoneOfTags"] },
   payee:          { type: "id",     disallowedOps: ["onBudget", "offBudget"] },
   payee_name:     { type: "string" },
   date:           { type: "date" },
@@ -82,6 +82,7 @@ const FIELD_INFO: Record<string, { type: FieldType; disallowedOps?: readonly str
   category:       { type: "id",     disallowedOps: ["onBudget", "offBudget"] },
   category_group: { type: "id",     disallowedOps: ["onBudget", "offBudget"] },
   account:        { type: "id" },
+  account_group:  { type: "id",     disallowedOps: ["onBudget", "offBudget"] },
   cleared:        { type: "boolean" },
   reconciled:     { type: "boolean" },
   transfer:       { type: "boolean" },
@@ -136,6 +137,7 @@ const OP_LABELS: Record<string, string> = table({
   matches:        "matches",
   hasTags:        "has all tags",
   hasAnyTag:      "has any tag",
+  hasNoneOfTags:  "has none of tags",
   gt:             "is greater than",
   gte:            "is greater than or equals",
   lt:             "is less than",
@@ -168,6 +170,7 @@ export function friendlyOp(op: string, type?: FieldType): string {
 export const CONDITION_FIELDS: Record<string, FieldDef> = table({
   imported_payee:  { label: "Imported Payee", type: "string" },
   account:         { label: "Account",        type: "id",     entity: "account" },
+  account_group:   { label: "Account Group",  type: "id",     entity: "accountGroup" },
   category:        { label: "Category",       type: "id",     entity: "category" },
   category_group:  { label: "Category Group", type: "id",     entity: "categoryGroup" },
   date:            { label: "Date",           type: "date" },
@@ -186,6 +189,9 @@ export const CONDITION_FIELDS: Record<string, FieldDef> = table({
   },
   cleared:         { label: "Cleared",        type: "boolean" },
 });
+
+/** What came with Actual 27.1.0: an engine before it refuses a rule with one of these. */
+export const needsActual271 = (condition: { field?: string; op?: string }) => condition.field === "account_group" || condition.op === "hasNoneOfTags";
 
 /** Default field for a newly added condition. Not derived from key order. */
 export const DEFAULT_CONDITION_FIELD = "payee";
@@ -338,7 +344,7 @@ export type ValueKind =
 export function conditionValueKind(field: string, op: string): ValueKind {
   if (VALUELESS_OPS.has(op)) return "none";
   if (op === "isbetween") return "range";
-  if (op === "hasTags" || op === "hasAnyTag") return "tags";
+  if (op === "hasTags" || op === "hasAnyTag" || op === "hasNoneOfTags") return "tags";
 
   const def = CONDITION_FIELDS[field];
   const realField = def?.pseudoFor?.field ?? field;

@@ -70,7 +70,7 @@ export const hasIdsInside = ({ columns, rows }: QueryTable): boolean => columns.
 
 /** Puts the name before every id inside conditions, actions and settings, and the usual name on the fields that Actual stores under an old one. */
 export function withNamesInside(result: QueryTable, maps: EntityMaps): QueryTable {
-  const named = (id: string) => [maps.payees, maps.categories, maps.accounts, maps.categoryGroups, maps.schedules ?? {}].map((m) => (Object.hasOwn(m, id) ? m[id].entity.name : undefined)).find((n) => n !== undefined);
+  const named = (id: string) => [maps.payees, maps.categories, maps.accounts, maps.categoryGroups, maps.accountGroups ?? {}, maps.schedules ?? {}].map((m) => (Object.hasOwn(m, id) ? m[id].entity.name : undefined)).find((n) => n !== undefined);
   const read = (value: unknown, key?: string): unknown => {
     if (typeof value === "string") { if (key === "field") return STORED_NAMES[value] ?? value; const name = named(value); return name ? `${name} [${value}]` : value; }
     if (Array.isArray(value)) return value.map((v) => read(v));

@@ -18,6 +18,7 @@
  * runs when a user opens a row and asks.
  */
 
+import { escapeLike } from "@/lib/actual/like";
 import { runQuery } from "@/lib/api/query";
 import type { ConnectionInstance } from "@/store/connection";
 import type { RuleGapProposal } from "./ruleGaps";
@@ -79,8 +80,8 @@ function toText(value: unknown): string | null {
  * The proposal as an ActualQL filter.
  *
  * `matches` is a regular expression in Actual's rules and stays one here.
- * `contains` becomes a `%value%` LIKE, which is exactly what Actual compiles a
- * `contains` condition to, so the backtest and the rule cannot disagree.
+ * `contains` becomes a `%value%` LIKE with the wildcards in the value escaped,
+ * which is exactly what Actual compiles a `contains` condition to, so the backtest and the rule cannot disagree.
  */
 function filterFor(proposal: RuleGapProposal): { field: SourceField; filter: object } {
   if (proposal.shape === "one-of") {
@@ -89,7 +90,7 @@ function filterFor(proposal: RuleGapProposal): { field: SourceField; filter: obj
   const { op, value } = proposal.candidate;
   return {
     field: proposal.field,
-    filter: op === "matches" ? { $regexp: value } : { $like: `%${value}%` },
+    filter: op === "matches" ? { $regexp: value } : { $like: `%${escapeLike(value)}%` },
   };
 }
 

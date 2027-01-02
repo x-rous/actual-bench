@@ -1,6 +1,7 @@
 import { useConnectionStore, type ConnectionInstance } from "@/store/connection";
 import { buildInstanceFromRevealed, ensureConnectionReady } from "./reconnectFromVault";
 import { parseApiError } from "@/components/connect/utils";
+import { actualErrorMessage, classifyActualError } from "@/lib/actual/runtime/errors";
 import { revealServerSecret, rememberBudgetEncryption } from "./vaultApi";
 
 /** An error to show as it is: Bench's error text puts "Cannot reach the server" before any plain error. */
@@ -30,6 +31,8 @@ function serverAnswered(error: unknown): boolean {
 
 /** A refused password is said as such; a server that could not be reached keeps its own message, which points at the URL. */
 function passwordRefused(error: unknown): unknown {
+  // Nothing is wrong with the password here, so it is not called refused.
+  if ([error, (error as { cause?: unknown } | null)?.cause].some((e) => e && classifyActualError(e) === "ENCRYPTION_KEY_UNSUPPORTED")) return plainError(actualErrorMessage("ENCRYPTION_KEY_UNSUPPORTED"));
   if (!serverAnswered(error)) return error;
   // Without an HTTP status Bench's error text would say the server cannot be reached: a refusal by code is worded by its own message.
   const own = refusalOf(error)?.message;

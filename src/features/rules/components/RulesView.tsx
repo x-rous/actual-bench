@@ -36,6 +36,7 @@ export function RulesView() {
   const stagedCategories     = useStagedStore((s) => s.categories);
   const stagedAccounts       = useStagedStore((s) => s.accounts);
   const stagedCategoryGroups = useStagedStore((s) => s.categoryGroups);
+  const stagedAccountGroups  = useStagedStore((s) => s.accountGroups);
   const pushUndo             = useStagedStore((s) => s.pushUndo);
   const stageNew             = useStagedStore((s) => s.stageNew);
 
@@ -192,6 +193,7 @@ export function RulesView() {
       categories:     stagedCategories,
       accounts:       stagedAccounts,
       categoryGroups: stagedCategoryGroups,
+      accountGroups:  stagedAccountGroups,
     });
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
     const url  = URL.createObjectURL(blob);
@@ -229,6 +231,7 @@ export function RulesView() {
         categories:     store.categories,
         accounts:       store.accounts,
         categoryGroups: store.categoryGroups,
+        accountGroups:  store.accountGroups,
       });
 
       if ("error" in result) {

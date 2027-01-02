@@ -44,6 +44,13 @@ the list of your servers to enter the new password. See
 
 You land on the [Overview](../budget-overview/).
 
+### Encrypted budgets
+
+Actual 27.1.0 makes stronger encryption keys. Keys you already have keep working, but a budget with a
+new key only opens in software that knows it. Before you choose to generate a new key in Actual,
+update Actual Bench and, if you use HTTP API mode, your API server (it must contain Actual 27.1.0
+or later). Then enter the new password in Bench with the key icon.
+
 ## Connect with an Actual API key
 
 Since Actual 26.12.0 you can make an API key for one budget in Actual: **Settings → General →

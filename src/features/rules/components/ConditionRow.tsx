@@ -13,7 +13,10 @@ import {
   conditionDisplayField,
   conditionValueKind,
   getConditionOps,
+  needsActual271,
 } from "../utils/ruleFields";
+import { hasActual271 } from "@/lib/actual/version";
+import { selectActiveInstance, useConnectionStore } from "@/store/connection";
 import { recurSummary } from "@/features/schedules/lib/recurSummary";
 import { useQuickCreateStore } from "@/features/quick-create/store/useQuickCreateStore";
 import type { QuickCreateEntityType } from "@/features/quick-create/store/useQuickCreateStore";
@@ -37,7 +40,7 @@ export const fieldSelectCls =
 
 // ─── Tag values ───────────────────────────────────────────────────────────────
 //
-// `hasTags` / `hasAnyTag` store one string, which the engine splits on `#`/whitespace. The
+// `hasTags` / `hasAnyTag` / `hasNoneOfTags` store one string, which the engine splits on `#`/whitespace. The
 // editor shows it as chips, and writes it back "#"-prefixed so the stored value is unambiguous.
 
 export function parseTagValue(value: ConditionOrAction["value"]): string[] {
@@ -175,6 +178,8 @@ function ConditionValueInput({
         <span className="text-[10px] text-muted-foreground">
           {condition.op === "hasTags"
             ? "Matches only when the notes carry every tag listed."
+            : condition.op === "hasNoneOfTags"
+            ? "Matches when the notes carry none of these tags, or are empty."
             : "Matches when the notes carry at least one of these tags."}
         </span>
       </div>
@@ -293,6 +298,9 @@ export function ConditionRow({
   // mirroring Actual's `amount-inflow` / `amount-outflow` pseudo-fields.
   const displayField = conditionDisplayField(field, condition.options);
   const ops = getConditionOps(displayField);
+  // An older server refuses these; one that a rule has already stays in the list.
+  const offersNew = useConnectionStore((s) => hasActual271(selectActiveInstance(s)));
+  const offered = (part: { field?: string; op?: string }, current: boolean) => current || offersNew || !needsActual271(part);
   const isScheduleDate = field === "date" && isRecurConfig(condition.value);
   const isScheduleLinkedEntity =
     scheduleLinked && (field === "payee" || field === "account") && condition.op === "is";
@@ -394,7 +402,7 @@ export function ConditionRow({
             className={cn(
               "h-8 rounded-md border border-input px-2 text-xs",
               compact && "h-7",
-              "flex w-32 shrink-0 items-center bg-muted/30 text-muted-foreground"
+              "flex w-36 shrink-0 items-center bg-muted/30 text-muted-foreground"
             )}
           >
             is
@@ -422,16 +430,16 @@ export function ConditionRow({
           value={displayField}
           aria-label="Condition field"
           onValueChange={setField}
-          options={Object.entries(CONDITION_FIELDS).map(([k, def]) => ({ value: k, label: def.label }))}
+          options={Object.entries(CONDITION_FIELDS).filter(([k]) => offered({ field: k }, k === displayField)).map(([k, def]) => ({ value: k, label: def.label }))}
         />
 
         <Select
           size={compact ? "sm" : "default"}
-          className="w-32 shrink-0"
+          className="w-36 shrink-0"
           value={condition.op ?? ""}
           aria-label="Condition operator"
           onValueChange={handleOpChange}
-          options={Object.entries(ops).map(([k, def]) => ({ value: k, label: def.label }))}
+          options={Object.entries(ops).filter(([k]) => offered({ op: k }, k === condition.op)).map(([k, def]) => ({ value: k, label: def.label }))}
         />
 
         <ConditionValueInput condition={condition} entityOptions={entityOptions} onChange={onChange} onQuickCreate={openQuickCreate} compact={compact} />

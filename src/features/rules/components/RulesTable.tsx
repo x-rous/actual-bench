@@ -68,6 +68,7 @@ export function RulesTable({ onEdit, onMerge, payeeId, categoryId, accountId }: 
   const categories = useStagedStore((s) => s.categories);
   const accounts = useStagedStore((s) => s.accounts);
   const categoryGroups = useStagedStore((s) => s.categoryGroups);
+  const accountGroups = useStagedStore((s) => s.accountGroups);
   const schedules = useStagedStore((s) => s.schedules);
   const stageDelete = useStagedStore((s) => s.stageDelete);
   const stageNew = useStagedStore((s) => s.stageNew);
@@ -95,8 +96,8 @@ export function RulesTable({ onEdit, onMerge, payeeId, categoryId, accountId }: 
   const { selectedIds, toggleSelect, toggleSelectAll: _toggleSelectAll, clearSelection } = useTableSelection();
 
   const entityMaps = useMemo<EntityMaps>(
-    () => ({ payees, categories, accounts, categoryGroups, schedules }),
-    [payees, categories, accounts, categoryGroups, schedules]
+    () => ({ payees, categories, accounts, categoryGroups, accountGroups, schedules }),
+    [payees, categories, accounts, categoryGroups, accountGroups, schedules]
   );
 
   // Pre-compute previews once when rules or entity maps change so the search

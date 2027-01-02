@@ -8,7 +8,7 @@ import type { ToolSource } from "./source";
 const loan = { id: "l", name: "Car", type: "Car", state: "active", accountId: null, lent: false, tracked: false, owedMinor: 150_000, originalMinor: null, ratePercent: null, schedule: null, problem: null };
 const facts = { accounts: [], excluded: new Set(), incomeCategories: new Set(), movement: [], startingBalances: [], uncategorizedIn: [], transfersIn: [], reclassified: [], loanCosts: [] };
 const ask = async (name: string, input: object, currency?: () => Promise<string | null>) => {
-  const a = await runAiTool({ today: "2026-06-15", insights: async () => ({ facts, categories: new Map(), excluded: [], notes: [] }), loans: async () => [loan], rules: async () => [], payees: async () => [], accounts: async () => [], categories: async () => ({ groups: [], categories: [] }), schedules: async () => [], currency } as unknown as ToolSource, name, input, { place: "app" });
+  const a = await runAiTool({ today: "2026-06-15", insights: async () => ({ facts, categories: new Map(), excluded: [], notes: [] }), loans: async () => [loan], rules: async () => [], payees: async () => [], accounts: async () => [], categories: async () => ({ groups: [], categories: [] }), schedules: async () => [], query: async () => [], currency } as unknown as ToolSource, name, input, { place: "app" });
   if (!a.ok) throw new Error(a.error);
   return a.result;
 };

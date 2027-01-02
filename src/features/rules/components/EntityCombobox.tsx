@@ -10,6 +10,7 @@ const ENTITY_LABEL: Record<RuleEntityType, string> = {
   category: "Category",
   categoryGroup: "Category group",
   account: "Account",
+  accountGroup: "Account group",
 };
 
 const MISSING_LABEL: Record<RuleEntityType, string> = {
@@ -17,6 +18,7 @@ const MISSING_LABEL: Record<RuleEntityType, string> = {
   category: "[deleted category]",
   categoryGroup: "[deleted group]",
   account: "[deleted account]",
+  accountGroup: "[deleted group]",
 };
 
 /**
@@ -58,6 +60,8 @@ export function EntityCombobox({
       ? "Select category…"
       : entity === "categoryGroup"
       ? "Select category group…"
+      : entity === "accountGroup"
+      ? "Select account group…"
       : "Select account…";
 
   const ariaLabel = ENTITY_LABEL[entity];
@@ -111,6 +115,8 @@ export function MultiEntityCombobox({
       ? "Select categories…"
       : entity === "categoryGroup"
       ? "Select category groups…"
+      : entity === "accountGroup"
+      ? "Select account groups…"
       : "Select accounts…";
   return (
     <MultiSearchableCombobox

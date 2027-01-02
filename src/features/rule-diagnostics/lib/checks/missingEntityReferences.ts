@@ -5,13 +5,14 @@ import { registerCheck } from "../runDiagnostics";
 import { buildFinding } from "../findingMessages";
 import { findingRuleSummary } from "../../utils/findingRuleSummary";
 
-type EntityKind = "payee" | "category" | "account" | "categoryGroup";
+type EntityKind = "payee" | "category" | "account" | "categoryGroup" | "accountGroup";
 
 const CODE_BY_ENTITY: Record<EntityKind, FindingCode> = {
   payee: "RULE_MISSING_PAYEE",
   category: "RULE_MISSING_CATEGORY",
   account: "RULE_MISSING_ACCOUNT",
   categoryGroup: "RULE_MISSING_CATEGORY_GROUP",
+  accountGroup: "RULE_MISSING_ACCOUNT_GROUP",
 };
 
 function entityForField(
@@ -39,6 +40,8 @@ function entityExists(ws: WorkingSet, kind: EntityKind, id: string): boolean {
       return ws.entityExists.accounts.has(id);
     case "categoryGroup":
       return ws.entityExists.categoryGroups.has(id);
+    case "accountGroup":
+      return ws.entityExists.accountGroups?.has(id) ?? true;
   }
 }
 
@@ -57,6 +60,7 @@ export const missingEntityReferences: CheckFn = (ws) => {
       category: [],
       account: [],
       categoryGroup: [],
+      accountGroup: [],
     };
 
     for (const part of rule.conditions) {

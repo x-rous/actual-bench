@@ -1,5 +1,6 @@
 import { tagStyle } from "@/lib/tagColor";
 import { runQuery, tagsInNote } from "@/lib/api/query";
+import { escapeLike } from "@/lib/actual/like";
 import { ruleConditionSchema, ruleMatches, ruleWhere, tagsOf, type ConditionSet } from "@/lib/transactions/conditions";
 import type { ConnectionInstance } from "@/store/connection";
 
@@ -145,7 +146,7 @@ export function buildSearchFilter(state: PickerFilterState, constraints: PickerC
   if (constraints.transfersOnly || state.transfers === "only") and.push({ transfer_id: { $ne: null } });
   if (constraints.requireCategory) and.push({ category: { $ne: null } });
   if (state.tags.names.length && !state.tags.not && !state.tags.none) {
-    const likes = state.tags.names.map((tag) => ({ notes: { $like: `%${tag}%` } }));
+    const likes = state.tags.names.map((tag) => ({ notes: { $like: `%${escapeLike(tag)}%` } }));
     and.push(state.tags.match === "all" ? { $and: likes } : { $or: likes });
   }
   const advanced = validConditions(state.advanced);
@@ -160,7 +161,7 @@ export function buildSearchFilter(state: PickerFilterState, constraints: PickerC
   if (constraints.where) and.push(constraints.where);
   const term = state.search.trim();
   if (term) {
-    const like = `%${term}%`; const parsed = parseSearchTerm(term);
+    const like = `%${escapeLike(term)}%`; const parsed = parseSearchTerm(term);
     and.push({ $or: [{ "payee.name": { $like: like } }, { "category.name": { $like: like } }, { "account.name": { $like: like } }, { notes: { $like: like } },
       ...(parsed.amountMinor !== null ? [{ amount: parsed.amountMinor }, { amount: -parsed.amountMinor }].filter((c) => !parsed.signed || (/^-/.test(term.trim()) ? c.amount < 0 : c.amount > 0)) : []),
       ...(parsed.datePrefix ? [dateMatch(parsed.datePrefix)] : []), ...(constraints.searchParentIds?.length ? [{ parent_id: { $oneof: constraints.searchParentIds } }] : [])] });
@@ -169,7 +170,7 @@ export function buildSearchFilter(state: PickerFilterState, constraints: PickerC
 }
 /** The tests ActualQL cannot make exactly: complete tag tokens (Any / All / none / not) and the Advanced conditions. */
 export function rowMatchesState(row: PickedTransaction, state: PickerFilterState, /** The search words are in the split it is a line of. */ inSplit = false): boolean {
-  // LIKE treats % and _ as wildcards, so a search containing one is checked again here against the text it should be in.
+  // A search with % or _ is checked again here against the text it should be in, so that it never counts as any text.
   const term = state.search.trim().toLocaleLowerCase();
   if (!inSplit && /[%_]/.test(term) && ![row.payeeName, row.categoryName, row.accountName, row.notes].some((field) => field?.toLocaleLowerCase().includes(term))) return false;
   const { names, match, none, not } = state.tags;

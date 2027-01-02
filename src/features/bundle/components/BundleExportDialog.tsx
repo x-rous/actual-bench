@@ -57,6 +57,7 @@ function ExportDialogBody({
   const accounts = useStagedStore((s) => s.accounts);
   const payees = useStagedStore((s) => s.payees);
   const categoryGroups = useStagedStore((s) => s.categoryGroups);
+  const accountGroups = useStagedStore((s) => s.accountGroups);
   const categories = useStagedStore((s) => s.categories);
   const tags = useStagedStore((s) => s.tags);
   const schedules = useStagedStore((s) => s.schedules);
@@ -99,7 +100,7 @@ function ExportDialogBody({
   function handleDownload() {
     try {
       const blob = exportBundle(
-        { accounts, payees, categoryGroups, categories, tags, schedules, rules },
+        { accounts, accountGroups, payees, categoryGroups, categories, tags, schedules, rules },
         selected
       );
       const safeLabel = (connection?.label ?? "bundle").replace(/[^a-z0-9_-]/gi, "-");

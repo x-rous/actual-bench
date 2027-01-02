@@ -21,7 +21,7 @@
     "clean": "rm -rf .next .next-build tsconfig.tsbuildinfo"
   },
   "dependencies": {
-    "@actual-app/api": "26.12.0",
+    "@actual-app/api": "27.1.0",
     "@ai-sdk/anthropic": "^4.0.128",
     "@ai-sdk/openai-compatible": "^3.0.112",
     "@ai-sdk/react": "^4.0.216",

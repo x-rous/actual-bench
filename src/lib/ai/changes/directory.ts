@@ -34,13 +34,16 @@ export async function readDirectory({ state }: ChangeReader) {
   const categories = [...((await state.entities("category")) as Category[])];
   const payees = [...((await state.entities("payee")) as Payee[])];
   const info = (c: Category): CategoryInfo => ({ id: c.id, name: c.name, groupId: c.groupId, groupName: groups.find((g) => g.id === c.groupId)?.name ?? "", hidden: c.hidden, isIncome: c.isIncome });
+  // A server from before account groups has none.
+  const accountGroups = (await state.entities("accountGroup").catch(() => [])) as AccountGroup[];
   let made = 0;
   return {
-    accounts, groups, categories, payees, info,
+    accounts, accountGroups, groups, categories, payees, info,
     newRef: () => `new:${(made += 1)}`,
     account: (name: string) => pick(accounts, name, (a) => a.name, "account"),
     openAccount(name: string) { const account = pick(accounts, name, (a) => a.name, "account"); if (account.closed) throw new ToolError(`The account "${account.name}" is closed.`); return account; },
     group: (name: string) => pick(groups, name, (g) => g.name, "category group"),
+    accountGroup: (name: string) => pick(accountGroups, name, (g) => g.name, "account group"),
     category: (name: string): CategoryInfo => pickCategory(categories.map(info), name),
     /** A payee as people see it: a transfer payee is only reached through its account. */
     payee: (name: string) => pick(payees.filter((p) => !p.transferAccountId), name, (p) => p.name, "payee"),

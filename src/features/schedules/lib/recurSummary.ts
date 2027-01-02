@@ -111,8 +111,8 @@ export function recurSummary(date: string | RecurConfig | undefined): string {
         }
       } else {
         const d = parseIsoDate(start);
-        const lastDayOfMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-        const dayLabel = d.getDate() === lastDayOfMonth ? "last day" : ordinal(d.getDate());
+        // Only the 31st is always the last day: one that starts on 30 April is on the 30th of May.
+        const dayLabel = d.getDate() === 31 ? "last day" : ordinal(d.getDate());
         base = `${prefix} on the ${dayLabel}`;
       }
       break;

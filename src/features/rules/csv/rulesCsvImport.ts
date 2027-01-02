@@ -17,6 +17,7 @@ export type LookupMaps = {
   categories: NamedEntityMap;
   accounts: NamedEntityMap;
   categoryGroups: NamedEntityMap;
+  accountGroups?: NamedEntityMap;
 };
 
 export type SkipReason = {
@@ -91,6 +92,12 @@ function resolveScalarValue(
   if (def.entity === "categoryGroup") {
     const existing = findIdByName(maps.categoryGroups, rawValue);
     if (!existing && rawValue.trim()) badRefs.push(`category group "${rawValue.trim()}"`);
+    return { value: existing ?? rawValue, type: existing ? "id" : "string" };
+  }
+
+  if (def.entity === "accountGroup") {
+    const existing = findIdByName(maps.accountGroups ?? {}, rawValue);
+    if (!existing && rawValue.trim()) badRefs.push(`account group "${rawValue.trim()}"`);
     return { value: existing ?? rawValue, type: existing ? "id" : "string" };
   }
 

@@ -14,24 +14,25 @@ type When = NonNullable<Line["when"]>[number];
 type Then = NonNullable<Line["then"]>[number];
 
 const asMap = <T extends BaseEntity>(all: readonly T[]) => Object.fromEntries(all.map((e) => [e.id, { entity: e }])) as unknown as StagedMap<T>;
-const mapsOf = (dir: Directory): EntityMaps => ({ payees: asMap(dir.payees), categories: asMap(dir.categories), accounts: asMap(dir.accounts), categoryGroups: asMap(dir.groups) });
+const mapsOf = (dir: Directory): EntityMaps => ({ payees: asMap(dir.payees), categories: asMap(dir.categories), accounts: asMap(dir.accounts), categoryGroups: asMap(dir.groups), accountGroups: asMap(dir.accountGroups) });
 
 const number = (value: unknown, field: string): number => { const n = typeof value === "string" ? Number(value.replace(/,/g, "")) : value; if (typeof n !== "number" || !Number.isFinite(n)) throw new ToolError(`${field} needs a plain number, such as 12.50.`); return n; };
 const yes = (value: unknown, field: string): boolean => { if (value === true || value === "true") return true; if (value === false || value === "false") return false; throw new ToolError(`${field} is true or false.`); };
 const text = (value: unknown, field: string): string => { if (typeof value !== "string" || !value.trim()) throw new ToolError(`${field} needs a value.`); return value.trim(); };
-const TEXT_OPS = ["contains", "doesNotContain", "matches", "hasTags", "hasAnyTag"];
+const TEXT_OPS = ["contains", "doesNotContain", "matches", "hasTags", "hasAnyTag", "hasNoneOfTags"];
 
 function idOf(dir: Directory, field: string, name: string, steps: Step[]): string {
   if (field === "account") return dir.account(name).id;
   if (field === "category") return dir.category(name).id;
   if (field === "category_group") return dir.group(name).id;
+  if (field === "account_group") return dir.accountGroup(name).id;
   const payee = payeeOrNew(dir, name); steps.push(...payee.steps); return payee.id;
 }
 
 function condition(dir: Directory, when: When, steps: Step[]): ConditionOrAction {
   const field = when.field.startsWith("amount") ? "amount" : when.field, options = when.field === "amount-inflow" ? { inflow: true } : when.field === "amount-outflow" ? { outflow: true } : null;
   if (!isValidOp(field, when.op)) throw new ToolError(`${field} does not take "${when.op}". It takes ${getValidOps(field).join(", ")}.`);
-  const isEntity = ["account", "category", "category_group", "payee"].includes(field);
+  const isEntity = ["account", "account_group", "category", "category_group", "payee"].includes(field);
   // Actual compares these with the id of the thing, not its name, so such a rule would never match.
   if (isEntity && TEXT_OPS.includes(when.op)) throw new ToolError(`${when.op} does not look at the name of a ${field.replace("_", " ")}. Use is or oneOf with exact names, or imported_payee ${when.op} for the bank's text.`);
   const of = `${field} ${when.op}`;

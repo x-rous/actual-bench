@@ -46,6 +46,7 @@ export function sealEnrolmentSecret(secret: SyncCredentialSecret): SealedSecret 
 const MESSAGES: Record<Exclude<ActualErrorCode, "AUTH_FAILED">, string> = {
   ENCRYPTION_KEY_REQUIRED: "This budget is encrypted. Connect again with its encryption password, then enrol.",
   ENCRYPTION_KEY_WRONG: "The encryption password is not correct. Connect again with the correct one, then enrol.",
+  ENCRYPTION_KEY_UNSUPPORTED: "This budget uses a newer encryption key than this version of Actual Bench supports. Update Actual Bench, then enrol.",
   BUDGET_NOT_FOUND: "The server has no budget with this sync ID.",
   TOO_MANY_REQUESTS: "The server is getting too many requests. Wait a minute, then try again.",
   SERVER_UNREACHABLE: "Bench cannot reach the server. Check the server address and that the server is running.",

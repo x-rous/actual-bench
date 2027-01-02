@@ -38,14 +38,18 @@ will run. It waits until you edit a row or save before marking anything missing.
 
 ### Conditions
 
-- **Fields:** imported payee, payee, account, category, category group, date, notes, amount,
+- **Fields:** imported payee, payee, account, account group, category, category group, date, notes, amount,
   **amount (inflow)**, **amount (outflow)**, cleared.
 - **Text:** `is`, `is not`, `contains`, `does not contain`, `is one of`, `is not one of`, `matches`
-  (a regular expression), and on notes, **`has all tags`** and **`has any tag`**.
+  (a regular expression), and on notes, **`has all tags`**, **`has any tag`** and
+  **`has none of tags`** (also true when there is no note).
 - **Dates:** `is`, `is approx.`, `is after`, `is after or equals`, `is before`, `is before or equals`.
 - **Amounts:** `is`, `is approx.`, `is between` and the four comparisons. **amount (outflow)**
   compares money going out as a positive number, so "amount (outflow) is greater than 100" reads the
   way you would say it.
+
+**account group** and **`has none of tags`** need Actual 27.1.0 or later. In HTTP API mode they are
+offered once your API server runs that version.
 
 Payees, categories and accounts appear as blue chips; typed text is green.
 

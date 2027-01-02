@@ -13,6 +13,7 @@
 export type ActualErrorCode =
   | "ENCRYPTION_KEY_REQUIRED"
   | "ENCRYPTION_KEY_WRONG"
+  | "ENCRYPTION_KEY_UNSUPPORTED"
   | "AUTH_FAILED"
   | "TOO_MANY_REQUESTS"
   | "SERVER_UNREACHABLE"
@@ -36,6 +37,13 @@ const RULES: Rule[] = [
     // "Unable to decrypt file with this password. Please try again."
     text: /Unable to decrypt file with this password/i,
     message: "The budget's encryption password is wrong. Update it on the connection.",
+  },
+  {
+    // Since 27.1.0: a key made by a later Actual than the one in Bench. The password may well be right.
+    code: "ENCRYPTION_KEY_UNSUPPORTED",
+    codes: ["unsupported-key"],
+    text: /encrypted with a key this version of Actual does not support/i,
+    message: "This budget uses a newer encryption key than this version of Actual Bench supports. Update Actual Bench.",
   },
   {
     code: "SERVER_UNREACHABLE",

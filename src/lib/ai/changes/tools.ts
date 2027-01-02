@@ -107,11 +107,11 @@ export const CHANGE_TOOLS = {
       items: z.array(z.strictObject({
         do: z.enum(["create", "change", "delete"]), rule: z.string().max(400).optional().describe("change and delete: the rule's words as list_rules gives them, or a part only it has"),
         match: z.enum(["all", "any"]).optional(), stage: z.enum(["pre", "default", "post"]).optional(),
-        when: z.array(z.strictObject({ field: z.enum(["imported_payee", "payee", "account", "category", "category_group", "date", "notes", "amount", "amount-inflow", "amount-outflow", "cleared"]), op: z.string().max(20), value: z.union([z.string().max(300), z.number(), z.boolean(), z.array(z.string().max(300)).max(50)]).optional() })).max(20).optional(),
+        when: z.array(z.strictObject({ field: z.enum(["imported_payee", "payee", "account", "account_group", "category", "category_group", "date", "notes", "amount", "amount-inflow", "amount-outflow", "cleared"]), op: z.string().max(20), value: z.union([z.string().max(300), z.number(), z.boolean(), z.array(z.string().max(300)).max(50)]).optional() })).max(20).optional(),
         then: z.array(z.strictObject({ set: z.enum(["category", "payee", "notes", "cleared", "account", "date", "amount", "add_before_notes", "add_after_notes", "delete_transaction"]), to: z.union([z.string().max(1000), z.number(), z.boolean()]).optional() })).max(20).optional(),
       })).min(1).max(50),
     }),
-    guidance: "op: text and names take is, isNot, contains, doesNotContain, matches, oneOf, notOneOf; amounts take is, isapprox, isbetween (value [from, to]), gt, gte, lt, lte; dates is, isapprox, gt, gte, lt, lte; notes also hasTags. Amounts are plain, such as 12.50; amount-outflow compares money out without a sign. A bank's text is imported_payee. A new rule works on new transactions only: for the ones already there use run_rules in change_transactions. change replaces the whole when or then that is given.",
+    guidance: "op: text and names take is, isNot, contains, doesNotContain, matches, oneOf, notOneOf; amounts take is, isapprox, isbetween (value [from, to]), gt, gte, lt, lte; dates is, isapprox, gt, gte, lt, lte; notes also hasTags, hasAnyTag, hasNoneOfTags. Amounts are plain, such as 12.50; amount-outflow compares money out without a sign. A bank's text is imported_payee. A new rule works on new transactions only: for the ones already there use run_rules in change_transactions. change replaces the whole when or then that is given.",
   },
   settings: {
     name: "change_settings",

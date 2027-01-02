@@ -17,13 +17,13 @@ export const RULE_ISSUE_LABELS: Record<RuleIssue, string> = {
   "no-conditions": "No conditions, so it never matches",
 };
 
-type EntityKind = "payee" | "category" | "account" | "categoryGroup";
+type EntityKind = "payee" | "category" | "account" | "categoryGroup" | "accountGroup";
 
-function mapFor(kind: EntityKind, maps: EntityMaps): StagedMap<{ id: string }> {
+function mapFor(kind: EntityKind, maps: EntityMaps): StagedMap<{ id: string }> | undefined {
   if (kind === "payee") return maps.payees;
   if (kind === "category") return maps.categories;
   if (kind === "account") return maps.accounts;
-  return maps.categoryGroups;
+  return kind === "accountGroup" ? maps.accountGroups : maps.categoryGroups;
 }
 
 /** The entity ids a condition or action names, with their kind. Text operators on id fields compare raw strings, not ids. */
@@ -47,6 +47,7 @@ const KIND_NAMES: Record<EntityKind, string> = {
   category: "category",
   account: "account",
   categoryGroup: "category group",
+  accountGroup: "account group",
 };
 
 /** The kinds of entity a rule names that the budget no longer has, in a fixed order. */
@@ -60,9 +61,9 @@ export function missingReferenceKinds(rule: Rule, maps: EntityMaps): EntityKind[
     const ref = referencedIds(part, isAction);
     if (!ref) continue;
     const map = mapFor(ref.kind, maps);
-    if (ref.ids.some((id) => !map[id] || map[id].isDeleted)) found.add(ref.kind);
+    if (map && ref.ids.some((id) => !map[id] || map[id].isDeleted)) found.add(ref.kind);
   }
-  return (["payee", "category", "categoryGroup", "account"] as const).filter((k) => found.has(k));
+  return (["payee", "category", "categoryGroup", "account", "accountGroup"] as const).filter((k) => found.has(k));
 }
 
 /** "Refers to a deleted account", "Refers to a deleted payee and category". */
@@ -81,7 +82,7 @@ export function hasMissingReference(rule: Rule, maps: EntityMaps): boolean {
     const ref = referencedIds(part, isAction);
     if (!ref) continue;
     const map = mapFor(ref.kind, maps);
-    if (ref.ids.some((id) => !map[id] || map[id].isDeleted)) return true;
+    if (map && ref.ids.some((id) => !map[id] || map[id].isDeleted)) return true;
   }
   return false;
 }

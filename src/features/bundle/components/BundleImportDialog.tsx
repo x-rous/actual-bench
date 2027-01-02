@@ -194,6 +194,7 @@ export function BundleImportDialog({ open, onOpenChange }: Props) {
               categories: fresh.categories,
               accounts: fresh.accounts,
               categoryGroups: fresh.categoryGroups,
+              accountGroups: fresh.accountGroups,
             });
             if ("error" in r) {
               results.push({ key, staged: 0, skipped: 0, error: r.error });

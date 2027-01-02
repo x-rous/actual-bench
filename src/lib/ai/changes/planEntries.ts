@@ -17,7 +17,7 @@ const nameOf = (dir: Directory, { row }: EntryNow) => `${dir.payeeName(row.payee
 
 export function rulesContext(dir: Directory): RuleContext {
   const groups = new Map(dir.categories.map((c) => [c.id, c.groupId]));
-  return { groupOf: (id) => groups.get(id), offBudget: new Set(dir.accounts.filter((a) => a.offBudget).map((a) => a.id)) };
+  return { groupOf: (id) => groups.get(id), accountGroupOf: (id) => dir.accounts.find((a) => a.id === id)?.groupId ?? null, offBudget: new Set(dir.accounts.filter((a) => a.offBudget).map((a) => a.id)) };
 }
 
 /** The budget's rules, ready to be run over entries. */

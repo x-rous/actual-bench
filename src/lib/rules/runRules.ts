@@ -7,8 +7,8 @@ import type { ConditionOrAction, Rule, RuleStage } from "@/types/entities";
  */
 
 export type RuleEntry = { accountId: string; date: string; amount: number; payeeId: string | null; categoryId: string | null; notes: string | null; importedPayee: string | null; cleared: boolean; reconciled: boolean };
-/** `groupOf`: the group of a category. `offBudget`: the accounts that are off budget. */
-export type RuleContext = { groupOf: (categoryId: string) => string | undefined; offBudget: ReadonlySet<string> };
+/** `groupOf`: the group of a category. `accountGroupOf`: that of an account, left out where the groups were not read. `offBudget`: the accounts that are off budget. */
+export type RuleContext = { groupOf: (categoryId: string) => string | undefined; accountGroupOf?: (accountId: string) => string | null; offBudget: ReadonlySet<string> };
 export type RuleRun = { after: RuleEntry; /** The rules that fitted, in the order they ran. */ by: Rule[]; /** Why the result is not certain: a rule that fits does something that only Actual can do. */ stuck: string | null };
 
 const SCORE: Record<string, number> = { is: 10, isNot: 10, oneOf: 9, notOneOf: 9, isapprox: 5, isbetween: 5 };
@@ -24,7 +24,7 @@ export function inOrder(rules: readonly Rule[]): Rule[] {
 
 const FIELDS: Record<string, (e: RuleEntry, c: RuleContext) => string | number | boolean | null | undefined> = {
   account: (e) => e.accountId, date: (e) => e.date, amount: (e) => e.amount, payee: (e) => e.payeeId, category: (e) => e.categoryId, notes: (e) => e.notes ?? "", imported_payee: (e) => e.importedPayee ?? "",
-  category_group: (e, c) => (e.categoryId ? c.groupOf(e.categoryId) : undefined), cleared: (e) => e.cleared, reconciled: (e) => e.reconciled,
+  account_group: (e, c) => c.accountGroupOf?.(e.accountId), category_group: (e, c) => (e.categoryId ? c.groupOf(e.categoryId) : undefined), cleared: (e) => e.cleared, reconciled: (e) => e.reconciled,
 };
 const TEXT = ["notes", "imported_payee"];
 const minor = (value: unknown) => Math.round(Number(value) * 100);
@@ -35,7 +35,7 @@ const tagsIn = (value: unknown) => [...String(value).matchAll(/#*([^#\s]+)/g)].m
 /** Whether one condition holds; null when it cannot be worked out here. */
 export function holds(c: ConditionOrAction, e: RuleEntry, context: RuleContext): boolean | null {
   const read = c.field ? FIELDS[c.field] : undefined;
-  if (!read) return null;
+  if (!read || (c.field === "account_group" && !context.accountGroupOf)) return null;
   if (c.op === "onBudget" || c.op === "offBudget") return context.offBudget.has(e.accountId) === (c.op === "offBudget");
   let now = read(e, context);
   if (now === undefined) return false;
@@ -63,6 +63,8 @@ export function holds(c: ConditionOrAction, e: RuleEntry, context: RuleContext):
     case "matches": if (now === null) return false; try { return new RegExp(String(wanted)).test(String(now)); } catch { return false; }
     case "hasTags": return tagsIn(c.value).every((t) => hasTag(String(now), t));
     case "hasAnyTag": return tagsIn(c.value).some((t) => hasTag(String(now), t));
+    // Without a tag Actual fits nothing, rather than everything.
+    case "hasNoneOfTags": { const tags = tagsIn(c.value); return tags.length > 0 && !tags.some((t) => hasTag(String(now), t)); }
     case "gt": return now !== null && (now as number) > (wanted as number);
     case "gte": return now !== null && (now as number) >= (wanted as number);
     case "lt": return now !== null && (now as number) < (wanted as number);

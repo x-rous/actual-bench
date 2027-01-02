@@ -4,7 +4,7 @@ import { money } from "@/features/financial-insights/format";
 import { notStarting } from "@/lib/financial-insights/reads";
 import { shiftDate } from "@/lib/reconciliation/match/matcher";
 import { toAccountNoteId } from "@/lib/api/noteIds";
-import type { BaseEntity, Schedule } from "@/types/entities";
+import type { AccountGroup, BaseEntity, Schedule } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
 import { ArithmeticError, calculate } from "./arithmetic";
 import { INPUT_MARK, SKILL_TOPIC, skillRequest } from "../skills/skill";
@@ -223,9 +223,11 @@ function asMap<T extends BaseEntity>(items: readonly T[]): StagedMap<T> {
 
 /** The names behind the ids in the conditions of rules and filters. */
 export async function entityMaps(source: ToolSource): Promise<EntityMaps> {
-  const [payees, accounts, schedules, { groups, categories }] = await Promise.all([source.payees(), source.accounts(), source.schedules(), source.categories()]);
+  const [payees, accounts, schedules, { groups, categories }, accountGroups] = await Promise.all([source.payees(), source.accounts(), source.schedules(), source.categories(),
+    // A server from before account groups has no such table.
+    source.query<AccountGroup>({ table: "account_groups", select: ["id", "name"] }).catch(() => null)]);
   return {
-    payees: asMap(payees), accounts: asMap(accounts), schedules: asMap(schedules), categories: asMap(categories), categoryGroups: asMap(groups),
+    payees: asMap(payees), accounts: asMap(accounts), schedules: asMap(schedules), categories: asMap(categories), categoryGroups: asMap(groups), ...(accountGroups ? { accountGroups: asMap(accountGroups) } : {}),
   };
 }
 

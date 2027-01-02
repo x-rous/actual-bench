@@ -1,3 +1,4 @@
+import { escapeLike } from "@/lib/actual/like";
 import { money } from "@/features/financial-insights/format";
 import { SPECIAL_ROW, SPECIAL_ROW_ID, type CategoryInfo } from "@/lib/financial-insights/breakdowns";
 import { isUncategorized } from "./shared";
@@ -38,8 +39,7 @@ export type Narrowing = {
 export const tagPattern = (tag: string, written = (pattern: string) => pattern) => `(?<!#)#${written(tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))}([\\s#]|$)`;
 const ANY_TAG = "(?<!#)#[^#\\s]+";
 export const tagsIn = (notes: string | null): string[] => [...new Set([...(notes ?? "").matchAll(/(?<!#)#([^#\s]+)/g)].map((m) => m[1]))];
-/** % and ? are wildcards in Actual's text match. */
-export const likeText = (text: string) => `%${text.replace(/[%?]/g, " ").trim()}%`;
+export const likeText = (text: string) => `%${escapeLike(text.trim())}%`;
 
 /** The same tag in large and small letters, which Actual's pattern tells apart. */
 const anyCase = (pattern: string) => pattern.replace(/\p{L}/gu, (c) => { const both = [...new Set([c, c.toLowerCase(), c.toUpperCase()])].filter((l) => l.length === c.length); return both.length > 1 ? `[${both.join("")}]` : c; });

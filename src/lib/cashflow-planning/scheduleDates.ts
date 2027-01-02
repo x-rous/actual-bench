@@ -4,7 +4,8 @@ import type { Schedule } from "@/types/entities";
  * The upcoming dates of an Actual schedule, following Actual's own recurrence rules (interval, monthly patterns, end
  * conditions, weekend shift). Calendar arithmetic in UTC, so a date never shifts with the time zone. The schedule's saved
  * next date is the lower bound: it already carries skips and postponements. Actual does not expose skips of later
- * occurrences, so those cannot be known here.
+ * occurrences, so those cannot be known here. As in Actual since 27.1.0, a day a month does not have (29 to 31) falls on
+ * its last day, and 29 February on the 28th in other years.
  */
 
 const DAY = 86_400_000;
@@ -38,13 +39,11 @@ export function scheduleDates(schedule: Pick<Schedule, "completed" | "nextDate" 
 
   const start = stamp(config.start), startDate = new Date(start), last = stamp(to) + 3 * DAY;
   if ((last - start) / DAY > 40_000) return problem("it started too long ago to work out");
-  const counts = [0, 0];
+  let count = 0;
   const dates = new Set<string>();
   if (next <= to) dates.add(next);
-  for (const { value, rules } of occurrences(config, start, startDate, last, patterns)) {
-    if (endMode === "on_date" && iso(value) > config.endDate!) continue;
-    const eligible = rules.map((rule) => { counts[rule]++; return endMode !== "after_n_occurrences" || counts[rule] <= config.endOccurrences!; }).some(Boolean);
-    if (!eligible) continue;
+  for (const value of occurrences(config, start, startDate, last, patterns)) {
+    if ((endMode === "on_date" && iso(value) > config.endDate!) || (endMode === "after_n_occurrences" && ++count > config.endOccurrences!)) break;
     let shifted = value;
     const weekday = new Date(value).getUTCDay();
     if (config.skipWeekend && (weekday === 0 || weekday === 6)) {
@@ -60,24 +59,22 @@ type Config = NonNullable<Exclude<Schedule["date"], string>>;
 type Pattern = NonNullable<Config["patterns"]>[number];
 
 /**
- * Every date the recurrence falls on from its start to `last`, in order, with the rules it matches (0: the day of the month
- * or the start date, 1: a weekday pattern), counted apart for an end after N occurrences, as Actual does. Jumps from one
+ * Every date the recurrence falls on from its start to `last`, in order. A date that several patterns give comes once. Jumps from one
  * occurrence to the next instead of walking every day.
  */
-function* occurrences(config: Config, start: number, startDate: Date, last: number, patterns: readonly Pattern[]): Generator<{ value: number; rules: number[] }> {
+function* occurrences(config: Config, start: number, startDate: Date, last: number, patterns: readonly Pattern[]): Generator<number> {
   const interval = config.interval ?? 1;
   if (config.frequency === "daily" || config.frequency === "weekly") {
     const step = (config.frequency === "daily" ? 1 : 7) * interval * DAY;
-    for (let value = start; value <= last; value += step) yield { value, rules: [0] };
+    for (let value = start; value <= last; value += step) yield value;
     return;
   }
   const startYear = startDate.getUTCFullYear(), startMonth = startDate.getUTCMonth(), startDay = startDate.getUTCDate();
   if (config.frequency === "yearly") {
     for (let year = startYear; ; year += interval) {
-      const value = Date.UTC(year, startMonth, startDay);
+      const value = Date.UTC(year, startMonth, Math.min(startDay, new Date(Date.UTC(year, startMonth + 1, 0)).getUTCDate()));
       if (value > last) return;
-      // A date the year does not have (29 February) is skipped that year.
-      if (new Date(value).getUTCDate() === startDay) yield { value, rules: [0] };
+      yield value;
     }
   }
   for (let k = 0; ; k += interval) {
@@ -85,26 +82,21 @@ function* occurrences(config: Config, start: number, startDate: Date, last: numb
     if (first > last) return;
     const date = new Date(first), year = date.getUTCFullYear(), month = date.getUTCMonth();
     const monthDays = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-    const byDay = new Map<number, number[]>();
-    const mark = (day: number, rule: number) => {
-      if (day < 1 || day > monthDays) return;
-      const rules = byDay.get(day) ?? [];
-      if (!rules.includes(rule)) rules.push(rule);
-      byDay.set(day, rules);
-    };
-    if (!patterns.length) mark(startDay, 0);
-    for (const p of patterns) if (p.type === "day") mark(p.value < 0 ? monthDays + p.value + 1 : p.value, 0);
+    const days = new Set<number>();
+    const mark = (day: number) => { if (day >= 1 && day <= monthDays) days.add(day); };
+    if (!patterns.length) mark(Math.min(startDay, monthDays));
+    for (const p of patterns) if (p.type === "day") mark(p.value < 0 ? monthDays + p.value + 1 : Math.min(p.value, monthDays));
     const firstWeekday = date.getUTCDay();
     for (const p of patterns) {
       if (p.type === "day") continue;
       const firstOf = ((WEEKDAYS.indexOf(p.type) - firstWeekday + 7) % 7) + 1;
       const lastOf = firstOf + 7 * Math.floor((monthDays - firstOf) / 7);
-      mark(p.value > 0 ? firstOf + (p.value - 1) * 7 : lastOf + (p.value + 1) * 7, 1);
+      mark(p.value > 0 ? firstOf + (p.value - 1) * 7 : lastOf + (p.value + 1) * 7);
     }
-    for (const day of [...byDay.keys()].sort((a, b) => a - b)) {
+    for (const day of [...days].sort((a, b) => a - b)) {
       const value = Date.UTC(year, month, day);
       if (value < start || value > last) continue;
-      yield { value, rules: byDay.get(day)! };
+      yield value;
     }
   }
 }

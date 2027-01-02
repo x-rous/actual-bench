@@ -29,6 +29,12 @@ describe("schedule dates", () => {
     expect(datesOf(recurring("2026-01-09", { frequency: "monthly", start: "2026-01-01", patterns: [{ value: 2, type: "FR" }] }), "2026-03-31")).toEqual(["2026-01-09", "2026-02-13", "2026-03-13"]);
   });
 
+  it("uses the last day of a month that is too short, and 28 February for the 29th, as Actual does", () => {
+    expect(datesOf(recurring("2027-01-31", { frequency: "monthly", start: "2027-01-31" }), "2027-04-30")).toEqual(["2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30"]);
+    expect(datesOf(recurring("2027-01-15", { frequency: "monthly", start: "2027-01-01", patterns: [{ value: 15, type: "day" }, { value: 30, type: "day" }], endMode: "after_n_occurrences", endOccurrences: 4 }), "2027-12-31")).toEqual(["2027-01-15", "2027-01-30", "2027-02-15", "2027-02-28"]);
+    expect(datesOf(recurring("2028-02-29", { frequency: "yearly", start: "2028-02-29", endMode: "after_n_occurrences", endOccurrences: 3 }), "2033-12-31")).toEqual(["2028-02-29", "2029-02-28", "2030-02-28"]);
+  });
+
   it("moves a weekend occurrence to the Friday before or the Monday after", () => {
     const base = { frequency: "monthly", start: "2026-01-28", skipWeekend: true } as const;
     expect(datesOf(recurring("2026-01-28", { ...base, weekendSolveMode: "before" }), "2026-03-31")).toEqual(["2026-01-28", "2026-02-27", "2026-03-27"]);

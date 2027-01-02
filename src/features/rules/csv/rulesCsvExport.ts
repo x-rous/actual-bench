@@ -11,6 +11,7 @@ function resolveIdToName(id: string, maps: EntityMaps): string {
     maps.categories[id]?.entity.name ??
     maps.accounts[id]?.entity.name ??
     maps.categoryGroups[id]?.entity.name ??
+    maps.accountGroups?.[id]?.entity.name ??
     id
   );
 }

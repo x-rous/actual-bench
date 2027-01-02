@@ -31,12 +31,13 @@ import {
 describe("getValidOps", () => {
   const expected: Record<string, string[]> = {
     imported_payee: ["is", "contains", "matches", "oneOf", "isNot", "doesNotContain", "notOneOf"],
-    payee_name:     ["is", "contains", "matches", "oneOf", "isNot", "doesNotContain", "notOneOf", "hasTags", "hasAnyTag"],
-    notes:          ["is", "contains", "matches", "isNot", "doesNotContain", "hasTags", "hasAnyTag"],
+    payee_name:     ["is", "contains", "matches", "oneOf", "isNot", "doesNotContain", "notOneOf", "hasTags", "hasAnyTag", "hasNoneOfTags"],
+    notes:          ["is", "contains", "matches", "isNot", "doesNotContain", "hasTags", "hasAnyTag", "hasNoneOfTags"],
     payee:          ["is", "contains", "matches", "oneOf", "isNot", "doesNotContain", "notOneOf"],
     category:       ["is", "contains", "matches", "oneOf", "isNot", "doesNotContain", "notOneOf"],
     category_group: ["is", "contains", "matches", "oneOf", "isNot", "doesNotContain", "notOneOf"],
     account:        ["is", "contains", "matches", "oneOf", "isNot", "doesNotContain", "notOneOf", "onBudget", "offBudget"],
+    account_group:  ["is", "contains", "matches", "oneOf", "isNot", "doesNotContain", "notOneOf"],
     date:           ["is", "isapprox", "gt", "gte", "lt", "lte"],
     amount:         ["is", "isapprox", "isbetween", "gt", "gte", "lt", "lte"],
     cleared:        ["is"],
@@ -100,6 +101,7 @@ describe("CONDITION_FIELDS", () => {
     expect(Object.keys(CONDITION_FIELDS)).toEqual([
       "imported_payee",
       "account",
+      "account_group",
       "category",
       "category_group",
       "date",

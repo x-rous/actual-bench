@@ -16,7 +16,7 @@ import type { AccountGroup } from "@/types/entities";
  * Accounts page, so an "unsupported" answer resolves to `null` and
  * `supported` is false; every group control keys off that.
  */
-export function useAccountGroups() {
+export function useAccountGroups(options: { enabled?: boolean } = {}) {
   const connection = useConnectionStore(selectActiveInstance);
   const loadAccountGroups = useStagedStore((s) => s.loadAccountGroups);
 
@@ -33,7 +33,7 @@ export function useAccountGroups() {
         throw error;
       }
     },
-    enabled: !!connection,
+    enabled: !!connection && (options.enabled ?? true),
     // staleTime/gcTime/refetchOn* are set globally in queryClient.ts.
   });
 

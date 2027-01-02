@@ -6,6 +6,7 @@ export const FINDING_SEVERITY: Record<FindingCode, Severity> = {
   RULE_MISSING_CATEGORY: "error",
   RULE_MISSING_ACCOUNT: "error",
   RULE_MISSING_CATEGORY_GROUP: "error",
+  RULE_MISSING_ACCOUNT_GROUP: "error",
   RULE_IMPOSSIBLE_CONDITIONS: "error",
   RULE_EMPTY_ACTIONS: "warning",
   RULE_NOOP_ACTIONS: "warning",
@@ -34,6 +35,7 @@ export const FINDING_CODE_LABELS: Record<FindingCode, string> = {
   RULE_MISSING_CATEGORY: "Deleted category",
   RULE_MISSING_ACCOUNT: "Deleted account",
   RULE_MISSING_CATEGORY_GROUP: "Deleted category group",
+  RULE_MISSING_ACCOUNT_GROUP: "Deleted account group",
   RULE_EMPTY_ACTIONS: "No actions",
   RULE_NOOP_ACTIONS: "Actions that do nothing",
   RULE_IMPOSSIBLE_CONDITIONS: "Contradictory conditions",
@@ -109,6 +111,12 @@ function composeMessage(
       return {
         title: "Rule references a deleted category group",
         message: `This rule references a category group that no longer exists in the current working set.`,
+        details: detailList(args, "references"),
+      };
+    case "RULE_MISSING_ACCOUNT_GROUP":
+      return {
+        title: "Rule references a deleted account group",
+        message: `This rule references an account group that no longer exists in the current working set.`,
         details: detailList(args, "references"),
       };
     case "RULE_EMPTY_ACTIONS":

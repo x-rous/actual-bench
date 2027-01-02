@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { useStagedStore } from "@/store/staged";
 import { useConnectionStore } from "@/store/connection";
-import type { Rule, Payee, Category, Account, CategoryGroup, Schedule } from "@/types/entities";
+import type { Rule, Payee, Category, Account, AccountGroup, CategoryGroup, Schedule } from "@/types/entities";
 import type { StagedMap } from "@/types/staged";
 import type { EntityMaps } from "@/features/rules/utils/rulePreview";
 import type { DiagnosticReport } from "../types";
@@ -30,6 +30,7 @@ function selectEntityMaps(state: {
   categories: StagedMap<Category>;
   accounts: StagedMap<Account>;
   categoryGroups: StagedMap<CategoryGroup>;
+  accountGroups: StagedMap<AccountGroup>;
   schedules: StagedMap<Schedule>;
 }): EntityMaps {
   return {
@@ -37,6 +38,7 @@ function selectEntityMaps(state: {
     categories: state.categories,
     accounts: state.accounts,
     categoryGroups: state.categoryGroups,
+    accountGroups: state.accountGroups,
     schedules: state.schedules,
   };
 }
@@ -51,6 +53,7 @@ export function useRuleDiagnostics(): UseRuleDiagnosticsResult {
   useStagedStore((s) => s.categories);
   useStagedStore((s) => s.accounts);
   useStagedStore((s) => s.categoryGroups);
+  useStagedStore((s) => s.accountGroups);
   useStagedStore((s) => s.schedules);
   const activeConnectionId = useConnectionStore((s) => s.activeInstanceId);
   // Number of in-flight queries for the entity types the engine consumes.
@@ -65,6 +68,7 @@ export function useRuleDiagnostics(): UseRuleDiagnosticsResult {
         key === "categories" ||
         key === "accounts" ||
         key === "categoryGroups" ||
+        key === "accountGroups" ||
         key === "schedules"
       );
     },

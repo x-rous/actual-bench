@@ -17,11 +17,13 @@ export function buildWorkingSet(
     if (!entry.isDeleted) rules.push(entry.entity);
   }
 
+  const groups = entityMaps.accountGroups;
   const entityExists = {
     payees: new Set<string>(),
     categories: new Set<string>(),
     accounts: new Set<string>(),
     categoryGroups: new Set<string>(),
+    ...(groups ? { accountGroups: new Set(Object.keys(groups).filter((id) => !groups[id].isDeleted)) } : {}),
   };
   for (const [id, e] of Object.entries(entityMaps.payees)) {
     if (!e.isDeleted) entityExists.payees.add(id);

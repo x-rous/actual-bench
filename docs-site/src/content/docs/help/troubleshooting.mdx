@@ -71,6 +71,9 @@ Redact secrets before you share a log with anyone.
   Connect page, select the key icon next to the budget, enter the new password and select
   **Update**. Bench checks it against the budget first, then uses it and replaces the saved one.
   The budget keeps its Bench data; do not add it again as a new budget.
+- **"This budget uses a newer encryption key"** - the key was made in a newer Actual than this
+  version of Bench knows. Update Actual Bench. The password is not the problem. In HTTP API mode an
+  API server that is too old may only say that it could not open the budget: update the server.
 
 ## HTTP API connection
 
