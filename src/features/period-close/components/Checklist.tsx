@@ -22,14 +22,15 @@ export function Checklist<T extends string>({ label, groups, selected, onSelect,
     <nav aria-label={label} className="divide-y divide-border border-b border-border">
       {top}
       {groups.map((g) => (
-        <section key={g.id} aria-labelledby={g.title && `group-${g.id}`} className="py-1.5">
+        // One without a heading is as tall as the heading of the screen beside it, so the two lines meet.
+        <section key={g.id} aria-labelledby={g.title && `group-${g.id}`} className={g.title ? "py-1.5" : "h-13"}>
           {g.title && <h2 id={`group-${g.id}`} className="px-4 pt-1 pb-1.5 text-xs text-muted-foreground">{g.title}</h2>}
-          <ul>{g.items.map(({ id, title, look: { icon: Icon, tone, spin }, word }) => {
+          <ul className={cn(!g.title && "h-full")}>{g.items.map(({ id, title, look: { icon: Icon, tone, spin }, word }) => {
             const on = id === selected;
             return (
-              <li key={id}>
+              <li key={id} className={cn(!g.title && "h-full")}>
                 <button type="button" aria-current={on ? "true" : undefined} onClick={() => onSelect(id)}
-                  className={cn("relative flex w-full items-center gap-x-1.5 px-4 py-2 text-left text-[13px] outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset", on && "bg-accent before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-foreground hover:bg-accent")}>
+                  className={cn("relative flex w-full items-center gap-x-1.5 px-4 py-2 text-left text-[13px] outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset", !g.title && "h-full", on && "bg-accent before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-foreground hover:bg-accent")}>
                   <Icon className={cn("size-4 shrink-0", tone, spin && "animate-spin motion-reduce:animate-none")} aria-hidden />
                   <span className={cn("min-w-0 flex-1 break-words", on && "font-semibold")}>{title}</span>{" "}<span className={cn("shrink-0 text-xs tabular-nums", tone)}>{word}</span>
                 </button>

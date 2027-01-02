@@ -138,10 +138,10 @@ export function StatementsScreen(props: Props) {
   const readable = Boolean(snapshot);
   const base = useMemo((): Column<Line>[] => [
     {
-      key: "statement", header: "Statement", width: 96, sticky: "start", description: "The closing date printed on the statement.",
+      key: "statement", header: "Statement", width: 92, sticky: "start", description: "The closing date printed on the statement.",
       cell: (row) => <span className={row.statement.estimate ? undefined : "font-medium"}>{shortDate(row.statement.closingDate, today)}</span>,
     },
-    { key: "dueDate", header: "Due", width: 94, description: "The payment due date.", cell: (row) => (row.cycle === "not-issued" || row.cycle === "no-activity" ? MISSING : shortDate(row.statement.dueDate, today)) },
+    { key: "dueDate", header: "Due", width: 92, description: "The payment due date.", cell: (row) => (row.cycle === "not-issued" || row.cycle === "no-activity" ? MISSING : shortDate(row.statement.dueDate, today)) },
     // Before the figures: these stay in view beside the open panel, which shows the figures itself.
     {
       key: "payment", header: "Payment", group: "Status", width: 168, description: "Whether this bill is paid, and when.",
@@ -152,7 +152,7 @@ export function StatementsScreen(props: Props) {
       cell: (row) => (row.cycle === "recorded" || row.cycle === "missing" || row.cycle === "carried" ? <StatusBadge label={row.match.label} tone={row.match.tone} line={row.match.line} /> : MISSING),
     },
     {
-      key: "next", header: "Next step", hiddenHeader: true, width: 84, align: "center",
+      key: "next", header: "Next step", hiddenHeader: true, width: 72, align: "center",
       cell: (row) => (row.statement.estimate
         ? row.attention ? <Button tabIndex={-1} size="xs" disabled={!eligible} onClick={() => act.onEnter(row.statement)}>Verify</Button> : null
         : row.match.attention ? <Button tabIndex={-1} size="xs" disabled={!readable} onClick={() => act.onReview(row.statement)}>Review</Button>
@@ -165,30 +165,30 @@ export function StatementsScreen(props: Props) {
       cell: (row) => money2(row, known2(row)?.paymentsAndCreditsMinor),
     },
     {
-      key: "charges", header: "Charges", group: "On the bank statement", width: 96, align: "right",
+      key: "charges", header: "Charges", group: "On the bank statement", width: 92, align: "right",
       description: "Debits printed on this statement other than interest and fees, plan instalments included.",
       cell: (row) => money2(row, known2(row)?.chargesMinor),
     },
     {
-      key: "costs", header: "Interest & fees", group: "On the bank statement", width: 108, align: "right",
+      key: "costs", header: "Interest & fees", group: "On the bank statement", width: 100, align: "right",
       description: "Interest and fees printed on this statement, net of refunds. Suggested ones count once accepted.",
       cell: (row) => money2(row, known2(row)?.interestAndFeesMinor),
     },
     {
-      key: "balance", header: "Statement balance", group: "On the bank statement", width: 128, align: "right",
+      key: "balance", header: "Statement balance", group: "On the bank statement", width: 120, align: "right",
       description: "The closing balance printed on the statement.",
       cell: (row) => <span className={row.statement.estimate ? undefined : "font-semibold"}>{row.cycle === "not-issued" ? MISSING : money(row.statement.balanceMinor)}</span>,
     },
     {
-      key: "due", header: "Amount due", group: "This bill", width: 108, align: "right", description: "What the bank asks you to pay by the due date.",
+      key: "due", header: "Amount due", group: "This bill", width: 96, align: "right", description: "What the bank asks you to pay by the due date.",
       cell: (row) => money2(row, row.payment?.amountDueMinor),
     },
     {
-      key: "minimum", header: "Minimum due", group: "This bill", width: 104, align: "right", description: "The smallest payment the bank accepts.",
+      key: "minimum", header: "Minimum due", group: "This bill", width: 100, align: "right", description: "The smallest payment the bank accepts.",
       cell: (row) => money2(row, row.statement.minimumDueMinor),
     },
     {
-      key: "paid", header: "Paid", group: "This bill", width: 96, align: "right",
+      key: "paid", header: "Paid", group: "This bill", width: 92, align: "right",
       description: "Payments toward this bill, wherever they were printed. Amber includes payments not cleared in Actual yet.",
       cell: (row) => {
         if (blank(row) || !row.payment?.known) return MISSING;
@@ -200,7 +200,7 @@ export function StatementsScreen(props: Props) {
       },
     },
     {
-      key: "left", header: "Left to pay", group: "This bill", width: 108, align: "right", description: "Amount due minus Paid.",
+      key: "left", header: "Left to pay", group: "This bill", width: 96, align: "right", description: "Amount due minus Paid.",
       cell: (row) => <span className="font-medium">{money2(row, row.payment?.leftToPayMinor)}</span>,
     },
     {
@@ -209,7 +209,7 @@ export function StatementsScreen(props: Props) {
       cell: (row) => <AgainstDueDate row={row} today={today} />,
     },
     {
-      key: "actions", header: "Actions", hiddenHeader: true, width: 40, sticky: "end", align: "center",
+      key: "actions", header: "Actions", hiddenHeader: true, width: 36, sticky: "end", align: "center",
       cell: (row) => <RowMenu label={`Actions for statement ${formatCardDate(row.statement.closingDate)}`}>
           <DropdownMenuItem onClick={() => act.onPanel(row.statement.id)}>Open statement</DropdownMenuItem>
           {row.cycle === "not-issued" ? <DropdownMenuItem onClick={() => act.onNoStatement([row.statement], false)}>Expect a statement again</DropdownMenuItem>
